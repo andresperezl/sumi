@@ -5,18 +5,24 @@ use crate::images::{Attach, image_block};
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 use sumi_daemon::client::{self, stop_all, visible_sessions};
+use sumi_protocol::messages::Labels;
 use sumi_protocol::{SumiError, SumiResult};
 use sumi_spec::{CommandSpec, Registry, Scope, describe, guide, search};
 
 type RpcError = (i64, String);
 
-pub fn call_tool(args: &McpArgs, name: &str, arguments: Value) -> Result<Value, RpcError> {
+pub fn call_tool(
+    args: &McpArgs,
+    name: &str,
+    arguments: Value,
+    origin: Option<Labels>,
+) -> Result<Value, RpcError> {
     let reg = Registry::global();
     let outcome = match name {
         "sumi_describe" => describe_tool(&arguments),
-        "sumi_exec" => exec_tool(args, reg, &arguments),
+        "sumi_exec" => exec_tool(args, reg, &arguments, origin),
         other => match reg.get_by_mcp_name(other) {
-            Some(spec) => run_command(args, spec, arguments, None),
+            Some(spec) => run_command(args, spec, arguments, None, origin),
             None => return Err((-32602, format!("unknown tool: {other}"))),
         },
     };
@@ -130,7 +136,12 @@ fn lookup<'a>(reg: &'a Registry, cmd: &str) -> SumiResult<&'a CommandSpec> {
     })
 }
 
-fn exec_tool(args: &McpArgs, reg: &Registry, a: &Value) -> SumiResult<Value> {
+fn exec_tool(
+    args: &McpArgs,
+    reg: &Registry,
+    a: &Value,
+    origin: Option<Labels>,
+) -> SumiResult<Value> {
     let cmd = a
         .get("command")
         .and_then(Value::as_str)
@@ -148,13 +159,20 @@ fn exec_tool(args: &McpArgs, reg: &Registry, a: &Value) -> SumiResult<Value> {
         }
     }
     let spec = lookup(reg, cmd)?;
-    run_command(args, spec, params, a.get("session").and_then(Value::as_str))
+    run_command(
+        args,
+        spec,
+        params,
+        a.get("session").and_then(Value::as_str),
+        origin,
+    )
 }
 
 fn local_command(spec: &CommandSpec) -> SumiResult<Value> {
     Err(
-        SumiError::unsupported(format!("{} is not available over MCP", spec.name))
-            .with_hint("Use sumi_describe for guide/describe/search, or the CLI for doctor."),
+        SumiError::unsupported(format!("{} is not available over MCP", spec.name)).with_hint(
+            "Use sumi_describe for guide/describe/search, or the CLI for doctor and session.watch.",
+        ),
     )
 }
 
@@ -164,6 +182,7 @@ fn run_command(
     spec: &CommandSpec,
     arguments: Value,
     session_override: Option<&str>,
+    origin: Option<Labels>,
 ) -> SumiResult<Value> {
     if spec.scope == Scope::Local {
         return match spec.name {
@@ -182,6 +201,14 @@ fn run_command(
             "session.stop_all" => {
                 let stopped = stop_all(&args.runtime)?;
                 Ok(ok_result(json!({"stopped": stopped}), vec![], vec![]))
+            }
+            "session.history" => {
+                sumi_spec::validator::check(spec, &arguments)?;
+                let session = session_override
+                    .or(args.default_session.as_deref())
+                    .ok_or_else(|| SumiError::validation("missing `session`"))?;
+                let v = sumi_daemon::watch::history(&args.runtime, session, &arguments)?;
+                Ok(ok_result(v, vec![], vec![]))
             }
             _ => local_command(spec),
         };
@@ -219,6 +246,7 @@ fn run_command(
         false,
         spec.name,
         params,
+        origin,
         &mut |_| {},
     )?;
 

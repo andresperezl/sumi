@@ -7,6 +7,7 @@
 use crate::error::SumiError;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -26,6 +27,31 @@ pub struct Request {
     /// Who sends it, when several clients share a session: each is told of the rounds it lost.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client: Option<String>,
+    /// On whose behalf, in the caller's own words; see [`labels`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<Labels>,
+}
+
+/// Names and values sumi passes on without interpreting them.
+pub type Labels = BTreeMap<String, String>;
+
+/// What of `all` is passed on: a label is short, there are few, and MCP's own entries say nothing
+/// about the caller.
+pub fn labels(all: impl IntoIterator<Item = (String, String)>) -> Option<Labels> {
+    const MOST: usize = 16;
+    const LONGEST: usize = 256;
+    let kept: Labels = all
+        .into_iter()
+        .filter(|(k, v)| {
+            !k.is_empty()
+                && k.len() <= LONGEST
+                && v.len() <= LONGEST
+                && k != "progressToken"
+                && !k.starts_with("io.modelcontextprotocol/")
+        })
+        .take(MOST)
+        .collect();
+    (!kept.is_empty()).then_some(kept)
 }
 
 fn empty_object() -> Value {
@@ -40,6 +66,7 @@ impl Request {
             params,
             protocol: PROTOCOL_VERSION,
             client: None,
+            origin: None,
         }
     }
 }
@@ -117,5 +144,39 @@ impl Frame {
             }
             other => Err(format!("unrecognised frame: {other}")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn labels_are_few_short_and_the_callers_own() {
+        let l = |k: &str, v: &str| (k.to_string(), v.to_string());
+        let kept = labels([
+            l("com.example/chat", "c-17"),
+            l("progressToken", "7"),
+            l("io.modelcontextprotocol/related-task", "x"),
+            l("long", &"x".repeat(257)),
+        ])
+        .unwrap();
+        assert_eq!(
+            kept.into_iter().collect::<Vec<_>>(),
+            [l("com.example/chat", "c-17")]
+        );
+        assert_eq!(
+            labels((0..40).map(|n| l(&format!("k{n}"), "v")))
+                .unwrap()
+                .len(),
+            16
+        );
+        assert_eq!(labels([]), None);
+    }
+
+    #[test]
+    fn a_request_without_an_origin_looks_as_it_always_did() {
+        let v = serde_json::to_value(Request::new("session.ping", serde_json::json!({}))).unwrap();
+        assert!(v.get("origin").is_none());
     }
 }

@@ -117,7 +117,7 @@ Crates (`crates/`):
 
 The registry in `crates/sumi-spec/src/specs/` is the source of truth (params/result schemas,
 examples, flags). Counts are pinned by `crates/sumi-spec/tests/registry.rs`: 17 session-scope,
-58 GIMP, 13 Inkscape, 6 local.
+58 GIMP, 13 Inkscape, 8 local.
 
 Spec flags: `scope` (session | gimp | inkscape | local), `effect` (read | mutate | control),
 `script` (allowed | refused), `doc_access` (none | read | write, for the SVG DOM cache),
@@ -142,7 +142,7 @@ division/cut/combine), path.break_apart, path.simplify, path.stroke_to_path, obj
 object.align, object.distribute, trace (PNG/JPEG → filled paths with `potrace`, §10.1), action.run (allowlisted escape hatch), action.list.
 
 **Local** (CLI/MCP process, no daemon) — guide, describe, search, session.list,
-session.stop_all, doctor.
+session.stop_all, session.watch (CLI only), session.history, doctor.
 
 Why this split: GIMP state lives in GIMP, so every raster operation is a command. SVG state lives in
 sumi as text, so the agent edits it with the DOM it already knows, and commands exist only for
@@ -411,6 +411,10 @@ against the server's cwd. Daemons are spawned on demand.
 - Wake: a new daemon finding `parked` restores the checkpoint via `recover`, keeps `dirty`/`round`,
   sets `recovery: {from: "parked", checkpoint, round}`; named snapshots were written to `named-N.*` and come back, the undo
   history is gone.
+- Watching ([docs/watch.md](docs/watch.md)): the executor appends each committed change to `history/changes.jsonl` after the answer is out
+  (`Session::publish`), and `session.watch` is served by its connection's thread from there. The states are numbered by `seq`, not `rev`:
+  `rev` is used again after a crash. A picture for observers is drawn only while somebody watches and after at least a second and 20 times its
+  own duration of quiet (`History::quiet_needed`); a request can then meet one, but too rarely to add 1 % (`crates/sumi-e2e/tests/watching.rs` measures it).
 - `session.list` reads manifests and pings sockets (never spawns). `session.stop_all` closes each. It and every daemon that
   starts delete the swap files of sessions whose daemon was killed.
 

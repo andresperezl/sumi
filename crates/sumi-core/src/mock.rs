@@ -371,8 +371,14 @@ impl Backend for MockBackend {
         }
     }
     fn weight(&mut self) -> SumiResult<DocWeight> {
+        let (width, height) = self
+            .doc
+            .as_ref()
+            .map_or((0.0, 0.0), |d| (d.width, d.height));
         Ok(DocWeight {
             document_bytes: self.control.lock().unwrap().document_bytes,
+            width,
+            height,
             ..DocWeight::default()
         })
     }

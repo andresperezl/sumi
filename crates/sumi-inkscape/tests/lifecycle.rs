@@ -214,6 +214,7 @@ fn killing_inkscape_recovers_with_identical_text() {
         region: None,
         page: None,
         background: None,
+        apart: false,
     }) {
         Ok(_) => {}
         Err(e) => {

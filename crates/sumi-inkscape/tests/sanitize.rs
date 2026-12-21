@@ -255,6 +255,7 @@ fn hostile_documents_are_refused_everywhere() {
             region: None,
             page: None,
             background: None,
+            apart: false,
         }) {
             Err(e) => e,
             Ok(_) => panic!("{name}: the preview was rendered"),
@@ -337,6 +338,7 @@ fn hostile_documents_are_refused_everywhere() {
             region: None,
             page: None,
             background: None,
+            apart: false,
         })
         .unwrap_or_else(|e| panic!("{name} should render: {e:?}"));
     }

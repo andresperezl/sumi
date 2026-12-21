@@ -102,6 +102,7 @@ fn render(r: &mut Rig, svg: &str, name: &str) -> PathBuf {
         region: None,
         page: None,
         background: Some("#ffffff".into()),
+        apart: false,
     })
     .unwrap();
     p

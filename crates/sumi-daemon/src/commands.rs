@@ -2,7 +2,7 @@
 //! `exec` serves top-level requests and calls made from inside `script.run`.
 
 use crate::script::DEADLINE;
-use crate::session::{Origin, Session};
+use crate::session::{Origin, Session, UndoStep};
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -590,11 +590,14 @@ impl Session {
     fn round_cmd(&mut self, spec: &CommandSpec, params: Value) -> SumiResult<Value> {
         let pre = self.begin_round()?;
         let mut cx = Cx::top();
+        let restores = str_param(&params, "name").map(str::to_string);
         match self.exec(spec, params, &mut cx) {
             Ok(mut v) => {
                 let mutated = cx.mutated || self.generation_changed(&pre);
                 self.commit_round(pre, mutated, true);
                 if spec.name == "snapshot.restore" {
+                    let of = restores.and_then(|n| self.named.get(&n)?.state);
+                    self.history.was_restore(of);
                     v["round"] = json!(self.round);
                 }
                 Ok(v)
@@ -998,13 +1001,17 @@ impl Session {
         }
         let wanted = p.get("steps").and_then(Value::as_u64).unwrap_or(1) as usize;
         let steps = wanted.min(available);
-        let target = self.undo[available - steps].id;
+        let UndoStep {
+            id: target, state, ..
+        } = self.undo[available - steps];
         let info = self.bk()?.snapshot_restore(target)?;
         for step in self.undo.split_off(available - steps) {
             self.forget_undone(step);
         }
         self.round = self.round.saturating_sub(steps as u64);
         self.rev += 1;
+        let size = (info.width, info.height);
+        self.history.undo(self.rev, self.round, size, state);
         self.dirty = true;
         self.ckpt_pending = true;
         self.unsaved_work += Duration::from_millis(1);
@@ -1088,6 +1095,7 @@ impl Session {
                 region,
                 page,
                 background: str_param(p, "background").map(String::from),
+                apart: false,
             })
             .map_err(|e| name_target(e, &part, &path))?;
         file.finish()?;
@@ -1111,6 +1119,15 @@ impl Session {
             out["reference"] = to_json(&cmp)?;
         }
         cx.previews.push(img.path.to_string_lossy().into_owned());
+        let whole = region.is_none() && page.is_none() && p.get("background").is_none();
+        let side = img.width.max(img.height);
+        let size = self.weight.width.max(self.weight.height);
+        if whole
+            && !cx.in_script
+            && (side >= 512 || self.kind == Some(BackendKind::Gimp) && f64::from(side) >= size)
+        {
+            self.history.offer(&img.path, img.width, img.height);
+        }
         Ok(out)
     }
 

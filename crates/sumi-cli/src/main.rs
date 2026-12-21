@@ -11,7 +11,7 @@ use std::io::Read;
 use std::process::ExitCode;
 use std::sync::Arc;
 use sumi_core::runtime::{DEFAULT_SESSION, RuntimeLayout, SESSION_ENV};
-use sumi_daemon::client;
+use sumi_daemon::{client, watch};
 use sumi_protocol::{ErrorCode, SumiError, SumiResult};
 use sumi_spec::{Registry, Scope, describe, validator};
 
@@ -40,6 +40,15 @@ fn put(text: &str) {
     use std::io::Write;
     let mut o = std::io::stdout().lock();
     let _ = o.write_all(text.as_bytes()).and_then(|()| o.flush());
+}
+
+/// Whether somebody still reads.
+fn put_line(v: &Value) -> bool {
+    use std::io::Write;
+    let mut o = std::io::stdout().lock();
+    o.write_all(format!("{v}\n").as_bytes())
+        .and_then(|()| o.flush())
+        .is_ok()
 }
 
 fn emit(v: &Value, pretty: bool) {
@@ -257,6 +266,11 @@ fn run_command(cmd: &str, rest: &[String], g: &mut Globals) -> SumiResult<ExitCo
         .map(RuntimeLayout::new)
         .unwrap_or_else(RuntimeLayout::from_env);
 
+    let session = g
+        .session
+        .clone()
+        .or_else(|| std::env::var(SESSION_ENV).ok().filter(|s| !s.is_empty()));
+
     if spec.scope == Scope::Local {
         let out = match cmd {
             "guide" => local::guide_cmd(&params)?,
@@ -264,6 +278,19 @@ fn run_command(cmd: &str, rest: &[String], g: &mut Globals) -> SumiResult<ExitCo
             "search" => local::search_cmd(reg, &params)?,
             "session.list" => local::session_list(&rt, &params)?,
             "session.stop_all" => local::stop_all(&rt)?,
+            "session.history" => {
+                let session = session.as_deref().unwrap_or(DEFAULT_SESSION);
+                Output::Json(watch::history(&rt, session, &params)?)
+            }
+            "session.watch" => {
+                if params["all"] == true && g.session.is_some() {
+                    return Err(SumiError::validation("pass --all or --session, not both"));
+                }
+                let one = session.as_deref().unwrap_or(DEFAULT_SESSION);
+                let only = (params["all"] != true).then_some(one);
+                watch::watch(&rt, only, &mut |v| put_line(v))?;
+                return Ok(ExitCode::SUCCESS);
+            }
             "doctor" => {
                 let (v, ok) = local::doctor(&rt)?;
                 emit(&v, g.pretty);
@@ -287,13 +314,11 @@ fn run_command(cmd: &str, rest: &[String], g: &mut Globals) -> SumiResult<ExitCo
         return Ok(ExitCode::SUCCESS);
     }
 
-    let session = g
-        .session
-        .clone()
-        .or_else(|| std::env::var(SESSION_ENV).ok().filter(|s| !s.is_empty()))
+    let session = session
         .or_else(|| sumi_spec::lookup_session(cmd))
         .unwrap_or_else(|| DEFAULT_SESSION.to_string());
-    let result = client::run(&rt, &session, g.no_spawn, cmd, params, &mut |p| {
+    let origin = client::origin_from_env();
+    let result = client::run(&rt, &session, g.no_spawn, cmd, params, origin, &mut |p| {
         eprintln!(
             "{}",
             Value::Object(Map::from_iter([("progress".into(), p)]))

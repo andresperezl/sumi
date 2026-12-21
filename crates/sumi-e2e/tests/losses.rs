@@ -2,11 +2,11 @@
 //! its last answer left. Kills the host, the daemon or both at random moments of every stage and
 //! compares what is missing with what the next command says is missing.
 //!
-//! `SUMI_TRIALS=20` repeats each case that often; the rates are printed. `SUMI_STAGES` picks stages.
+//! `SUMI_WATCHED=1` adds a watcher, which must see every change once. `SUMI_TRIALS=20` repeats each case that often; the rates are printed. `SUMI_STAGES` picks stages.
 
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use sumi_e2e::*;
 
@@ -380,8 +380,50 @@ fn whole_or_old(p: &Path, done: bool) {
     );
 }
 
+/// With `SUMI_WATCHED=1`, somebody watches all the while, and must see every change once.
+struct Onlooker(std::process::Child, PathBuf);
+
+impl Onlooker {
+    fn start(env: &Env) -> Option<Onlooker> {
+        std::env::var_os("SUMI_WATCHED")?;
+        let log = env.path("watched.jsonl");
+        let out = std::fs::File::create(&log).unwrap();
+        let mut c = env.command();
+        c.args(["session.watch", "--all"]).stdout(out);
+        Some(Onlooker(c.spawn().unwrap(), log))
+    }
+
+    fn check(mut self, env: &Env) {
+        std::thread::sleep(Duration::from_secs(4));
+        self.0.kill().unwrap();
+        self.0.wait().unwrap();
+        let text = std::fs::read_to_string(&self.1).unwrap();
+        let lines: Vec<Value> = text
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        let of = |kind: &str| lines.iter().filter(|v| v["type"] == kind).count();
+        let seen: Vec<u64> = lines
+            .iter()
+            .filter(|v| v["type"] == "change")
+            .map(|v| v["seq"].as_u64().unwrap())
+            .collect();
+        let past = env.ok(S, "session.history", json!({"limit": 10000}));
+        let past: Vec<u64> = past["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v["seq"].as_u64().unwrap())
+            .collect();
+        println!("watched: {} changes, {} pictures", seen.len(), of("frame"));
+        assert_eq!(seen, past);
+        assert_eq!(past, (1..=past.len() as u64).collect::<Vec<_>>());
+    }
+}
+
 fn run(ink: bool, stages: &[Stage]) {
     let env = Env::new();
+    let onlooker = Onlooker::start(&env);
     // `SUMI_STAGES=AfterGrowth,Round` runs only those.
     let only = std::env::var("SUMI_STAGES").unwrap_or_default();
     for &stage in stages {
@@ -408,6 +450,9 @@ fn run(ink: bool, stages: &[Stage]) {
                 c.lost
             );
         }
+    }
+    if let Some(o) = onlooker {
+        o.check(&env);
     }
 }
 

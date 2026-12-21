@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use sumi_core::BackendKind;
 use sumi_core::runtime::{RuntimeLayout, SessionManifest, SessionState, validate_session_name};
 use sumi_protocol::framing::{read_frame, write_frame};
-use sumi_protocol::messages::SILENCE_LIMIT;
+use sumi_protocol::messages::{Labels, SILENCE_LIMIT, labels};
 use sumi_protocol::{ErrorCode, Frame, Request, Response, SumiError, SumiResult};
 use sumi_spec::{CommandSpec, Registry, validator};
 
@@ -158,6 +158,7 @@ pub fn run(
     no_spawn: bool,
     cmd: &str,
     params: Value,
+    origin: Option<Labels>,
     on_progress: &mut dyn FnMut(Value),
 ) -> SumiResult<Value> {
     validate_session_name(session)?;
@@ -188,7 +189,8 @@ pub fn run(
                 })?
             }
         };
-        let req = with_id(Request::new(cmd, params.clone()));
+        let mut req = with_id(Request::new(cmd, params.clone()));
+        req.origin = origin.clone();
         let r = client
             .request(&req, on_progress)
             .map_err(|e| daemon_died(rt, session, &req).unwrap_or(e))?;
@@ -267,6 +269,15 @@ fn recoverable(rt: &RuntimeLayout, session: &str) -> bool {
         Ok(m) => m.concerns(),
         Err(_) => path.exists(),
     }
+}
+
+/// Names of the environment variables that say on whose behalf the command line is used.
+const ORIGIN_ENV: &str = "SUMI_ORIGIN_ENV";
+
+pub fn origin_from_env() -> Option<Labels> {
+    let names = std::env::var(ORIGIN_ENV).ok()?;
+    let names = names.split(',').map(str::trim).filter(|n| !n.is_empty());
+    labels(names.filter_map(|n| Some((n.to_string(), std::env::var(n).ok()?))))
 }
 
 static CLIENT: std::sync::OnceLock<String> = std::sync::OnceLock::new();

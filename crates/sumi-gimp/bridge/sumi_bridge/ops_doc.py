@@ -644,7 +644,13 @@ def doc_preview(p):
     indexed = img.get_base_type() == Gimp.ImageBaseType.INDEXED
     if not region and not bg and max_size <= 1024 and not (managed and indexed):
         tw, th = _fit(iw, ih, max_size)
-        pb = img.get_thumbnail(tw, th, Gimp.PixbufTransparency.KEEP_ALPHA)
+        # Once drawn, an image keeps its composite up to date, which slows every later edit.
+        dup = img.duplicate() if p.get("apart") else None
+        try:
+            pb = (dup or img).get_thumbnail(tw, th, Gimp.PixbufTransparency.KEEP_ALPHA)
+        finally:
+            if dup:
+                dup.delete()
         if pb is not None:
             _write_pixbuf(pb, path)
             return {"path": path, "width": pb.get_width(), "height": pb.get_height()}

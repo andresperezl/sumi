@@ -353,6 +353,7 @@ impl Session {
                     }
                 }
             }
+            self.history.withdraw_offer();
             self.restore_and_drop(pre)?;
         } else {
             let dirty_after = !cx.saved_clean;
@@ -579,6 +580,11 @@ mod tests {
             Arc::new(f.clone()),
             Arc::new(AtomicBool::new(false)),
             Log::new(rt.log_path(name)),
+            Arc::new(crate::history::Feed::open(
+                name,
+                rt.history_dir(name),
+                Log::new(rt.log_path(name)),
+            )),
         );
         top(
             &mut s,

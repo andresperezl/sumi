@@ -551,7 +551,7 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
 name = "sumi-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde_json",
  "sumi-core",
@@ -564,7 +564,7 @@ dependencies = [
 
 [[package]]
 name = "sumi-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "serde",
@@ -575,7 +575,7 @@ dependencies = [
 
 [[package]]
 name = "sumi-daemon"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "serde",
@@ -592,16 +592,19 @@ dependencies = [
 
 [[package]]
 name = "sumi-e2e"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde_json",
+ "sumi-core",
+ "sumi-daemon",
  "sumi-imaging",
+ "sumi-protocol",
  "tempfile",
 ]
 
 [[package]]
 name = "sumi-gimp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64",
  "gif",
@@ -616,7 +619,7 @@ dependencies = [
 
 [[package]]
 name = "sumi-imaging"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "image",
  "serde",
@@ -628,7 +631,7 @@ dependencies = [
 
 [[package]]
 name = "sumi-inkscape"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64",
  "image",
@@ -646,7 +649,7 @@ dependencies = [
 
 [[package]]
 name = "sumi-mcp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64",
  "serde",
@@ -661,7 +664,7 @@ dependencies = [
 
 [[package]]
 name = "sumi-protocol"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -669,7 +672,7 @@ dependencies = [
 
 [[package]]
 name = "sumi-script"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "icu_segmenter",
  "image",
@@ -684,7 +687,7 @@ dependencies = [
 
 [[package]]
 name = "sumi-spec"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",

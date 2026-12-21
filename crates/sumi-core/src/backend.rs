@@ -66,7 +66,7 @@ impl BackendKind {
 }
 
 /// 1600, not 1600.0: pixel sizes are whole numbers.
-fn whole<S: serde::Serializer>(v: &f64, s: S) -> Result<S::Ok, S::Error> {
+pub fn whole<S: serde::Serializer>(v: &f64, s: S) -> Result<S::Ok, S::Error> {
     if v.fract() == 0.0 && v.abs() < 9e15 {
         s.serialize_i64(*v as i64)
     } else {
@@ -170,6 +170,9 @@ pub struct PreviewRequest {
     pub page: Option<u32>,
     /// CSS colour composited under transparent areas; None keeps alpha. Backends must apply it.
     pub background: Option<String>,
+    /// Nobody in the session asked for it: leave no trace that costs later commands time.
+    #[serde(default)]
+    pub apart: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

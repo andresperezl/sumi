@@ -335,6 +335,43 @@ fn real_daemon_spawn_and_close() {
     assert_eq!(l["sessions"][0]["recoverable"], false);
 }
 
+#[test]
+fn watching_starts_nothing_and_ends_with_its_reader() {
+    use std::io::{BufRead, BufReader};
+    let dir = tempfile::tempdir().unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_sumi"))
+        .env("SUMI_RUNTIME_DIR", dir.path())
+        .args(["--session", "w", "session.watch"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    std::thread::sleep(std::time::Duration::from_millis(700));
+    assert!(!dir.path().join("sessions/w").exists());
+    sumi(dir.path(), &["--session", "w", "session.ping"], None);
+    let v: Value = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+    assert_eq!(
+        (&v["session"], &v["state"]),
+        (&json!("w"), &json!("running"))
+    );
+    drop(lines);
+    // The next line finds nobody.
+    sumi(dir.path(), &["--session", "w", "session.close"], None);
+    assert!(child.wait().unwrap().success());
+
+    let o = sumi(dir.path(), &["--session", "w", "session.history"], None);
+    assert_eq!(json_of(&o), json!({"seq": 0, "changes": [], "more": false}));
+    let o = sumi(dir.path(), &["--session", "nope", "session.history"], None);
+    assert_eq!(o.code, 3);
+    let o = sumi(
+        dir.path(),
+        &["--session", "w", "session.watch", "--all"],
+        None,
+    );
+    assert_eq!(o.code, 2);
+}
+
 fn doctor_potrace(rt: &std::path::Path, binary: &std::path::Path) -> (i32, Value) {
     let o = Command::new(env!("CARGO_BIN_EXE_sumi"))
         .env("SUMI_RUNTIME_DIR", rt)

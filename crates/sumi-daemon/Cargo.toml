@@ -13,7 +13,7 @@ workspace = true
 
 [dependencies]
 libc.workspace = true
-serde.workspace = true
+serde = { workspace = true, features = ["rc"] }
 serde_json.workspace = true
 sumi-core.workspace = true
 sumi-gimp.workspace = true

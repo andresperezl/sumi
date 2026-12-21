@@ -95,7 +95,14 @@ impl McpServer {
                     Some(a) if a.is_object() => a.clone(),
                     Some(_) => return Err((-32602, "`arguments` must be an object".into())),
                 };
-                call::call_tool(&self.args, name, args)
+                // What the client says about the caller, for those who watch.
+                let origin = params["_meta"].as_object().and_then(|m| {
+                    let strings = m
+                        .iter()
+                        .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.into())));
+                    sumi_protocol::messages::labels(strings)
+                });
+                call::call_tool(&self.args, name, args, origin)
             }
             "resources/list" => Ok(json!({"resources": []})),
             "prompts/list" => Ok(json!({"prompts": []})),

@@ -1,14 +1,16 @@
 //! Session daemon and client library. Public API: [`DaemonArgs`], [`run_daemon`],
-//! [`HostFactory`], `client::*`, `testing::*`.
+//! [`HostFactory`], `client::*`, `watch::*`, `testing::*`.
 
 pub mod client;
 mod commands;
 mod conn;
+mod history;
 mod script;
 mod server;
 mod session;
 pub mod testing;
 mod util;
+pub mod watch;
 
 use std::sync::Arc;
 use std::time::Duration;

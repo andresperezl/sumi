@@ -123,7 +123,7 @@ fn registry_size_is_pinned() {
     assert_eq!(count(Scope::Session), 17);
     assert_eq!(count(Scope::Gimp), 58);
     assert_eq!(count(Scope::Inkscape), 13);
-    assert_eq!(count(Scope::Local), 6);
+    assert_eq!(count(Scope::Local), 8);
 }
 
 #[test]

@@ -2,6 +2,7 @@
 
 use crate::DaemonArgs;
 use crate::conn::{ConnCtx, Job, accept_loop};
+use crate::history::Feed;
 use crate::session::Session;
 use crate::util::{
     Log, flock_exclusive, install_term_handler, open_lock_file, sweep_dead_sessions, term_requested,
@@ -50,6 +51,7 @@ pub(crate) fn run(args: DaemonArgs, factory: Arc<dyn BackendFactory>) -> SumiRes
     std::fs::write(rt.pid_path(&name), format!("{}\n", std::process::id()))?;
 
     let stopping = Arc::new(AtomicBool::new(false));
+    let feed = Arc::new(Feed::open(&name, rt.history_dir(&name), log.clone()));
     let (tx, rx) = channel::<Job>();
     let ctx = Arc::new(ConnCtx {
         tx,
@@ -58,6 +60,7 @@ pub(crate) fn run(args: DaemonArgs, factory: Arc<dyn BackendFactory>) -> SumiRes
         conns: Mutex::new(Default::default()),
         next_conn: AtomicU64::new(0),
         log: log.clone(),
+        feed: feed.clone(),
     });
     let acceptor = {
         let ctx = ctx.clone();
@@ -68,14 +71,16 @@ pub(crate) fn run(args: DaemonArgs, factory: Arc<dyn BackendFactory>) -> SumiRes
         let rt = rt.clone();
         std::thread::spawn(move || sweep_dead_sessions(&rt));
     }
-    let mut session = Session::new(args, factory, stopping.clone(), log.clone());
+    let mut session = Session::new(args, factory, stopping.clone(), log.clone(), feed.clone());
     session.init_from_manifest();
+    session.publish(None, None);
     serve(&mut session, &rx);
 
     // Leave nothing behind that a later daemon could mistake for its own, and only then
     // release the lock.
     session.remove_runtime_files();
     stopping.store(true, Ordering::SeqCst);
+    feed.wake();
     drain(&rx);
     drop(rx);
     ctx.shutdown_all();
@@ -107,7 +112,10 @@ fn serve(session: &mut Session, rx: &Receiver<Job>) {
                     session.last_activity = Instant::now();
                 }
             }
-            Err(RecvTimeoutError::Timeout) => session.on_idle(),
+            Err(RecvTimeoutError::Timeout) => {
+                session.on_idle();
+                session.publish(None, None);
+            }
             Err(RecvTimeoutError::Disconnected) => break,
         }
     }
@@ -123,6 +131,10 @@ fn run_job(session: &mut Session, job: Job) {
         Err(e) => Response::failure(id, e, ms),
     };
     let _ = job.reply.send(resp);
+    if session.history.changed() {
+        session.history.worked(started.elapsed());
+    }
+    session.publish(Some(&job.req), Some(&job.written));
     if std::mem::take(&mut session.telling) {
         if job.written.wait(Duration::from_secs(2)) {
             session.notice_told();

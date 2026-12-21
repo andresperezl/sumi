@@ -2,6 +2,7 @@
 //! never touch the session; they forward requests to the executor and write keepalives until
 //! the response is ready.
 
+use crate::history::Feed;
 use crate::util::{Log, poll_readable};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -50,6 +51,7 @@ pub(crate) struct ConnCtx {
     pub conns: Mutex<HashMap<u64, UnixStream>>,
     pub next_conn: AtomicU64,
     pub log: Log,
+    pub feed: Arc<Feed>,
 }
 
 impl ConnCtx {
@@ -145,6 +147,22 @@ fn serve_connection(mut stream: UnixStream, ctx: Arc<ConnCtx>) {
     ctx.conns.lock().unwrap().remove(&conn_id);
 }
 
+/// Answered here for as long as the observer stays: the executor never hears of it.
+fn observe(stream: &mut UnixStream, ctx: &ConnCtx, req: &Request) {
+    let after = req.params["after"].as_u64().unwrap_or(0);
+    let r = ctx.feed.observe(
+        after,
+        KEEPALIVE_INTERVAL,
+        &|| ctx.stopping.load(Ordering::SeqCst),
+        &mut |v| {
+            let frame = v.map_or_else(Frame::keepalive_value, Frame::progress_value);
+            write_frame(stream, &frame).is_ok()
+        },
+    );
+    let e = r.err().unwrap_or_else(stopping_error);
+    let _ = write_frame(stream, &Response::failure(req.id.clone(), e, 0.0));
+}
+
 fn connection_loop(stream: &mut UnixStream, ctx: &ConnCtx) {
     loop {
         let value = match read_frame(stream) {
@@ -171,6 +189,10 @@ fn connection_loop(stream: &mut UnixStream, ctx: &ConnCtx) {
         };
         if ctx.stopping.load(Ordering::SeqCst) {
             let _ = write_frame(stream, &Response::failure(req.id, stopping_error(), 0.0));
+            return;
+        }
+        if req.cmd == "session.watch" {
+            observe(stream, ctx, &req);
             return;
         }
         let (rtx, rrx) = channel::<Response>();

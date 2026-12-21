@@ -42,6 +42,7 @@ impl Log {
 /// Their half-written files beside the user's are finished too, as their next daemon would.
 pub(crate) fn sweep_dead_sessions(rt: &RuntimeLayout) {
     for name in rt.list_sessions() {
+        forget_old_history(rt, &name);
         let tmp = sumi_core::memory::host_tmp_dir(rt, &name);
         let filled = std::fs::read_dir(&tmp).is_ok_and(|mut d| d.next().is_some());
         let dir = rt.session_dir(&name);
@@ -58,6 +59,23 @@ pub(crate) fn sweep_dead_sessions(rt: &RuntimeLayout) {
                 sumi_core::files::Journal::recover(&dir, done.as_deref());
             }
         }
+    }
+}
+
+fn forget_old_history(rt: &RuntimeLayout, name: &str) {
+    const KEPT_MS: u64 = 30 * 24 * 60 * 60 * 1000;
+    let old = || {
+        SessionManifest::read(&rt.manifest_path(name))
+            .is_ok_and(|m| now_ms().saturating_sub(m.last_used_unix_ms) > KEPT_MS)
+    };
+    let dir = rt.history_dir(name);
+    if dir.is_dir()
+        && old()
+        && let Ok(lock) = open_lock_file(&rt.lock_path(name))
+        && flock_exclusive(&lock, false).unwrap_or(false)
+        && old()
+    {
+        let _ = crate::history::expire(&dir);
     }
 }
 

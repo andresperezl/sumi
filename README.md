@@ -23,7 +23,7 @@ to it, and says whether GIMP and Inkscape were found. The download is checked ag
 GitHub too; releases are not signed. Run it again to update. For one version, or to remove sumi:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/andresperezl/sumi/main/install.sh | sh -s -- --version 0.1.0
+curl -fsSL https://raw.githubusercontent.com/andresperezl/sumi/main/install.sh | sh -s -- --version 0.2.0
 curl -fsSL https://raw.githubusercontent.com/andresperezl/sumi/main/install.sh | sh -s -- uninstall
 ```
 
@@ -80,6 +80,15 @@ sumi session.stop_all
 An SVG session works the same way: `session.open --path logo.svg`, then rounds that edit the DOM (`svg.el(...)`) and
 call `inkscape.*` for geometry, or `inkscape.trace` to turn a PNG painted in GIMP into paths. Exports are reproducible: the same
 document exports to the same bytes, so a scripted build can be checked by rebuilding it.
+
+## Watch it work
+
+```sh
+sumi session.watch --all                                      # a JSON line per change, with a small picture, until you stop it
+sumi --session photo session.history                          # what happened so far, also after session.close
+```
+
+Watching never starts, wakes or changes a session. The lines are a stable format for viewers: [docs/watch.md](docs/watch.md).
 
 ## For agents
 

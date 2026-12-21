@@ -2,6 +2,8 @@
 //! snapshots, checkpoints, crash recovery, parking and the manifest (DESIGN.md §7, §9).
 
 use crate::DaemonArgs;
+use crate::conn::Written;
+use crate::history::{Feed, History, LONGEST_SIDE};
 use crate::util::{Log, now_ms};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -18,6 +20,7 @@ use sumi_core::runtime::{
     SessionState,
 };
 use sumi_core::*;
+use sumi_protocol::Request;
 use sumi_protocol::messages::build_id;
 use sumi_script::ScriptEngine;
 
@@ -48,6 +51,8 @@ pub(crate) struct NamedSnap {
     pub held: u64,
     /// Where it was kept while the session was parked.
     pub file: Option<PathBuf>,
+    /// See [`KeptSnapshot::state`].
+    pub state: Option<u64>,
 }
 
 impl NamedSnap {
@@ -61,6 +66,8 @@ impl NamedSnap {
 pub(crate) struct UndoStep {
     pub id: SnapshotId,
     pub bytes: u64,
+    /// See [`History::state`].
+    pub state: Option<u64>,
 }
 
 /// How to get an equivalent of the document back when there is no checkpoint yet.
@@ -193,6 +200,7 @@ pub(crate) struct Session {
     pub running: Vec<&'static str>,
     pub weight: DocWeight,
     manifest_key: Option<ManifestKey>,
+    pub history: History,
     _guard: Guard,
 }
 
@@ -202,6 +210,7 @@ impl Session {
         factory: Arc<dyn BackendFactory>,
         stopping: Arc<AtomicBool>,
         log: Log,
+        feed: Arc<Feed>,
     ) -> Self {
         let rt = args.runtime.clone();
         let name = args.session.clone();
@@ -263,6 +272,7 @@ impl Session {
             running: Vec::new(),
             weight: DocWeight::default(),
             manifest_key: None,
+            history: History::new(feed),
             _guard: guard,
         }
     }
@@ -373,6 +383,7 @@ impl Session {
         self.dirty = false;
         self.undo_dropped = 0;
         self.recovery = None;
+        self.history.document(self.rev, (info.width, info.height));
         self.ckpt_pending = true;
         self.ckpt_written = Instant::now();
         self.unsaved_work = Duration::ZERO;
@@ -443,7 +454,12 @@ impl Session {
         self.weigh();
         self.split_round();
         let bytes = self.round_bytes;
-        self.undo.push_back(UndoStep { id: pre.id, bytes });
+        let state = self.history.state;
+        self.undo.push_back(UndoStep {
+            id: pre.id,
+            bytes,
+            state,
+        });
         while self.undo.len() > self.args.undo_depth {
             self.drop_oldest_step();
         }
@@ -456,6 +472,8 @@ impl Session {
         }
         self.round += 1;
         self.rev += 1;
+        let size = (self.weight.width, self.weight.height);
+        self.history.round(self.rev, self.round, size);
         self.unsaved_work += pre.started.elapsed();
         self.dirty = dirty_after;
         self.ckpt_pending = true;
@@ -517,6 +535,7 @@ impl Session {
             full,
             held: 0,
             file: None,
+            state: self.history.state.filter(|_| !in_round),
         };
         if let Some(old) = self.named.insert(name.to_string(), snap) {
             self.forget_named(&old);
@@ -1049,6 +1068,8 @@ impl Session {
                 Ok(Some(info)) => {
                     self.doc_path = info.path;
                     let (round, rev, dirty) = s.at();
+                    let size = (info.width, info.height);
+                    self.history.recovered(rev, self.rev, round, size);
                     if rev == self.rev && path != self.doc_path {
                         // Saved elsewhere since this was written.
                         if let Some(b) = self.backend.as_mut() {
@@ -1418,6 +1439,7 @@ impl Session {
                 created_unix_ms: n.created_unix_ms,
                 bytes: n.full,
                 file: n.file.clone(),
+                state: n.state,
             })
             .collect()
     }
@@ -1491,6 +1513,7 @@ impl Session {
                     full: k.bytes,
                     held: k.bytes,
                     file: k.file.clone(),
+                    state: k.state,
                 },
             );
         }
@@ -1824,7 +1847,99 @@ impl Session {
         if !limit.is_zero() {
             wait = wait.min(limit.saturating_sub(idle));
         }
+        if let Some((_, quiet)) = self.picture_due() {
+            wait = wait.min(quiet.saturating_sub(idle));
+        }
         wait.max(Duration::from_millis(1))
+    }
+
+    /// The change to draw a picture of, and the quiet that takes.
+    fn picture_due(&self) -> Option<(u64, Duration)> {
+        if !self.has_doc || !self.history.feed.watched() {
+            return None;
+        }
+        let quiet = self.history.quiet_needed(self.weight.document_bytes);
+        self.history.due().map(|seq| (seq, quiet))
+    }
+
+    /// The longest side a picture of the document may have. GIMP never enlarges by itself.
+    fn pixel_side(&mut self) -> u32 {
+        if self.kind != Some(BackendKind::Inkscape) {
+            return LONGEST_SIDE;
+        }
+        let info = self.backend.as_mut().and_then(|b| b.doc_info().ok());
+        info.map_or(LONGEST_SIDE, |i| {
+            let px = |k: &str, or: f64| i.extra[k].as_f64().unwrap_or(or);
+            let side = px("width_px", i.width).max(px("height_px", i.height));
+            (side.ceil() as u32).clamp(1, LONGEST_SIDE)
+        })
+    }
+
+    /// Draw the present state for whoever watches.
+    fn draw_picture(&mut self, seq: u64) {
+        let short = self.tight_memory().is_some()
+            || self
+                .written_dirs()
+                .iter()
+                .any(|d| disk::require(self.env.memory.disk_headroom(), d).is_err());
+        if short {
+            return self.history.give_up(seq);
+        }
+        // All that a request may have to wait for counts.
+        let started = Instant::now();
+        // GIMP may die of it, as of a round.
+        if self.checkpoint_if_worth_it().is_err() {
+            return;
+        }
+        let max_size = self.pixel_side();
+        let drawn = self
+            .history
+            .picture_path()
+            .map_err(SumiError::from)
+            .and_then(|path| {
+                self.bk()?.preview(&PreviewRequest {
+                    path,
+                    max_size,
+                    region: None,
+                    page: None,
+                    background: None,
+                    apart: true,
+                })
+            });
+        match drawn {
+            Ok(p) => {
+                let cost = (started.elapsed(), self.weight.document_bytes);
+                self.history.drawn(seq, &p.path, (p.width, p.height), cost);
+            }
+            Err(e) => {
+                self.history.give_up(seq);
+                self.log.line(&format!("drawing a picture failed: {e}"));
+                if e.code == ErrorCode::HostCrashed {
+                    self.handle_crash(e);
+                    let _ = self.sync_manifest();
+                }
+            }
+        }
+    }
+
+    /// Tell observers what has happened since the last call, now that the answer is out.
+    pub fn publish(&mut self, req: Option<&Request>, written: Option<&Arc<Written>>) {
+        let kind = self.kind.filter(|_| self.has_doc);
+        let side = match self.history.has_offer() {
+            true => self.pixel_side(),
+            false => 0,
+        };
+        self.history.publish(
+            req.map(|r| r.cmd.as_str()),
+            req.and_then(|r| r.client.as_ref()),
+            req.and_then(|r| r.origin.as_ref()),
+            written,
+            side,
+        );
+        if !self.done {
+            let path = self.doc_path.as_deref().filter(|_| kind.is_some());
+            self.history.feed.name(kind, path);
+        }
     }
 
     /// Timer work when no request arrived: idle checkpoint, then parking.
@@ -1835,6 +1950,10 @@ impl Session {
             .is_some_and(|t| t.elapsed() < CHECKPOINT_RETRY);
         if self.ckpt_pending && self.has_doc && idle >= CHECKPOINT_IDLE && !failed {
             self.run_checkpoint("idle");
+        } else if let Some((seq, quiet)) = self.picture_due()
+            && idle >= quiet
+        {
+            self.draw_picture(seq);
         }
         let limit = self.idle_limit();
         if !limit.is_zero() && idle >= limit {

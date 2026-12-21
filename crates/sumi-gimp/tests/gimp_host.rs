@@ -72,6 +72,7 @@ fn bridge_has(b: &mut GimpBackend, _env: &BackendEnv, op: &str) -> bool {
                 region: None,
                 page: None,
                 background: None,
+                apart: false,
             })
             .err()
             .is_some_and(unsupported),
@@ -392,6 +393,7 @@ fn open_save_export_preview_through_rust() {
                 region: None,
                 page: None,
                 background: None,
+                apart: false,
             })
             .unwrap();
         println!("preview {max}: {:.2?}", t.elapsed());

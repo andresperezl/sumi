@@ -344,6 +344,7 @@ impl Backend for GimpBackend {
             "max_size": req.max_size,
             "region": req.region,
             "background": req.background,
+            "apart": req.apart,
         }));
         let v = self.op_request(ops::DOC_PREVIEW, params)?;
         let dim = |k: &str| {

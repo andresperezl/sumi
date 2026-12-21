@@ -841,6 +841,7 @@ fn one_page_exports_to_png_and_previews_alone() {
             region: None,
             page: Some(4),
             background: None,
+            apart: false,
         })
         .unwrap();
     assert_eq!((img.width, img.height), (141, 200));
@@ -957,6 +958,7 @@ fn a_page_that_does_not_exist_or_does_not_combine_is_refused() {
             }),
             page: Some(1),
             background: None,
+            apart: false,
         })
         .unwrap_err();
     assert_eq!(e.code, sumi_core::ErrorCode::ValidationError);

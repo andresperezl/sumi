@@ -6,7 +6,7 @@
 //!   bridge/<build>/sumi_bridge/   Python bridge files written by the daemon at startup
 //!   sessions/<name>/
 //!     daemon.sock  daemon.pid  daemon.lock  daemon.log  manifest.json
-//!     gimp-profile/  previews/  scratch/  checkpoint.xcf | checkpoint.svg
+//!     gimp-profile/  previews/  history/  scratch/  checkpoint.xcf | checkpoint.svg
 //! ```
 
 use crate::backend::{BackendKind, NewDocument};
@@ -63,6 +63,9 @@ impl RuntimeLayout {
     }
     pub fn previews_dir(&self, name: &str) -> PathBuf {
         self.session_dir(name).join("previews")
+    }
+    pub fn history_dir(&self, name: &str) -> PathBuf {
+        self.session_dir(name).join("history")
     }
     pub fn scratch_dir(&self, name: &str) -> PathBuf {
         self.session_dir(name).join("scratch")
@@ -358,6 +361,9 @@ pub struct KeptSnapshot {
     pub created_unix_ms: u64,
     pub bytes: u64,
     pub file: Option<PathBuf>,
+    /// The change it was taken after, unless it was taken in the middle of a round.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<u64>,
 }
 
 /// A checkpoint on disk and what it holds.

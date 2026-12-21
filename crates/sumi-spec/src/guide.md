@@ -25,6 +25,8 @@ exact parameters and results; this guide gives the model and the traps.
 - Pick a session with `--session NAME` (else `$SUMI_SESSION`, else `default`). Use a unique name; close only
   sessions you created. `sumi session.list` shows running, parked and recoverable ones (`--all` adds closed
   ones); `sumi session.stop_all` closes every running one and leaves parked ones. Any runtime directory depth works.
+- `sumi session.history --session NAME` shows what happened to the document, with small pictures, also after `session.close`;
+  `sumi session.watch --all` lets a person or program follow along (one JSON line per change) without disturbing the work.
 - Catalogue lookups (`gimp.filter.list/describe`, `gimp.font.list`, `gimp.brush.list`, `gimp.pdb.search/describe`,
   `inkscape.action.list`, `inkscape.font.list`) work without a document; other backend commands need one
   (`session.new`/`session.open`). A session that only answered lookups ends by itself after a minute.

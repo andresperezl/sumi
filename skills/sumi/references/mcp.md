@@ -26,6 +26,7 @@ Every daemon tool takes the command's own parameters plus an optional `session` 
 | `snapshot_save`, `snapshot_restore`, `snapshot_list`, `snapshot_undo` | `snapshot.*` |
 | `render_preview` | `render.preview` (attaches the image) |
 | `doc_export`, `doc_inspect` | `doc.*` |
+| `sumi_exec {command: "session.history"}` | what happened to the document so far, with paths of small pictures; also for a parked or closed session |
 | `session_list` | lists running, parked and recoverable sessions in this runtime root (`all: true` adds closed ones; no daemon needed) |
 | `sumi_exec {session?, command, params}` | any other command, e.g. `gimp.layer.new`, `image.stats`, `inkscape.query`, `session.stop_all` |
 | `sumi_describe {command?, full?, topic?, query?}` | `{command}` short signature, `{command, full: true}` schema and examples, `{topic}` a guide section, `{query}` a search |

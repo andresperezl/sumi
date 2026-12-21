@@ -70,6 +70,7 @@ impl Rig {
                 region: None,
                 page: None,
                 background: None,
+                apart: false,
             })
             .unwrap();
         (p, img)

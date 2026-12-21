@@ -114,6 +114,65 @@ pub fn specs() -> Vec<CommandSpec> {
             empty(),
             out(vec![("stopped", arr(str(""), ""))]),
         ),
+        CommandSpec {
+            examples: vec![ex(
+                json!({"limit": 10}),
+                "The last ten changes, each with its picture if it has one",
+            )],
+            ..local(
+                "session.history",
+                "What happened to a session's document so far, with small pictures",
+                "Reads from disk, so it also works for a parked or closed session and never starts or wakes one. Returns the newest `limit` changes between `after` and `before`, oldest first; `more` says that older ones were left out. A picture is a PNG of the whole canvas, at most 1024 px, and is there for states somebody watched or the agent previewed. Histories go 30 days after the session's last use.",
+                obj(
+                    vec![
+                        (
+                            "limit",
+                            range(
+                                def(int("How many changes at most"), json!(50)),
+                                1.0,
+                                10000.0,
+                            ),
+                        ),
+                        ("before", int("Only changes with a smaller seq")),
+                        ("after", int("Only changes with a larger seq")),
+                    ],
+                    &[],
+                ),
+                out(vec![
+                    ("seq", int("The latest change")),
+                    (
+                        "changes",
+                        arr(
+                            object(
+                                "{seq, doc, kind: new|open|round|undo|restore|recovered, round, cmd, client, origin, at_ms, width, height, same_as (the earlier seq whose state is back), lost_rounds, frame: {path, width, height} or null}",
+                            ),
+                            "",
+                        ),
+                    ),
+                    ("more", boolean("Older ones were left out")),
+                ]),
+            )
+        },
+        local(
+            "session.watch",
+            "Follow one session, or --all, from outside: a JSON line per change and picture (CLI only)",
+            "Runs until stopped. It never starts, wakes, changes or keeps alive a session, stays through parking and restarts, and with --all finds sessions that start later. Lines: session (state running|parked|closed|died|unsupported), change, frame (path of a PNG, at most 1024 px), error, and alive after 15 s without another. What was there before it started is for session.history to tell. While somebody watches, sumi draws a picture whenever the session has been quiet for a moment. docs/watch.md is the full contract.",
+            obj(
+                vec![(
+                    "all",
+                    def(
+                        boolean("Every session in this runtime root, instead of --session"),
+                        json!(false),
+                    ),
+                )],
+                &[],
+            ),
+            out(vec![
+                ("watch", int("Version of the line format: 1")),
+                ("session", str("")),
+                ("type", str("session, change, frame, error or alive")),
+            ]),
+        ),
         local(
             "doctor",
             "Check GIMP, Inkscape and the runtime directory",

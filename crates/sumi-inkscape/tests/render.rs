@@ -46,6 +46,7 @@ fn preview_sizes_regions_and_background() {
             region: region(0.0, 0.0, 60.0, 80.0),
             page: None,
             background: None,
+            apart: false,
         })
         .unwrap();
     assert_eq!((img.width, img.height), (450, 600));
@@ -61,6 +62,7 @@ fn preview_sizes_regions_and_background() {
             region: region(90.0, 90.0, 40.0, 40.0),
             page: None,
             background: Some("#ff00ff".into()),
+            apart: false,
         })
         .unwrap();
     assert_eq!((img.width, img.height), (400, 400));
@@ -82,6 +84,7 @@ fn preview_sizes_regions_and_background() {
         region: region(0.0, 0.0, 120.0, 60.0),
         page: None,
         background: Some("rgba(0,0,255,0.5)".into()),
+        apart: false,
     })
     .unwrap();
     assert_eq!(png_size_of(&p), (300, 150));
@@ -93,7 +96,8 @@ fn preview_sizes_regions_and_background() {
             max_size: 100,
             region: None,
             page: None,
-            background: Some("not a colour!".into())
+            background: Some("not a colour!".into()),
+            apart: false
         })
         .unwrap_err()
         .code,

@@ -410,6 +410,38 @@ fn photographs_are_attached_as_jpeg_and_full_views_as_png() {
 }
 
 #[test]
+fn the_callers_labels_reach_the_daemon_and_history_needs_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let rt = RuntimeLayout::new(dir.path());
+    let (seen, h) = fake(&rt, "a", dir.path().join("p.png"));
+    let mut s = server(&rt, Some("a"), false);
+    let meta = json!({"com.example/chat": "c-17", "progressToken": "7", "com.example/depth": 2});
+    let layer = json!({"command": "gimp.layer.new", "params": {}});
+    let p = json!({"name": "sumi_exec", "arguments": layer, "_meta": meta});
+    rpc(&mut s, "tools/call", p);
+    call(&mut s, "sumi_exec", layer);
+    let origins: Vec<_> = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|r| json!(r.origin))
+        .collect();
+    assert_eq!(origins, [json!({"com.example/chat": "c-17"}), Value::Null]);
+
+    std::fs::create_dir(rt.history_dir("a")).unwrap();
+    let look = |s: &mut McpServer, command: &str| call(s, "sumi_exec", json!({"command": command}));
+    let r = look(&mut s, "session.history");
+    assert_eq!(
+        r["structuredContent"],
+        json!({"seq": 0, "changes": [], "more": false})
+    );
+    assert_eq!(look(&mut s, "session.watch")["isError"], true);
+    assert_eq!(seen.lock().unwrap().len(), 2);
+    call(&mut s, "session_close", json!({}));
+    h.join().unwrap();
+}
+
+#[test]
 fn lookups_need_no_session() {
     let dir = tempfile::tempdir().unwrap();
     let rt = RuntimeLayout::new(dir.path());
