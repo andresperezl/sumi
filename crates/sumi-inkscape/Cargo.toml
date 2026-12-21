@@ -1,0 +1,28 @@
+[package]
+name = "sumi-inkscape"
+description = "Inkscape 1.4 backend: SVG text as source of truth, a warm `inkscape --shell` for geometry and rendering."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+base64.workspace = true
+image.workspace = true
+libc.workspace = true
+miniz_oxide.workspace = true
+roxmltree.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sumi-core.workspace = true
+sumi-protocol.workspace = true
+sumi-spec.workspace = true
+
+[dev-dependencies]
+sumi-script.workspace = true
+tempfile.workspace = true

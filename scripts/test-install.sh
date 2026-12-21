@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# Tests install.sh with a release built by scripts/build-release.sh, in temporary directories: install,
+# run, install again, update, refusals, uninstall. With GIMP and Inkscape installed it also draws.
+# Usage: scripts/test-install.sh [DIR]   (DIR holds the archive and SHA256SUMS; default dist)
+set -euo pipefail
+release=$(cd "${1:-dist}" && pwd)
+repo=$(cd "$(dirname "$0")/.." && pwd)
+t=$(mktemp -d)
+export HOME="$t/home" SUMI_RUNTIME_DIR="$t/run" SUMI_RELEASE_URL="$release"
+unset XDG_DATA_HOME SUMI_PREFIX SUMI_INSTALL SUMI_INSTALL_VERSION
+mkdir "$HOME"
+sumi="$HOME/.local/bin/sumi"
+prefix="$HOME/.local/share/sumi"
+trap '[ ! -x "$sumi" ] || "$sumi" session.stop_all >/dev/null 2>&1 || true; rm -rf "$t"' EXIT
+
+fail() { echo "FAIL: $*" >&2; exit 1; }
+ok() { echo "ok: $*"; }
+install() { sh "$repo/install.sh" "$@"; }
+refused() { # refused WORDS [ARGS]: the install fails and says WORDS
+  local words=$1; shift
+  if out=$(install "$@" 2>&1); then fail "expected a refusal: $words"; fi
+  grep -qF -- "$words" <<<"$out" || fail "expected '$words', got: $out"
+}
+
+archive=$(basename "$release"/sumi-*-linux-x86_64.tar.gz)
+version=${archive#sumi-}; version=${version%-linux-x86_64.tar.gz}
+
+install
+[ "$("$sumi" --version)" = "sumi $version" ] || fail "wrong version"
+[ -f "$prefix/current/skills/sumi/SKILL.md" ] || fail "no skill"
+[ -s "$prefix/current/THIRD-PARTY-LICENSES" ] || fail "no licences"
+[ ! -e "$HOME/.sumi" ] || fail "installing made ~/.sumi"
+ok "installed $version"
+
+if "$sumi" doctor >/dev/null; then
+  "$sumi" --session t session.new --backend gimp --width 64 --height 64 >/dev/null
+  "$sumi" --session t script - --root "$t" <<<"gimp.layer.new({name:'a', fill:'#c03020'}); return 1" >/dev/null
+  "$sumi" --session t doc.export --path "$t/a.png" >/dev/null
+  "$sumi" --session u session.new --backend inkscape --width 64 --height 64 >/dev/null
+  "$sumi" --session u script - --root "$t" <<<"svg.el('rect',{width:9,height:9}); return 1" >/dev/null
+  "$sumi" --session u doc.export --path "$t/b.png" >/dev/null
+  [ -s "$t/a.png" ] && [ -s "$t/b.png" ] || fail "nothing drawn"
+  "$sumi" session.stop_all >/dev/null
+  ok "a session in each program"
+else
+  "$sumi" --session t session.ping >/dev/null
+  "$sumi" --session t session.close >/dev/null
+  ok "a session without a document (GIMP or Inkscape is missing here)"
+fi
+
+grep -q "already installed" <<<"$(install)" || fail "installed twice"
+rm "$sumi"
+install --version "$version" >/dev/null
+[ -x "$sumi" ] || fail "the link did not come back"
+ok "installed over itself"
+
+# An older version in place: updated, kept, and dropped by the update after that.
+mv "$prefix/versions/$version" "$prefix/versions/0.0.1"
+ln -sfn versions/0.0.1 "$prefix/current"
+mkdir "$prefix/versions/0.0.0"
+grep -q "keep using 0.0.1" <<<"$(install)" || fail "no word about the previous version"
+[ "$(readlink "$prefix/current")" = "versions/$version" ] || fail "current was not moved"
+[ -d "$prefix/versions/0.0.1" ] || fail "the previous version is gone"
+[ ! -e "$prefix/versions/0.0.0" ] || fail "an old version stayed"
+ok "updated"
+
+refused "is $version, not 9.9.9" --version 9.9.9
+SUMI_RELEASE_URL='' refused "not a version" --version ../../x
+mkdir "$t/bad"
+cp "$release/$archive" "$t/bad/"
+echo "$(printf '%064d' 0)  $archive" > "$t/bad/SHA256SUMS"
+SUMI_RELEASE_URL="$t/bad" refused "checksum mismatch"
+SUMI_RELEASE_URL="$t/nowhere" refused "no release at"
+[ "$("$sumi" --version)" = "sumi $version" ] || fail "a refused install broke the one in place"
+[ -z "$(find "$prefix/versions" -maxdepth 1 -name '.install*')" ] || fail "temporary files stayed"
+ok "refusals leave the install alone"
+
+mkdir -p "$t/own/bin" "$t/own/data"
+echo mine > "$t/own/bin/sumi"
+SUMI_INSTALL="$t/own/bin" SUMI_PREFIX="$t/fresh" refused "was not made by this script"
+echo mine > "$t/own/data/file"
+SUMI_PREFIX="$t/own/data" refused "was not made by this script"
+SUMI_INSTALL="$t/own/bin" SUMI_PREFIX="$t/own/data" install uninstall >/dev/null
+[ "$(cat "$t/own/bin/sumi" "$t/own/data/file")" = "mine
+mine" ] || fail "touched files that are not sumi's"
+[ ! -e "$t/fresh" ] || fail "a refused install left its directory"
+ok "other people's files stay"
+
+install uninstall
+# GIMP keeps GTK's list of recent files, as it does without sumi.
+left=$(find "$HOME" ! -type d ! -name recently-used.xbel)
+[ -z "$left" ] && [ ! -e "$prefix" ] || fail "left behind: $left"
+ok "uninstalled, nothing left"

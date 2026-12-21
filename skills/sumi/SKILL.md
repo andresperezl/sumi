@@ -1,0 +1,231 @@
+---
+name: sumi
+description: Drive headless GIMP 3.2 and Inkscape 1.4 with sumi (the `sumi` CLI or `sumi mcp`). Open an image or SVG once in a named session, edit it in JavaScript with one `sumi script` call per round, look at a preview PNG each round, then export. Use for editing photos and raster art in GIMP (layers, text, selections, filters, colour) and for building or editing SVG in Inkscape (DOM edits, boolean paths, alignment).
+---
+
+# sumi
+
+<!-- no-check -->
+```sh
+sumi doctor                                   # checks GIMP, Inkscape, the runtime dir and (optional) potrace for tracing
+sumi --session photo session.open --path photo.png
+sumi --session photo doc.inspect
+sumi --session photo script round.js --root . --json '{"post":{"preview":{"max_size":512}}}'
+sumi --session photo doc.export --path out.png
+sumi session.stop_all
+```
+
+Install: https://github.com/andresperezl/sumi. sumi keeps one warm GIMP or
+Inkscape per named session; commands act on the live document, and the file on disk is only what `session.open`
+read and `session.save` / `doc.export` write. Over MCP the server is `sumi mcp` (optionally `--session NAME`);
+see `references/mcp.md`.
+
+<!-- check-session: photo -->
+## The loop
+
+1. **Open once, inspect once.** `session.open --path FILE` (backend from the file: raster for GIMP, `.svg` for
+   Inkscape) or `session.new --backend gimp|inkscape --width W --height H`. Then `doc.inspect`: layers or elements,
+   sizes, ids. It replaces the document and clears undo, so never reopen to "look again".
+2. **One script per round.** Put the whole round's edits in one `script.run` and ask for a preview in `post`.
+   It commits whole or rolls back whole.
+3. **Look.** `previews[]` in the result lists PNG paths; open the last one with your image viewer (over MCP it is
+   attached). Judge it before the next round; `post.preview.stats` has `mean_luma`, `clipped_pct`, `blank`.
+4. **Protect.** `snapshot.save --name before-x` before a risky round; `snapshot.undo` steps back one round;
+   `snapshot.restore --name before-x` returns to a named state.
+5. **Finish.** `doc.export --path out.png` (derived file, full size), `session.save` for `.xcf` / `.svg`,
+   `session.close` (or `sumi session.stop_all`).
+
+A GIMP round, from a file (write the program, run it, look at the preview):
+
+```sh
+sumi --session photo session.open --path photo.png
+cat > round1.js <<'EOF'
+gimp.color.curves({layer: "Background", points: [[0, 0], [0.5, 0.45], [1, 1]]});
+gimp.layer.new({name: "band", height: 80, y: 220, fill: "#000000aa"});
+gimp.text.new({text: "Summer 2026", name: "headline", x: 24, y: 236, size: 40, color: "#ffffff"});
+return sumi.doc.inspect({}).layers.map(l => l.name);
+EOF
+sumi --session photo script round1.js --root . --json '{"post":{"preview":{"max_size":512}}}'
+```
+
+Or from stdin, which suits short rounds:
+
+```sh
+sumi --session photo script - --root . <<'EOF'
+gimp.text.set({layer: "headline", text: "Summer", color: "#ffd24a"});
+gimp.layer.set({layer: "band", opacity: 70});
+return sumi.doc.inspect({}).layers.map(l => [l.name, l.opacity]);
+EOF
+```
+
+An SVG round (the `doc` DOM plus `svg.*` helpers; Inkscape only for geometry):
+
+```sh
+sumi --session logo session.open --path poster.svg
+sumi --session logo script - --root . --json '{"post":{"preview":{"max_size":512}}}' <<'EOF'
+const moon = svg.el("circle", {id: "moon", cx: 300, cy: 70, r: 28, fill: "#fff6d8"}, svg.layer("Shapes"));
+svg.style(svg.byId("sun"), {opacity: "0.8"});
+svg.byId("title").textContent = "Hello again";
+return {moon: moon.id, size: svg.size(), title: svg.bbox("title")};
+EOF
+```
+
+<!-- check-session: logo -->
+Inside `script.run` every command is a synchronous function that returns its result: `gimp.layer.new({...})`,
+`sumi.doc.inspect({})`, `inkscape.query({ids: ["title"]})`. `params` is the `--params` JSON. `return` a small value
+(names, counts, boxes); it becomes `result`.
+
+```js
+inkscape.object.align({ids: ["sun", "box"], v: "vcenter"});
+return inkscape.query({ids: ["sun", "box"]}).items;
+```
+
+## CLI rules
+
+- `sumi [--session NAME] <command> --key value`. Session: `--session`, else `$SUMI_SESSION`, else `default`.
+  Use a unique session name and close only your own.
+- Values parse as JSON unless the parameter is a string (`--width 640`, `--points '[[0,0],[5,5]]'`); a bare
+  `--flag` is `true`; `--json '{...}'` merges more params. Relative paths are made absolute from the cwd.
+- `sumi script FILE|- [--root DIR] [--module_paths DIR:DIR] [--params JSON] [--timeout_ms N] [--rollback] [--json ...]`
+  is `script.run`. `--root` is the only place `fs` can reach and must be a common ancestor of every file the round
+  reads, writes or references (SVG `<image>` included); `--module_paths` adds read-only dirs for `import`, always
+  written with `./`: `import {leaf} from "./plants.js"`.
+- Catalogue lookups need no document: `gimp.filter.list/describe`, `gimp.font.list`, `gimp.brush.list`,
+  `gimp.pdb.search/describe`, `inkscape.action.list`, `inkscape.font.list`. Without `--session` they run in a session of their
+  own (`lookup-gimp`, `lookup-inkscape`) that starts the host on demand.
+- stdout is exactly one JSON value (the result or `{"ok":false,"error":...}`). Errors also go to stderr as
+  `error: CODE: message` and `fix: ...`. Exit status: 0 ok, 1 failure/script error/timeout, 2 usage or invalid
+  params, 3 not found, 4 permission denied, 5 state or conflict, 6 GIMP/Inkscape failed or missing. A
+  `SCRIPT_ERROR` caused by a failing command exits with that command's status (`details.cause.code`).
+- Look commands up, never guess: `sumi describe <command> [--full]`, `sumi search <words>`, `sumi describe --errors`,
+  `sumi guide [Model|Sessions|Scripts|GIMP|Inkscape|Snapshots and undo|Previews|Memory|Errors]`.
+
+## Rollback and undo
+
+- A throw, a `timeout_ms` overrun (default 60 s) or a failing command you do not catch restores the document and
+  every file it wrote, exports included (`details.rolled_back: true`, `details.files_restored`). A failing command surfaces as
+  `SCRIPT_ERROR` and the real code is `details.cause.code`; read `details.stack` and `details.logs`, fix, rerun.
+  (A command error is a normal JS exception with `.code`; `try/catch` it to carry on instead.)
+- A timeout inside one long GIMP operation (a huge filter) can only be ended by stopping GIMP: finished rounds come back from
+  the checkpoint, snapshots and undo do not. The error says what was kept.
+- Files created by `post` (previews, exports) and renders persist. `post` failures land in `post.error`; the round stands.
+- Every warning of a script (its helpers, commands and `post` steps) is in its top-level `warnings`; steps keep their own copies too.
+- `fail_on: ["missing_image", "text_overflow"]` (or `["all"]`) turns those warnings into a rollback: `VALIDATION_ERROR` with `details.warnings`. They are checked before commit, as a preview of the whole document would give them; a warning only a `post` step gives is reported, not failed on.
+- `--rollback` probes without changing anything: run, return what you measured, look at `post.preview`, all is restored.
+- Each committed round is one undo step (20 kept); a top-level mutating command such as `sumi gimp.layer.new` is a
+  round too. Undo lives in memory only: idle parking (10 minutes), a host crash, `session.open` and `session.new` clear
+  it. Named snapshots survive parking, not a crash. `session.save` is the durable copy.
+
+```sh
+sumi --session photo snapshot.save --name graded
+sumi --session photo script - --rollback <<'EOF'
+gimp.filter.apply({layer: "Background", op: "gegl:gaussian-blur", props: {"std-dev-x": 6, "std-dev-y": 6}});
+return gimp.pixels.histogram({layer: "Background"}).mean;
+EOF
+sumi --session photo snapshot.list
+sumi --session photo snapshot.undo
+```
+
+## GIMP
+
+- **Layers are addressed by name**, unique across the whole tree. `gimp.text.new` names the layer after its text
+  unless you pass `name`; use the returned `layer`. `doc.inspect` lists layers top first.
+- **An empty select is not "everything".** If a `gimp.select.*` call selects nothing (`empty: true`, e.g. a shape
+  outside the canvas), fills, filters and colour commands are refused until you select something or call
+  `gimp.select.set({action: "none"})`. Check `empty` in loops that place shapes near the edges.
+- Pixels from the top left. **Drawing and filters respect the selection**: after selecting, clear it with
+  `gimp.select.set({action: "none"})` or the next fill only hits that area.
+- Colours are CSS strings; an invalid one is `VALIDATION_ERROR`. Alpha in a colour (`rgba(...)`, `#rrggbbaa`)
+  multiplies the command's opacity; text colours must be opaque (use layer opacity).
+- `gimp.image.flatten` removes alpha (GIMP's Flatten Image); `{keep_alpha: true}` merges visible layers and keeps
+  transparency, e.g. before colour-to-alpha.
+- **Levels, curves and brightness/contrast work in linear light even on 8-bit images**: mid-grey with `gamma: 1.5`
+  goes 128 → ~162. Take small steps and measure (`gimp.pixels.sample`, `gimp.pixels.histogram`).
+- `gimp.filter.list` / `describe` / `apply` give any GEGL operation; `gimp.pdb.search` / `describe` / `run` reach
+  an allowlisted set of GIMP procedures (file I/O, interpreters, GUI, quit are `PERMISSION_DENIED`).
+- `gimp.layer.from_file` keeps the file's own layer names (`Background #1` on a clash) and recreates its groups:
+  use the returned `layers`. GIMP previews never upscale past the image. Details: `references/gimp.md`.
+
+## SVG
+
+- Edit with the DOM (`doc`, `svg.el`, `svg.byId`, `svg.$$`, `svg.style`, `svg.layer`, `svg.bbox`). Use `inkscape.*`
+  only for visual bounding boxes, boolean paths, to-path, align and distribute, and `inkscape.trace` to turn a PNG/JPEG
+  (e.g. ink painted in GIMP, one layer per file with `doc.export {path, layer}`) into filled paths (needs `potrace`; `sumi doctor` reports it).
+- **Element references go stale after any `inkscape.*` command that changes the file**: the DOM is rebuilt and
+  writing through an old handle throws `stale element`. Re-query by id (the command returns `ids` and `removed`).
+- Boolean results keep the bottom operand's paint. `inkscape.path.simplify` turns straight edges into curves and
+  rounds small corners: simplify only curved shapes and keep rectilinear parts separate.
+- Geometry commands make Inkscape **rewrite the whole file**; do plain edits first, geometry last.
+- `inkscape.query {selector}` assigns ids to what it matches.
+- For a small SVG to ship (icon, logo, web) use `doc.export --clean`: minified, renders the same; do not hand-write a tidier.
+- Image references must stay under the document's directory or the script `root`; in an **unsaved** SVG
+  relative references are refused, so use absolute paths under the root. A round that adds any other reference
+  (`/etc/...`, `http:`, `file:` elsewhere) fails with `PERMISSION_DENIED` as its cause and is rolled back.
+  Details: `references/svg.md`.
+
+## Rebuilding from code (generative work)
+
+When a design is a deterministic script, rebuild it instead of patching: `session.new` replaces the document (Inkscape
+~0.2 s), so a replay is `session.new` then `script`. Keep helpers in a module dir (`--module_paths lib`) and write
+previews to stable names with `--json '{"post":{"preview":{"path":"out/v3.png","overwrite":true}}}'`. To keep variants
+side by side, `snapshot.save --name v3` after each build and `snapshot.restore` to compare.
+
+## Sessions
+
+Names are unique addresses; `sumi session.list` shows running, parked and recoverable ones (`--all` adds closed ones)
+and `sumi session.stop_all` closes every running session, leaving parked ones. Deep runtime directories are fine (long socket paths are aliased).
+`session.close` on a stopped session is `NOT_FOUND`. A session parks after 10 idle minutes and wakes on the next
+command with its document and named snapshots intact (undo is gone; `session.info` shows `recovery`). After a host
+crash the daemon restores the last checkpoint and returns `HOST_CRASHED`; its `fix:` says which rounds to redo. If something
+died between two commands, the next one does not run but says so first (`details.executed: false`, `lost_rounds`),
+even when it is `session.new`, `session.open` or `session.close`: send it again to go ahead. Agents sharing a session
+each set their own `SUMI_CLIENT`, so each is told of the rounds it lost. When
+nothing was lost, recovery is silent: the document is what you last saw. A call whose answer never came may still have
+committed; compare `session.info` `round` before sending it again (`references/mcp.md`, "After a disconnect").
+
+## Traps
+
+| You see | Do |
+|---|---|
+| `NOT_FOUND: layer 'x' does not exist` | `details.layers` lists the real names; text layers carry their text |
+| A fill covers only a corner | A selection is still active: `gimp.select.set({action: "none"})` |
+| `… refused: the last selection command selected nothing` | Your select came back `empty: true`; skip that step or select again |
+| Levels/curves look far too strong | They run in linear light: use smaller values and re-measure |
+| A round fails with cause `PERMISSION_DENIED` naming an `href` | An `<image href>`/`url()` points outside the document dir or `root`; use an absolute path under `root`, or `data:` |
+| `fs` throws `PERMISSION_DENIED` | The run has no `root`; pass `--root DIR` |
+| `SCRIPT_ERROR` | Read `details.cause.code`, `details.stack`, `details.logs`; the document is unchanged |
+| A command inside a script overran `timeout_ms` | Script code ends within half a second of it, a GIMP or Inkscape step when the host is stopped; split heavy rounds |
+| `HOST_CRASHED` … `stopped it because memory was running out` | Do what `fix:` says: a smaller area, layer or radius, or smaller steps; see `sumi guide Memory` |
+| `memory_warning` in a result | `session.save`, close sessions you are done with, use fewer full-size layers |
+| `HOST_CRASHED … did not run, because you need to know first` | Rounds were lost earlier: look at the document, redo `details.lost_rounds`, then send the command again |
+| `the disk is nearly full` | Free space or write to another disk; `session.save` still works. `SUMI_DISK_RESERVE` changes the 1 GiB limit |
+| Blend modes inside a layer group do nothing | The group is isolated by default (GIMP): `gimp.layer.set {layer: group, mode: "pass_through"}`; see the `mode_in_isolated_group` warning |
+| Undo history disappeared | `session.open`/`new`, parking and crashes clear it; use `session.save` for what matters |
+| PDF text extracts wrong: `D AY O N E`, ⽇ for 日, broken Arabic | Inkscape writes the text layer from glyphs: leave out `letter-spacing` where text must be searchable; see "Text" under PDF in `references/svg.md` |
+| Right-to-left text with `text-anchor: end` lands off the page | SVG anchors follow the text direction: keep the default anchor and put `x` on the right margin |
+| `doc.export` says ALREADY_EXISTS | Pick a new path or pass `--overwrite` |
+| Text must sit on a line | `gimp.text.new({..., baseline: Y})`; the result's `baseline` is the offset from the top |
+| A PNG is too big for its use | GIMP `doc.export {colors: 64}` (indexed) or `{compression: 9}` |
+| `session.close` is NOT_FOUND | The session is not running; nothing to close |
+| A GIMP preview is smaller than `max_size` | GIMP previews never upscale: a small image stays small. Zoom with `region: {x, y, width, height}`; Inkscape previews scale to `max_size` |
+| A large sheet preview came out smaller | `max_size` is the longest side (default 1024, up to 4096): for 1:1 pixels pass the page's longest side |
+| `stale element` error | You wrote through a handle taken before an `inkscape.*` command; re-find it with `svg.byId` |
+| `id '…' is already used` / `duplicate id` | Ids must be unique (a duplicate captures `url(#id)`); use `svg.uid(prefix)` |
+| Need raster ink as vector paths | `inkscape.trace {path, threshold, levels, ...}` on a PNG/JPEG from GIMP; needs `potrace` (`sumi doctor`), see `references/svg.md` |
+| `render.preview --path` says ALREADY_EXISTS | Add `--overwrite` |
+| `image.compare` / `image.stats` need no session, yet leave files | They write previews and diffs under the runtime dir's `default` session (`~/.sumi/sessions/default/previews` unless you pass `--runtime-dir`) |
+
+## Containment
+
+Agent code is confined: QuickJS (no network, no processes, `fs` only under `root`), allowlisted GIMP procedures and
+GEGL ops, allowlisted Inkscape actions, and a sanitizer for SVG references. GIMP and Inkscape themselves run as the
+user and are not sandboxed (like Baku's local Blender); top-level CLI/MCP calls may name any absolute path.
+
+## Look up, don't guess
+
+`sumi describe <command> --full` prints parameters, result and examples; `sumi search <words>` finds a command. Load a
+reference when the task needs it:
+
+- `references/gimp.md`: layers, selections, text, colour, filters, PDB, pixel access, recipes.
+- `references/svg.md`: the DOM and `svg.*` helpers, geometry commands, references and units, recipes.
+- `references/mcp.md`: the 16 MCP tools, attached previews, errors.

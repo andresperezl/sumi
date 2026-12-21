@@ -1,0 +1,25 @@
+[package]
+name = "sumi-script"
+description = "Confined JavaScript (QuickJS) engine for script.run."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+icu_segmenter.workspace = true
+libc.workspace = true
+rquickjs.workspace = true
+serde_json.workspace = true
+sumi-core.workspace = true
+sumi-protocol.workspace = true
+sumi-spec.workspace = true
+
+[dev-dependencies]
+image.workspace = true
+tempfile.workspace = true

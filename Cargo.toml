@@ -1,0 +1,51 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/andresperezl/sumi"
+homepage = "https://github.com/andresperezl/sumi"
+publish = false
+
+# Every external dependency the project may use is declared here and already locked.
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+rquickjs = { version = "0.15", features = ["allocator", "loader", "classes", "properties"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+libc = "0.2"
+icu_segmenter = { version = "2", default-features = false, features = ["compiled_data", "lstm"] }
+miniz_oxide = "0.8"
+base64 = "0.22"
+roxmltree = "0.20"
+tempfile = "3"
+
+sumi-protocol = { path = "crates/sumi-protocol" }
+sumi-core = { path = "crates/sumi-core" }
+sumi-spec = { path = "crates/sumi-spec" }
+sumi-script = { path = "crates/sumi-script" }
+sumi-imaging = { path = "crates/sumi-imaging" }
+sumi-gimp = { path = "crates/sumi-gimp" }
+sumi-inkscape = { path = "crates/sumi-inkscape" }
+sumi-daemon = { path = "crates/sumi-daemon" }
+sumi-mcp = { path = "crates/sumi-mcp" }
+
+[workspace.lints.cargo]
+unused_dependencies = "allow"
+
+# SumiError is deliberately rich (message, hint, details) and returned everywhere.
+[workspace.lints.clippy]
+result_large_err = "allow"
+
+# QuickJS is unusably slow unoptimised (linkedom load ~90 ms vs ~28 ms).
+[profile.dev.package.rquickjs-sys]
+opt-level = 2
+
+[profile.dev.package.rquickjs-core]
+opt-level = 2
+
+[profile.release]
+debug = 1

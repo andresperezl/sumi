@@ -1,0 +1,17 @@
+[package]
+name = "sumi-spec"
+description = "Command registry: every command's name, scope, effect and JSON schemas; describe/guide/search rendering."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sumi-protocol.workspace = true

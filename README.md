@@ -1,0 +1,140 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/sumi-dark.svg">
+    <img src="assets/logo/sumi-light.svg" alt="sumi" width="440">
+  </picture>
+</p>
+
+GIMP and Inkscape for AI agents.
+
+Both run warm and headless. No plug-ins, no arbitrary Python: agents write confined JavaScript, every round commits whole or rolls
+back exactly, and a cheap preview shows the result. Use it from the command line (`sumi`) or over MCP (`sumi mcp`).
+
+Runs on Linux x86_64 with glibc 2.36 or newer. Needs GIMP 3.2 and Inkscape 1.4, which it does not install.
+
+## Install
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/andresperezl/sumi/main/install.sh | sh
+```
+
+This puts the latest [release](https://github.com/andresperezl/sumi/releases) in `~/.local/share/sumi`, links `~/.local/bin/sumi`
+to it, and says whether GIMP and Inkscape were found. The download is checked against the release's `SHA256SUMS`, which comes from
+GitHub too; releases are not signed. Run it again to update. For one version, or to remove sumi:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/andresperezl/sumi/main/install.sh | sh -s -- --version 0.1.0
+curl -fsSL https://raw.githubusercontent.com/andresperezl/sumi/main/install.sh | sh -s -- uninstall
+```
+
+sumi looks for `/usr/bin/gimp-console` and `/usr/bin/inkscape`; `SUMI_GIMP_BINARY` and `SUMI_INKSCAPE_BINARY` point it elsewhere.
+`potrace` 1.16 is optional, for tracing pictures into paths. Sessions live in `~/.sumi` (or `SUMI_RUNTIME_DIR`). The first
+GIMP session takes about 6 s, later ones about 1.5 s.
+
+## Set up your agent
+
+Paste this to your agent:
+
+```text
+Set up sumi: GIMP and Inkscape for AI agents
+(https://github.com/andresperezl/sumi):
+1. Install it (Linux x86_64):
+   curl -fsSL https://raw.githubusercontent.com/andresperezl/sumi/main/install.sh | sh
+   Then run: ~/.local/bin/sumi doctor
+   "ok": true at the top means it is ready. If gimp or inkscape is
+   not ok, sumi needs GIMP 3.2 and Inkscape 1.4: tell the user which
+   one is missing and how to get it on this system. The remaining
+   steps work without them; only drawing does not.
+   If "sumi" is not found by name, ~/.local/bin is not on your PATH:
+   use the full path /home/<user>/.local/bin/sumi below.
+2. Add the skill: copy the folder ~/.local/share/sumi/current/skills/sumi
+   into your skills folder (OpenCode: ~/.config/opencode/skills/sumi,
+   Claude Code: ~/.claude/skills/sumi), replacing an older copy. Check
+   that "sumi" is listed. If it is missing, refresh the skill list or
+   ask the user to restart you.
+3. Connect it. If you have a shell, the sumi command is enough. To use
+   MCP instead, add a server named "sumi" with the command: sumi mcp
+   OpenCode, in ~/.config/opencode/opencode.json, as mcp.servers.sumi:
+   {"type":"local","command":["sumi","mcp"]}
+   Claude Code: claude mcp add --scope user sumi -- sumi mcp
+   Other clients: {"mcpServers":{"sumi":{"command":"sumi","args":["mcp"]}}}
+   Keep the servers already configured. Over MCP, give every call a
+   session name of your own.
+4. Check it: sumi --session setup session.ping
+   then: sumi --session setup session.close
+5. Learn it from the tool: sumi guide, sumi describe <command>, or over
+   MCP sumi_describe. Read the skill before the first drawing.
+```
+
+## Use
+
+```sh
+sumi --session photo session.open --path photo.jpg            # GIMP session, document opened once
+sumi --session photo doc.inspect                              # layers, sizes
+sumi --session photo script round.js --root . --json '{"post":{"preview":{"max_size":512}}}'
+sumi --session photo snapshot.undo                            # step back a round
+sumi --session photo doc.export --path out.png
+sumi session.stop_all
+```
+
+An SVG session works the same way: `session.open --path logo.svg`, then rounds that edit the DOM (`svg.el(...)`) and
+call `inkscape.*` for geometry, or `inkscape.trace` to turn a PNG painted in GIMP into paths. Exports are reproducible: the same
+document exports to the same bytes, so a scripted build can be checked by rebuilding it.
+
+## For agents
+
+[`skills/sumi/SKILL.md`](skills/sumi/SKILL.md) is the agent skill: the loop, rollback semantics, the GIMP and SVG traps.
+`references/gimp.md`, `references/svg.md` and `references/mcp.md` go deeper. `sumi guide [topic]`, `sumi describe <command> --full` and
+`sumi search <words>` print the same material from the binary.
+
+## Containment
+
+Agent code is confined (QuickJS, `fs` under the script root, allowlisted GIMP procedures and Inkscape actions, a sanitizer for SVG
+references). GIMP and Inkscape themselves run as the user and are not sandboxed, like Baku's local Blender editor.
+
+## Limits
+
+- **Only `session.save` keeps work for good.** Undo (20 steps, no redo) lives in memory and ends with a crash or ten idle minutes; the
+  document itself comes back.
+- If GIMP crashes, the last round or rounds can be lost; Inkscape crashes lose nothing. sumi says what was lost, except after a power cut.
+- One document per session and one request at a time. Use more sessions for more documents.
+- GIMP has no adjustment layers, and sumi cannot find objects in photos or fill in missing content.
+- RGB only: no CMYK, PDF/X or print marks. GIMP sessions export raster formats; PDF, SVG, EPS and PS come from Inkscape sessions.
+- Linux only, with GIMP 3.2 and Inkscape 1.4.
+
+[DESIGN.md](DESIGN.md#12-known-limits) lists the finer ones.
+
+## Development
+
+Building needs a current stable Rust (made with 1.100):
+
+```sh
+cargo install --locked --path crates/sumi-cli                       # installs ~/.cargo/bin/sumi
+```
+
+To check a change, run the first block; if it touches GIMP or Inkscape, also the second, which needs both programs:
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+scripts/check-docs.sh                                               # every example in the skill and guide; needs both programs
+
+SUMI_HOST_TESTS=1 cargo test --workspace -- --test-threads=1
+python3 -m unittest discover -s crates/sumi-gimp/bridge/tests
+```
+
+Try things by hand with a temporary `SUMI_RUNTIME_DIR`, and end with `sumi session.stop_all`. [DESIGN.md](DESIGN.md) is the design.
+
+A release is a tag: set `version` in `Cargo.toml`, run `cargo check` so `Cargo.lock` follows, commit, then
+`git tag v0.2.0 && git push origin main v0.2.0`. GitHub Actions builds it, tests the installer with it and publishes it. To do the
+same by hand, with Docker: `scripts/build-release.sh dist && scripts/test-install.sh dist`.
+
+## Credits
+
+sumi is modelled on [Baku](https://github.com/anomalyco/Baku), which does this for Blender.
+
+The logo was made with sumi: a marbling disc computed in a sumi script and drawn through Inkscape and GIMP sessions.
+[`assets/logo/`](assets/logo/README.md) has the files and how to use them.
+
+MIT licensed ([LICENSE](LICENSE)).

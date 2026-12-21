@@ -1,0 +1,305 @@
+# sumi: reference guide
+
+sumi keeps one warm GIMP (raster) or Inkscape (vector) per named session. You edit the live document in
+rounds of JavaScript and look at a preview after each one. `sumi describe <command> [--full]` gives
+exact parameters and results; this guide gives the model and the traps.
+
+## Model
+
+- A **session** is a named daemon holding one document and one host process (GIMP 3.2 or Inkscape 1.4).
+  The document lives in the session; the file on disk is only what `session.open` read and
+  `session.save` writes. Edits never touch the source file.
+- A **round** is one `script.run` (or one top-level mutating command). It either commits whole or is
+  rolled back exactly. Each committed round pushes an undo step.
+- Every command is one registry entry: `gimp.layer.new` on the CLI, `gimp.layer.new({...})` inside a script.
+  Over MCP the session, script, snapshot, render and doc commands are tools (`script_run`); every other command goes
+  through `sumi_exec {command, params}`.
+- Two backends: GIMP sessions have `gimp.*` commands and layers addressed by name; Inkscape sessions have a
+  W3C DOM `doc` plus `svg.*` helpers, and `inkscape.*` commands only for geometry a DOM cannot do.
+- Work loop: `session.open` (or `session.new`) once, `doc.inspect`, then per round one `script.run` with
+  `post: {preview: {max_size: 512}}`, look at the PNG, `snapshot.save` before risky steps, finish with
+  `doc.export` and `session.save`, then `session.close`.
+
+## Sessions
+
+- Pick a session with `--session NAME` (else `$SUMI_SESSION`, else `default`). Use a unique name; close only
+  sessions you created. `sumi session.list` shows running, parked and recoverable ones (`--all` adds closed
+  ones); `sumi session.stop_all` closes every running one and leaves parked ones. Any runtime directory depth works.
+- Catalogue lookups (`gimp.filter.list/describe`, `gimp.font.list`, `gimp.brush.list`, `gimp.pdb.search/describe`,
+  `inkscape.action.list`, `inkscape.font.list`) work without a document; other backend commands need one
+  (`session.new`/`session.open`). A session that only answered lookups ends by itself after a minute.
+- The daemon starts on the first command. `session.open` / `session.new` start the right host
+  (backend from the file extension, or `backend`) and **replace** the document, clearing snapshots and undo.
+- State lives under `$SUMI_RUNTIME_DIR` (default `~/.sumi`). Set a short directory if socket paths get too long.
+- After 10 idle minutes (`SUMI_IDLE_TIMEOUT_SECS`) the session parks: checkpoint written, processes gone.
+  The next command wakes it and restores the document, its dirty state and its named snapshots; **the undo history is not
+  restored**. `session.info` then carries `recovery`.
+- If GIMP crashes the daemon restores the last checkpoint: taken after 2 quiet seconds, and
+  before a round starts if finished rounds are in none yet. Only when writing one takes over a quarter of a second (tens of
+  megapixels) does that wait until the finished work took twice as long. The failing call returns `HOST_CRASHED`;
+  `fix_hint` says which round the document is back at, `details.lost_rounds` how many to redo. Snapshots and undo
+  are gone. If Inkscape crashes nothing is lost: the document and its history live in sumi. If sumi's daemon dies, an
+  Inkscape round can be lost only when its document took too long to write before the answer (tens of thousands of
+  path nodes): the next command says so. A checkpoint that cannot be loaded is kept, named in the error and tried again
+  by the next command.
+- sumi never goes on silently with a document older than its last answer left. Whatever died in between (GIMP while idle,
+  sumi's own daemon), the next command does not run but returns `HOST_CRASHED` with `details.executed: false` and
+  `lost_rounds` (an undo counts as one): look at the document, redo what is missing, go on. It is said once; until then
+  `session.info` shows it as `notice`. `lost_rounds: 0` with `lost_snapshots` means only those are gone. `session.new`,
+  `session.open` and `session.close` are refused like any other command, so a loss is never discarded unseen: sending
+  them again goes ahead. When several agents share a session, give each its own `SUMI_CLIENT` (MCP does this itself): every
+  client that made a lost round is then told once, on its next call. Unnamed callers share one notice, which the first gets.
+- `PERMISSION_DENIED`: a path outside `root`, a refused PDB procedure or Inkscape action, or an external SVG reference.
+- `session.close` on a session that is not open is `NOT_FOUND`, and so is any command on a mistyped name; only
+  `session.new`, `session.open` and lookups start one.
+- One request runs at a time per session; run parallel work in another session. For a batch of files, reuse one
+  session and `session.open` each: that is faster than a session per file.
+  Open each with `strict: true` so that a damaged file is an error; in Inkscape also treat `missing_image` warnings as failures.
+- To hand work from one session to another (ink from GIMP into an SVG), give both scripts the same `--root` and
+  `doc.export {path, layer}` in the first, once per layer, what the second reads (`inkscape.trace` or an `<image>`).
+
+```sh
+sumi --session guide-g session.new --backend gimp --width 640 --height 360 --background '#ffffff'
+sumi --session guide-g session.info
+sumi session.list
+```
+
+## Scripts
+
+`script.run` runs JavaScript in a QuickJS sandbox: no network, processes, host Python or modules from
+the internet. Globals: `sumi` (every command as `sumi.<group>.<name>(params)`), `gimp` or `inkscape`
+(aliases of `sumi.gimp` / `sumi.inkscape`), `doc` and `svg` (Inkscape), `params`, `console`, and `fs`
+(only with `root`). Commands are synchronous and return their result object; `await` is allowed, never needed.
+`return` sets the run's `result`.
+
+```sh
+sumi --session guide-g script --json '{"code":"gimp.draw.fill({layer:\"Background\",color:\"#203040\"}); return sumi.doc.inspect({}).layers.length"}'
+cat > round.js <<'EOF'
+const n = params.n;
+gimp.text.new({text: "Round " + n, x: 20, y: 20, size: 40, color: "#ffffff"});
+return {layers: sumi.doc.inspect({}).layers.map(l => l.name)};
+EOF
+sumi --session guide-g script round.js --root . --params '{"n":2}' --json '{"post":{"preview":{"max_size":512}}}'
+```
+
+- CLI: `sumi script FILE|- [--root DIR] [--module_paths DIR:DIR] [--params JSON] [--timeout_ms N] [--rollback]`; `--json '{...}'` merges
+  more `script.run` params (`post`, `module_paths`). `sumi script -` reads the program from stdin (heredoc).
+  Relative `--root` and path params are absolutized against the cwd.
+- `root` is the only place `fs` can read or write (`read(p)`, `read_bytes(p, {offset, length})` as a `Uint8Array`,
+  `write(p, text)`, `write_bytes(p, bytes)`, `list(p)`, `exists(p)`, `stat(p)`, `mkdir(p)`, `remove(p)`). Without `root` every fs call is `PERMISSION_DENIED`. `fs.read` returns a string
+  (`.length` counts UTF-16 units; `fs.stat(p).bytes` is the size). `TextEncoder`/`TextDecoder` (UTF-8), `atob`/`btoa`
+  exist everywhere, and `DOMParser` in Inkscape sessions, e.g. to check an SVG file read with `fs.read`. `fs.data_uri(p)` gives an
+  image file as a `data:` URI. Imports must start with `./` or `../`, also for files in `module_paths`
+  (`import {leaf} from "./plants.js"`): they resolve against the importing file, then `root`, then `module_paths`.
+- **Rollback:** a throw, a timeout (`timeout_ms`, default 60000) or a failed command the script does not catch
+  restores the document and every file the run wrote with `fs`, `doc.export` or
+  `session.save` (`details.rolled_back: true`, `details.files_restored`); previews stay. A command
+  that fails inside a script throws an `Error` with `.code`; uncaught, the run is a `SCRIPT_ERROR` with the real
+  code in `details.cause.code`, and the CLI exits with that code's status.
+  `rollback: true` (`--rollback`) always restores: use it to probe, then return what you measured. Persistent
+  commands (`session.save`, `doc.export`, `snapshot.save|restore|delete`) are refused in probes; `post.preview`
+  works and shows the state that is then discarded.
+- Files written by `post` (previews, exports) and by `fs` on success persist; `post` runs after the commit
+  and reports its own failure in `post.error` without undoing the round.
+- Every warning of a script (its helpers, commands and `post` steps) is in its top-level `warnings`; steps keep their own copies too.
+- Script code ends within half a second of `timeout_ms`; a GIMP or Inkscape step runs on until its host is stopped, so
+  give heavy rounds a budget.
+- `result` over 1 MiB becomes `null` with `result_file`. Return names, counts and paths, not pixel dumps.
+- Stdout of the CLI is exactly one JSON value. Errors also print `error: CODE: message` and `fix:` on stderr.
+
+## GIMP
+
+- Layers are addressed by **name**, unique across the whole layer tree (GIMP renames a clash to `name #1`).
+  `gimp.text.new` names the layer after its text unless `name` is given; read the returned `layer`. It places the
+  layer's top-left at `x`, `y`, or the first baseline at `baseline`; the result's `baseline` is its offset.
+  `doc.inspect` lists layers top first. `position` 0 is the top of its parent.
+- **Empty selections:** when a `gimp.select.*` call selects nothing (`empty: true`), drawing, filter, colour and
+  histogram commands, `gimp.layer.mask {init: "selection"}` and `gimp.pdb.run` are refused (INVALID_STATE)
+  instead of acting on the whole layer, until something is selected or `gimp.select.set {action: "none"}` is called.
+- Coordinates are pixels from the top left. Layer commands take `x`,`y` offsets. **Drawing respects the
+  selection**: `gimp.draw.fill`, `clear`, `gradient`, `stroke_selection`, filters and colour tools only touch the selection
+  when one exists. `gimp.select.set {action:"none"}` before a whole-layer edit.
+- Colours are CSS strings (`#rgb`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()`, `hsl()`, names). An invalid one is
+  `VALIDATION_ERROR`, never a silent fallback. Colour alpha multiplies the command's opacity (fill, paint,
+  strokes; gradients keep each end's alpha); text colours must be opaque.
+- **Linear light:** `gimp.color.levels`, `curves` and `adjust` brightness/contrast act in linear light even on
+  8-bit images. A mid-grey `gamma: 1.5` visibly lifts it (128 becomes ~162); use small steps and measure with
+  `gimp.pixels.sample` or `gimp.pixels.histogram`.
+- Filters: `gimp.filter.list {query}` and `gimp.filter.describe {op}` find GEGL operations and their props;
+  `gimp.filter.apply {layer, op, props}` merges the result into the layer. Operations that read or write files are refused.
+- `gimp.pdb.search`, `describe`, `run` reach an allowlist of GIMP procedures (image, layer, drawable, selection,
+  channel, item, path, text-layer and paint-tool families). File I/O, interpreters, plug-in management, GUI and quit are
+  `PERMISSION_DENIED`. Prefer the dedicated commands; use the PDB for what they lack.
+- For many brush strokes use one `gimp.draw.paint {strokes: [...]}` call: three times as fast as a call per stroke.
+  `gimp.draw.clone {source, points, heal}` repairs blemishes.
+- A new layer group is isolated (`normal`): its layers' blend modes do not reach what lies below until
+  `gimp.layer.set {layer, mode: "pass_through"}`.
+- `gimp.pixels.read` / `write` move base64 RGBA8 in blocks of at most 65 536 pixels.
+- `gimp.image.scale/crop/rotate/flip/convert/resize_canvas` change the whole image and return the new document info;
+  `gimp.image.flatten` returns the name of the single remaining layer and removes alpha (as GIMP's Flatten
+  Image does); `{keep_alpha: true}` merges the visible layers and keeps transparency.
+- `gimp.layer.from_file` adds a file's layers under their own names (a clash becomes `name #1`) and recreates its
+  groups; read the returned `layers` and `groups`.
+- `_debug.*` bridge ops are for sumi's own tests, not for agents.
+
+```sh
+sumi --session guide-g script - <<'EOF'
+gimp.select.ellipse({x: 220, y: 80, width: 200, height: 200, feather: 4});
+gimp.layer.new({name: "sun", fill: "transparent"});
+gimp.draw.fill({layer: "sun", color: "#ffb000"});
+gimp.select.set({action: "none"});
+return gimp.select.bounds({});
+EOF
+```
+
+## Inkscape
+
+- `doc` is the SVG as a W3C DOM; edit it like a web page. `svg.el(tag, attrs, parent)`, `svg.text`, `svg.path`,
+  `svg.byId`, `svg.$`, `svg.$$`, `svg.layer(label)`, `svg.layers()`, `svg.style(el, {prop: value|null})`,
+  `svg.bbox(elOrId)`, `svg.size()`, `svg.uid(prefix)`, `svg.toString()`. Elements made with `svg.el` get an id.
+- Anything that needs geometry goes to `inkscape.*`: `query` (visual boxes incl. stroke and text metrics),
+  `path.boolean`, `path.break_apart`, `path.simplify`, `path.stroke_to_path`, `object.to_path`, `object.align`,
+  `object.distribute`, and the allowlisted `action.run`. The editing ones return `ids` and `removed`; `query` returns `items`.
+  `inkscape.trace` adds paths traced from a PNG/JPEG instead (see below).
+- **Element references go stale after any `inkscape.*` command that changes the document**: the DOM is
+  rebuilt, and writing through an old reference throws `stale element`. Re-query by id (`svg.byId`) after the
+  command, using the ids it returned.
+- Ids must be unique: `svg.el` refuses an id already in use and a round whose DOM edits create a duplicate fails
+  (a duplicate would capture `url(#id)` references). `svg.uid(prefix)` gives a free id; `doc.inspect` lists
+  `duplicate_ids` of files opened with them.
+- `inkscape.trace {path, threshold | levels, turdsize, alphamax, color, id, parent, x, y, width, height}` turns a PNG or JPEG
+  (ink painted in GIMP and exported) into filled `<path>` elements, one per tone level, with ids it returns. Inkscape's own
+  trace crashes headless, so sumi thresholds the image and runs `potrace` on it; `sumi doctor` says whether `potrace` is
+  installed (without it the command is `HOST_UNAVAILABLE`, nothing else is affected). Grain and texture trace into
+  megabytes at full resolution: scale to display size and blur in GIMP first, and check `bytes`/`nodes` in the
+  result. Details: `references/svg.md`.
+- Boolean results keep the bottom operand's paint (attributes or `style`). Their path data is as dense as the
+  inputs; `inkscape.path.simplify` shrinks it but turns straight edges into curves and rounds small corners, so
+  simplify only curved shapes.
+- Geometry commands make Inkscape rewrite the whole file (formatting, attribute order, added `sodipodi`
+  metadata). Do ordinary edits in the DOM and keep geometry commands to the end of a round.
+- `inkscape.query {selector}` assigns ids to the elements it matches, so it changes the document (a round that
+  only queries by `ids` records no undo step).
+- Elements may nest 500 deep; deeper documents are refused.
+- External references (`<image href>`, `url()`, `@import`) may point only at `#fragments`, `data:` URIs, or files under the
+  document's directory, a `script.run` `root`, or `$SUMI_SVG_ALLOWED_DIRS`. In an **unsaved** document relative
+  references are refused: use absolute paths under the script root. A round that adds any other reference fails
+  (`SCRIPT_ERROR`, cause `PERMISSION_DENIED`) and is rolled back. A file opened with such a reference opens, but
+  render, export and `inkscape.*` commands refuse it until the element is removed.
+- Inkscape previews are rendered at the requested size, so they can be larger than the document.
+- `<image href>` may be a plain file name, even with `#`, `?` or `%` in it. A file that is missing gives a `missing_image` warning on
+  preview and export.
+- PDF: filters and masks are rasterised at `dpi` (default 300; less, with a warning, if memory is short), so prefer `clip-path` or gradient `stop-opacity` to masks. `bleed` and `trim` set the
+  print boxes; `inkscape:page` elements become the pages of one PDF. Previews and PNG show the document's own area unless
+  `page: N` (from 1, as in the PDF; `doc.inspect` lists `pages`) picks one, which also gives a one-page PDF or SVG. Output is RGB: no CMYK or PDF/X.
+- For a small SVG to ship, `doc.export {clean: true}` drops editor data, unused ids and definitions, and extra digits.
+
+```sh
+cp poster.svg guide-poster.svg
+sumi --session guide-v session.open --path guide-poster.svg
+sumi --session guide-v script - <<'EOF'
+const r = svg.el("rect", {x: 20, y: 20, width: 60, height: 30, fill: "#e33"});
+const box = svg.bbox("title");
+const out = inkscape.object.to_path({ids: ["title"]});
+const again = svg.byId(r.id);
+again.setAttribute("rx", "6");
+return {rect: r.id, box, converted: out.ids};
+EOF
+```
+
+## Snapshots and undo
+
+- Every committed round pushes an undo step, 20 by default (`SUMI_UNDO_DEPTH`) and fewer when they would need
+  more than `SUMI_UNDO_LIMIT` (see Memory); `session.info` says so in `memory.warnings`. `snapshot.undo {steps}` restores the state before the
+  newest `steps` rounds; there is no redo. A round that changed nothing (`mutated: false`) records no step.
+- `snapshot.save {name}` keeps the current state under a name (1-64 of `A-Z a-z 0-9 _ - .`; `overwrite: true` replaces one); `snapshot.restore {name}`
+  makes it current again (and counts as a round); `snapshot.list` shows names and `undo_depth`; `snapshot.delete` drops one.
+  `script.run` `post.snapshot` saves one after the commit.
+- A named snapshot is never dropped to save room. It costs what changes after it (`bytes` in `snapshot.list`) and counts towards
+  `SUMI_UNDO_LIMIT`: undo steps give way first, a warning comes at half the limit, and `snapshot.save` is refused once named
+  snapshots alone fill it. Delete those you are done with.
+- Undo history lives in memory only: parking, crashes, `session.open` and `session.new` clear it. Named snapshots survive
+  parking, but not a crash. `session.save` is what survives everything.
+
+```sh
+sumi --session guide-g snapshot.save --name before-text
+sumi --session guide-g gimp.text.new --text "Draft" --x 10 --y 10 --size 30
+sumi --session guide-g snapshot.undo
+sumi --session guide-g snapshot.restore --name before-text
+sumi --session guide-g snapshot.list
+```
+
+## Previews
+
+- `render.preview` (or `post.preview` in a round) writes a PNG to the session's `previews/NNNN.png` and returns
+  `path`, `width`, `height` and `stats` (`mean_luma`, `clipped_pct`, `blank`). `script.run` lists every PNG in `previews[]`;
+  look at the last one. Over MCP the image is attached to the result.
+- `max_size` is the longest side, default 1024, up to 4096 (for 1:1 pixels pass the document's longest side). GIMP
+  previews never upscale; Inkscape previews render at `max_size`. An explicit `path` must be new unless `overwrite: true`. `region: {x, y, width, height}` crops
+  (document units, also inside `post.preview`); `background` sets what shows through transparency.
+- `reference: PATH` compares against an image and adds `rmse`, `psnr`, `changed_pct`, a diff PNG and a side-by-side
+  PNG. Over MCP `attach: "small"` sends at most 768 px, `"full"` the size you asked for (up to 2000 px) and the comparison,
+  `"none"` nothing; to read small text ask for a `region`. `image.stats` and `image.compare` work on any PNG/JPEG.
+- `doc.export {path, format?}` writes a derived file at full size (GIMP: PNG, JPEG, WebP, TIFF, BMP, GIF; Inkscape: PNG,
+  PDF, SVG, plain SVG, EPS, PS), never changing the session's document; it refuses to overwrite unless `overwrite: true`.
+  The same document exports to the same bytes (no timestamps; PDFs carry the fixed date 2026-01-01 unless `date` sets
+  one). Two GIMP builds from one script often match, and otherwise differ by 1 or 2 of 255 in some pixels (GIMP picks colour
+  conversions by timing them). When they must match, `session.new {reproducible: true}` costs 1.3 to 5 times the build
+  time, more the more of it is colour conversion. Give noise filters a `seed`; brushes in `gimp.brush.list` `random` have
+  none and defeat it. GIMP PNG takes `compression` and `colors` (indexed palette, also GIF) with `dither`. GIMP exports
+  keep the image's colour profile unless it is built-in sRGB; `srgb: true` converts the file for the web; `metadata: true` adds
+  EXIF/IPTC/XMP without the location (`keep_location: true` keeps it); `animate: true` writes layers as GIF/WebP frames. `session.save` writes the native format (`.xcf`, `.xcf.gz`,
+  `.svg`).
+
+```sh
+sumi --session guide-g render.preview --max_size 256
+sumi --session guide-g doc.export --path guide-out.png --overwrite
+sumi image.stats --path guide-out.png
+```
+
+## Memory
+
+- sumi keeps part of the machine's memory free (a sixteenth plus 256 MiB, at most a fifth). In a container or under a cgroup limit "the machine" is that
+  limit: `limit_is` in `session.info` and `sumi doctor` says which; run `doctor` where the sessions run.
+- When a step would use that up, sumi stops the one command that is growing, not the machine: the error names the command,
+  the document, what it used and what was left, and the document comes back from its checkpoint. Other sessions carry on.
+- Disk: GIMP keeps what does not fit in memory in a swap file, as it always does, and closing the session gives it back. With
+  less than 1 GiB free sumi starts no round, export or `fs.write` there (`details.reason: "disk"`); previews, `snapshot.undo` and
+  `session.save` still work. A disk that fills up during a step fails that step, and the document comes back.
+- On a huge image a timeout is the likelier end than a memory error: GIMP moves what does not fit to its swap file, so heavy
+  work gets slow and meets `timeout_ms` first. The TIMEOUT error says what was kept (`recovered_round`, `lost_rounds`); raise
+  `timeout_ms`, split the work into rounds, or work on a selection or a smaller copy.
+- Files are written beside their target and moved into place when complete, so a step that dies leaves the old file as it was.
+- `session.info` `memory` and every `script.run` result's `memory` show what the session holds and what is available, split
+  into document_bytes, undo_bytes (gives way to new work) and snapshot_bytes (kept until deleted);
+  `memory_warning` appears in results before it gets tight. `sumi doctor` shows the limits and where swap goes.
+- What costs memory in GIMP: full-size layers (4 bytes per pixel each), blurs with a large radius, and each undo step, which keeps the
+  tiles a round changed (a stroke across a layer changes its whole bounding box). Each layer group with two or more layers adds a composite of its size to every step.
+  Large documents get slower rather than fail.
+- Undo history is usually most of what a session holds (a 0.5 GB document reached 2 GB): `session.info` `memory` splits it into document_bytes, undo_bytes and snapshot_bytes, and past undo_limit_bytes the oldest steps give way (undo_dropped counts them).
+- To use less: work on a smaller layer or in a smaller area, put many strokes in one round, `session.save` and reopen to drop
+  the history, close sessions you are done with.
+- Settings, read when a session starts: `SUMI_MEMORY_RESERVE=2G|off` (what to keep free), `SUMI_MEMORY=6G` (limit for
+  one session, default none), `SUMI_DISK_RESERVE=200M|off` (the 1 GiB of disk above), `SUMI_UNDO_LIMIT=4G|off` (default:
+  half of the memory for GIMP, an eighth for Inkscape), `SUMI_UNDO_DEPTH=20`, `SUMI_SCRATCH_DIR=/big/disk` (GIMP's swap
+  and temporary files; on disk by default, never in a RAM-backed `/tmp` if there is a disk to use).
+
+## Errors
+
+Every failure is `{code, message, fix_hint, retryable, details}`; the CLI prints it as one JSON document on stdout
+and `error: CODE: message` / `fix:` on stderr, and exits with the code's status: 1 failure, 2 usage, 3 not found,
+4 permission, 5 state or conflict, 6 host (a `SCRIPT_ERROR` uses its `details.cause.code`'s status when set). `sumi describe --errors` lists them all. Apply `fix_hint` and
+`details` before retrying; retry only when `retryable` is true.
+
+- `details.rolled_back: true`: the failed call's changes were undone. `details.layers` / `details.ids`: what exists.
+- `SCRIPT_ERROR`: your code threw, or a command failed inside it; `details.cause.code` is the real code,
+  `details.stack` and `details.logs` locate it, `details.files_restored` lists the files put back.
+- `HOST_CRASHED`: GIMP or Inkscape died; `details.recovered` says whether the document is back, `details.reason` why
+  (`memory`, `disk`, `timeout`, `killed`, `exited`, `daemon`). Repeating the same step unchanged usually fails the same way.
+
+## Containment
+
+Agent code is confined: QuickJS has no network, processes or ambient files; `fs` is limited to `root`; GIMP
+procedures and GEGL operations, Inkscape actions and SVG references pass allowlists. GIMP and Inkscape themselves
+run as the user and are not sandboxed, as with Baku's local Blender: do not open untrusted files expecting isolation.
+Top-level CLI and MCP calls may name any absolute path.

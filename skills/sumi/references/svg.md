@@ -1,0 +1,419 @@
+# SVG reference
+
+Everything here runs in an Inkscape session (`session.open --path file.svg` or `session.new --backend inkscape --width W
+--height H`). The SVG text lives in sumi; Inkscape renders it and does geometry. In `script.run` you get `doc` (a W3C DOM
+`Document` of the SVG), the `svg` helpers and the `inkscape.*` commands. Edit with the DOM; reach for `inkscape.*` only
+when you need what a DOM cannot give: real bounding boxes, boolean paths, shape-to-path, alignment.
+
+```sh
+cp poster.svg ref-poster.svg
+sumi --session ref-v session.open --path ref-poster.svg
+sumi --session ref-v doc.inspect
+```
+
+`doc.inspect` returns `width`, `height`, `viewBox`, `units_per_px` and an `elements` tree (`id`, `tag`, `bbox`, `label`,
+`layer`, `text`). Sizes in `bbox` are in user units (viewBox units).
+
+## The DOM and the `svg` helpers
+
+| Helper | Does |
+|---|---|
+| `svg.root` | the `<svg>` element |
+| `svg.byId(id)`, `svg.$(css)`, `svg.$$(css)` | find elements (`null` or `[]` when absent) |
+| `svg.el(tag, attrs, parent)` | create an SVG-namespace element (default parent: root; an element, an id or `"#id"`), assigns an `id` when absent |
+| `svg.text(content, attrs, parent)`, `svg.path(d, attrs, parent)` | shortcuts for `<text>` and `<path>`; `parent` is an element or `"#id"` |
+| `svg.measure`, `svg.wrap`, `svg.fit` | text sizes, line breaks, font size for a width (see *Text*) |
+| `svg.uid(prefix)` | a fresh unique id |
+| `svg.layer(label)`, `svg.layers()` | find or create an Inkscape layer (`<g inkscape:groupmode="layer" inkscape:label=...>`) |
+| `svg.style(el, {prop: value})` | merge into `style=""`; `null` removes a property |
+| `svg.bbox(elOrId)` | `{x, y, width, height}` visual box via Inkscape (assigns an id when needed) |
+| `svg.size()` | `{width, height, viewBox: [x, y, w, h]}` |
+| `svg.toString()` | the serialized document |
+
+Standard DOM works too: `setAttribute`, `textContent`, `appendChild`, `remove()`, `querySelector`,
+`getAttribute("inkscape:label")`. Attributes are strings.
+
+```sh
+sumi --session ref-v script - --json '{"post":{"preview":{"max_size":512}}}' <<'EOF'
+const stars = svg.layer("Stars");
+const defs = svg.$("defs") || svg.el("defs");
+const grad = svg.el("linearGradient", {id: "sky", x1: 0, y1: 0, x2: 0, y2: 1}, defs);
+svg.el("stop", {offset: 0, "stop-color": "#0b1d4a"}, grad);
+svg.el("stop", {offset: 1, "stop-color": "#f4a7b9"}, grad);
+svg.byId("bg").setAttribute("fill", "url(#sky)");
+for (let i = 0; i < 8; i++) {
+  svg.el("circle", {cx: 30 + i * 45, cy: 20 + (i % 3) * 25, r: 2 + (i % 2), fill: "#fff"}, stars);
+}
+svg.text("Night", {x: 280, y: 250, "font-size": 28, fill: "#fff", "text-anchor": "middle"}, stars);
+svg.style(svg.byId("sun"), {opacity: "0.9", stroke: "#fff", "stroke-width": "3"});
+return {layers: svg.layers().map(l => l.getAttribute("inkscape:label")), size: svg.size()};
+EOF
+```
+
+A new layer goes to the end of the document, which is the top of the stacking order; reorder with
+`parent.insertBefore(el, ref)`. Document order is z-order.
+
+## Geometry commands
+
+All take element **ids** and need no selection. They run in Inkscape on the live document.
+
+| Command | Use |
+|---|---|
+| `inkscape.query {ids \| selector}` | visual bounding boxes (stroke, transforms and text metrics included): `items[] {id, x, y, width, height}`. A `selector` (CSS) assigns ids to matches. |
+| `inkscape.path.boolean {op, ids}` | `union`, `difference`, `intersection`, `exclusion`, `division`, `cut`, `combine`. The topmost element cuts the one below for `difference`, `division`, `cut`. |
+| `inkscape.path.break_apart`, `simplify`, `stroke_to_path` | split subpaths, reduce nodes, turn strokes into filled outlines (filled with the old stroke paint) |
+| `inkscape.object.to_path {ids}` | shapes and text become `<path>` (text keeps an `aria-label`) |
+| `inkscape.object.align {ids, h, v, relative_to, as_group}` | `h` left/hcenter/right, `v` top/vcenter/bottom; `relative_to` selection, page, drawing, first, last, biggest, smallest |
+| `inkscape.object.distribute {ids, mode}` | at least 3 ids; `hgap`, `vgap`, `left`, `hcenter`, `right`, `top`, `vcenter`, `bottom` |
+| `inkscape.trace {path, threshold, levels, ...}` | PNG/JPEG to filled paths with potrace (see *Raster ink to vector paths*); it adds elements rather than editing existing ones |
+| `inkscape.action.run {actions}` / `action.list {query}` | allowlisted Inkscape actions; file, export, window, dialog and quit actions are refused |
+
+Each editing command returns `ids` (the resulting elements) and `removed` (ids that no longer exist).
+
+**Traps with geometry commands**
+
+1. **Handles go stale.** The SVG is re-parsed after a command that changes it. An element you held before it belongs to the old
+   document: reads still work, writes throw `stale element`. Re-find elements with `svg.byId(id)` afterwards, or name
+   parents by id: `svg.el("rect", {}, "#layer1")`.
+2. **The whole file is rewritten** by Inkscape's output: formatting, attribute order, extra `sodipodi`/`inkscape` metadata and
+   possibly new ids appear. Do all DOM edits first, geometry last in the round, and do not diff the file as text.
+3. `query` with `selector` assigns ids, so it mutates; with `ids` it does not.
+4. Ids are your handle: give important elements stable `id`s on creation (`svg.el("rect", {id: "card", ...})`).
+5. Boolean results keep the bottom operand's id and paint (`fill=`/`stroke=` attributes or `style`).
+6. **Path density follows the inputs**: a union of rectangles is a handful of straight segments, a union with a dense brush
+   path is dense. `inkscape.path.simplify` uses Inkscape's default threshold, turns straight edges into curves and rounds small
+   corners (squares become pillows): simplify only the curved shapes and keep rectilinear ones separate.
+7. **Ids must be unique.** A second element with an id already in use would capture `url(#id)` and `href="#id"`, so
+   `svg.el` refuses a taken id and a round whose DOM edits create a duplicate fails. Use `svg.uid(prefix)` for a free id.
+   A file opened with duplicates still opens; `doc.inspect` lists them under `duplicate_ids`.
+
+```sh
+sumi --session ref-v script - --json '{"post":{"preview":{"max_size":512}}}' <<'EOF'
+const group = svg.layer("Badge");
+svg.el("circle", {id: "b1", cx: 200, cy: 200, r: 40, fill: "#c33"}, group);
+svg.el("rect", {id: "b2", x: 180, y: 190, width: 80, height: 20, fill: "#c33"}, group);
+svg.el("rect", {id: "b3", x: 300, y: 170, width: 40, height: 40, fill: "#36c"}, group);
+const u = inkscape.path.boolean({op: "union", ids: ["b1", "b2"]});
+const merged = svg.byId(u.ids[0]);
+merged.setAttribute("fill", "#a22");
+inkscape.object.align({ids: [u.ids[0], "b3"], v: "vcenter"});
+return {union: u, boxes: inkscape.query({ids: [u.ids[0], "b3"]}).items};
+EOF
+```
+
+`inkscape.object.to_path` on text freezes the glyphs: do it last, after the wording is final and only when the file will be
+used where fonts are missing (or export with `text_to_path: true` and keep the live text).
+
+## Text
+
+**Fonts.** `inkscape.font.list {query?, text?, limit?}` lists what `font-family` can name, with each family's weights and
+styles; `text` keeps only families that have every character. It needs no document. A weight that is not listed renders as
+a nearby installed face; `variable_weight` marks a variable font (check a preview, in-between weights can look alike).
+
+**Measuring and wrapping.** SVG has no automatic line breaks, so use these (in `script.run`):
+
+| Helper | Does |
+|---|---|
+| `svg.measure(text, attrs, parent)` | `{x, y, width, height}` relative to the anchor: `y` is negative above the baseline. One string gives one box, an array of strings gives an array |
+| `svg.measure(element \| "#id")` | the box of text (or any element) already in the document, where it is: `y` is the top of the ink, not the baseline |
+| `svg.wrap(text, width, attrs, parent)` | array of lines no wider than `width` (greedy; `\n` starts a paragraph) |
+| `svg.fit(text, width, attrs, parent)` | largest `font-size` at which every line of `text` fits `width` |
+| `svg.text(text, {..., width, line_height}, parent)` | the wrapped text as one `<tspan>` per line, measured for that `parent`; `line_height` is in multiples of the font size (default 1.25) |
+
+- **Say where the text goes.** `attrs` are the `<text>` attributes you will draw with; a font set by a group or layer counts
+  only when you pass that `parent` (element, id or `"#id"`), with whatever stylesheet rules reach through it. Without one you
+  get the size at the root, and a warning if groups set fonts you did not give.
+- **Units** are the parent's user units (for an element, its parent's). Transforms on ancestors are not applied: under
+  `scale(2)` the drawn size is twice the answer. `svg.bbox` gives the drawn box in root units.
+- Sizes are those of the drawn glyphs (ink): trailing spaces count for nothing and `height` depends on the letters, so use
+  `line_height` to space lines. A string is measured with its colour emoji (by their room, approximately) and gives no warning;
+  an element's box leaves them out and warns `emoji_not_measured`.
+- **Two kinds of `y`.** To set a second line under a first, add the line height to the first baseline (the `y` you drew it
+  at), not to an element's measured `y`, which is the top of its letters.
+- **Right-to-left text** (`direction: "rtl"`, Arabic, Hebrew) runs leftwards from `x`. As SVG defines it, `text-anchor`
+  follows the direction of the text: `start`, the default, puts the right end of the line at `x`, and `end` its left end, so
+  `end` at a right margin draws the text off the page. Right-aligned at a margin: keep the default anchor and put `x` on the
+  margin; `svg.text(..., {direction: "rtl", width})` then ends every line there. Previews and exports warn `text_off_page`
+  when text lies outside the page or runs past its edge.
+- **One size for many cells** has no helper of its own: take the smallest size that fits each, e.g.
+  `Math.min(...cells.map(c => svg.fit(c.text, c.width, attrs)))`, or for wrapped cells lower `font-size` until every
+  `svg.wrap(...).length` is at most the lines the cell holds.
+- **Lines** break as Unicode (UAX #14) says, strict for Japanese: after spaces and hyphens, between CJK characters but not
+  after an opening bracket or before small kana, at U+200B, and at soft hyphens (a hyphen is drawn only there). Thai, Lao,
+  Khmer and Burmese are split at words by a model, which may split a compound; Korean only at spaces. Wrap does not hyphenate.
+  Ideographs that belong together, such as the numeral 二十, may be split like any other two; put U+2060 (word joiner)
+  between them.
+- `textContent` of wrapped text keeps the spaces and paragraph breaks (in `tspan`s of size 0), so it can be wrapped again.
+- **`warnings` in the `script.run` result** name anything a helper could not get right: `measured_without_parent`,
+  `measured_as_text` (a `"#id"` nobody has), `not_measured`, `emoji_not_measured`, `wrap_overflow` (a line wider than asked)
+  and `wrap_unsupported_script`.
+- **A `font-family` that is not installed** is replaced silently by Inkscape: `missing_font` (in preview, export, measuring and,
+  once per change, a `script.run` that changes the document) names it and what is drawn. `Inter, sans-serif` warns when
+  Inter is missing; a generic family alone, or a stack with a later installed family, does not. Aliases such as `Helvetica`
+  count. A broken linked image is reported by the same rounds.
+- **Characters the family lacks** are drawn by fontconfig from another font, which differs in look and metrics: `glyph_fallback`
+  (same rounds as `missing_font`) names the text ids, the characters (with code points) and the family that draws each; Roboto
+  Black has no `→`, so DejaVu Sans draws it. It checks the face the weight and style pick, from the font listing already read
+  (one `fc-match` only when something is lacking, cached). Silent when a later family in the stack has the character or the
+  stack ends in a generic family (`sans-serif`: the author asked for a fallback), and for whitespace, control characters
+  and colour emoji (`invisible_glyphs`). Only the element's own text is checked, and `font` shorthand weights are read.
+
+```sh
+sumi --session ref-text session.new --backend inkscape --width 400 --height 300 --background white
+sumi --session ref-text inkscape.font.list --text "Zażółć" --limit 5
+sumi --session ref-text script - --json '{"post":{"preview":{"max_size":400}}}' <<'EOF'
+const font = {"font-family": "sans-serif", "font-size": 14};
+const title = "Rivers of the north";
+const size = svg.fit(title, 360, {"font-family": "sans-serif", "font-weight": 700});
+svg.text(title, {x: 20, y: 60, "font-size": size, "font-family": "sans-serif", "font-weight": 700});
+const body = svg.text("Snow melt feeds them late into summer, long after the southern streams have shrunk to threads.",
+  {...font, id: "body", x: 20, y: 100, width: 220, line_height: 1.4});
+const label = svg.measure("Fig. 1", font);
+svg.el("rect", {x: 260 + label.x - 4, y: 100 + label.y - 4, width: label.width + 8, height: label.height + 8, fill: "#ffd166"});
+svg.text("Fig. 1", {...font, x: 260, y: 100});
+return {size, lines: body.children.length, wrapped: svg.wrap("one two three four five", 80, font)};
+EOF
+sumi --session ref-text session.close
+```
+
+**What Inkscape drops silently** is reported as `warnings: [{code, ids, message}]` by `render.preview`, `doc.export` and the
+commands that turn text into paths (`to_path`, `stroke_to_path`, booleans):
+
+- `invisible_glyphs`: colour-bitmap emoji (e.g. Noto Color Emoji, including `❤️` and `7️⃣` sequences) are missing from
+  previews, PNG and converted paths, though a live-text PDF draws them, opaque even with `fill-opacity: 0` (`opacity: 0` does
+  hide them). Use an outline emoji font or place an `<image>`.
+- `text_overflow`: flowed text (`shape-inside`, `flowRoot`) that does not fit is not drawn, and converting it to paths
+  draws the rest outside the shape. `inkscape.query` lists such ids under `overflow`, with the same warning. (`inline-size` only wraps, so nothing
+  is lost; text running off the end of a `textPath` is not checked, and `textLength` on a `textPath` has no effect.)
+- `text_off_page` (previews and page exports, not exports of `ids`): text that runs past the edge of the page, or that no
+  single `inkscape:page` holds; the message says by how much and past which edge, in user units, or that it lies wholly
+  outside. With `page: N` only text reaching into that page counts. Anchors follow the text direction: with
+  `direction: rtl`, `start` is the right end of the line and `end` its left end, so right-align right-to-left text with
+  the default anchor and x at the right margin.
+
+To make these a failure instead of a report, pass `script.run` `fail_on` with their codes (or `["all"]`): the round is rolled back with `details.warnings`.
+
+```sh
+sumi --session ref-over session.new --backend inkscape --width 200 --height 100
+sumi --session ref-over script - <<'EOF'
+svg.el("rect", {id: "frame", x: 10, y: 10, width: 80, height: 30, fill: "none"});
+svg.text("far more words than a frame this small can ever hold",
+  {id: "flow", style: "shape-inside:url(#frame);font-size:12px"});
+return inkscape.query({ids: ["flow"]}).overflow;
+EOF
+sumi --session ref-over render.preview --max_size 200
+sumi --session ref-over session.close
+```
+
+## References, images and units
+
+- `<image href>`, CSS `url()` and `@import` may point to `#fragments`, `data:` URIs, or files under the document's directory,
+  under a `script.run` `root` used in the session, or under `$SUMI_SVG_ALLOWED_DIRS`. A round that adds anything else (any
+  `http(s):` URL, `file:` or absolute paths elsewhere, a `data:` SVG that itself references files) fails with `SCRIPT_ERROR`,
+  cause `PERMISSION_DENIED`, and is rolled back. A file that already contains one opens, but render, export and `inkscape.*`
+  commands refuse it until you remove the element.
+- `href` is a URL: `%23` is `#`, and a bare `#` or `?` ends the path. An `<image href>` that names an existing file exactly as
+  written (`render#2.png`, `100%.png`) is taken as that file; the document keeps your spelling. `sodipodi:absref` is a plain path.
+- In an **unsaved** document (from `session.new`) relative references are refused (there is no directory). Use an absolute path
+  under the script root, or save first.
+- To place a raster, reference it by path or embed it: `href: fs.data_uri("photo.png")` (needs `root`).
+- User units follow the `viewBox`. `svg.size()` gives width, height and viewBox; a `210mm` page with `viewBox="0 0 210 297"`
+  uses millimetre coordinates. Check one preview before large moves.
+
+```sh
+sumi --session ref-new session.new --backend inkscape --width 300 --height 200
+sumi --session ref-new script - --root "$PWD" --params "{\"dir\":\"$PWD\"}" <<'EOF'
+svg.el("image", {href: params.dir + "/photo.png", x: 10, y: 10, width: 120, height: 80});
+svg.el("rect", {x: 150, y: 10, width: 120, height: 80, fill: "#2a9d8f"});
+return svg.$$("image").map(i => i.getAttribute("href"));
+EOF
+sumi --session ref-new render.preview --max_size 300
+```
+
+## Raster ink to vector paths
+
+`inkscape.trace` turns a PNG or JPEG into filled `<path>` elements. (Inkscape 1.4.4's own trace crashes without a window, so
+sumi decodes the image itself, thresholds it, and runs the `potrace` binary, the same engine, on the bitmap it wrote.) It needs
+`potrace` 1.16 installed (`sumi doctor` says whether it is; without it the command fails with `HOST_UNAVAILABLE` and nothing
+else changes).
+
+**From GIMP into an SVG.** Give the scripts of both sessions the same `root`. In GIMP export each ink layer by itself with
+`doc.export {path: "wash.png", layer: "wash"}`: no toggling of visibility, and the PNG has the document's size, so all line up. Then
+`inkscape.trace {path: "wash.png", ...}`. Translucent ink is traced as light as it looked in GIMP, which blends in linear light
+(35% black on white is 0.83 grey); the result says so in `image.alpha_blend`. An `<image>` of the same PNG looks darker (0.65), as SVG and
+browsers blend in sRGB: to place a wash instead of tracing it, export the layer as `.jpg`, which puts it on white the way GIMP shows
+it, and give the image `style="mix-blend-mode:multiply"`.
+
+| Parameter | Meaning |
+|---|---|
+| `path` | PNG or JPEG file (confined like every file parameter: inside the script `root` in a script) |
+| `threshold` | ink is darker than this, 0 black to 1 white (default 0.5); transparent pixels count as white |
+| `levels` | `[{threshold, color?, opacity?}]`, up to 8: one path per level, lightest underneath (replaces `threshold`) |
+| `source`, `invert` | `source: "alpha"` traces opacity instead of brightness; `invert` traces the light pixels |
+| `alpha_blend` | how translucent pixels are put on white: `auto` (default: PNGs exported by sumi's GIMP as GIMP shows them, others as browsers do), `linear`, `srgb` |
+| `turdsize` | drop speckles up to this many pixels (default 2) |
+| `alphamax` | 0 keeps every corner sharp, 1 default, 1.3334 smooths all |
+| `opttolerance`, `optimize_curves` | larger tolerance merges more curves; `false` keeps more, shorter segments |
+| `color` | fill (`#rrggbb`, `rgb()`, basic names); an alpha becomes `fill-opacity` |
+| `id`, `parent` | id of the new path (`<id>-1`.. with levels; free `trace` id by default); parent `<svg>`, `<g>`, `<a>` or `<symbol>` (default root). New paths go last, on top. |
+| `x`, `y`, `width`, `height` | where the image lands, in the parent's user units: give `width` and/or `height` (the other follows the aspect ratio; both stretch); with neither, 1 pixel = 1 unit |
+
+The result lists `ids` (bottom first), `items[] {id, threshold, fill, opacity, coverage, subpaths, nodes, bytes}`, `skipped`
+levels (no ink, or only shapes below `turdsize`), the placed `box`, and `image.tones {min, median, max}`: pick thresholds
+between `min` and `max`. The paths are ordinary elements with absolute geometry and no transform or wrapper group, so
+`svg.byId`, `inkscape.path.simplify`, `inkscape.query` and the rest work on them. It is one round: undo, rollback and
+`rollback: true` cover it. A threshold that finds no ink is an error naming the image's value range. Limits: 36 megapixels,
+128 MiB files, 60 s; a tone ramp with `levels` steps opacity evenly (the i-th path from the bottom of n gets 1/(n-i)).
+
+<!-- needs-potrace -->
+```sh
+sumi --session ref-trace session.open --path photo.png
+sumi --session ref-trace doc.export --path ink.png --overwrite
+sumi --session ref-ink session.new --backend inkscape --width 480 --height 320 --background "#f4efe6"
+sumi --session ref-ink inkscape.trace --path ink.png --threshold 0.45 --turdsize 4 --color "#1a1816" --id ink --width 480
+sumi --session ref-ink render.preview --max_size 480
+```
+
+**Texture and grain get big.** Paper grain traced at 1600 px and four levels is about 4 MB and 170k nodes; every speck becomes
+a subpath. Size follows the detail in the bitmap, so prepare it in GIMP: scale it to about the size it will be shown
+(`gimp.image.scale`), blur it so features are a few pixels across (`gegl:gaussian-blur`, std dev 2 to 4), then trace with
+`turdsize` around 10. The same grain at 512 px, blurred by 4 and traced at three levels, is about 50 KB and 1.8k nodes.
+Check `bytes` and `nodes` in the result and undo when they are too large.
+
+Several tones, and a trace mixed with DOM edits in one round (the command's `path` is relative to the script `root`):
+
+<!-- needs-potrace -->
+<!-- check-session: ref-ink -->
+```js
+const wash = inkscape.trace({path: "ink.png", id: "wash", color: "#223344", x: 20, y: 20, width: 200,
+  levels: [{threshold: 0.35}, {threshold: 0.55}, {threshold: 0.75}]});
+svg.byId("wash-2").setAttribute("stroke", "none");
+return {ids: wash.ids, opacities: wash.items.map(i => i.opacity), box: wash.box};
+```
+
+## Preview, export and save
+
+- `render.preview` renders the page at `max_size` (default 1024; vector previews can be larger than the document);
+  `region: {x, y, width, height}` (user units) zooms into a part.
+- For a small deliverable (logo, icon, web asset) use `doc.export` with `clean: true` (below); do not hand-write a tidier.
+- `doc.export {path}` formats: `png`, `pdf`, `svg` (Inkscape SVG), `plain-svg`, `eps`, `ps`; options `width`, `height`, `dpi`,
+  `area: "drawing"`, `ids` (only those elements' area) with `id_only`, `background`, `text_to_path`. It never changes
+  the session's document. `session.save {path}` writes the Inkscape SVG and clears the dirty flag.
+- `svg` and `plain-svg` exports, and `session.save` to another directory, rewrite relative links so that they still reach their files
+  from there; `embed_images: true` puts linked images into the exported file, for one that travels alone.
+- PNG size: `width` and/or `height` win over `dpi` (default 96).
+- `area` and `ids` crop PNG. SVG and PDF crop only with `ids` and `id_only: true`; EPS and PS are always the whole page. Other
+  combinations are refused.
+- Inkscape draws the space-separated `hsl(0 90% 50%)` black: write `hsl(0, 90%, 50%)`.
+- To export a fixed frame, draw a `rect` with `fill: "none"` around it and pass its id in `ids`; unpainted elements still
+  define the area.
+- `session.new --background` is a page-sized `<rect id="background">`: an ordinary element, listed, saved and exported.
+
+```sh
+sumi --session ref-v render.preview --max_size 400
+sumi --session ref-v doc.export --path ref-v.png --width 800 --overwrite
+sumi --session ref-v doc.export --path ref-v.pdf --text_to_path --overwrite
+sumi --session ref-v doc.export --path ref-v-sun.png --ids '["sun"]' --id_only --overwrite
+sumi --session ref-v session.save --path ref-v.svg --overwrite
+sumi --session ref-v session.close
+```
+
+## PDF for print
+
+- **What becomes a bitmap.** Filtered and masked parts are rasterised at `dpi` (default 300 for pdf, eps and ps); everything
+  else stays vector, including `clip-path` and gradients with `stop-opacity`, which are smaller and sharper than a mask.
+  Each masked element costs an image of its own area: 200 small ones take a second, 20 that fill a 1200x1600 page 18 s and
+  1.7 GB at 300 dpi. File size goes with the square of `dpi`: a board with a full-page grain filter is 28 MB at 300 and 6 MB at
+  96, so pass `dpi: 144` for a PDF that is read on screen. If they need more memory than there is, they are drawn at a lower dpi with a `low_resolution_mask` warning.
+- **Colour.** Output is RGB. There is no CMYK, spot colour or PDF/X: have the printer convert, or do it in another program.
+- **Trim and bleed.** Make the page the finished size plus bleed, then pass `bleed` (user units) and, if the finished page
+  is not simply the page inset by it, `trim: {x, y, width, height}`. This sets `TrimBox` and `BleedBox`.
+- **Pages.** `inkscape:page` elements in a `sodipodi:namedview` become the pages of one PDF. Boxes apply to each page,
+  measured from its own corner; pages may differ in size, and neither has to match the document's. `doc.inspect` lists
+  them as `pages` (user units); a page's `x`/`y` count from the document's top left corner, so a viewBox origin is added.
+  Without `page`, preview and PNG show the document's own `width`/`height` area. `page: N` picks one, numbered from 1 in
+  document order as in the PDF; a document without pages has only page 1, its own area, and a page that does not exist
+  is a `VALIDATION_ERROR` saying how many there are. It works for `render.preview` (and `post.preview`) and for every
+  `doc.export` format: PNG of the page's box; PDF, EPS or PS of that one page (`trim` and `bleed` from its corner); SVG,
+  plain or `clean`, of the page alone: page size, `viewBox` from `0 0`, the drawing moved onto it with a `translate`,
+  no `inkscape:page`, and elements with an id that lie wholly on other pages and are not referenced left out. `page` does
+  not combine with `region`, `ids` or `area: "drawing"`.
+- **Text.** Straight lines of live text can be selected and searched. Inkscape writes the PDF's text layer from the glyphs, not
+  from your text, so some of it looks right but extracts wrong (`pdftotext`, search, copy, screen readers):
+  - `letter-spacing` splits words into letters (`D AY O N E`);
+  - Arabic comes out in joined letter forms with pieces missing; right-to-left and Indic text in general, and text on a path,
+    come out in pieces;
+  - a CJK glyph that a font shares with a Kangxi radical extracts as the radical: with Noto Sans CJK, 日 二 一 食 人 become
+    ⽇ ⼆ ⼀ ⾷ ⼈ (they look the same, but search for 日本 finds nothing).
+
+  Do not promise a searchable or accessible PDF with such text; leave out `letter-spacing` where it must be found.
+- **Date.** Every PDF is dated 2026-01-01 12:00 UTC, so that rebuilds are byte-identical; pass `date: "2026-03-14"` (or a
+  time, or `now`) when the print job wants a real one.
+- **Corrected on export** (the document is untouched): `opacity` on `<text>` and on groups with filtered or
+  masked content, which Inkscape would apply twice, and filtered content under a `<use x y>`, which it would drop.
+- **Reported as warnings:** `ignored_opacity` for `opacity` on a `tspan`, which no renderer applies (use `fill-opacity`);
+  `pdf_opacity` when a `<style>` rule that depends on position (`g > text`, `:first-child`, `@media`) sets it on text.
+
+```sh
+sumi --session ref-print session.new --backend inkscape --width 96 --height 61 --units mm --background "#f4efe6"
+sumi --session ref-print script - <<'EOF'
+const view = svg.el("sodipodi:namedview", {id: "view"});
+svg.el("inkscape:page", {x: 0, y: 0, width: 96, height: 61}, view);
+svg.el("inkscape:page", {x: 101, y: 0, width: 96, height: 61}, view);
+svg.text("Front", {x: 10, y: 32, "font-size": 8});
+svg.text("Back", {x: 111, y: 32, "font-size": 8});
+return true;
+EOF
+sumi --session ref-print doc.export --path card.pdf --bleed 3 --overwrite
+sumi --session ref-print render.preview --page 2 --max_size 400
+sumi --session ref-print doc.export --path card-back.png --page 2 --overwrite
+sumi --session ref-print doc.export --path card-back.svg --page 2 --overwrite
+sumi --session ref-print session.close
+```
+
+## Where browsers differ
+
+- Inkscape does not clip a `<symbol>` to its viewport; browsers do. Keep the drawing inside the symbol's `viewBox`, or clip
+  it with a `clip-path` inside the symbol, or set `overflow="visible"` to get the same everywhere.
+- `rsvg-convert` drops a `<use x y>` that has a filter; place it with `transform` if it must work there.
+- Flowed text (`shape-inside`) is drawn only by Inkscape, and several renderers lack text on a path (`rsvg-convert`) or lay out
+  complex scripts on it differently: export with `text_to_path` for anything but Inkscape.
+- A linked image that is missing, unreadable or not an image draws as a red cross and adds a `missing_image` warning to
+  `render.preview` and `doc.export`.
+
+## Clean SVG export
+
+`doc.export` with `clean: true` (`svg` and `plain-svg`) writes a small SVG that renders the same: comments, `metadata`,
+`sodipodi:`/`inkscape:` data, empty `defs` and groups, unreferenced ids, definitions nothing can refer to (unused gradients,
+filters, clip paths, anything else idle in `defs`) and the root `version` go, and numbers are rounded to `precision`
+decimals (default 3, 0 to 8; `d` stays drift-free). `title`, `desc`, `role` and `aria-*` stay. The result has `bytes` and
+`bytes_before`.
+
+- **A whole document** keeps every `<symbol>` and `<view>` with its id, and every id referenced by `url(#…)`, `href`,
+  `<style>` selectors, `aria-labelledby`/`describedby` or SMIL timing, so other files can still use the symbols and views.
+- **A crop** (`ids` with `id_only: true`) keeps only what the chosen elements reach through `href`, `url(#…)` (clip, mask,
+  filter, marker, paint), ARIA and stylesheet declarations: other symbols, images in them, views and rules that can match
+  nothing go, so do not use a crop as a symbol library (a sheet with at-rules is kept whole).
+- `keep_ids: true` keeps every definition that has an id, for pages that style or script by id. A document with scripts,
+  `[id…]` selectors or `@import` keeps all.
+- **Left as written:** text, `style` attributes and CSS, `data:` URIs, anything it cannot parse, filter regions, and
+  geometry drawn through a noise (`feTurbulence`) filter, which changes visibly when moved at all.
+- **Precision** is in user units; scaled-up content gets extra decimals on its own. Rounding moves edges, so "renders the
+  same" means to the eye. On 48 icons 24 units wide, against the uncleaned file at 512 px, edge alpha differed by up to
+  26/255 at the default 3 and 41/255 at 2, which saved only 3% more. In large units 1 is often enough: on a 1200x1600
+  illustration it saved 21% at an rmse of 0.55 (0: 4.7). Traced art already has two decimals, so 3 saves about 1%.
+- **Stars, arcs and offsets** are written from their `d`. Inkscape regenerates them from `sodipodi:` parameters, so a `d`
+  edited by hand on such a shape shows after cleaning, and the export warns `redrawn_shape`.
+
+```sh
+sumi --session ref-clean session.new --backend inkscape --width 24 --height 24
+sumi --session ref-clean script - <<'EOF'
+svg.el("title", {}).textContent = "Dot";
+svg.el("circle", {cx: 12.000004, cy: 11.999996, r: 6.1234567, fill: "#1a1816"});
+return true;
+EOF
+sumi --session ref-clean doc.export --path dot.svg --format plain-svg --clean --precision 2 --overwrite
+grep -q 'r="6.12"' dot.svg
+grep -q '<title' dot.svg
+sumi --session ref-clean session.close
+```
