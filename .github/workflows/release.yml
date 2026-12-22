@@ -14,8 +14,6 @@ jobs:
   release:
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v7
 
@@ -39,6 +37,51 @@ jobs:
           name: release
           path: dist/
           if-no-files-found: error
+
+  with-hosts:
+    # The same install test with GIMP and Inkscape present: a round in each, and nothing left in the
+    # home but library caches. Arch from a dated snapshot, so the versions do not move under it.
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container: archlinux:base
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: release
+          path: dist/
+
+      - name: GIMP 3.2 and Inkscape 1.4
+        timeout-minutes: 20
+        run: |
+          echo 'Server = https://archive.archlinux.org/repos/2026/12/20/$repo/os/$arch' > /etc/pacman.d/mirrorlist
+          pacman -Syu --noconfirm --needed gimp inkscape
+          gimp=$(gimp-console --version); inkscape=$(inkscape --version 2>/dev/null)
+          echo "$gimp"; echo "$inkscape"
+          case "$gimp" in *" 3.2."*) ;; *) echo "::error::not GIMP 3.2.x"; exit 1 ;; esac
+          case "$inkscape" in "Inkscape 1.4."*) ;; *) echo "::error::not Inkscape 1.4.x"; exit 1 ;; esac
+
+      - name: Install, draw in each program, uninstall
+        timeout-minutes: 15
+        env:
+          SUMI_TEST_HOSTS: "1"
+        run: scripts/test-install.sh dist
+
+  publish:
+    needs: [release, with-hosts]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: release
+          path: dist/
 
       - name: Publish
         if: github.ref_type == 'tag'
