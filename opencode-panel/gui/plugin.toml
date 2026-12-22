@@ -1,6 +1,6 @@
 id = "sumi"
 name = "sumi"
-version = "0.4.0"
+version = "0.4.1"
 contract = "1.22"
 entry = "init.ts"
 description = "Watch sumi sessions draw, beside the conversation"

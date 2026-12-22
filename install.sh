@@ -2,7 +2,7 @@
 # Installs sumi for Linux x86_64 or macOS on Apple silicon from its GitHub releases.
 #
 #   curl -fsSL https://raw.githubusercontent.com/andresperezl/sumi/main/install.sh | sh
-#   curl -fsSL https://raw.githubusercontent.com/andresperezl/sumi/main/install.sh | sh -s -- --version 0.4.0
+#   curl -fsSL https://raw.githubusercontent.com/andresperezl/sumi/main/install.sh | sh -s -- --version 0.4.1
 #   curl -fsSL https://raw.githubusercontent.com/andresperezl/sumi/main/install.sh | sh -s -- uninstall
 #
 # SUMI_INSTALL_VERSION  a version to install instead of the latest, as --version

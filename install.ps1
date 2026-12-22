@@ -1,7 +1,7 @@
 # Installs sumi for Windows x86_64 from its GitHub releases.
 #
 #   irm https://raw.githubusercontent.com/andresperezl/sumi/main/install.ps1 | iex
-#   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/andresperezl/sumi/main/install.ps1))) -Version 0.4.0
+#   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/andresperezl/sumi/main/install.ps1))) -Version 0.4.1
 #   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/andresperezl/sumi/main/install.ps1))) uninstall
 #
 # SUMI_INSTALL_VERSION  a version to install instead of the latest, as -Version
