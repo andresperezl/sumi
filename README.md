@@ -23,12 +23,13 @@ to it, and says whether GIMP and Inkscape were found. The download is checked ag
 GitHub too; releases are not signed. Run it again to update. For one version, or to remove sumi:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/andresperezl/sumi/main/install.sh | sh -s -- --version 0.2.0
+curl -fsSL https://raw.githubusercontent.com/andresperezl/sumi/main/install.sh | sh -s -- --version 0.3.0
 curl -fsSL https://raw.githubusercontent.com/andresperezl/sumi/main/install.sh | sh -s -- uninstall
 ```
 
 sumi looks for `/usr/bin/gimp-console` and `/usr/bin/inkscape`; `SUMI_GIMP_BINARY` and `SUMI_INKSCAPE_BINARY` point it elsewhere.
-`potrace` 1.16 is optional, for tracing pictures into paths. Sessions live in `~/.sumi` (or `SUMI_RUNTIME_DIR`). The first
+`potrace` 1.16 is optional, for tracing pictures into paths. Sessions live in `~/.sumi` (or `SUMI_RUNTIME_DIR`; on a
+memory-backed directory such as tmpfs, their checkpoints count as memory in use). The first
 GIMP session takes about 6 s, later ones about 1.5 s.
 
 ## Set up your agent
@@ -90,6 +91,21 @@ sumi --session photo session.history                          # what happened so
 
 Watching never starts, wakes or changes a session. The lines are a stable format for viewers: [docs/watch.md](docs/watch.md).
 
+### The card
+
+In a desktop client that draws [MCP Apps](https://modelcontextprotocol.io/extensions/apps) and runs local servers, `sumi mcp` puts a
+card under the call that opens or creates a document. It shows the picture, the document, the round and whether the session runs,
+follows the work while it is on screen, and steps back through earlier changes. Where the client offers them, "Full size" and
+"Keep in view" ask it to show the card larger or float it. It changes nothing and writes nothing to the conversation.
+
+Claude Desktop draws it; restart Claude Desktop after adding sumi to its configuration. OpenCode's desktop application draws it behind
+`experimental.mcp_apps`; OpenCode's web client does not draw MCP Apps. Other clients that implement MCP Apps should draw it, but are
+untried.
+
+It is for clients without anything better. It exists only for documents opened in that conversation, scrolls away with its message,
+shows one session and is up to its polling interval late (2 s, 10 s after a quiet minute). In OpenCode, a panel beside the
+conversation that follows `session.watch` has none of these limits, and is the better tool there. `sumi mcp --no-card` turns the card off: [docs/live-card.md](docs/live-card.md).
+
 ## For agents
 
 [`skills/sumi/SKILL.md`](skills/sumi/SKILL.md) is the agent skill: the loop, rollback semantics, the GIMP and SVG traps.
@@ -133,10 +149,13 @@ SUMI_HOST_TESTS=1 cargo test --workspace -- --test-threads=1
 python3 -m unittest discover -s crates/sumi-gimp/bridge/tests
 ```
 
+Tests that start GIMP or Inkscape are listed as ignored, with the setting they need, unless it is set: the first block ends with
+about 130 of them, the second with one (the half-hour check in `watching.rs`). `SUMI_HOST_TESTS=1` runs the end-to-end tests too.
+
 Try things by hand with a temporary `SUMI_RUNTIME_DIR`, and end with `sumi session.stop_all`. [DESIGN.md](DESIGN.md) is the design.
 
 A release is a tag: set `version` in `Cargo.toml`, run `cargo check` so `Cargo.lock` follows, commit, then
-`git tag v0.2.0 && git push origin main v0.2.0`. GitHub Actions builds it, tests the installer with it and publishes it. To do the
+`git tag v0.3.0 && git push origin main v0.3.0`. GitHub Actions builds it, tests the installer with it and publishes it. To do the
 same by hand, with Docker: `scripts/build-release.sh dist && scripts/test-install.sh dist`.
 
 ## Credits

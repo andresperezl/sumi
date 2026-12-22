@@ -588,6 +588,9 @@ What a user meets first is in the [README](README.md#limits). Further, by area:
 **Clients**
 - MCP was tested with sumi's own driver and the MCP Inspector (`--strict`). Clients that start servers without their environment need
   `sumi mcp --runtime-dir DIR`.
+- The live card ([docs/live-card.md](docs/live-card.md)) is drawn by Claude Desktop and by OpenCode's desktop application behind
+  `experimental.mcp_apps`; other MCP Apps clients are untried. Where a client asks before each tool call, the card stops at the first
+  refusal and offers to go on.
 
 ## 13. The logo
 

@@ -26,10 +26,18 @@ Every daemon tool takes the command's own parameters plus an optional `session` 
 | `snapshot_save`, `snapshot_restore`, `snapshot_list`, `snapshot_undo` | `snapshot.*` |
 | `render_preview` | `render.preview` (attaches the image) |
 | `doc_export`, `doc_inspect` | `doc.*` |
-| `sumi_exec {command: "session.history"}` | what happened to the document so far, with paths of small pictures; also for a parked or closed session |
+| `sumi_exec {command: "session.history"}` | what happened to the document so far, with paths of small pictures; also for a parked or closed session. The last call's change is written just after its answer, so it may be missing if read at once |
 | `session_list` | lists running, parked and recoverable sessions in this runtime root (`all: true` adds closed ones; no daemon needed) |
 | `sumi_exec {session?, command, params}` | any other command, e.g. `gimp.layer.new`, `image.stats`, `inkscape.query`, `session.stop_all` |
 | `sumi_describe {command?, full?, topic?, query?}` | `{command}` short signature, `{command, full: true}` schema and examples, `{topic}` a guide section, `{query}` a search |
+
+## The card
+
+In clients that draw MCP Apps (Claude Desktop; OpenCode's desktop app with `experimental.mcp_apps`), `session_new` and
+`session_open` show a card under the call: the session's picture, its document and round, and a strip to step back through earlier
+changes. It follows the work by itself, reads only the session's history and never runs a command in it. There is nothing to do for
+it: the tool session_card is the card's own, hidden from you; do not call it. The card is for the person watching, in clients
+with nothing better; a viewer on `session.watch` (as a panel in OpenCode can be) shows more. `sumi mcp --no-card` turns it off.
 
 ## The loop over MCP
 

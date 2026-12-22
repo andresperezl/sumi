@@ -27,12 +27,14 @@ exact parameters and results; this guide gives the model and the traps.
   ones); `sumi session.stop_all` closes every running one and leaves parked ones. Any runtime directory depth works.
 - `sumi session.history --session NAME` shows what happened to the document, with small pictures, also after `session.close`;
   `sumi session.watch --all` lets a person or program follow along (one JSON line per change) without disturbing the work.
+  A call's change is written to the history just after its answer: read at once, it may not be there yet.
 - Catalogue lookups (`gimp.filter.list/describe`, `gimp.font.list`, `gimp.brush.list`, `gimp.pdb.search/describe`,
   `inkscape.action.list`, `inkscape.font.list`) work without a document; other backend commands need one
   (`session.new`/`session.open`). A session that only answered lookups ends by itself after a minute.
 - The daemon starts on the first command. `session.open` / `session.new` start the right host
   (backend from the file extension, or `backend`) and **replace** the document, clearing snapshots and undo.
-- State lives under `$SUMI_RUNTIME_DIR` (default `~/.sumi`). Set a short directory if socket paths get too long.
+- State lives under `$SUMI_RUNTIME_DIR` (default `~/.sumi`). Set a short directory if socket paths get too long. On a
+  memory-backed directory (tmpfs) the checkpoints count as memory in use.
 - After 10 idle minutes (`SUMI_IDLE_TIMEOUT_SECS`) the session parks: checkpoint written, processes gone.
   The next command wakes it and restores the document, its dirty state and its named snapshots; **the undo history is not
   restored**. `session.info` then carries `recovery`.
@@ -262,7 +264,8 @@ sumi image.stats --path guide-out.png
 ## Memory
 
 - sumi keeps part of the machine's memory free (a sixteenth plus 256 MiB, at most a fifth). In a container or under a cgroup limit "the machine" is that
-  limit: `limit_is` in `session.info` and `sumi doctor` says which; run `doctor` where the sessions run.
+  limit: `limit_is` in `session.info` and `sumi doctor` says which; run `doctor` where the sessions run. Files on a memory-backed
+  directory are memory too: with `SUMI_RUNTIME_DIR` on tmpfs, the checkpoints count as memory in use.
 - When a step would use that up, sumi stops the one command that is growing, not the machine: the error names the command,
   the document, what it used and what was left, and the document comes back from its checkpoint. Other sessions carry on.
 - Disk: GIMP keeps what does not fit in memory in a swap file, as it always does, and closing the session gives it back. With
