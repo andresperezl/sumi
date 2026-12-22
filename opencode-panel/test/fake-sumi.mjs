@@ -14,6 +14,8 @@ if (command === "--version") console.log(`sumi ${read("version", "0.2.0").trim()
 else if (command === "session.history") {
   const session = option("--session")
   appendFileSync(`${dir}/reads`, `${session}\n`)
+  // A test that looks at the state before the answer holds it back with this file.
+  while (existsSync(`${dir}/hold-history`)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10)
   if (existsSync(`${dir}/fail-history`)) fail("INTERNAL", "history cannot be read")
   if (!existsSync(`${dir}/${session}.json`)) fail("NOT_FOUND", `no session '${session}'`)
   const all = JSON.parse(read(`${session}.json`))

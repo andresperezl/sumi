@@ -80,12 +80,14 @@ test("a session line lists a session at once; every owner is read from its histo
   ])
   const frame = { seq: 2, path: "/pictures/2.png", width: 4, height: 3 }
   say(session("poster", 3, "parked", { frame, origin: { OPENCODE_SESSION_ID: "ses_b" } }))
+  writeFileSync(join(dir, "hold-history"), "")
   start()
   await until(() => watcher!.sessions.get("poster"))
   const poster = watcher!.sessions.get("poster")!
   expect(poster).toMatchObject({ state: "parked", name: "poster.xcf", seq: 3, picture: frame })
   expect([...poster.owners]).toEqual([["ses_b", 1003]])
   expect(poster.owned).not.toBe("done")
+  rmSync(join(dir, "hold-history"))
   await until(() => poster.owned === "done")
   expect([...poster.owners.keys()].sort()).toEqual(["ses_a", "ses_b"])
 })
@@ -155,11 +157,13 @@ test("at the observer limit the history is polled", async () => {
 })
 
 test("a watch that ends is reported and started again", async () => {
-  start()
+  // The failure lasts only until the restart, so every status is kept as it is told.
+  const told: object[] = []
+  start().listen((update) => update.type === "status" && told.push(watcher!.status()))
   await until(() => watcher!.status().kind === "ready")
   writeFileSync(join(dir, "die"), "")
-  await until(() => watcher!.status().kind === "failed")
-  expect(watcher!.status()).toMatchObject({ message: "fake: told to die" })
+  await until(() => told.some((s: any) => s.kind === "failed"))
+  expect(told.find((s: any) => s.kind === "failed")).toMatchObject({ message: "fake: told to die" })
   await until(() => readFileSync(join(dir, "watchers"), "utf8") === "start\nstart\n")
   await until(() => watcher!.status().kind === "ready")
 })
