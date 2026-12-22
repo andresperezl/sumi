@@ -33,12 +33,12 @@ uninstalling takes out again. Each says whether GIMP and Inkscape were found. Th
 `SHA256SUMS`, which comes from GitHub too. Run it again to update. For one version, or to remove sumi:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/andresperezl/sumi/main/install.sh | sh -s -- --version 0.3.2
+curl -fsSL https://raw.githubusercontent.com/andresperezl/sumi/main/install.sh | sh -s -- --version 0.4.0
 curl -fsSL https://raw.githubusercontent.com/andresperezl/sumi/main/install.sh | sh -s -- uninstall
 ```
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/andresperezl/sumi/main/install.ps1))) -Version 0.3.2
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/andresperezl/sumi/main/install.ps1))) -Version 0.4.0
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/andresperezl/sumi/main/install.ps1))) uninstall
 ```
 
@@ -192,7 +192,7 @@ and font is installed. `SUMI_HOST_TESTS=1` runs the end-to-end tests too.
 Try things by hand with a temporary `SUMI_RUNTIME_DIR`, and end with `sumi session.stop_all`. [DESIGN.md](DESIGN.md) is the design.
 
 A release is a tag: set `version` in `Cargo.toml`, run `cargo check` so `Cargo.lock` follows, commit, then
-`git tag v0.3.2 && git push origin main v0.3.2`. GitHub Actions builds it, tests the installer with it and publishes it. To do the
+`git tag v0.4.0 && git push origin main v0.4.0`. GitHub Actions builds it, tests the installer with it and publishes it. To do the
 same by hand, with Docker: `scripts/build-release.sh dist && scripts/test-install.sh dist`.
 
 ## Credits
