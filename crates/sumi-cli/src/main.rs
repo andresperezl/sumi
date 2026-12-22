@@ -170,6 +170,7 @@ fn run_hidden(args: &[String]) -> SumiResult<()> {
                 );
                 return Ok(());
             }
+            sumi_daemon::drop_inherited_fds();
             let session = flag(args, "--session").unwrap_or_else(|| DEFAULT_SESSION.into());
             sumi_daemon::run_daemon(
                 sumi_daemon::DaemonArgs::new(runtime(args), &session),

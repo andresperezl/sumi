@@ -42,6 +42,18 @@ impl DaemonArgs {
 
 /// Serve one session until session.close, idle parking, or a fatal error. Runs in the calling
 /// thread (no fork/setsid: the spawner detaches). Creates the session directory, takes
+/// For the daemon process, which outlives its starter: close what it inherited beyond its standard
+/// three. A caller's descriptors left open across exec (a shell's, `make`'s) would keep whoever
+/// reads them waiting until the daemon ends. Runs before anything is opened.
+pub fn drop_inherited_fds() {
+    // SAFETY: plain calls; a descriptor that is not open only makes close fail.
+    let max = unsafe { libc::sysconf(libc::_SC_OPEN_MAX) }.clamp(256, 1 << 16) as i32;
+    for fd in 3..max {
+        // SAFETY: as above.
+        unsafe { libc::close(fd) };
+    }
+}
+
 /// `daemon.lock` (fails with INVALID_STATE if another daemon holds it), binds `daemon.sock`,
 /// writes `daemon.pid` and `manifest.json`, and restores a parked checkpoint if the manifest
 /// says so. Removes the socket and pid file on exit.

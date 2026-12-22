@@ -372,6 +372,42 @@ fn watching_starts_nothing_and_ends_with_its_reader() {
     assert_eq!(o.code, 2);
 }
 
+/// A started daemon outlives the command that started it, so it must not keep that command's
+/// caller waiting on a pipe the caller left open to it.
+#[test]
+fn a_started_daemon_holds_none_of_its_callers_pipes() {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::process::CommandExt;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut r, w) = std::io::pipe().unwrap();
+    let fd = w.as_raw_fd();
+    let mut c = Command::new(env!("CARGO_BIN_EXE_sumi"));
+    c.env("SUMI_RUNTIME_DIR", dir.path())
+        .args(["--session", "p", "session.ping"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    // Leave the pipe open in the child, as a shell leaves its own.
+    // SAFETY: fcntl is async-signal-safe and runs between fork and exec.
+    unsafe {
+        c.pre_exec(move || {
+            libc::fcntl(fd, libc::F_SETFD, 0);
+            Ok(())
+        });
+    }
+    assert!(c.status().unwrap().success());
+    drop(w);
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut v = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut r, &mut v);
+        let _ = tx.send(());
+    });
+    let ended = rx.recv_timeout(std::time::Duration::from_secs(10)).is_ok();
+    sumi(dir.path(), &["--session", "p", "session.close"], None);
+    assert!(ended, "the daemon still holds its caller's pipe");
+}
+
 fn doctor_potrace(rt: &std::path::Path, binary: &std::path::Path) -> (i32, Value) {
     let o = Command::new(env!("CARGO_BIN_EXE_sumi"))
         .env("SUMI_RUNTIME_DIR", rt)
