@@ -549,9 +549,18 @@ def _bmp_complete(d):
 def upright(img, path):
     """Rotate or mirror a freshly loaded file as its Exif orientation asks (GIMP does that only in its
     GUI) and return the warning saying so. XCF is skipped: it holds a document as it already looked."""
-    md = img.get_metadata()
-    if md is None or ".xcf" in os.path.basename(path).lower() or not md.has_tag("Exif.Image.Orientation"):
+    if ".xcf" in os.path.basename(path).lower():
         return []
+    md = img.get_metadata()
+    if md is None or not md.has_tag("Exif.Image.Orientation"):
+        # GIMP sometimes loads a file without its metadata; the file itself still says.
+        try:
+            md = Gimp.Metadata.load_from_file(gfile(path))
+        except GLib.Error:
+            md = None
+        if md is None or not md.has_tag("Exif.Image.Orientation"):
+            return []
+        img.set_metadata(md)
     value = md.get_tag_long("Exif.Image.Orientation")
     if not 2 <= value <= 8:
         return []
