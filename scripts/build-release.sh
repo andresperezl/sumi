@@ -36,12 +36,14 @@ trap 'rm -rf "$work"' EXIT
 mkdir "$work/src" "$work/cargo" "$work/target" "$work/$name"
 git archive HEAD | tar -x -C "$work/src"
 
-# The same steps in both: the binary, the skill, the licences of everything compiled in.
+# The same steps in both: the binary, the skill, the OpenCode panel, the licences of everything compiled in.
 build='
     cargo build --release --locked -p sumi-cli
     mkdir -p "$RELEASE"/bin "$RELEASE"/skills
     cp "$CARGO_TARGET_DIR"/release/sumi "$RELEASE"/bin/sumi
     cp -R skills/sumi "$RELEASE"/skills/sumi
+    mkdir -p "$RELEASE"/opencode-panel
+    cp -R opencode-panel/package.json opencode-panel/README.md opencode-panel/src opencode-panel/gui "$RELEASE"/opencode-panel/
     cp LICENSE "$RELEASE"/LICENSE
     # The licences of everything compiled in.
     {

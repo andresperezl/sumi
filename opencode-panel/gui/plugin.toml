@@ -1,0 +1,10 @@
+id = "sumi"
+name = "sumi"
+version = "0.4.0"
+contract = "1.22"
+entry = "init.ts"
+description = "Watch sumi sessions draw, beside the conversation"
+capabilities = ["server-rpc"]
+
+[[stores]]
+name = "show-all"

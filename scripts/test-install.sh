@@ -31,6 +31,7 @@ version=${archive#sumi-}; version=${version%-$platform.tar.gz}
 install
 [ "$("$sumi" --version)" = "sumi $version" ] || fail "wrong version"
 [ -f "$prefix/current/skills/sumi/SKILL.md" ] || fail "no skill"
+[ -f "$prefix/current/opencode-panel/gui/plugin.toml" ] && [ -f "$prefix/current/opencode-panel/src/index.ts" ] || fail "no OpenCode panel"
 [ -s "$prefix/current/THIRD-PARTY-LICENSES" ] || fail "no licences"
 [ ! -e "$HOME/.sumi" ] || fail "installing made ~/.sumi"
 ok "installed $version"

@@ -100,6 +100,7 @@ try {
     if (-not $script:installed) { Fail "install failed: $out" }
     if ((Sumi --version) -ne "sumi $version") { Fail 'wrong version' }
     if (-not (Test-Path "$prefix\current\skills\sumi\SKILL.md")) { Fail 'no skill' }
+    if (-not (Test-Path "$prefix\current\opencode-panel\gui\plugin.toml")) { Fail 'no OpenCode panel' }
     if ((Get-Item "$prefix\current\THIRD-PARTY-LICENSES").Length -eq 0) { Fail 'no licences' }
     foreach ($exe in 'sumi-fc-list.exe', 'sumi-fc-match.exe') { if (-not (Test-Path "$bin\$exe")) { Fail "no $exe" } }
     foreach ($exe in 'sumi.exe', 'sumi-fc-list.exe', 'sumi-fc-match.exe') {

@@ -26,6 +26,12 @@ jobs:
             exit 1
           }
 
+      - uses: oven-sh/setup-bun@v2
+
+      - name: The OpenCode panel's tests
+        working-directory: opencode-panel
+        run: bun test
+
       - name: Build
         run: scripts/build-release.sh dist
 

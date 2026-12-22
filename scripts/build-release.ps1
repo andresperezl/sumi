@@ -39,6 +39,8 @@ try {
             Copy-Item (Join-Path $env:CARGO_TARGET_DIR "release\$exe.exe") (Join-Path $release 'bin')
         }
         Copy-Item -Recurse skills\sumi (Join-Path $release 'skills\sumi')
+        $panel = New-Item -ItemType Directory (Join-Path $release 'opencode-panel')
+        foreach ($p in 'package.json', 'README.md', 'src', 'gui') { Copy-Item -Recurse (Join-Path opencode-panel $p) $panel }
         Copy-Item LICENSE $release
 
         # The licences of everything compiled in.

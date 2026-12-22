@@ -136,7 +136,24 @@ untried.
 
 It is for clients without anything better. It exists only for documents opened in that conversation, scrolls away with its message,
 shows one session and is up to its polling interval late (2 s, 10 s after a quiet minute). In OpenCode, a panel beside the
-conversation that follows `session.watch` has none of these limits, and is the better tool there. `sumi mcp --no-card` turns the card off: [docs/live-card.md](docs/live-card.md).
+conversation that follows `session.watch` has none of these limits, and is the better tool there: the panel below. `sumi mcp
+--no-card` turns the card off: [docs/live-card.md](docs/live-card.md).
+
+### The OpenCode panel
+
+`opencode-panel/` in a sumi release is a plugin for OpenCode's desktop app. It shows the pictures sumi draws for the sessions the
+current conversation or its subagents changed, with a strip of earlier states; a session that was only read appears under all
+sessions, which a switch in the panel lists. Add it to `plugins` in `opencode.json`:
+
+```json
+{ "plugins": ["{env:HOME}/.local/share/sumi/current/opencode-panel"] }
+```
+
+On Windows the path is `{env:LOCALAPPDATA}/sumi/current/opencode-panel`. OpenCode asks once to enable it and asks again when an
+update changes the panel. Restart OpenCode after updating sumi: OpenCode keeps the version it loaded, and the installer keeps the
+previous version but removes older ones. It needs sumi 0.2.0 or newer, and OpenCode's plugin interface for panels is still
+experimental. It has been run on Linux; on macOS and Windows, and in OpenCode's web client, it is untested. More in
+[opencode-panel/README.md](opencode-panel/README.md).
 
 ## For agents
 
