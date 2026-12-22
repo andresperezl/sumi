@@ -219,7 +219,16 @@ fn cleaning_combines_with_the_other_export_options() {
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn inkscape_examples_render_the_same() {
     require_hosts();
-    let mut files: Vec<PathBuf> = std::fs::read_dir("/usr/share/inkscape/examples")
+    let examples = if cfg!(windows) {
+        sumi_core::default_binary("SUMI_INKSCAPE_BINARY")
+            .ancestors()
+            .nth(2)
+            .map(|prefix| prefix.join("share/inkscape/examples"))
+            .unwrap_or_default()
+    } else {
+        PathBuf::from("/usr/share/inkscape/examples")
+    };
+    let mut files: Vec<PathBuf> = std::fs::read_dir(examples)
         .map(|d| d.filter_map(|e| e.ok().map(|e| e.path())).collect())
         .unwrap_or_default();
     files.retain(|p| p.extension().is_some_and(|e| e == "svg" || e == "svgz"));

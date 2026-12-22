@@ -1,6 +1,7 @@
 """Bridge main loop. Runs inside gimp-console's python-fu-eval.
 
-Connects to $SUMI_BRIDGE_SOCK, sends a hello line, then answers one JSON request per line with
+Connects to $SUMI_BRIDGE_SOCK (a Unix socket path, or on Windows the name of a pipe, which has no
+AF_UNIX in GIMP's Python), sends a hello line, then answers one JSON request per line with
 one JSON response line. Never evaluates code from the socket: ops are looked up in util.OPS.
 """
 
@@ -8,6 +9,7 @@ import json
 import os
 import socket
 import sys
+import io
 import traceback
 
 from . import util
@@ -183,11 +185,44 @@ def handle(req):
         util.Gimp.context_pop()
 
 
+class _Pipe:
+    """The named pipe of Windows, as the file object a socket gives elsewhere."""
+
+    def __init__(self, name):
+        self._raw = open(name, "r+b", buffering=0)
+        self._in = io.BufferedReader(self._raw)
+        self._out = io.BufferedWriter(self._raw)
+
+    def readline(self):
+        return self._in.readline()
+
+    def write(self, data):
+        return self._out.write(data)
+
+    def flush(self):
+        self._out.flush()
+
+    def close(self):
+        try:
+            self._out.flush()
+        finally:
+            self._raw.close()
+
+
+def _connect():
+    """(file object of the connection, closer)."""
+    address = os.environ["SUMI_BRIDGE_SOCK"]
+    if os.name == "nt":
+        pipe = _Pipe(address)
+        return pipe, pipe.close
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.connect(address)
+    return sock.makefile("rwb"), sock.close
+
+
 def main():
     failed = _load_ops()
-    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    sock.connect(os.environ["SUMI_BRIDGE_SOCK"])
-    f = sock.makefile("rwb")
+    f, close = _connect()
     hello = {
         "bridge": "sumi-gimp",
         "protocol": util.BRIDGE_PROTOCOL_VERSION,
@@ -218,6 +253,6 @@ def main():
         else:
             _reply(f, rid, False, error=out)
     try:
-        sock.close()
+        close()
     except Exception:
         pass

@@ -24,7 +24,7 @@ fn path_ids(env: &Env, s: &str) -> Vec<String> {
 #[test]
 #[cfg_attr(
     all(sumi_hosts, not(sumi_potrace)),
-    ignore = "needs potrace: /usr/bin/potrace is not installed"
+    ignore = "needs potrace: it is not installed"
 )]
 #[cfg_attr(
     not(sumi_hosts),
@@ -182,8 +182,8 @@ fn gimp_ink_becomes_paths_with_rollback_undo_and_confinement() {
     std::fs::create_dir_all(&outside).unwrap();
     std::fs::create_dir_all(&root).unwrap();
     std::fs::copy(&ink, outside.join("secret.png")).unwrap();
-    std::os::unix::fs::symlink(outside.join("secret.png"), root.join("link.png")).unwrap();
-    std::os::unix::fs::symlink(&outside, root.join("linkdir")).unwrap();
+    sumi_core::sys::symlink(outside.join("secret.png"), root.join("link.png")).unwrap();
+    sumi_core::sys::symlink(&outside, root.join("linkdir")).unwrap();
     for target in [
         outside.join("secret.png").to_string_lossy().into_owned(),
         "../outside/secret.png".to_string(),
@@ -282,7 +282,7 @@ fn missing_potrace_is_a_clear_error_and_doctor_reports_it() {
 #[test]
 #[cfg_attr(
     all(sumi_hosts, not(sumi_potrace)),
-    ignore = "needs potrace: /usr/bin/potrace is not installed"
+    ignore = "needs potrace: it is not installed"
 )]
 #[cfg_attr(
     not(sumi_hosts),
@@ -308,7 +308,7 @@ fn doctor_reports_potrace_available() {
 #[test]
 #[cfg_attr(
     all(sumi_hosts, not(sumi_potrace)),
-    ignore = "needs potrace: /usr/bin/potrace is not installed"
+    ignore = "needs potrace: it is not installed"
 )]
 #[cfg_attr(
     not(sumi_hosts),
@@ -356,8 +356,7 @@ fn reproducible_sessions_start_gimp_accordingly() {
         env.ok("g", "session.new", p);
         let i = env.ok("g", "session.info", json!({}));
         let pid = i["host"]["pid"].as_u64().unwrap();
-        let vars = std::fs::read(format!("/proc/{pid}/environ")).unwrap();
-        let set = String::from_utf8_lossy(&vars).contains("BABL_TOLERANCE=-1");
+        let set = process_env(pid).contains("BABL_TOLERANCE=-1");
         assert_eq!(i["reproducible"], json!(set));
         (pid, set)
     };
@@ -384,4 +383,18 @@ fn reproducible_sessions_start_gimp_accordingly() {
         json!({"backend": "inkscape", "width": 9, "height": 9, "reproducible": true}),
     );
     assert_eq!(o.err_code(), "UNSUPPORTED");
+}
+
+/// The environment of a process: `/proc` on Linux, `ps -E` on macOS.
+fn process_env(pid: u64) -> String {
+    if cfg!(target_os = "macos") {
+        let out = std::process::Command::new("ps")
+            .args(["-E", "-ww", "-o", "command=", "-p", &pid.to_string()])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    } else {
+        String::from_utf8_lossy(&std::fs::read(format!("/proc/{pid}/environ")).unwrap())
+            .into_owned()
+    }
 }

@@ -4,7 +4,6 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::fs;
 use std::io::{ErrorKind, Read, Seek, SeekFrom};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
@@ -79,7 +78,7 @@ impl FsState {
         let p = self.confine.resolve(raw, Access::Write)?;
         if let Some(root) = self.root() {
             for a in p.ancestors() {
-                if !a.starts_with(root) {
+                if !sumi_core::paths::inside(a, root) {
                     break;
                 }
                 if let Ok(m) = fs::symlink_metadata(a)
@@ -254,7 +253,7 @@ impl FsState {
         }
         let m = fs::symlink_metadata(&p).map_err(|e| io_err(&p, e))?;
         if m.is_dir() {
-            let mode = m.permissions().mode();
+            let mode = sumi_core::sys::mode(&m);
             fs::remove_dir(&p).map_err(|e| {
                 if e.kind() == ErrorKind::DirectoryNotEmpty {
                     SumiError::io(format!("{} is not empty", p.display()))

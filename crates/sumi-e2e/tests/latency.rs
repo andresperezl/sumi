@@ -60,7 +60,12 @@ fn latency_table() {
     rows.push((
         "session.new inkscape".into(),
         median(&mut ink_new.clone()),
-        1000,
+        // macOS takes longer to start Inkscape.
+        if cfg!(target_os = "macos") {
+            3000
+        } else {
+            1000
+        },
     ));
 
     // Warm GIMP round: one op + a 512 px preview.

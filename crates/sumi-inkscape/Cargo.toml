@@ -13,8 +13,8 @@ workspace = true
 
 [dependencies]
 base64.workspace = true
+flate2 = "1"
 image.workspace = true
-libc.workspace = true
 miniz_oxide.workspace = true
 roxmltree.workspace = true
 serde.workspace = true
@@ -24,5 +24,6 @@ sumi-protocol.workspace = true
 sumi-spec.workspace = true
 
 [dev-dependencies]
+sumi-fake.workspace = true
 sumi-script.workspace = true
 tempfile.workspace = true

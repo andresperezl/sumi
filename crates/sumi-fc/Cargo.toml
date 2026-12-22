@@ -1,0 +1,23 @@
+[package]
+name = "sumi-fc"
+description = "sumi-fc-list and sumi-fc-match for Windows, standing in for fc-list and fc-match, built on the fontconfig library that Inkscape ships."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "sumi-fc-list"
+path = "src/bin/sumi-fc-list.rs"
+
+[[bin]]
+name = "sumi-fc-match"
+path = "src/bin/sumi-fc-match.rs"
+
+[dev-dependencies]
+sumi-core.workspace = true

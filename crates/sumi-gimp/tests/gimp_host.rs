@@ -16,12 +16,11 @@ fn require_hosts() {
         std::env::var_os("SUMI_HOST_TESTS").is_some_and(|v| v == "1"),
         "set SUMI_HOST_TESTS=1 (starts GIMP)"
     );
+    sumi_core::testing::require_private_home();
 }
 
 fn gimp_binary() -> std::path::PathBuf {
-    std::env::var_os("SUMI_GIMP_BINARY")
-        .map(Into::into)
-        .unwrap_or_else(|| "/usr/bin/gimp-console".into())
+    sumi_core::default_binary("SUMI_GIMP_BINARY")
 }
 
 struct Rt {
@@ -30,6 +29,7 @@ struct Rt {
 
 impl Rt {
     fn new() -> Self {
+        sumi_core::testing::require_private_home();
         Rt {
             dir: tempfile::Builder::new()
                 .prefix("sumi-gimp-d-")
@@ -105,31 +105,38 @@ fn seed_timing_and_concurrent_sessions() {
     a.start().unwrap();
     let first = t.elapsed();
     println!("first start (seed + session): {first:.2?}");
-    assert!(
-        first <= Duration::from_secs(20),
-        "first start took {first:?}"
-    );
+    // The first start scans the plug-ins of an installation, which takes up to a minute on macOS and Windows.
+    let allowed = Duration::from_secs(if cfg!(target_os = "macos") {
+        150
+    } else if cfg!(windows) {
+        90
+    } else {
+        20
+    });
+    assert!(first <= allowed, "first start took {first:?}");
     assert!(env_a.runtime.gimp_profile_seed().is_dir());
 
+    // Later starts take a few seconds on macOS and Windows.
+    let later = Duration::from_secs(if cfg!(target_os = "macos") {
+        10
+    } else if cfg!(windows) {
+        8
+    } else {
+        3
+    });
     let (mut b, env_b) = rt.backend("b");
     let t = Instant::now();
     b.start().unwrap();
     let second = t.elapsed();
     println!("second session start: {second:.2?}");
-    assert!(
-        second <= Duration::from_secs(3),
-        "later start took {second:?}"
-    );
+    assert!(second <= later, "later start took {second:?}");
 
     a.shutdown().unwrap();
     let t = Instant::now();
     a.start().unwrap();
     let restart = t.elapsed();
     println!("restart of a session: {restart:.2?}");
-    assert!(
-        restart <= Duration::from_secs(3),
-        "restart took {restart:?}"
-    );
+    assert!(restart <= later, "restart took {restart:?}");
     assert_ne!(a.host_info().pid, b.host_info().pid);
     assert!(a.host_info().version.unwrap().starts_with("3.2"));
 
@@ -216,7 +223,7 @@ fn kill_9_is_host_crashed_and_recover_restores_the_checkpoint() {
     b.new_document(&new_doc(40.0, 30.0)).unwrap();
 
     let pid = b.host_info().pid.unwrap();
-    unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+    sumi_core::sys::kill(pid);
     let e = b.call("_debug.layers", json!({}), &c).unwrap_err();
     assert_eq!(e.code, ErrorCode::HostCrashed, "{e:?}");
     assert!(!b.is_alive());
@@ -246,7 +253,7 @@ fn kill_9_is_host_crashed_and_recover_restores_the_checkpoint() {
     );
 
     let pid = b.host_info().pid.unwrap();
-    unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+    sumi_core::sys::kill(pid);
     assert_eq!(
         b.call("_debug.layers", json!({}), &c).unwrap_err().code,
         ErrorCode::HostCrashed
@@ -462,12 +469,25 @@ fn an_oriented_photo_stays_upright_through_crash_recovery() {
     std::fs::write(&jpg, with_orientation(&std::fs::read(&jpg).unwrap(), 6)).unwrap();
 
     let info = b.open_document(&jpg).unwrap();
-    assert_eq!((info.width, info.height), (20.0, 40.0));
+    if (info.width, info.height) != (20.0, 40.0) {
+        let head = std::fs::read(&jpg).unwrap();
+        let again = b.open_document(&jpg).unwrap();
+        panic!(
+            "opened {}x{} with warnings {:?}; the file starts {:02x?}; opened again: {}x{} with {:?}",
+            info.width,
+            info.height,
+            info.warnings,
+            &head[..12.min(head.len())],
+            again.width,
+            again.height,
+            again.warnings
+        );
+    }
     assert_eq!(info.warnings[0]["code"], "rotated");
     let cp = rt.dir.path().join("sessions/o/checkpoint.xcf");
     b.checkpoint_write(&cp).unwrap();
     let pid = b.host_info().pid.unwrap();
-    unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+    sumi_core::sys::kill(pid);
     b.call("_debug.layers", json!({}), &c).unwrap_err();
     let info = b.recover(Some(&cp)).unwrap().expect("restored");
     assert_eq!((info.width, info.height), (20.0, 40.0));

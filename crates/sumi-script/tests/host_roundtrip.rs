@@ -1,39 +1,62 @@
-//! Needs a real Inkscape: runs only with SUMI_HOST_TESTS=1.
+//! Needs a real Inkscape: ignored unless SUMI_HOST_TESTS=1.
 mod common;
 use common::*;
-use std::path::Path;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use sumi_script::ScriptEngine;
 
+fn inkscape() -> PathBuf {
+    sumi_core::default_binary("SUMI_INKSCAPE_BINARY")
+}
+
+/// Where the installation keeps its examples: `<prefix>/share/inkscape/examples` on Windows, `Contents/Resources/...` in
+/// the macOS app bundle, `/usr/share/...` elsewhere.
+fn examples_dir() -> PathBuf {
+    let bin = inkscape();
+    let prefix = bin.parent().and_then(Path::parent);
+    match prefix {
+        Some(p) if cfg!(windows) => p.join("share/inkscape/examples"),
+        Some(p) if cfg!(target_os = "macos") => p.join("Resources/share/inkscape/examples"),
+        _ => PathBuf::from("/usr/share/inkscape/examples"),
+    }
+}
+
 fn render(svg: &Path, png: &Path, profile: &Path) -> bool {
-    let st = Command::new("timeout")
-        .args([
-            "-k",
-            "5",
-            "90",
-            "inkscape",
-            "--export-type=png",
-            "--export-width=400",
-        ])
+    sumi_core::testing::require_private_home();
+    let mut child = Command::new(inkscape())
+        .args(["--export-type=png", "--export-width=400"])
         .arg(format!("--export-filename={}", png.display()))
         .arg(svg)
         .env("INKSCAPE_PROFILE_DIR", profile)
+        .env("DBUS_SESSION_BUS_ADDRESS", "disabled:")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status()
+        .spawn()
         .expect("spawn inkscape");
-    st.success() && png.exists()
+    let deadline = Instant::now() + Duration::from_secs(if cfg!(windows) { 180 } else { 90 });
+    loop {
+        match child.try_wait().unwrap() {
+            Some(st) => return st.success() && png.exists(),
+            None if Instant::now() > deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+            None => std::thread::sleep(Duration::from_millis(50)),
+        }
+    }
 }
 
 fn read_example(p: &Path) -> Option<String> {
     if p.extension().is_some_and(|e| e == "svgz") {
-        let out = Command::new("gzip").arg("-dc").arg(p).output().ok()?;
-        return out
-            .status
-            .success()
-            .then(|| String::from_utf8_lossy(&out.stdout).into_owned());
+        let mut text = String::new();
+        flate2::read::GzDecoder::new(std::fs::File::open(p).ok()?)
+            .read_to_string(&mut text)
+            .ok()?;
+        return Some(text);
     }
     std::fs::read_to_string(p).ok()
 }
@@ -41,13 +64,13 @@ fn read_example(p: &Path) -> Option<String> {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn inkscape_examples_roundtrip_through_the_engine_pixel_identically() {
-    let dir = Path::new("/usr/share/inkscape/examples");
+    let dir = examples_dir();
     assert!(dir.is_dir(), "{} not found", dir.display());
     let work = tempfile::tempdir().unwrap();
     let profile = work.path().join("profile");
     std::fs::create_dir(&profile).unwrap();
     // Copy the examples so relative references resolve next to the round-tripped files.
-    for ent in std::fs::read_dir(dir).unwrap().flatten() {
+    for ent in std::fs::read_dir(&dir).unwrap().flatten() {
         let p = ent.path();
         if p.is_file() {
             std::fs::copy(&p, work.path().join(ent.file_name())).unwrap();
@@ -56,7 +79,7 @@ fn inkscape_examples_roundtrip_through_the_engine_pixel_identically() {
     let mut engine = ScriptEngine::new().unwrap();
     let mut checked = 0;
     let mut failures = Vec::new();
-    let mut names: Vec<_> = std::fs::read_dir(dir)
+    let mut names: Vec<_> = std::fs::read_dir(&dir)
         .unwrap()
         .flatten()
         .map(|e| e.path())

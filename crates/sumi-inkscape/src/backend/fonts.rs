@@ -3,8 +3,8 @@
 
 use super::*;
 use std::collections::BTreeMap;
-use std::os::unix::process::CommandExt;
 use std::sync::mpsc;
+use sumi_core::sys;
 
 const FORMAT: &str =
     "%{family}\t%{familylang}\t%{weight}\t%{slant}\t%{width}\t%{color}\t%{outline}\t%{charset}\n";
@@ -20,6 +20,14 @@ const ENV: &[&str] = &[
     "FONTCONFIG_FILE",
     "FONTCONFIG_PATH",
     "FONTCONFIG_SYSROOT",
+    // Windows: the library loads from beside Inkscape and looks for fonts in the user's profile.
+    "SUMI_INKSCAPE_BINARY",
+    "SystemRoot",
+    "windir",
+    "ProgramFiles",
+    "USERPROFILE",
+    "LOCALAPPDATA",
+    "APPDATA",
 ];
 
 pub(crate) struct Face {
@@ -203,15 +211,17 @@ fn run(binary: &Path) -> SumiResult<String> {
         .env("LC_ALL", "C.UTF-8")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .process_group(0);
+        .stderr(Stdio::null());
     for k in ENV {
         if let Some(v) = std::env::var_os(k) {
             cmd.env(k, v);
         }
     }
-    let mut child = cmd
-        .spawn()
+    let how = sys::Spawn {
+        group: true,
+        ..Default::default()
+    };
+    let mut child = sys::spawn(&mut cmd, how)
         .map_err(|e| unavailable(binary, format!("{}: {e}", binary.display())))?;
     let stdout = child.stdout.take().expect("piped");
     let (tx, rx) = mpsc::channel();
@@ -221,8 +231,7 @@ fn run(binary: &Path) -> SumiResult<String> {
         let _ = tx.send(ok.map(|_| out));
     });
     let out = rx.recv_timeout(TIMEOUT);
-    // SAFETY: the child has not been reaped, so its process group id is still ours.
-    unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
+    sys::kill_group(child.id());
     let status = child.wait();
     let out = match out {
         Ok(Ok(o)) if o.len() <= MAX_OUT => o,
@@ -342,6 +351,31 @@ pub(crate) fn list(b: &mut InkscapeBackend, params: &Value) -> SumiResult<Value>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With sumi-fc's fc-list and Inkscape's fontconfig, the real list parses and answers.
+    #[test]
+    #[cfg_attr(
+        not(windows),
+        ignore = "Windows only: sumi-fc's sumi-fc-list.exe reads Inkscape's fontconfig"
+    )]
+    #[cfg_attr(
+        all(windows, not(sumi_hosts)),
+        ignore = "needs SUMI_HOST_TESTS=1, Inkscape, and SUMI_FC_LIST_BINARY set to sumi-fc-list.exe"
+    )]
+    fn windows_fonts_come_through_sumi_fc() {
+        sumi_core::testing::require_private_home();
+        let bin = std::path::PathBuf::from(
+            std::env::var_os("SUMI_FC_LIST_BINARY").expect("SUMI_FC_LIST_BINARY"),
+        );
+        assert!(bin.is_file(), "{} is not there", bin.display());
+        let faces: Vec<Face> = run(&bin).unwrap().lines().filter_map(parse_line).collect();
+        assert!(faces.len() > 100, "{} faces", faces.len());
+        let arial = pick(&faces, "Arial", 400, "normal").expect("Arial is installed");
+        assert!(arial.has('A') && !arial.has('\u{1F319}'));
+        assert!(pick(&faces, "NoSuchFontXyz", 400, "normal").is_none());
+        let found = families(&faces, Some("segoe"), None);
+        assert!(!found.is_empty(), "{found:?}");
+    }
 
     #[test]
     fn parses_static_and_variable_faces() {

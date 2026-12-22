@@ -76,6 +76,9 @@ fn kill(pid: Option<u32>) {
 fn strike(env: &Env, who: Who) {
     let daemon = daemon_pid(env);
     // Quickly: a stage may last only some milliseconds.
+    #[cfg(target_os = "macos")]
+    let host = daemon.and_then(|d| sumi_core::sys::descendants(d).first().copied());
+    #[cfg(not(target_os = "macos"))]
     let host = daemon.and_then(|d| {
         std::fs::read_dir(format!("/proc/{d}/task"))
             .ok()?
@@ -348,6 +351,14 @@ fn told(o: &Out) -> u64 {
         return 0;
     }
     let e = o.err();
+    // A successor killed before it could take the request ran nothing; the next one tells.
+    if e["code"] == "HOST_UNAVAILABLE"
+        && e["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("exited at startup"))
+    {
+        return 0;
+    }
     assert_eq!(e["code"], "HOST_CRASHED", "{}{}", o.stdout, o.stderr);
     let d = &e["details"];
     if d["reason"] == "daemon"

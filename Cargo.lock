@@ -557,6 +557,7 @@ dependencies = [
  "serde_json",
  "sumi-core",
  "sumi-daemon",
+ "sumi-fake",
  "sumi-mcp",
  "sumi-protocol",
  "sumi-spec",
@@ -572,6 +573,7 @@ dependencies = [
  "serde_json",
  "sumi-protocol",
  "tempfile",
+ "windows-sys",
 ]
 
 [[package]]
@@ -582,6 +584,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sumi-core",
+ "sumi-fake",
  "sumi-gimp",
  "sumi-imaging",
  "sumi-inkscape",
@@ -604,15 +607,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "sumi-fake"
+version = "0.3.2"
+dependencies = [
+ "serde_json",
+ "sumi-core",
+ "tempfile",
+]
+
+[[package]]
+name = "sumi-fc"
+version = "0.3.2"
+dependencies = [
+ "sumi-core",
+]
+
+[[package]]
 name = "sumi-gimp"
 version = "0.3.2"
 dependencies = [
  "base64",
  "gif",
- "libc",
  "serde",
  "serde_json",
  "sumi-core",
+ "sumi-fake",
  "sumi-protocol",
  "sumi-spec",
  "tempfile",
@@ -635,13 +654,14 @@ name = "sumi-inkscape"
 version = "0.3.2"
 dependencies = [
  "base64",
+ "flate2",
  "image",
- "libc",
  "miniz_oxide 0.8.9",
  "roxmltree",
  "serde",
  "serde_json",
  "sumi-core",
+ "sumi-fake",
  "sumi-protocol",
  "sumi-script",
  "sumi-spec",
@@ -675,6 +695,7 @@ dependencies = [
 name = "sumi-script"
 version = "0.3.2"
 dependencies = [
+ "flate2",
  "icu_segmenter",
  "image",
  "libc",

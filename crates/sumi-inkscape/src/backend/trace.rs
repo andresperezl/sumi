@@ -7,9 +7,9 @@
 
 use super::*;
 use std::io::Cursor;
-use std::os::unix::process::CommandExt;
 use std::process::Child;
 use std::sync::atomic::{AtomicBool, Ordering};
+use sumi_core::sys;
 
 const MAX_SIDE: u32 = 65_535;
 /// Held per pixel while decoding: RGBA, RGBA again, and one value.
@@ -244,16 +244,9 @@ fn tagged_linear(png: &[u8]) -> bool {
 }
 
 fn decode(path: &Path, alpha_source: bool, linear: Option<bool>) -> SumiResult<Ink> {
-    // O_NONBLOCK so that opening a FIFO or device cannot hang the daemon; the type is checked on
-    // the open descriptor, not on the name.
-    let mut file = {
-        use std::os::unix::fs::OpenOptionsExt;
-        std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NONBLOCK)
-            .open(path)
-    }
-    .map_err(|e| match e.kind() {
+    // A FIFO or device must not hang the daemon; the type is checked on the open file, not on the
+    // name.
+    let mut file = sys::open_without_waiting(path).map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => {
             SumiError::not_found(format!("{}: not found", path.display()))
         }
@@ -422,7 +415,11 @@ pub(crate) fn locate(binary: &Path) -> SumiResult<Potrace> {
         SumiError::host_unavailable(format!(
             "inkscape.trace needs potrace, which is not usable: {why}"
         ))
-        .with_hint("Install potrace 1.16 (`pacman -S potrace`, `apt install potrace`) or point SUMI_POTRACE_BINARY at it; `sumi doctor` reports the state. Nothing else in sumi needs it.")
+        .with_hint(if cfg!(windows) {
+            "Download potrace 1.16 for Windows from potrace.sourceforge.net, put potrace.exe on PATH or point SUMI_POTRACE_BINARY at it; `sumi doctor` reports the state. Nothing else in sumi needs it."
+        } else {
+            "Install potrace 1.16 (`pacman -S potrace`, `apt install potrace`, `brew install potrace`) or point SUMI_POTRACE_BINARY at it; `sumi doctor` reports the state. Nothing else in sumi needs it."
+        })
         .with_detail("binary", json!(binary))
     };
     if !binary.is_absolute() {
@@ -433,24 +430,20 @@ pub(crate) fn locate(binary: &Path) -> SumiResult<Potrace> {
     }
     let meta =
         std::fs::metadata(binary).map_err(|e| missing(format!("{}: {e}", binary.display())))?;
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if !meta.is_file() || meta.permissions().mode() & 0o111 == 0 {
-            return Err(missing(format!(
-                "{} is not an executable file",
-                binary.display()
-            )));
-        }
+    if !sys::executable(&meta) {
+        return Err(missing(format!(
+            "{} is not an executable file",
+            binary.display()
+        )));
     }
-    let out = Command::new(binary)
-        .arg("--version")
+    let mut cmd = Command::new(binary);
+    cmd.arg("--version")
         .env_clear()
         .env("LC_ALL", "C")
         .stdin(Stdio::null())
         .stderr(Stdio::null())
-        .stdout(Stdio::piped())
-        .output()
-        .map_err(|e| missing(format!("{}: {e}", binary.display())))?;
+        .stdout(Stdio::piped());
+    let out = sys::output(&mut cmd).map_err(|e| missing(format!("{}: {e}", binary.display())))?;
     let text = String::from_utf8_lossy(&out.stdout);
     let line = text.lines().next().unwrap_or("").trim();
     if !line.starts_with("potrace 1.") {
@@ -508,37 +501,21 @@ impl Potrace {
             .current_dir(cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .process_group(0);
-        let daemon_pid = std::process::id() as libc::pid_t;
-        let memory = sumi_core::memory::physical_memory();
-        // SAFETY: only async-signal-safe libc calls between fork and exec.
-        unsafe {
-            cmd.pre_exec(move || {
-                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
-                if libc::getppid() != daemon_pid {
-                    libc::_exit(1);
-                }
-                let lim = |res: libc::__rlimit_resource_t, v: u64| {
-                    let l = libc::rlimit {
-                        rlim_cur: v,
-                        rlim_max: v,
-                    };
-                    libc::setrlimit(res, &l);
-                };
-                lim(libc::RLIMIT_CORE, 0);
-                lim(libc::RLIMIT_CPU, cpu);
-                lim(libc::RLIMIT_AS, memory);
-                lim(libc::RLIMIT_NOFILE, 32);
-                lim(libc::RLIMIT_FSIZE, 1 << 20);
-                Ok(())
-            });
-        }
-        let mut child = cmd.spawn().map_err(|e| {
+            .stderr(Stdio::piped());
+        let how = sys::Spawn {
+            group: true,
+            die_with_us: true,
+            detach: false,
+            limits: Some(sys::Limits {
+                cpu,
+                memory: sumi_core::memory::physical_memory(),
+            }),
+        };
+        let mut child = sys::spawn(&mut cmd, how).map_err(|e| {
             SumiError::host_unavailable(format!("cannot start {}: {e}", self.binary.display()))
                 .with_hint("Check SUMI_POTRACE_BINARY and `sumi doctor`.")
         })?;
-        let pgid = child.id() as libc::pid_t;
+        let pid = child.id();
         let mut stdin = child.stdin.take().expect("piped");
         let mut stdout = child.stdout.take().expect("piped");
         let mut stderr = child.stderr.take().expect("piped");
@@ -585,13 +562,12 @@ impl Potrace {
             let _ = etx.send(keep);
         });
         let kill_group = |child: &mut Child| {
-            // SAFETY: the child has not been reaped, so its process group id is still ours.
-            unsafe { libc::kill(-pgid, libc::SIGKILL) };
+            sys::kill_group(pid);
             child.wait().ok()
         };
         let mut failure: Option<SumiError> = None;
         let status = loop {
-            match exited(pgid) {
+            match sys::exited(pid) {
                 // Whatever potrace left behind in its group goes with it, before the leader is
                 // reaped and the group id could be reused.
                 Ok(true) => break kill_group(&mut child),
@@ -607,7 +583,7 @@ impl Potrace {
                 break None;
             }
             if Instant::now() >= until {
-                failure = Some(timeout_error(Some(pgid)));
+                failure = Some(timeout_error(Some(pid)));
                 kill_group(&mut child);
                 break None;
             }
@@ -654,32 +630,13 @@ impl Potrace {
     }
 }
 
-/// Whether `pid` has exited, without reaping it (so its process group id stays reserved).
-fn exited(pid: libc::pid_t) -> std::io::Result<bool> {
-    // SAFETY: waitid writes only into the zeroed siginfo we own.
-    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-    let r = unsafe {
-        libc::waitid(
-            libc::P_PID,
-            pid as libc::id_t,
-            &mut info,
-            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
-        )
-    };
-    if r != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    // SAFETY: si_pid is valid for the CLD_* codes waitid reports; it is 0 if nothing changed.
-    Ok(unsafe { info.si_pid() } != 0)
-}
-
-fn timeout_error(pgid: Option<libc::pid_t>) -> SumiError {
+fn timeout_error(pid: Option<u32>) -> SumiError {
     let mut e = SumiError::timeout(
         "potrace did not finish in time and was killed (the document is unchanged)",
     )
     .with_hint("Trace a smaller image, raise turdsize, or set optimize_curves false.")
     .with_detail("reason", json!("timeout"));
-    if let Some(p) = pgid {
+    if let Some(p) = pid {
         e = e.with_detail("pid", json!(p));
     }
     e

@@ -13,7 +13,15 @@ fn start_is_fast_and_documents_open_and_save() {
     r.b.start().unwrap();
     let ms = t.elapsed().as_millis();
     println!("start: {ms} ms, version {:?}", r.b.host_info().version);
-    assert!(ms <= 1000, "start took {ms} ms");
+    // Inkscape starts more slowly on macOS and Windows than on Linux.
+    let allowed = if cfg!(windows) {
+        4000
+    } else if cfg!(target_os = "macos") {
+        3000
+    } else {
+        1000
+    };
+    assert!(ms <= allowed, "start took {ms} ms");
     assert!(r.b.is_alive());
     assert!(r.b.host_info().version.unwrap().starts_with("1.4"));
     assert!(r.b.start().is_ok(), "start is idempotent");
@@ -207,7 +215,7 @@ fn killing_inkscape_recovers_with_identical_text() {
     let (p1, _) = r.preview("p1.png", 200);
     let pid = r.b.host_info().pid.unwrap();
     let before = r.text();
-    unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+    sumi_core::sys::kill(pid);
     std::thread::sleep(std::time::Duration::from_millis(200));
     assert!(!r.b.is_alive());
     assert!(p1.exists());
@@ -232,7 +240,7 @@ fn killing_inkscape_recovers_with_identical_text() {
     let pid2 = r.b.host_info().pid.unwrap();
     assert_ne!(pid, pid2);
     // crash in the middle of a call: kill, then the call that notices reports HOST_CRASHED or recovers
-    unsafe { libc::kill(pid2 as i32, libc::SIGKILL) };
+    sumi_core::sys::kill(pid2);
     let _ = r.call("inkscape.query", json!({}));
     assert_eq!(r.text(), before);
     r.b.shutdown().unwrap();

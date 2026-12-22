@@ -2,13 +2,13 @@
 //! parking and restarts, without waking, creating or keeping alive any.
 
 use crate::history::{FILE, Story, change_line, frame_line, look_back, session_line};
-use crate::util::{flock_exclusive, now_ms, open_lock_file};
+use crate::util::{now_ms, open_lock_file, try_lock};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use std::os::unix::net::UnixStream;
 use std::sync::mpsc::{RecvTimeoutError, SyncSender, sync_channel};
 use std::time::{Duration, Instant, SystemTime};
 use sumi_core::runtime::{RuntimeLayout, SessionManifest, SessionState, validate_session_name};
+use sumi_core::sys::UnixStream;
 use sumi_core::{ErrorCode, SumiError, SumiResult};
 use sumi_protocol::framing::{read_frame, write_frame};
 use sumi_protocol::messages::SILENCE_LIMIT;
@@ -34,7 +34,7 @@ pub fn history(rt: &RuntimeLayout, session: &str, params: &Value) -> SumiResult<
 
 fn daemon_lives(rt: &RuntimeLayout, name: &str) -> bool {
     !open_lock_file(&rt.lock_path(name))
-        .and_then(|l| flock_exclusive(&l, false))
+        .and_then(|l| try_lock(&l))
         .unwrap_or(false)
 }
 

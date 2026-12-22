@@ -39,10 +39,8 @@ fn public_sanitize_function() {
     assert!(sumi_inkscape::sanitize_references(&rel, Some(dir.path()), &[]).is_empty());
     assert!(!sumi_inkscape::sanitize_references(&rel, None, &[]).is_empty());
     let elsewhere = tempfile::tempdir().unwrap();
-    let abs = wrap(&format!(
-        r#"<image href="{}/a.png"/>"#,
-        dir.path().display()
-    ));
+    let slashed = dir.path().display().to_string().replace('\\', "/");
+    let abs = wrap(&format!(r#"<image href="{slashed}/a.png"/>"#));
     assert!(!sumi_inkscape::sanitize_references(&abs, Some(elsewhere.path()), &[]).is_empty());
     assert!(
         sumi_inkscape::sanitize_references(
@@ -87,8 +85,8 @@ fn hostile_documents_are_refused_everywhere() {
     }
     let docdir = tempfile::tempdir().unwrap();
     std::fs::create_dir(docdir.path().join("sub")).unwrap();
-    std::os::unix::fs::symlink(&secret, docdir.path().join("link.png")).unwrap();
-    std::os::unix::fs::symlink(outside.path(), docdir.path().join("up")).unwrap();
+    sumi_core::sys::symlink(&secret, docdir.path().join("link.png")).unwrap();
+    sumi_core::sys::symlink(outside.path(), docdir.path().join("up")).unwrap();
     std::fs::write(
         docdir.path().join("evil.svg"),
         wrap(&format!(
@@ -107,6 +105,7 @@ fn hostile_documents_are_refused_everywhere() {
     )
     .unwrap();
     let ctl_png = docdir.path().join("control.png");
+    sumi_core::testing::require_private_home();
     let st = Command::new("inkscape")
         .arg(format!("--export-filename={}", ctl_png.display()))
         .arg(&ctl)
@@ -401,8 +400,12 @@ fn what_is_checked_is_what_inkscape_reads() {
     std::fs::create_dir(outside.path().join("d")).unwrap();
     png(&outside.path().join("i.png"), [255, 0, 0]);
     let root = r.path("");
-    let root = root.to_str().unwrap().trim_end_matches('/').to_string();
-    std::os::unix::fs::symlink(outside.path().join("d"), r.path("link")).unwrap();
+    let root = root.to_str().unwrap().replace('\\', "/");
+    let root = root.trim_end_matches('/').to_string();
+    let file_url = if cfg!(windows) { "file:///" } else { "file://" };
+    // `?` cannot be in a Windows file name.
+    let nameable = |n: &&str| !(cfg!(windows) && n.contains('?'));
+    sumi_core::sys::symlink(outside.path().join("d"), r.path("link")).unwrap();
     png(&r.path("i.png"), green);
     for name in [
         "ha#sh.png",
@@ -411,7 +414,10 @@ fn what_is_checked_is_what_inkscape_reads() {
         "per%cent.png",
         "a%23b.png",
         "x%2541.png",
-    ] {
+    ]
+    .into_iter()
+    .filter(nameable)
+    {
         png(&r.path(name), blue);
     }
     png(&r.path("pctA.png"), green);
@@ -419,7 +425,7 @@ fn what_is_checked_is_what_inkscape_reads() {
     let out = outside.path().to_str().unwrap();
     // A literal name that looks like a traversal, and a literal symlink that leads out.
     png(&r.path("%2e%2e%2fsecret.png"), blue);
-    std::os::unix::fs::symlink(&secret, r.path("out%41.png")).unwrap();
+    sumi_core::sys::symlink(&secret, r.path("out%41.png")).unwrap();
     png(&r.path("outA.png"), green);
 
     let svg = |attrs: &str| {
@@ -428,11 +434,22 @@ fn what_is_checked_is_what_inkscape_reads() {
         )
     };
     let refused = |r: &mut Rig, attrs: String| {
+        // Windows takes `link/..` out of a path before it looks at the file system, so what is read
+        // there is `i.png` of the allowed directory, as the picture shows (not red).
         let doc = svg(&attrs);
         r.open_text("c.svg", &doc);
         let out = r.path("c.png");
         let _ = std::fs::remove_file(&out);
         let got = r.export("c.png", "png", json!({}));
+        if cfg!(windows) && attrs.contains("link/") {
+            assert!(got.is_ok(), "{attrs}: {got:?}");
+            assert!(
+                near(pixel(&out, 4, 4), [0, 255, 0, 255], 1),
+                "{attrs}: {:?}",
+                pixel(&out, 4, 4)
+            );
+            return;
+        }
         match got {
             Err(e) => assert_eq!(e.code, ErrorCode::PermissionDenied, "{attrs}: {e}"),
             Ok(_) => panic!("accepted: {attrs}: {:?}", pixel(&out, 4, 4)),
@@ -443,7 +460,7 @@ fn what_is_checked_is_what_inkscape_reads() {
         "%2e%2e%2fsecret-not-here.png".to_string(),
         "%2e%2e/secret.png".to_string(),
         format!("{root}/link/../i.png"),
-        format!("file://{root}/link/../i.png"),
+        format!("{file_url}{root}/link/../i.png"),
         format!("{root}/link/%2e%2e/i.png"),
         "out%41.png".to_string(),
     ] {
@@ -482,7 +499,10 @@ fn what_is_checked_is_what_inkscape_reads() {
         "a%23b.png",
         "x%2541.png",
         "%2e%2e%2fsecret.png",
-    ] {
+    ]
+    .into_iter()
+    .filter(nameable)
+    {
         assert_eq!(drawn(&mut r, &format!(r#"href="{name}""#)), blue, "{name}");
         assert_eq!(
             drawn(&mut r, &format!(r#"href="{root}/{name}""#)),
@@ -511,7 +531,7 @@ fn geometry_commands_keep_the_references_as_written() {
     for name in ["ha#sh.png", "pct%41.png", "p q.png"] {
         std::fs::copy(png, r.path(name)).unwrap();
     }
-    let abs = r.path("p q.png").display().to_string();
+    let abs = r.path("p q.png").display().to_string().replace('\\', "/");
     let hrefs = ["ha#sh.png", "pct%41.png", "./p%20q.png", abs.as_str()];
     let images: String = hrefs
         .iter()

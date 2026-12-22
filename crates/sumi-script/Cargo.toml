@@ -21,5 +21,7 @@ sumi-protocol.workspace = true
 sumi-spec.workspace = true
 
 [dev-dependencies]
+flate2 = "1"
+sumi-core.workspace = true
 image.workspace = true
 tempfile.workspace = true

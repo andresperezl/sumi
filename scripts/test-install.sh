@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Tests install.sh with a release built by scripts/build-release.sh, in temporary directories: install,
-# run, install again, update, refusals, uninstall. With GIMP and Inkscape installed it also draws.
+# run, install again, update, refusals, uninstall. With GIMP and Inkscape installed it also draws;
+# SUMI_TEST_HOSTS=1 makes that a requirement. Runs on Linux and macOS.
 # Usage: scripts/test-install.sh [DIR]   (DIR holds the archive and SHA256SUMS; default dist)
 set -euo pipefail
 release=$(cd "${1:-dist}" && pwd)
 repo=$(cd "$(dirname "$0")/.." && pwd)
 t=$(mktemp -d)
+# private-home: HOME is a scratch directory here, so nothing the programs write reaches the real one.
 export HOME="$t/home" SUMI_RUNTIME_DIR="$t/run" SUMI_RELEASE_URL="$release"
 unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME SUMI_PREFIX SUMI_INSTALL SUMI_INSTALL_VERSION
 mkdir "$HOME"
@@ -22,8 +24,9 @@ refused() { # refused WORDS [ARGS]: the install fails and says WORDS
   grep -qF -- "$words" <<<"$out" || fail "expected '$words', got: $out"
 }
 
-archive=$(basename "$release"/sumi-*-linux-x86_64.tar.gz)
-version=${archive#sumi-}; version=${version%-linux-x86_64.tar.gz}
+case "$(uname -s)" in Darwin) platform=macos-arm64 ;; *) platform=linux-x86_64 ;; esac
+archive=$(basename "$release"/sumi-*-$platform.tar.gz)
+version=${archive#sumi-}; version=${version%-$platform.tar.gz}
 
 install
 [ "$("$sumi" --version)" = "sumi $version" ] || fail "wrong version"
@@ -31,6 +34,13 @@ install
 [ -s "$prefix/current/THIRD-PARTY-LICENSES" ] || fail "no licences"
 [ ! -e "$HOME/.sumi" ] || fail "installing made ~/.sumi"
 ok "installed $version"
+
+if [ "$platform" = macos-arm64 ]; then
+  bin=$prefix/current/bin/sumi
+  ! xattr -p com.apple.quarantine "$bin" >/dev/null 2>&1 || fail "the installed binary is marked as downloaded"
+  codesign -dv "$bin" 2>&1 | grep -q "Signature=adhoc" || fail "the binary has no ad-hoc signature"
+  ok "not marked as downloaded, signed ad hoc by the linker"
+fi
 
 if "$sumi" doctor >/dev/null; then
   "$sumi" --session t session.new --backend gimp --width 64 --height 64 >/dev/null
@@ -42,6 +52,9 @@ if "$sumi" doctor >/dev/null; then
   [ -s "$t/a.png" ] && [ -s "$t/b.png" ] || fail "nothing drawn"
   "$sumi" session.stop_all >/dev/null
   ok "a session in each program"
+elif [ "${SUMI_TEST_HOSTS:-}" = 1 ]; then
+  "$sumi" doctor --pretty >&2 || true
+  fail "SUMI_TEST_HOSTS=1, but sumi doctor does not find GIMP and Inkscape"
 else
   "$sumi" --session t session.ping >/dev/null
   "$sumi" --session t session.close >/dev/null
@@ -90,6 +103,6 @@ install uninstall
 [ ! -e "$prefix" ] || fail "$prefix is still there"
 # What is left in the home after doctor, a session in each program and uninstalling: only the caches
 # the libraries under GIMP and Inkscape keep for any program that uses them.
-left=$(cd "$HOME" && find . ! -type d | sed 's|^\./||' | grep -vE '^\.cache/(fontconfig|babl|gegl-0\.4)/' || true)
+left=$(cd "$HOME" && find . ! -type d | sed 's|^\./||' | grep -vE '^(\.cache/(fontconfig|babl|gegl-0\.4)|Library/Caches/GIMP/3\.2/fontconfig)/' || true)
 [ -z "$left" ] || fail "left in the home: $left"
 ok "uninstalled; only library caches are left in the home"

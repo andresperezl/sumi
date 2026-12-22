@@ -129,25 +129,35 @@ impl InkscapeBackend {
             .runtime
             .host_data_home()
             .map_err(|e| SumiError::io(format!("{}: {e}", self.env.runtime.root.display())))?;
+        let home = self
+            .env
+            .runtime
+            .host_home()
+            .map_err(|e| SumiError::io(format!("{}: {e}", self.env.runtime.root.display())))?;
         // Version and action list come from short-lived processes; run them while the shell boots.
         let probe = first.then(|| {
-            let (bin, profile, data) = (bin.clone(), profile.clone(), data.clone());
+            let (bin, profile, data, home) =
+                (bin.clone(), profile.clone(), data.clone(), home.clone());
+            let (tx, rx) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
-                let v = run_capture(&bin, &profile, &data, &["--version"]);
-                let a = run_capture(&bin, &profile, &data, &["--action-list"]);
-                (v, a)
-            })
+                let v = run_capture(&bin, &profile, &data, home.as_deref(), &["--version"]);
+                let a = run_capture(&bin, &profile, &data, home.as_deref(), &["--action-list"]);
+                let _ = tx.send((v, a));
+            });
+            rx
         });
         let sh = Shell::spawn(
             &bin,
             &profile,
             &data,
+            home.as_deref(),
             self.env.startup_timeout,
             &self.env.memory,
         )
         .map_err(SumiError::host_unavailable)?;
-        if let Some(h) = probe
-            && let Ok((v, a)) = h.join()
+        // Without an answer in time the start goes on with no version; the next start asks again.
+        if let Some(rx) = probe
+            && let Ok((v, a)) = rx.recv_timeout(self.env.startup_timeout)
         {
             self.version = v.and_then(|v| parse_version(&v));
             if let Some(a) = a {
@@ -453,7 +463,7 @@ impl InkscapeBackend {
         let scratch = self.scratch_dir()?;
         let mut ctx = sanitize::Ctx::new(Some(&scratch), &self.extra_allowed);
         if let Some(b) = &base
-            && let Ok(c) = b.canonicalize()
+            && let Ok(c) = sumi_core::paths::canonical(b)
         {
             ctx.allowed.push(c);
         }
@@ -529,16 +539,25 @@ pub(crate) fn sanitize_references(
 
 // ---------------------------------------------------------------------- helpers
 
-fn run_capture(bin: &Path, profile: &Path, data: &Path, args: &[&str]) -> Option<String> {
-    let out = Command::new(bin)
-        .args(args)
+fn run_capture(
+    bin: &Path,
+    profile: &Path,
+    data: &Path,
+    home: Option<&Path>,
+    args: &[&str],
+) -> Option<String> {
+    let mut cmd = Command::new(bin);
+    cmd.args(args)
         .env("INKSCAPE_PROFILE_DIR", profile)
         .env("XDG_DATA_HOME", data)
         .env("DBUS_SESSION_BUS_ADDRESS", "disabled:")
         .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    if let Some(home) = home {
+        cmd.env("HOME", home);
+    }
+    let out = sys::output(&mut cmd).ok()?;
     Some(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
@@ -571,51 +590,22 @@ fn parse_action_list(s: &str) -> Vec<(String, String)> {
 }
 
 pub(crate) fn gunzip_file(path: &Path, max: usize) -> Result<Vec<u8>, String> {
-    let mut child = Command::new("gzip")
-        .args(["-dc", "--"])
-        .arg(path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("cannot run gzip: {e}"))?;
+    let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut out = Vec::new();
-    let mut stdout = child.stdout.take().ok_or("no gzip output")?;
-    let n = (&mut stdout)
+    let n = flate2::read::GzDecoder::new(file)
         .take(max as u64 + 1)
         .read_to_end(&mut out)
-        .map_err(|e| e.to_string())?;
+        .map_err(|_| "not a valid gzip file".to_string())?;
     if n > max {
-        let _ = child.kill();
-        let _ = child.wait();
         return Err(format!("decompressed data exceeds {max} bytes"));
-    }
-    let st = child.wait().map_err(|e| e.to_string())?;
-    if !st.success() {
-        return Err("not a valid gzip file".into());
     }
     Ok(out)
 }
 
 pub(crate) fn gzip_bytes(data: &[u8]) -> Result<Vec<u8>, String> {
-    let mut child = Command::new("gzip")
-        .arg("-c")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("cannot run gzip: {e}"))?;
-    let mut stdin = child.stdin.take().ok_or("no gzip input")?;
-    let input = data.to_vec();
-    let writer = std::thread::spawn(move || {
-        let _ = stdin.write_all(&input);
-    });
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
-    let _ = writer.join();
-    if !out.status.success() {
-        return Err("gzip failed".into());
-    }
-    Ok(out.stdout)
+    let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    enc.write_all(data).map_err(|e| e.to_string())?;
+    enc.finish().map_err(|e| e.to_string())
 }
 
 fn read_svg_file(path: &Path, memory: &MemoryPolicy) -> SumiResult<String> {
@@ -664,7 +654,7 @@ pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> SumiResult<()> {
             .unwrap_or_default()
     ));
     std::fs::write(&tmp, data)
-        .and_then(|_| std::fs::rename(&tmp, path))
+        .and_then(|_| sumi_core::sys::replace(&tmp, path))
         .map_err(|e| {
             let _ = std::fs::remove_file(&tmp);
             SumiError::io(format!("{}: {e}", path.display()))
@@ -673,7 +663,7 @@ pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> SumiResult<()> {
 
 /// Move a scratch file to its destination (rename, or copy across file systems).
 pub(crate) fn place_file(src: &Path, dst: &Path) -> SumiResult<u64> {
-    if std::fs::rename(src, dst).is_err() {
+    if sumi_core::sys::replace(src, dst).is_err() {
         std::fs::copy(src, dst).map_err(|e| SumiError::io(format!("{}: {e}", dst.display())))?;
         let _ = std::fs::remove_file(src);
     }
@@ -925,7 +915,7 @@ impl Backend for InkscapeBackend {
     }
 
     fn allow_reference_dir(&mut self, dir: &Path) {
-        if let Ok(d) = dir.canonicalize()
+        if let Ok(d) = sumi_core::paths::canonical(dir)
             && !self.extra_allowed.contains(&d)
         {
             self.extra_allowed.push(d);

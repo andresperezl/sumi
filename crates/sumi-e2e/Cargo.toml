@@ -14,9 +14,9 @@ workspace = true
 [dependencies]
 serde_json.workspace = true
 tempfile.workspace = true
+sumi-core.workspace = true
 sumi-imaging.workspace = true
 
 [dev-dependencies]
-sumi-core.workspace = true
 sumi-daemon.workspace = true
 sumi-protocol.workspace = true

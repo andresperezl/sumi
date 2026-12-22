@@ -90,9 +90,14 @@ fn linkedom_bundle_loads_once_per_engine_under_60ms() {
 #[test]
 fn a_gimp_engine_never_loads_the_bundle() {
     let mut e = ScriptEngine::new().unwrap();
-    let t = Instant::now();
     e.run(&mut FakeHost::gimp(), &req("return 1")).unwrap();
-    assert!(t.elapsed() < Duration::from_millis(10), "{:?}", t.elapsed());
+    assert!(!e.dom_bundle_loaded());
+    e.run(
+        &mut FakeHost::inkscape("<svg xmlns=\"http://www.w3.org/2000/svg\"/>"),
+        &req("return 1"),
+    )
+    .unwrap();
+    assert!(e.dom_bundle_loaded());
 }
 
 #[test]

@@ -2,9 +2,8 @@
 //! (DESIGN.md §10.2). What GIMP swaps in between is GIMP's business.
 
 use crate::memory::{DISK_RESERVE_ENV, human};
+use crate::sys;
 use serde_json::{Value, json};
-use std::ffi::CString;
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use sumi_protocol::{SumiError, SumiResult};
 
@@ -24,19 +23,12 @@ impl Volume {
     /// The volume `dir` is, or will be, on.
     pub fn of(dir: &Path) -> Option<Volume> {
         let there = dir.ancestors().find(|p| p.exists())?;
-        let c = CString::new(there.as_os_str().as_bytes()).ok()?;
-        // SAFETY: statvfs writes into a zeroed struct we own.
-        unsafe {
-            let mut s: libc::statvfs = std::mem::zeroed();
-            (libc::statvfs(c.as_ptr(), &mut s) == 0).then(|| {
-                let unit = s.f_frsize as u64;
-                Volume {
-                    dir: dir.to_path_buf(),
-                    total: s.f_blocks as u64 * unit,
-                    free: s.f_bavail as u64 * unit,
-                }
-            })
-        }
+        let (total, free) = sys::disk_space(there)?;
+        Some(Volume {
+            dir: dir.to_path_buf(),
+            total,
+            free,
+        })
     }
 
     /// Too little left for a write that just failed to have had another reason.

@@ -2,9 +2,10 @@
 
 use serde_json::{Value, json};
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
+use sumi_core::default_binary;
 use sumi_core::runtime::RuntimeLayout;
 use sumi_daemon::client;
 use sumi_protocol::{SumiError, SumiResult};
@@ -106,12 +107,6 @@ pub fn stop_all(rt: &RuntimeLayout) -> SumiResult<Output> {
     Ok(Output::Json(json!({"stopped": client::stop_all(rt)?})))
 }
 
-fn binary(env: &str, default: &str) -> PathBuf {
-    std::env::var_os(env)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| default.into())
-}
-
 fn version_of(bin: &Path) -> Result<String, String> {
     // Inkscape writes a profile even for --version; one of its own keeps the check from leaving anything.
     let scratch = std::env::temp_dir().join(format!("sumi-doctor-{}", std::process::id()));
@@ -121,16 +116,21 @@ fn version_of(bin: &Path) -> Result<String, String> {
 }
 
 fn version_in(bin: &Path, scratch: &Path) -> Result<String, String> {
-    let mut child = Command::new(bin)
-        .arg("--version")
+    let mut cmd = Command::new(bin);
+    cmd.arg("--version")
         .env("INKSCAPE_PROFILE_DIR", scratch.join("profile"))
         .env("XDG_DATA_HOME", scratch.join("data"))
         // Concurrent Inkscape instances crash while registering on the session bus.
         .env("DBUS_SESSION_BUS_ADDRESS", "disabled:")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
+        .stderr(Stdio::null());
+    if let Ok(Some(home)) =
+        sumi_core::sys::host_home(&scratch.join("home"), sumi_core::sys::home().as_deref())
+    {
+        cmd.env("HOME", home);
+    }
+    let mut child = sumi_core::sys::spawn(&mut cmd, sumi_core::sys::Spawn::default())
         .map_err(|e| format!("{}: {e}", bin.display()))?;
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
@@ -182,7 +182,11 @@ fn potrace_check(bin: &Path) -> Value {
         Ok(line) => json!({"name": "potrace", "ok": false, "optional": true,
             "detail": format!("{} is not potrace 1.x ({line}); inkscape.trace is unavailable", bin.display())}),
         Err(e) => json!({"name": "potrace", "ok": false, "optional": true,
-            "detail": format!("{e}; inkscape.trace is unavailable (install potrace, e.g. `pacman -S potrace` or `apt install potrace`, or set SUMI_POTRACE_BINARY)")}),
+        "detail": format!("{e}; inkscape.trace is unavailable ({})", if cfg!(windows) {
+            "get potrace.exe from potrace.sourceforge.net and put it on PATH, or set SUMI_POTRACE_BINARY"
+        } else {
+            "install potrace, e.g. `pacman -S potrace`, `apt install potrace` or `brew install potrace`, or set SUMI_POTRACE_BINARY"
+        })}),
     }
 }
 
@@ -257,19 +261,11 @@ pub fn doctor(rt: &RuntimeLayout) -> SumiResult<(Value, bool)> {
     };
     let checks = vec![
         runtime,
-        host_check(
-            "gimp",
-            &binary("SUMI_GIMP_BINARY", "/usr/bin/gimp-console"),
-            "3.2",
-        ),
-        host_check(
-            "inkscape",
-            &binary("SUMI_INKSCAPE_BINARY", "/usr/bin/inkscape"),
-            "1.4",
-        ),
-        potrace_check(&binary("SUMI_POTRACE_BINARY", "/usr/bin/potrace")),
+        host_check("gimp", &default_binary("SUMI_GIMP_BINARY"), "3.2"),
+        host_check("inkscape", &default_binary("SUMI_INKSCAPE_BINARY"), "1.4"),
+        potrace_check(&default_binary("SUMI_POTRACE_BINARY")),
         memory_check(rt),
-        fc_list_check(&binary("SUMI_FC_LIST_BINARY", "/usr/bin/fc-list")),
+        fc_list_check(&default_binary("SUMI_FC_LIST_BINARY")),
     ];
     // Optional checks back single features, so their absence does not fail the check.
     let ok = checks

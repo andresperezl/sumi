@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs sumi for Linux x86_64 from its GitHub releases.
+# Installs sumi for Linux x86_64 or macOS on Apple silicon from its GitHub releases.
 #
 #   curl -fsSL https://raw.githubusercontent.com/andresperezl/sumi/main/install.sh | sh
 #   curl -fsSL https://raw.githubusercontent.com/andresperezl/sumi/main/install.sh | sh -s -- --version 0.3.2
@@ -14,14 +14,14 @@
 #                       instead of GitHub: a mirror or a local build (scripts/build-release.sh)
 #
 # The archive must match the release's SHA256SUMS. Both come from GitHub over HTTPS; releases are
-# not signed.
+# not signed. On macOS the program carries only the signature its linker gives it, which is enough for
+# a file fetched like this (curl marks nothing as downloaded, so Gatekeeper does not ask).
 #
 # An update unpacks the new version beside the old one and swaps current to it in one rename. The
 # previous version stays until the next update, because a running session may still use it.
 set -eu
 
 repo="andresperezl/sumi"
-platform="linux-x86_64"
 
 fail() {
   echo "sumi install: $*" >&2
@@ -62,6 +62,10 @@ check_version() {
   esac
 }
 
+sha256() {
+  if [ "$platform" = macos-arm64 ]; then shasum -a 256; else sha256sum; fi | cut -d ' ' -f 1
+}
+
 # fetch NAME: a file of the release into $tmp.
 fetch() {
   if [ -d "$base" ]; then
@@ -73,9 +77,16 @@ fetch() {
 
 check_system() {
   case "$(uname -s)-$(uname -m)" in
-    Linux-x86_64 | Linux-amd64) ;;
-    *) fail "there are builds for Linux x86_64 only, not for $(uname -s) $(uname -m)" ;;
+    Linux-x86_64 | Linux-amd64) platform=linux-x86_64 ;;
+    Darwin-arm64) platform=macos-arm64 ;;
+    *) fail "there are builds for Linux x86_64 and macOS on Apple silicon, not for $(uname -s) $(uname -m)" ;;
   esac
+  if [ "$platform" = macos-arm64 ]; then
+    for tool in curl tar gzip shasum; do
+      command -v "$tool" >/dev/null 2>&1 || fail "$tool is required"
+    done
+    return
+  fi
   libc="$(getconf GNU_LIBC_VERSION 2>/dev/null | sed -n 's/^glibc \([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2/p')"
   [ -n "$libc" ] || fail "sumi needs a distribution with glibc 2.36 or newer (not musl, as in Alpine)"
   major="${libc% *}"
@@ -97,7 +108,7 @@ download() {
   fi
   echo "Downloading sumi $version..."
   fetch "$archive" || fail "could not download $base/$archive"
-  actual="$(sha256sum < "$tmp/$archive" | cut -d ' ' -f 1)"
+  actual="$(sha256 < "$tmp/$archive")"
   [ "$expected" = "$actual" ] || fail "checksum mismatch for $archive (expected $expected, got $actual)"
   mkdir "$tmp/unpacked"
   tar -xzf "$tmp/$archive" -C "$tmp/unpacked"
@@ -112,7 +123,12 @@ download() {
   fi
   mv "$new" "$prefix/versions/$version"
   ln -s "versions/$version" "$tmp/current"
-  mv -T "$tmp/current" "$prefix/current"
+  # One rename, replacing the link itself and not moving into the directory it points to.
+  if [ "$platform" = macos-arm64 ]; then
+    mv -fh "$tmp/current" "$prefix/current"
+  else
+    mv -T "$tmp/current" "$prefix/current"
+  fi
   mv -f "$tmp/install.json" "$prefix/install.json"
 
   for old in "$prefix"/versions/*; do
@@ -148,8 +164,13 @@ report() {
       detail = $0; sub(/.*"detail": "/, "", detail); sub(/",?$/, "", detail)
       if (bad && !optional) print "  " name ": " detail
     }'
-  echo "sumi does not install GIMP or Inkscape. Get GIMP 3.2 and Inkscape 1.4 from your distribution, or point"
-  echo "SUMI_GIMP_BINARY (gimp-console) and SUMI_INKSCAPE_BINARY at them. Then run: sumi doctor"
+  if [ "$platform" = macos-arm64 ]; then
+    echo "sumi does not install GIMP or Inkscape. Get GIMP 3.2 from gimp.org and Inkscape 1.4 from inkscape.org into"
+    echo "/Applications, or point SUMI_GIMP_BINARY (gimp-console) and SUMI_INKSCAPE_BINARY at them. Then run: sumi doctor"
+  else
+    echo "sumi does not install GIMP or Inkscape. Get GIMP 3.2 and Inkscape 1.4 from your distribution, or point"
+    echo "SUMI_GIMP_BINARY (gimp-console) and SUMI_INKSCAPE_BINARY at them. Then run: sumi doctor"
+  fi
 }
 
 main() {

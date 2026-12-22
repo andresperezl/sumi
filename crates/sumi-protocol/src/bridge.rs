@@ -1,6 +1,6 @@
 //! Daemon <-> GIMP bridge protocol (the Python program running inside gimp-console).
 //!
-//! Transport: the daemon listens on a Unix socket and passes its path in `SUMI_BRIDGE_SOCK`;
+//! Transport: the daemon listens on a Unix socket (on Windows a named pipe) and passes its address in `SUMI_BRIDGE_SOCK`;
 //! the bridge connects. Framing: one JSON object per line (UTF-8, `\n`-terminated).
 //! The bridge sends [`BridgeHello`] first, then answers each [`BridgeRequest`] with exactly one
 //! [`BridgeResponse`] carrying the same id. One request is in flight at a time.

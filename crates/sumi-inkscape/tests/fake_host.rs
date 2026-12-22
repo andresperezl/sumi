@@ -1,39 +1,16 @@
-//! Failure handling against a scripted stand-in for `inkscape --shell` (hermetic: needs only /bin/sh).
+//! Failure handling against a scripted stand-in for `inkscape --shell` (hermetic: it is `sumi-fake`).
 mod common;
 use common::*;
 use serde_json::json;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use sumi_core::runtime::RuntimeLayout;
 use sumi_core::*;
+use sumi_fake::Fake;
 use sumi_inkscape::InkscapeBackend;
 
-const FAKE: &str = r#"#!/bin/sh
-MODE=__MODE__
-case "$1" in
-  --version) echo "Inkscape 1.4.4 (fake)"; exit 0;;
-  --action-list) printf 'select-by-id          :  Select by ID\nfile-open             :  Open file\n'; exit 0;;
-esac
-[ "$MODE" = "exit" ] && exit 3
-[ "$MODE" = "silent" ] && exec sleep 600
-printf '> '
-while IFS= read -r line; do
-  printf '%s\n' "$line"
-  case "$line" in
-    *hang*) sleep 600;;
-    *die*) kill -9 $$;;
-    *warn*) echo "InkscapeApplication::parse_actions: could not find action for: warn" >&2;;
-  esac
-  printf '> '
-done
-"#;
-
-fn fake(dir: &std::path::Path, mode: &str) -> PathBuf {
-    let p = dir.join(format!("fake-inkscape-{mode}"));
-    std::fs::write(&p, FAKE.replace("__MODE__", mode)).unwrap();
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-    p
+fn fake(mode: &str) -> Fake {
+    Fake::new(&format!("fake-inkscape-{mode}"))
 }
 
 fn backend(dir: &std::path::Path, bin: PathBuf) -> InkscapeBackend {
@@ -66,8 +43,8 @@ fn missing_binary_and_early_exit_are_host_unavailable() {
     let mut b = backend(dir.path(), dir.path().join("does-not-exist"));
     assert_eq!(b.start().unwrap_err().code, ErrorCode::HostUnavailable);
     assert!(!b.is_alive());
-    let f = fake(dir.path(), "exit");
-    let mut b = backend(dir.path(), f);
+    let f = fake("exit");
+    let mut b = backend(dir.path(), f.bin.clone());
     let e = b.start().unwrap_err();
     assert_eq!(e.code, ErrorCode::HostUnavailable, "{e:?}");
     assert!(e.message.contains("exited"), "{e:?}");
@@ -76,8 +53,8 @@ fn missing_binary_and_early_exit_are_host_unavailable() {
 #[test]
 fn silent_startup_times_out_and_leaves_no_process() {
     let dir = tempfile::tempdir().unwrap();
-    let f = fake(dir.path(), "silent");
-    let mut b = backend(dir.path(), f);
+    let f = fake("silent");
+    let mut b = backend(dir.path(), f.bin.clone());
     let t = Instant::now();
     let e = b.start().unwrap_err();
     assert_eq!(e.code, ErrorCode::HostUnavailable);
@@ -88,8 +65,8 @@ fn silent_startup_times_out_and_leaves_no_process() {
 #[test]
 fn a_hung_call_is_killed_and_the_next_call_restarts() {
     let dir = tempfile::tempdir().unwrap();
-    let f = fake(dir.path(), "normal");
-    let mut b = backend(dir.path(), f);
+    let f = fake("normal");
+    let mut b = backend(dir.path(), f.bin.clone());
     open_doc(&mut b, dir.path());
     b.start().unwrap();
     let pid1 = b.host_info().pid.unwrap();
@@ -131,8 +108,8 @@ fn a_hung_call_is_killed_and_the_next_call_restarts() {
 #[test]
 fn a_dying_host_reports_host_crashed_and_recover_restarts_it() {
     let dir = tempfile::tempdir().unwrap();
-    let f = fake(dir.path(), "normal");
-    let mut b = backend(dir.path(), f);
+    let f = fake("normal");
+    let mut b = backend(dir.path(), f.bin.clone());
     open_doc(&mut b, dir.path());
     let e = b
         .call(
@@ -153,8 +130,8 @@ fn a_dying_host_reports_host_crashed_and_recover_restarts_it() {
 #[test]
 fn script_deadline_is_a_timeout_not_a_crash() {
     let dir = tempfile::tempdir().unwrap();
-    let f = fake(dir.path(), "normal");
-    let mut b = backend(dir.path(), f);
+    let f = fake("normal");
+    let mut b = backend(dir.path(), f.bin.clone());
     open_doc(&mut b, dir.path());
     let mut c = ctx(dir.path());
     c.in_script = true;
@@ -172,8 +149,8 @@ fn script_deadline_is_a_timeout_not_a_crash() {
 #[test]
 fn inkscape_complaints_about_actions_become_host_errors() {
     let dir = tempfile::tempdir().unwrap();
-    let f = fake(dir.path(), "normal");
-    let mut b = backend(dir.path(), f);
+    let f = fake("normal");
+    let mut b = backend(dir.path(), f.bin.clone());
     open_doc(&mut b, dir.path());
     let list = b
         .call(

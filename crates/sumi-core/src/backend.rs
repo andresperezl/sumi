@@ -215,15 +215,15 @@ pub struct BackendEnv {
     pub runtime: RuntimeLayout,
     pub session: String,
     pub session_dir: PathBuf,
-    /// Defaults: /usr/bin/gimp-console and /usr/bin/inkscape; overridable with
-    /// SUMI_GIMP_BINARY and SUMI_INKSCAPE_BINARY.
+    /// Defaults: see [`default_binary`]; overridable with SUMI_GIMP_BINARY and
+    /// SUMI_INKSCAPE_BINARY.
     pub gimp_binary: PathBuf,
     pub inkscape_binary: PathBuf,
-    /// Default /usr/bin/potrace; SUMI_POTRACE_BINARY overrides. Used only by `inkscape.trace`.
+    /// SUMI_POTRACE_BINARY overrides the default. Used only by `inkscape.trace`.
     pub potrace_binary: PathBuf,
-    /// Default /usr/bin/fc-list; SUMI_FC_LIST_BINARY overrides. Font listing and text checks.
+    /// SUMI_FC_LIST_BINARY overrides the default. Font listing and text checks.
     pub fc_list_binary: PathBuf,
-    /// Host startup budget (default 60 s); exceeded -> HOST_UNAVAILABLE and the process is killed.
+    /// Host startup budget (default 60 s, 150 s on macOS and Windows); exceeded -> HOST_UNAVAILABLE and the process is killed.
     pub startup_timeout: Duration,
     /// Per-operation budget for a single host call outside scripts (default 300 s).
     pub op_timeout: Duration,
@@ -235,22 +235,101 @@ pub struct BackendEnv {
     pub reproducible: Arc<AtomicBool>,
 }
 
+/// Where the program named by an environment variable is looked for when the variable is not set.
+pub fn default_binary(var: &str) -> PathBuf {
+    if let Some(path) = std::env::var_os(var) {
+        return PathBuf::from(path);
+    }
+    if cfg!(windows) {
+        return windows_binary(var);
+    }
+    let (gimp, inkscape, potrace, fc_list) = if cfg!(target_os = "macos") {
+        (
+            "/Applications/GIMP.app/Contents/MacOS/gimp-console",
+            "/Applications/Inkscape.app/Contents/MacOS/inkscape",
+            "/opt/homebrew/bin/potrace",
+            "/opt/homebrew/bin/fc-list",
+        )
+    } else {
+        (
+            "/usr/bin/gimp-console",
+            "/usr/bin/inkscape",
+            "/usr/bin/potrace",
+            "/usr/bin/fc-list",
+        )
+    };
+    PathBuf::from(match var {
+        "SUMI_GIMP_BINARY" => gimp,
+        "SUMI_INKSCAPE_BINARY" => inkscape,
+        "SUMI_POTRACE_BINARY" => potrace,
+        "SUMI_FC_LIST_BINARY" => fc_list,
+        _ => "",
+    })
+}
+
+/// The installers' places, for all users and for one; potrace is looked for on PATH, fc-list beside sumi.exe and then on PATH. The
+/// first that exists, else the first, so that a message names a place that makes sense.
+fn windows_binary(var: &str) -> PathBuf {
+    let dir = |name: &str, fallback: &str| {
+        std::env::var_os(name).map_or_else(|| PathBuf::from(fallback), PathBuf::from)
+    };
+    let all = dir("ProgramFiles", r"C:\Program Files");
+    let user = dir("LOCALAPPDATA", r"C:\Users\Default\AppData\Local").join("Programs");
+    let candidates: Vec<PathBuf> = match var {
+        "SUMI_GIMP_BINARY" => [&all, &user]
+            .iter()
+            .flat_map(|d| {
+                ["gimp-console-3.2.exe", "gimp-console.exe"]
+                    .map(|exe| d.join("GIMP 3").join("bin").join(exe))
+            })
+            .collect(),
+        "SUMI_INKSCAPE_BINARY" => [&all, &user]
+            .iter()
+            .map(|d| d.join("Inkscape").join("bin").join("inkscape.com"))
+            .collect(),
+        "SUMI_POTRACE_BINARY" => on_path("potrace.exe")
+            .into_iter()
+            .chain([&all, &user].map(|d| d.join("potrace").join("potrace.exe")))
+            .collect(),
+        // sumi-fc-list (fontconfig on Inkscape's fonts) is installed beside sumi.
+        "SUMI_FC_LIST_BINARY" => std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(|d| d.join("sumi-fc-list.exe")))
+            .into_iter()
+            .chain(on_path("fc-list.exe"))
+            .collect(),
+        _ => Vec::new(),
+    };
+    candidates
+        .iter()
+        .find(|p| p.is_file())
+        .or(candidates.first())
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn on_path(exe: &str) -> Option<PathBuf> {
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .map(|d| d.join(exe))
+        .find(|p| p.is_absolute() && p.is_file())
+}
+
 impl BackendEnv {
     pub fn new(runtime: RuntimeLayout, session: &str) -> Self {
         let session_dir = runtime.session_dir(session);
-        let bin = |var: &str, default: &str| {
-            std::env::var_os(var)
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from(default))
-        };
         Self {
             session: session.to_string(),
             session_dir,
-            gimp_binary: bin("SUMI_GIMP_BINARY", "/usr/bin/gimp-console"),
-            inkscape_binary: bin("SUMI_INKSCAPE_BINARY", "/usr/bin/inkscape"),
-            potrace_binary: bin("SUMI_POTRACE_BINARY", "/usr/bin/potrace"),
-            fc_list_binary: bin("SUMI_FC_LIST_BINARY", "/usr/bin/fc-list"),
-            startup_timeout: Duration::from_secs(60),
+            gimp_binary: default_binary("SUMI_GIMP_BINARY"),
+            inkscape_binary: default_binary("SUMI_INKSCAPE_BINARY"),
+            potrace_binary: default_binary("SUMI_POTRACE_BINARY"),
+            fc_list_binary: default_binary("SUMI_FC_LIST_BINARY"),
+            // The first GIMP session of a profile takes up to a minute on macOS and Windows; the seed is made once.
+            startup_timeout: Duration::from_secs(if cfg!(any(windows, target_os = "macos")) {
+                150
+            } else {
+                60
+            }),
             op_timeout: Duration::from_secs(300),
             memory: MemoryPolicy::from_env(),
             host_tmp: crate::memory::host_tmp_dir(&runtime, session),

@@ -216,7 +216,8 @@ pub fn flatten_onto(path: &Path, rgba: [u8; 4]) -> SumiResult<()> {
         path.file_name().unwrap_or_default().to_string_lossy()
     ));
     save_png(&image, &temp)?;
-    std::fs::rename(&temp, path).map_err(|e| SumiError::io(format!("{}: {e}", path.display())))
+    sumi_core::sys::replace(&temp, path)
+        .map_err(|e| SumiError::io(format!("{}: {e}", path.display())))
 }
 
 /// Parse a CSS colour to RGBA8. Accepted forms, case-insensitive:

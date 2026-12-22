@@ -50,7 +50,12 @@ fn main() {
     ) {
         println!("cargo::rustc-cfg=sumi_small_disk");
     }
-    if std::path::Path::new("/usr/bin/potrace").exists() {
+    let potrace = if cfg!(target_os = "macos") {
+        "/opt/homebrew/bin/potrace"
+    } else {
+        "/usr/bin/potrace"
+    };
+    if std::path::Path::new(potrace).exists() {
         println!("cargo::rustc-cfg=sumi_potrace");
     }
 }

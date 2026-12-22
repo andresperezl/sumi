@@ -1299,9 +1299,9 @@ impl Session {
             self.manifest_key = None;
         }
         let meta = |p: &Path| PathBuf::from(format!("{}.meta.json", p.display()));
-        std::fs::rename(&tmp, &fin)?;
+        sumi_core::sys::replace(&tmp, &fin)?;
         if meta(&tmp).is_file() {
-            std::fs::rename(meta(&tmp), meta(&fin))?;
+            sumi_core::sys::replace(meta(&tmp), meta(&fin))?;
         } else {
             let _ = std::fs::remove_file(meta(&fin));
         }

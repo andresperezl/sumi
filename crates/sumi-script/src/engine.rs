@@ -155,6 +155,11 @@ impl Inner {
         })
     }
 
+    /// Whether the SVG DOM bundle has been evaluated in this engine.
+    pub fn dom_loaded(&self) -> bool {
+        self.dom_loaded
+    }
+
     pub fn dom_parses(&self) -> u64 {
         self.shared.dom_parses.get()
     }
@@ -237,7 +242,7 @@ impl Inner {
             _ => {
                 let mut mp = Vec::new();
                 for p in &req.module_paths {
-                    mp.push(p.canonicalize().map_err(|e| {
+                    mp.push(sumi_core::paths::canonical(p).map_err(|e| {
                         SumiError::not_found(format!("module path {}: {e}", p.display()))
                     })?);
                 }

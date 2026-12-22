@@ -5,7 +5,7 @@ use std::process::{Command, Stdio};
 
 fn sumi_bin() -> PathBuf {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let bin = root.join("target/debug/sumi");
+    let bin = root.join(format!("target/debug/sumi{}", std::env::consts::EXE_SUFFIX));
     if !bin.exists() {
         let ok = Command::new("cargo")
             .args(["build", "-p", "sumi-cli"])

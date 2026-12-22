@@ -870,7 +870,10 @@ mod tests {
             h.call("doc.export", json!({"path": "out/a.png"}))
         })
         .unwrap();
-        let written = root.canonicalize().unwrap().join("out/a.png");
+        let written = sumi_core::paths::canonical(&root)
+            .unwrap()
+            .join("out")
+            .join("a.png");
         assert_eq!(r["result"]["path"], written.to_string_lossy().as_ref());
         assert!(written.is_file());
         for bad in ["../escape.png", "/tmp/escape-sumi.png"] {
@@ -937,9 +940,13 @@ mod tests {
             ErrorCode::ValidationError
         );
         assert_eq!(
-            run(&mut s, json!({"code": "x", "path": "/x.js"}), nop)
-                .unwrap_err()
-                .code,
+            run(
+                &mut s,
+                json!({"code": "x", "path": if cfg!(windows) { r"C:\x.js" } else { "/x.js" }}),
+                nop
+            )
+            .unwrap_err()
+            .code,
             ErrorCode::ValidationError
         );
         assert_eq!(

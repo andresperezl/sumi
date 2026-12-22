@@ -1,6 +1,7 @@
 //! Tests that need something are shown as ignored, with the reason, unless it is there: Inkscape
 //! (SUMI_HOST_TESTS), potrace, poppler's PDF tools, fontconfig and certain fonts, a JavaScript runtime.
 
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 fn quiet(program: &str, args: &[&str]) -> Option<Vec<u8>> {
@@ -11,6 +12,20 @@ fn quiet(program: &str, args: &[&str]) -> Option<Vec<u8>> {
         .output()
         .ok()?;
     o.status.success().then_some(o.stdout)
+}
+
+fn potrace_installed() -> bool {
+    if let Some(path) = std::env::var_os("SUMI_POTRACE_BINARY") {
+        return PathBuf::from(path).is_file();
+    }
+    let exe = if cfg!(windows) {
+        "potrace.exe"
+    } else {
+        "potrace"
+    };
+    let on_path = std::env::var_os("PATH")
+        .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(exe).is_file()));
+    on_path || !cfg!(windows) && PathBuf::from("/usr/bin/potrace").is_file()
 }
 
 fn main() {
@@ -24,10 +39,8 @@ fn main() {
     println!("cargo::rerun-if-env-changed=SUMI_E2E");
     println!("cargo::rerun-if-env-changed=PATH");
     found("sumi_hosts", std::env::var_os("SUMI_HOST_TESTS").is_some());
-    found(
-        "sumi_potrace",
-        std::path::Path::new("/usr/bin/potrace").exists(),
-    );
+    println!("cargo::rerun-if-env-changed=SUMI_POTRACE_BINARY");
+    found("sumi_potrace", potrace_installed());
     found(
         "sumi_poppler",
         ["pdftoppm", "pdfinfo", "pdfimages"]

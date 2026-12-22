@@ -1,16 +1,15 @@
 //! Client library used by the CLI and the MCP server.
 
-use crate::util::{flock_exclusive, now_ms, open_lock_file, sweep_dead_sessions};
+use crate::util::{now_ms, open_lock_file, sweep_dead_sessions, try_lock};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::os::unix::net::UnixStream;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use sumi_core::BackendKind;
 use sumi_core::runtime::{RuntimeLayout, SessionManifest, SessionState, validate_session_name};
+use sumi_core::sys::UnixStream;
 use sumi_protocol::framing::{read_frame, write_frame};
 use sumi_protocol::messages::{Labels, SILENCE_LIMIT, labels};
 use sumi_protocol::{ErrorCode, Frame, Request, Response, SumiError, SumiResult};
@@ -218,7 +217,7 @@ fn daemon_died(rt: &RuntimeLayout, session: &str, req: &Request) -> Option<SumiE
         }
         let left = SessionManifest::read(&path).is_ok_and(|m| m.state != SessionState::Running);
         left || open_lock_file(&rt.lock_path(session))
-            .and_then(|l| flock_exclusive(&l, false))
+            .and_then(|l| try_lock(&l))
             .unwrap_or(false)
     });
     let m = SessionManifest::read(&path).ok()?;
@@ -319,7 +318,7 @@ pub fn close(rt: &RuntimeLayout, session: &str, params: Value) -> SumiResult<Val
         }
         Err(_) => {
             let lock = open_lock_file(&rt.lock_path(session))?;
-            if flock_exclusive(&lock, false)? {
+            if try_lock(&lock)? {
                 let mut m = SessionManifest::read(&rt.manifest_path(session))?;
                 let mut closed = closed;
                 let checkpoint = m.checkpoint.take().filter(|c| c.is_file());
@@ -389,7 +388,7 @@ fn spawn_and_connect(opts: &ConnectOptions) -> SumiResult<Client> {
 
     let lock = open_lock_file(&dir.join("spawn.lock"))?;
     let give_up = Instant::now() + opts.spawn_timeout + Duration::from_secs(5);
-    while !flock_exclusive(&lock, false)? {
+    while !try_lock(&lock)? {
         if let Some(c) = connect_socket(&sock, &opts.session) {
             return Ok(c);
         }
@@ -407,7 +406,7 @@ fn spawn_and_connect(opts: &ConnectOptions) -> SumiResult<Client> {
     // A daemon that is shutting down (session.close, stop_all, parking) holds daemon.lock until
     // it exits; spawning now would start a daemon that refuses to run.
     let daemon_lock = open_lock_file(&rt.lock_path(&opts.session))?;
-    while !flock_exclusive(&daemon_lock, false)? {
+    while !try_lock(&daemon_lock)? {
         if let Some(c) = connect_socket(&sock, &opts.session) {
             return Ok(c);
         }
@@ -443,15 +442,11 @@ fn spawn_and_connect(opts: &ConnectOptions) -> SumiResult<Client> {
         .stdin(Stdio::null())
         .stdout(Stdio::from(log))
         .stderr(Stdio::from(log_err));
-    // SAFETY: setsid is async-signal-safe and runs between fork and exec; it detaches the
-    // daemon from the client's session and terminal.
-    unsafe {
-        cmd.pre_exec(|| {
-            libc::setsid();
-            Ok(())
-        });
-    }
-    let mut child = cmd.spawn().map_err(|e| {
+    let how = sumi_core::sys::Spawn {
+        detach: true,
+        ..Default::default()
+    };
+    let mut child = sumi_core::sys::spawn(&mut cmd, how).map_err(|e| {
         SumiError::host_unavailable(format!("cannot start {}: {e}", exe.display()))
             .with_hint("Check that the sumi executable exists and is runnable.")
     })?;

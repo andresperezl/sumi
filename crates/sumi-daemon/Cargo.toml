@@ -24,4 +24,5 @@ sumi-script.workspace = true
 sumi-spec.workspace = true
 
 [dev-dependencies]
+sumi-fake.workspace = true
 tempfile.workspace = true

@@ -2,9 +2,9 @@
 
 use super::host::{Host, LaunchSpec};
 use std::fs;
-use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+use sumi_core::sys::{self, Lock};
 use sumi_core::{BackendEnv, SumiError, SumiResult};
 
 /// FNV-1a over every bridge file's name and contents.
@@ -55,7 +55,7 @@ pub fn materialize_bridge(env: &BackendEnv) -> SumiResult<PathBuf> {
         let _ = fs::remove_dir_all(&tmp);
         return Err(e);
     }
-    if fs::rename(&tmp, &dir).is_err() {
+    if sumi_core::sys::replace(&tmp, &dir).is_err() {
         // lost a race with another session, or a stale partial dir is in the way
         let _ = fs::remove_dir_all(&tmp);
         if !marker.is_file() {
@@ -81,8 +81,7 @@ impl FileLock {
             .map_err(|e| SumiError::io(format!("{}: {e}", path.display())))?;
         let deadline = Instant::now() + timeout;
         loop {
-            // SAFETY: plain syscall on an fd we own.
-            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+            if sys::lock(&file, Lock::Exclusive, false).unwrap_or(false) {
                 return Ok(FileLock(file));
             }
             if Instant::now() >= deadline {
@@ -98,8 +97,7 @@ impl FileLock {
 
 impl Drop for FileLock {
     fn drop(&mut self) {
-        // SAFETY: plain syscall on an fd we own.
-        unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+        sys::unlock(&self.0);
     }
 }
 
@@ -120,7 +118,7 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
         if ty.is_dir() {
             copy_tree(&entry.path(), &dest)?;
         } else if ty.is_symlink() {
-            std::os::unix::fs::symlink(fs::read_link(entry.path())?, &dest)?;
+            sys::symlink(fs::read_link(entry.path())?, &dest)?;
         } else {
             fs::copy(entry.path(), &dest)?;
         }
@@ -168,7 +166,7 @@ pub fn ensure_seed(env: &BackendEnv, bridge_dir: &Path) -> SumiResult<(PathBuf, 
             let _ = fs::remove_dir_all(&p).or_else(|_| fs::remove_file(&p));
         }
     }
-    fs::rename(&tmp, &seed)?;
+    sumi_core::sys::replace(&tmp, &seed)?;
     Ok((seed, true))
 }
 

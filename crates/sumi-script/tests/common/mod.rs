@@ -122,7 +122,7 @@ pub fn err_code(r: &SumiResult<ScriptOutcome>) -> ErrorCode {
 }
 
 pub fn canon(p: &Path) -> PathBuf {
-    p.canonicalize().unwrap()
+    sumi_core::paths::canonical(p).unwrap()
 }
 
 /// The code of the host-style failure behind a script error: `details.cause.code` when the

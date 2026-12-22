@@ -48,7 +48,7 @@ pub fn scrub(text: &str) -> String {
 fn allowed(path: &Path, root: &Option<PathBuf>, module_paths: &[PathBuf]) -> bool {
     root.iter()
         .chain(module_paths.iter())
-        .any(|d| path.starts_with(d))
+        .any(|d| sumi_core::paths::inside(path, d))
 }
 
 fn has_ext(p: &Path) -> bool {
@@ -72,7 +72,7 @@ fn resolve_spec(
     };
     if relative {
         let base = untag(base);
-        if base.starts_with('/')
+        if Path::new(base).is_absolute()
             && let Some(dir) = Path::new(base).parent()
         {
             candidates.push(normalize(&dir.join(spec)));
@@ -80,7 +80,7 @@ fn resolve_spec(
         for d in root.iter().chain(module_paths.iter()) {
             candidates.push(normalize(&d.join(spec)));
         }
-    } else if spec.starts_with('/') {
+    } else if spec.starts_with('/') || Path::new(spec).is_absolute() {
         candidates.push(normalize(Path::new(spec)));
     } else {
         // A file name is far more often a forgotten ./ than a package.
@@ -99,6 +99,7 @@ fn resolve_spec(
     }
     let mut outside: Option<PathBuf> = None;
     for c in candidates {
+        sumi_core::paths::refuse(spec, &c)?;
         let mut tries = vec![c.clone()];
         if !has_ext(&c) {
             for ext in ["js", "mjs"] {
@@ -108,7 +109,9 @@ fn resolve_spec(
             }
         }
         for t in tries {
-            let Ok(real) = t.canonicalize() else { continue };
+            let Ok(real) = sumi_core::paths::canonical(&t) else {
+                continue;
+            };
             if !real.is_file() {
                 continue;
             }
@@ -176,8 +179,7 @@ impl Loader for SumiLoader {
             .0
             .with_run(|r| (r.modules.root.clone(), r.modules.module_paths.clone()))
             .map_err(fail)?;
-        let real = path
-            .canonicalize()
+        let real = sumi_core::paths::canonical(&path)
             .map_err(|e| fail(SumiError::not_found(format!("{}: {e}", path.display()))))?;
         if !has_ext(&real) || !allowed(&real, &root, &module_paths) {
             return Err(fail(SumiError::permission(format!(

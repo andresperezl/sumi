@@ -3,11 +3,10 @@
 
 use crate::disk;
 use crate::memory::MemoryPolicy;
+use crate::sys;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{ErrorKind, Write};
-use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
@@ -40,15 +39,6 @@ fn tail(path: &Path) -> String {
     name[from..].to_string()
 }
 
-fn writable(p: &Path) -> std::io::Result<()> {
-    let c = std::ffi::CString::new(p.as_os_str().as_bytes())?;
-    // SAFETY: plain syscall on a string we own.
-    match unsafe { libc::access(c.as_ptr(), libc::W_OK) } {
-        0 => Ok(()),
-        _ => Err(std::io::Error::last_os_error()),
-    }
-}
-
 /// A file being written beside its target. Dropping it unfinished leaves the target as it was.
 pub struct Output {
     target: PathBuf,
@@ -67,9 +57,9 @@ impl Output {
             return Ok(());
         }
         if let Some(m) = self.mode {
-            fs::set_permissions(&self.part, fs::Permissions::from_mode(m))?;
+            sys::set_mode(&self.part, m)?;
         }
-        fs::rename(&self.part, &self.target)
+        crate::sys::replace(&self.part, &self.target)
     }
 }
 
@@ -171,7 +161,7 @@ impl Journal {
         let old = fs::metadata(&target).ok();
         let direct = old.as_ref().is_some_and(|m| !m.is_file());
         if old.is_some() && !direct {
-            writable(&target)?;
+            sys::writable(&target)?;
         }
         let part = if direct {
             target.clone()
@@ -184,7 +174,7 @@ impl Journal {
         Ok(Output {
             part,
             target,
-            mode: old.map(|m| m.permissions().mode()),
+            mode: old.map(|m| sys::mode(&m)),
         })
     }
 
@@ -312,7 +302,7 @@ fn read(p: &Path) -> std::io::Result<Vec<Entry>> {
 /// From here on nothing is put back any more, whatever happens.
 fn settle(journal: &Path, entries: &[Entry]) {
     let done = done_path(journal);
-    let _ = fs::rename(journal, &done);
+    let _ = crate::sys::replace(journal, &done);
     discard(entries);
     let _ = fs::remove_file(done);
 }
@@ -344,7 +334,7 @@ fn undo(entries: &[Entry]) -> Vec<PathBuf> {
     for e in entries.iter().rev() {
         let file = match e {
             Entry::New(path) => fs::remove_file(path).is_ok().then_some(path),
-            Entry::Old { path, kept } => fs::rename(kept, path).is_ok().then(|| {
+            Entry::Old { path, kept } => crate::sys::replace(kept, path).is_ok().then(|| {
                 // Renaming one name of a file onto another of the same file does nothing.
                 let _ = fs::remove_file(kept);
                 path
@@ -359,7 +349,7 @@ fn undo(entries: &[Entry]) -> Vec<PathBuf> {
             }
             Entry::DirGone(d, mode) => {
                 if fs::create_dir(d).is_ok() {
-                    let _ = fs::set_permissions(d, fs::Permissions::from_mode(*mode));
+                    let _ = sys::set_mode(d, *mode);
                 }
                 None
             }
@@ -392,7 +382,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let (t, j) = (d.path().join("a.png"), Journal::default());
         fs::write(&t, "good").unwrap();
-        fs::set_permissions(&t, fs::Permissions::from_mode(0o640)).unwrap();
+        sys::set_mode(&t, 0o640).unwrap();
         let o = j.output(&t).unwrap();
         fs::write(o.part(), "ha").unwrap();
         drop(o);
@@ -400,13 +390,11 @@ mod tests {
         assert_eq!(names(d.path()), ["a.png"]);
         j.write(&t, b"new").unwrap();
         assert_eq!(fs::read(&t).unwrap(), b"new");
-        assert_eq!(
-            fs::metadata(&t).unwrap().permissions().mode() & 0o777,
-            0o640
-        );
+        #[cfg(unix)]
+        assert_eq!(sys::mode(&fs::metadata(&t).unwrap()) & 0o777, 0o640);
 
         // Through links, and not at all where writing in place would be refused.
-        std::os::unix::fs::symlink(&t, d.path().join("l.png")).unwrap();
+        sys::symlink(&t, d.path().join("l.png")).unwrap();
         j.write(&d.path().join("l.png"), b"linked").unwrap();
         assert_eq!(fs::read(&t).unwrap(), b"linked");
         assert!(
@@ -414,9 +402,19 @@ mod tests {
                 .unwrap()
                 .is_symlink()
         );
-        fs::set_permissions(&t, fs::Permissions::from_mode(0o440)).unwrap();
-        assert!(j.write(&t, b"x").is_err() || unsafe { libc::geteuid() } == 0);
-        j.write(Path::new("/dev/null"), b"x").unwrap();
+        sys::set_mode(&t, 0o440).unwrap();
+        assert!(j.write(&t, b"x").is_err() || sys::uid() == 0);
+    }
+
+    #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "Windows refuses device paths before any write: paths::tests::windows_spellings_never_reach_a_file"
+    )]
+    fn a_device_is_written_in_place() {
+        Journal::default()
+            .write(Path::new("/dev/null"), b"x")
+            .unwrap();
     }
 
     fn round(j: &Journal, d: &Path) {

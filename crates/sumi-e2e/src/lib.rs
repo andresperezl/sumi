@@ -13,7 +13,10 @@ pub fn sumi_bin() -> PathBuf {
     if let Some(p) = std::env::var_os("SUMI_BIN") {
         return p.into();
     }
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/sumi")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "../../target/debug/sumi{}",
+        std::env::consts::EXE_SUFFIX
+    ))
 }
 
 /// Whether e2e tests should run (they start GIMP and Inkscape).
@@ -76,6 +79,10 @@ fn test_tmp() -> PathBuf {
         _ => std::env::temp_dir(),
     }
 }
+
+/// How long one call may take: more than the host startup bound (150 s on macOS), so that a host
+/// that does not start is reported by sumi first.
+const CALL_WAIT: u64 = if cfg!(target_os = "macos") { 200 } else { 120 };
 
 /// A private runtime dir, a canonical work dir and helpers to run the CLI in them.
 pub struct Env {
@@ -205,6 +212,7 @@ impl Env {
     }
 
     pub fn command(&self) -> Command {
+        sumi_core::testing::require_private_home();
         let mut c = match &self.small {
             None => self
                 .inside(&sumi_bin().to_string_lossy())
@@ -235,7 +243,7 @@ impl Env {
         c.arg("--session").arg(session).args(args);
         let start = Instant::now();
         let child = c.spawn().expect("spawn sumi");
-        let (code, stdout, stderr) = wait_output(child, Duration::from_secs(timeout_s));
+        let (code, stdout, stderr) = self.wait(child, Duration::from_secs(timeout_s));
         let json = serde_json::from_str(stdout.trim()).unwrap_or(Value::Null);
         Out {
             code,
@@ -255,7 +263,7 @@ impl Env {
             .args([command, "--json", &params.to_string()]);
         let start = Instant::now();
         let child = c.spawn().expect("spawn sumi");
-        let (code, stdout, stderr) = wait_output(child, Duration::from_secs(120));
+        let (code, stdout, stderr) = self.wait(child, Duration::from_secs(CALL_WAIT));
         let json = serde_json::from_str(stdout.trim()).unwrap_or(Value::Null);
         Out {
             code,
@@ -269,7 +277,7 @@ impl Env {
     /// `sumi --session S COMMAND --json PARAMS`
     pub fn cmd(&self, session: &str, command: &str, params: Value) -> Out {
         let p = params.to_string();
-        self.run_args(session, &[command, "--json", &p], 120)
+        self.run_args(session, &[command, "--json", &p], CALL_WAIT)
     }
 
     /// Like `cmd` but panics unless exit 0; returns the result JSON.
@@ -304,9 +312,59 @@ impl Env {
         self.ok("default", "session.list", json!({}))
     }
 
+    /// `wait_output`, but a call that does not return first prints what this runtime dir holds:
+    /// its processes and the tail of each daemon log.
+    fn wait(&self, child: Child, timeout: Duration) -> (i32, String, String) {
+        let (code, so, se) = collect_output(child, timeout);
+        if code == -999 {
+            let rt = self.rt.path();
+            for (pid, cmd) in pids_matching(&rt.to_string_lossy()) {
+                let st = Command::new("ps")
+                    .args(["-o", "ppid=,stat=", "-p", &pid.to_string()])
+                    .output()
+                    .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                    .unwrap_or_default();
+                eprintln!("running: {pid} [{st}] {cmd}");
+                if cfg!(target_os = "macos")
+                    && (!cmd.contains("sumi daemon") || st.starts_with("1 "))
+                {
+                    let out = Command::new("sample")
+                        .args([&pid.to_string(), "1", "-file", "/dev/stdout"])
+                        .output();
+                    if let Ok(o) = out {
+                        let text = String::from_utf8_lossy(&o.stdout);
+                        let graph = text.lines().skip_while(|l| !l.contains("Call graph:"));
+                        for l in graph.take(90) {
+                            eprintln!("  | {l}");
+                        }
+                    }
+                }
+            }
+            for e in std::fs::read_dir(rt.join("sessions"))
+                .into_iter()
+                .flatten()
+                .flatten()
+            {
+                let log = std::fs::read_to_string(e.path().join("daemon.log")).unwrap_or_default();
+                let lines: Vec<_> = log.lines().collect();
+                eprintln!("daemon.log of {:?}:", e.file_name());
+                for l in &lines[lines.len().saturating_sub(40)..] {
+                    eprintln!("  {l}");
+                }
+            }
+        }
+        assert!(code != -999, "sumi timed out after {timeout:?}");
+        (code, so, se)
+    }
+
     /// Stop everything and kill leftovers that belong to this runtime dir.
     pub fn cleanup(&self) {
-        let _ = self.run_args("default", &["session.stop_all"], 60);
+        // Runs when a failed test unwinds: a second panic here would hide the first.
+        let mut c = self.command();
+        c.args(["--session", "default", "session.stop_all"]);
+        if let Ok(child) = c.spawn() {
+            let _ = collect_output(child, Duration::from_secs(60));
+        }
         kill_matching(&self.rt.path().to_string_lossy());
     }
 
@@ -328,7 +386,14 @@ impl Drop for Env {
 }
 
 /// Wait for a child with a deadline, killing it on timeout. Returns (exit code, stdout, stderr).
-pub fn wait_output(mut child: Child, timeout: Duration) -> (i32, String, String) {
+pub fn wait_output(child: Child, timeout: Duration) -> (i32, String, String) {
+    let (code, so, se) = collect_output(child, timeout);
+    assert!(code != -999, "sumi timed out after {timeout:?}");
+    (code, so, se)
+}
+
+/// Like `wait_output`, but a timeout is the code -999 instead of a panic.
+fn collect_output(mut child: Child, timeout: Duration) -> (i32, String, String) {
     let mut so = child.stdout.take().unwrap();
     let mut se = child.stderr.take().unwrap();
     let t1 = std::thread::spawn(move || {
@@ -367,11 +432,33 @@ pub fn wait_output(mut child: Child, timeout: Duration) -> (i32, String, String)
     };
     let so = join(t1);
     let se = join(t2);
-    assert!(code != -999, "sumi timed out after {timeout:?}");
     (code, so, se)
 }
 
+/// Processes whose command line or environment contains `needle` (the runtime dir), excluding
+/// ourselves; `ps -E` shows the environment after the command, and zombies are left out.
+#[cfg(target_os = "macos")]
+pub fn pids_matching(needle: &str) -> Vec<(u32, String)> {
+    let me = std::process::id();
+    let out = Command::new("ps")
+        .args(["-axww", "-E", "-o", "pid=,stat=,command="])
+        .output()
+        .expect("ps");
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| {
+            let mut it = l.split_whitespace();
+            let pid: u32 = it.next()?.parse().ok()?;
+            let stat = it.next()?;
+            let cmd = l.trim_start().splitn(3, char::is_whitespace).nth(2)?.trim();
+            (pid != me && !stat.starts_with('Z') && cmd.contains(needle))
+                .then(|| (pid, cmd.chars().take(120).collect()))
+        })
+        .collect()
+}
+
 /// Processes whose command line contains `needle` (the runtime dir), excluding ourselves.
+#[cfg(not(target_os = "macos"))]
 pub fn pids_matching(needle: &str) -> Vec<(u32, String)> {
     let me = std::process::id();
     let mut out = vec![];
@@ -421,6 +508,17 @@ pub fn kill_matching(needle: &str) {
     }
 }
 
+#[cfg(target_os = "macos")]
+pub fn pid_alive(pid: u32) -> bool {
+    let out = Command::new("ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output()
+        .expect("ps");
+    let s = String::from_utf8_lossy(&out.stdout);
+    !s.trim().is_empty() && !s.trim().starts_with('Z')
+}
+
+#[cfg(not(target_os = "macos"))]
 pub fn pid_alive(pid: u32) -> bool {
     match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
         Ok(s) => !s.rsplit(") ").next().is_some_and(|r| r.starts_with('Z')),

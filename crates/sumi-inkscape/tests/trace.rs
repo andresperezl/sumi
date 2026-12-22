@@ -1,15 +1,15 @@
 //! inkscape.trace: the geometry of the result, the options, and every way a hostile image,
-//! parameter or potrace is kept from doing harm. Tests that need the real potrace skip with a
-//! note when it is absent; the fake-potrace tests need only /bin/sh. The host test at the end
+//! parameter or potrace is kept from doing harm. Tests that need the real potrace are
+//! ignored, with the reason, when it is absent; the fake-potrace tests need only `sumi-fake`. The host test at the end
 //! renders the traced document in a real Inkscape (SUMI_HOST_TESTS=1).
 
 mod common;
 use common::*;
 use serde_json::{Value, json};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use sumi_core::*;
+use sumi_fake::Fake;
 
 const BLANK: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100">
   <g id="layer"/>
@@ -127,7 +127,10 @@ fn trace(r: &mut Rig, params: Value) -> SumiResult<Value> {
 // ------------------------------------------------------------------ results
 
 #[test]
-#[cfg_attr(not(sumi_potrace), ignore = "needs potrace at /usr/bin/potrace")]
+#[cfg_attr(
+    not(sumi_potrace),
+    ignore = "needs a real potrace: none on PATH, and SUMI_POTRACE_BINARY is not set"
+)]
 fn a_rectangle_traces_exactly_into_the_box() {
     let (mut r, img) = rig(rect_png);
     let v = trace(
@@ -168,7 +171,10 @@ fn a_rectangle_traces_exactly_into_the_box() {
 }
 
 #[test]
-#[cfg_attr(not(sumi_potrace), ignore = "needs potrace at /usr/bin/potrace")]
+#[cfg_attr(
+    not(sumi_potrace),
+    ignore = "needs a real potrace: none on PATH, and SUMI_POTRACE_BINARY is not set"
+)]
 fn default_box_is_one_unit_per_pixel_and_both_dimensions_stretch() {
     let (mut r, img) = rig(rect_png);
     let v = trace(&mut r, json!({"path": img})).unwrap();
@@ -196,7 +202,10 @@ fn default_box_is_one_unit_per_pixel_and_both_dimensions_stretch() {
 }
 
 #[test]
-#[cfg_attr(not(sumi_potrace), ignore = "needs potrace at /usr/bin/potrace")]
+#[cfg_attr(
+    not(sumi_potrace),
+    ignore = "needs a real potrace: none on PATH, and SUMI_POTRACE_BINARY is not set"
+)]
 fn shapes_curves_holes_and_speckles() {
     // A ring (outer + hole), a disc, and a 1-pixel speckle.
     let (mut r, img) = rig(|p| {
@@ -231,7 +240,10 @@ fn shapes_curves_holes_and_speckles() {
 }
 
 #[test]
-#[cfg_attr(not(sumi_potrace), ignore = "needs potrace at /usr/bin/potrace")]
+#[cfg_attr(
+    not(sumi_potrace),
+    ignore = "needs a real potrace: none on PATH, and SUMI_POTRACE_BINARY is not set"
+)]
 fn smoothing_options_change_the_curves() {
     let (mut r, img) = rig(|p| {
         write_png(p, 60, 60, |x, y| {
@@ -262,7 +274,10 @@ fn smoothing_options_change_the_curves() {
 }
 
 #[test]
-#[cfg_attr(not(sumi_potrace), ignore = "needs potrace at /usr/bin/potrace")]
+#[cfg_attr(
+    not(sumi_potrace),
+    ignore = "needs a real potrace: none on PATH, and SUMI_POTRACE_BINARY is not set"
+)]
 fn threshold_invert_and_alpha_pick_the_ink() {
     // Bands 10 px wide: black, grey (100), light (200), white; all opaque.
     let (mut r, img) = rig(|p| {
@@ -329,7 +344,10 @@ fn threshold_invert_and_alpha_pick_the_ink() {
 }
 
 #[test]
-#[cfg_attr(not(sumi_potrace), ignore = "needs potrace at /usr/bin/potrace")]
+#[cfg_attr(
+    not(sumi_potrace),
+    ignore = "needs a real potrace: none on PATH, and SUMI_POTRACE_BINARY is not set"
+)]
 fn levels_stack_lightest_first_with_stepped_opacity() {
     // Four vertical bands of value 40, 100, 160, 220 on white.
     let (mut r, img) = rig(|p| {
@@ -399,7 +417,10 @@ fn levels_stack_lightest_first_with_stepped_opacity() {
 }
 
 #[test]
-#[cfg_attr(not(sumi_potrace), ignore = "needs potrace at /usr/bin/potrace")]
+#[cfg_attr(
+    not(sumi_potrace),
+    ignore = "needs a real potrace: none on PATH, and SUMI_POTRACE_BINARY is not set"
+)]
 fn color_alpha_becomes_fill_opacity() {
     let (mut r, img) = rig(rect_png);
     trace(
@@ -412,7 +433,10 @@ fn color_alpha_becomes_fill_opacity() {
 }
 
 #[test]
-#[cfg_attr(not(sumi_potrace), ignore = "needs potrace at /usr/bin/potrace")]
+#[cfg_attr(
+    not(sumi_potrace),
+    ignore = "needs a real potrace: none on PATH, and SUMI_POTRACE_BINARY is not set"
+)]
 fn jpeg_is_accepted() {
     let (mut r, _) = rig(|_| {});
     let jpg = r.path("in.jpg");
@@ -437,7 +461,10 @@ fn jpeg_is_accepted() {
 // ------------------------------------------------------------------ placement in the document
 
 #[test]
-#[cfg_attr(not(sumi_potrace), ignore = "needs potrace at /usr/bin/potrace")]
+#[cfg_attr(
+    not(sumi_potrace),
+    ignore = "needs a real potrace: none on PATH, and SUMI_POTRACE_BINARY is not set"
+)]
 fn parent_namespaces_and_self_closing_parents() {
     let (mut r, img) = rig(rect_png);
     // Into an empty self-closing group: it gets a closing tag.
@@ -504,7 +531,10 @@ fn bad_parents_and_duplicate_ids_are_refused_before_any_work() {
 }
 
 #[test]
-#[cfg_attr(not(sumi_potrace), ignore = "needs potrace at /usr/bin/potrace")]
+#[cfg_attr(
+    not(sumi_potrace),
+    ignore = "needs a real potrace: none on PATH, and SUMI_POTRACE_BINARY is not set"
+)]
 fn ids_never_collide_across_calls_or_levels() {
     let (mut r, img) = rig(rect_png);
     let two = json!([{"threshold": 0.5}, {"threshold": 0.6}]);
@@ -623,7 +653,7 @@ fn png_claiming(w: u32, h: u32) -> Vec<u8> {
 #[test]
 fn hostile_images_are_refused_without_harm() {
     // potrace is located first, so a fake that merely answers --version stands in for it.
-    let fake = FakePotrace::new("exit 3");
+    let fake = FakePotrace::new("refuse");
     let mut r = Rig::with_env(|e| e.potrace_binary = fake.bin.clone());
     r.open_text("doc.svg", BLANK);
     let before = r.text();
@@ -669,24 +699,9 @@ fn hostile_images_are_refused_without_harm() {
         assert_eq!(e.code, ErrorCode::ResourceLimit, "{w}x{h}: {e:?}");
         assert!(started.elapsed() < Duration::from_secs(2));
     }
-    // Not regular files: a directory, a FIFO (would block forever) and /dev/zero (endless).
+    // Not a regular file: a directory.
     let dir = r.dir.path().to_path_buf();
     assert_eq!(t(&mut r, &dir).code, ErrorCode::ValidationError);
-    let fifo = r.path("fifo.png");
-    assert!(
-        std::process::Command::new("mkfifo")
-            .arg(&fifo)
-            .status()
-            .unwrap()
-            .success()
-    );
-    let started = Instant::now();
-    assert_eq!(t(&mut r, &fifo).code, ErrorCode::ValidationError);
-    assert_eq!(
-        t(&mut r, Path::new("/dev/zero")).code,
-        ErrorCode::ValidationError
-    );
-    assert!(started.elapsed() < Duration::from_secs(5));
     let missing = r.path("missing.png");
     assert_eq!(t(&mut r, &missing).code, ErrorCode::NotFound);
 
@@ -702,8 +717,34 @@ fn hostile_images_are_refused_without_harm() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "FIFOs and /dev/zero do not exist on Windows")]
+fn a_fifo_and_an_endless_device_are_refused_without_waiting() {
+    let fake = Fake::new("fake-potrace-refuse");
+    let bin = fake.bin.clone();
+    let mut r = Rig::with_env(move |e| e.potrace_binary = bin);
+    r.open_text("doc.svg", BLANK);
+    let t = |r: &mut Rig, p: &Path| trace(r, json!({"path": p})).unwrap_err();
+    // A FIFO would block forever and /dev/zero never ends.
+    let fifo = r.path("fifo.png");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let started = Instant::now();
+    assert_eq!(t(&mut r, &fifo).code, ErrorCode::ValidationError);
+    assert_eq!(
+        t(&mut r, Path::new("/dev/zero")).code,
+        ErrorCode::ValidationError
+    );
+    assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
 fn an_all_white_image_has_no_ink_and_says_how_to_fix_it() {
-    let fake = FakePotrace::new("exit 3");
+    let fake = FakePotrace::new("refuse");
     let mut r = Rig::with_env(|e| e.potrace_binary = fake.bin.clone());
     r.open_text("doc.svg", BLANK);
     let img = r.path("w.png");
@@ -721,9 +762,8 @@ fn an_all_white_image_has_no_ink_and_says_how_to_fix_it() {
 #[test]
 fn missing_or_wrong_potrace_is_host_unavailable_and_nothing_else_breaks() {
     let dir = tempfile::tempdir().unwrap();
-    let not_potrace = dir.path().join("fake");
-    std::fs::write(&not_potrace, "#!/bin/sh\necho hello\n").unwrap();
-    std::fs::set_permissions(&not_potrace, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let hello = Fake::new("fake-says-hello");
+    let not_potrace = hello.bin.clone();
     let plain = dir.path().join("plain");
     std::fs::write(&plain, "x").unwrap();
     for bin in [
@@ -745,7 +785,7 @@ fn missing_or_wrong_potrace_is_host_unavailable_and_nothing_else_breaks() {
         assert!(e.message.contains("potrace"), "{}", e.message);
         let hint = e.fix_hint.unwrap();
         assert!(
-            hint.contains("Install potrace") && hint.contains("SUMI_POTRACE_BINARY"),
+            hint.contains("potrace 1.16") && hint.contains("SUMI_POTRACE_BINARY"),
             "{hint}"
         );
         assert_eq!(r.text(), before);
@@ -758,38 +798,33 @@ fn missing_or_wrong_potrace_is_host_unavailable_and_nothing_else_breaks() {
 
 // ------------------------------------------------------------------ fake potrace
 
-/// A /bin/sh program standing in for potrace: answers --version, then runs `body`. It records
-/// its arguments, environment and the first stdin bytes in `log`.
+/// `sumi-fake` standing in for potrace: answers --version, then acts out `mode` (see its source). It
+/// records that it ran in `log`; what it needs or leaves besides lives next to it (`file`).
 struct FakePotrace {
-    _dir: tempfile::TempDir,
+    fake: Fake,
     bin: PathBuf,
-    log: PathBuf,
 }
 
 impl FakePotrace {
-    fn new(body: &str) -> FakePotrace {
-        let dir = tempfile::tempdir().unwrap();
-        let bin = dir.path().join("potrace");
-        let log = dir.path().join("log");
-        std::fs::write(&log, "").unwrap();
-        let script = format!(
-            "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'potrace 1.16. fake'; exit 0; fi\n\
-             L='{}'\necho \"ran\" >> \"$L\"\n{body}\n",
-            log.display()
-        );
-        std::fs::write(&bin, script).unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
-        FakePotrace {
-            _dir: dir,
-            bin,
-            log,
-        }
+    fn new(mode: &str) -> FakePotrace {
+        let fake = Fake::new(&format!("fake-potrace-{mode}"));
+        fake.write("log", "");
+        let bin = fake.bin.clone();
+        FakePotrace { fake, bin }
+    }
+    /// One that discards the bitmap and answers with `svg` (and then `mode`'s own doing, if any).
+    fn answering(mode: &str, svg: &str) -> FakePotrace {
+        let p = FakePotrace::new(mode);
+        p.fake.write("answer.svg", svg);
+        p
     }
     fn ran(&self) -> bool {
-        std::fs::read_to_string(&self.log).unwrap().contains("ran")
+        std::fs::read_to_string(self.file("log"))
+            .unwrap()
+            .contains("ran")
     }
     fn file(&self, name: &str) -> PathBuf {
-        self._dir.path().join(name)
+        self.fake.file(name)
     }
 }
 
@@ -801,11 +836,10 @@ fn svg_for(w: u32, h: u32, extra_in_g: &str, d: &str, extra: &str) -> String {
 }
 
 fn run_fake(
-    body: &str,
+    fake: FakePotrace,
     params: Value,
     tweak: impl FnOnce(&mut BackendEnv) + Send + 'static,
 ) -> (FakePotrace, Rig, SumiResult<Value>) {
-    let fake = FakePotrace::new(body);
     let bin = fake.bin.clone();
     let mut r = Rig::with_env(move |e| {
         e.potrace_binary = bin;
@@ -822,28 +856,19 @@ fn run_fake(
     (fake, r, v)
 }
 
-/// A shell body that discards stdin and answers with `svg` (kept in a file that outlives the test
-/// run's tempdir bookkeeping; it is removed with the OS temp cleaner).
-fn cat_answer(svg: &str) -> String {
-    let dir = tempfile::tempdir().unwrap().keep();
-    let f = dir.join("answer.svg");
-    std::fs::write(&f, svg).unwrap();
-    format!(
-        "cat > /dev/null\ncat '{}'\nrm -rf '{}'",
-        f.display(),
-        dir.display()
-    )
-}
-
 #[test]
 fn potrace_gets_fixed_arguments_a_sumi_written_bitmap_and_no_environment() {
     // Every attacker-controlled string: weird file name, id, parent id, colour.
-    let log_body = "printf '%s\\n' \"$@\" > \"$(dirname \"$0\")/argv\"\nenv > \"$(dirname \"$0\")/env\"\npwd > \"$(dirname \"$0\")/pwd\"\ncat > \"$(dirname \"$0\")/stdin\"\nexit 9";
-    let fake = FakePotrace::new(log_body);
+    let fake = FakePotrace::new("record");
     let bin = fake.bin.clone();
     let mut r = Rig::with_env(move |e| e.potrace_binary = bin);
     r.open_text("doc.svg", BLANK);
-    let nasty = r.path("-o $(touch PWNED) ; `touch PWNED2` '\"x.png");
+    let name = if cfg!(windows) {
+        "-o $(touch PWNED) ; `touch PWNED2` 'x.png"
+    } else {
+        "-o $(touch PWNED) ; `touch PWNED2` '\"x.png"
+    };
+    let nasty = r.path(name);
     write_png(&nasty, 13, 5, |x, _| if x < 6 { BLACK } else { WHITE });
     let original = std::fs::read(&nasty).unwrap();
     let e = trace(
@@ -894,7 +919,11 @@ fn hostile_potrace_output_never_reaches_the_document() {
         "<path d",
         "<path onclick=\"x()\" id=\"evil\" fill=\"url(#x)\" d",
     );
-    let (_, mut r, v) = run_fake(&cat_answer(&svg), json!({"id": "ok"}), |_| {});
+    let (_, mut r, v) = run_fake(
+        FakePotrace::answering("answer", &svg),
+        json!({"id": "ok"}),
+        |_| {},
+    );
     let v = v.unwrap();
     assert_eq!(v["ids"], json!(["ok"]));
     let out = r.text();
@@ -933,7 +962,7 @@ fn hostile_potrace_output_never_reaches_the_document() {
         String::new(),
     ];
     for (i, bad) in bads.iter().enumerate() {
-        let (_, mut r, v) = run_fake(&cat_answer(bad), json!({}), |_| {});
+        let (_, mut r, v) = run_fake(FakePotrace::answering("answer", bad), json!({}), |_| {});
         let before_len = r.text().len();
         let e = v.unwrap_err();
         assert!(matches!(e.code, ErrorCode::HostError), "case {i}: {e:?}");
@@ -949,9 +978,8 @@ fn hostile_potrace_output_never_reaches_the_document() {
 
 #[test]
 fn a_potrace_that_hangs_is_killed_with_its_children() {
-    let pids_body = "echo $$ > \"$(dirname \"$0\")/pid\"\nsleep 300 &\necho $! > \"$(dirname \"$0\")/child\"\nsleep 300";
     let t = Instant::now();
-    let (fake, mut r, v) = run_fake(pids_body, json!({}), |e| {
+    let (fake, mut r, v) = run_fake(FakePotrace::new("tree"), json!({}), |e| {
         e.op_timeout = Duration::from_secs(2)
     });
     let e = v.unwrap_err();
@@ -974,7 +1002,7 @@ fn a_potrace_that_hangs_is_killed_with_its_children() {
 
 #[test]
 fn the_script_deadline_also_bounds_potrace() {
-    let fake = FakePotrace::new("sleep 300");
+    let fake = FakePotrace::new("sleep");
     let bin = fake.bin.clone();
     let mut r = Rig::with_env(move |e| e.potrace_binary = bin);
     r.open_text("doc.svg", BLANK);
@@ -997,11 +1025,7 @@ fn the_script_deadline_also_bounds_potrace() {
 #[test]
 fn runaway_output_is_cut_off_and_killed() {
     let t = Instant::now();
-    let (fake, mut r, v) = run_fake(
-        "echo $$ > \"$(dirname \"$0\")/pid\"\ncat > /dev/null &\nexec yes '<path d=\"M0 0z\"/>'",
-        json!({}),
-        |_| {},
-    );
+    let (fake, mut r, v) = run_fake(FakePotrace::new("flood"), json!({}), |_| {});
     let e = v.unwrap_err();
     assert_eq!(e.code, ErrorCode::ResourceLimit, "{e:?}");
     assert!(t.elapsed() < Duration::from_secs(20), "{:?}", t.elapsed());
@@ -1023,7 +1047,7 @@ fn runaway_output_is_cut_off_and_killed() {
     }
     let svg = svg_for(10, 10, "", &d, "");
     let t = Instant::now();
-    let (_, mut r, v) = run_fake(&cat_answer(&svg), json!({}), |_| {});
+    let (_, mut r, v) = run_fake(FakePotrace::answering("answer", &svg), json!({}), |_| {});
     let e = v.unwrap_err();
     assert_eq!(e.code, ErrorCode::ResourceLimit, "{e:?}");
     assert!(t.elapsed() < Duration::from_secs(60));
@@ -1032,17 +1056,13 @@ fn runaway_output_is_cut_off_and_killed() {
 
 #[test]
 fn a_failing_potrace_reports_its_message_and_leaves_the_document() {
-    let (_, mut r, v) = run_fake(
-        "cat > /dev/null\necho 'potrace: bad bitmap' >&2\nexit 1",
-        json!({}),
-        |_| {},
-    );
+    let (_, mut r, v) = run_fake(FakePotrace::new("bad-bitmap"), json!({}), |_| {});
     let e = v.unwrap_err();
     assert_eq!(e.code, ErrorCode::HostError);
     assert!(e.message.contains("bad bitmap"), "{}", e.message);
     assert_eq!(r.text(), BLANK);
     // Killed by a signal.
-    let (_, mut r, v) = run_fake("kill -9 $$", json!({}), |_| {});
+    let (_, mut r, v) = run_fake(FakePotrace::new("killed"), json!({}), |_| {});
     assert_eq!(v.unwrap_err().code, ErrorCode::HostError);
     assert_eq!(r.text(), BLANK);
 }
@@ -1050,10 +1070,8 @@ fn a_failing_potrace_reports_its_message_and_leaves_the_document() {
 #[test]
 fn a_trace_of_several_levels_is_all_or_nothing() {
     // The second potrace run fails: the first level's path must not be left behind.
-    let body = "n=$(cat \"$(dirname \"$0\")/n\" 2>/dev/null || echo 0)\necho $((n+1)) > \"$(dirname \"$0\")/n\"\ncat > /dev/null\nif [ \"$n\" = 0 ]; then cat <<'E'\nSVG\nE\nelse exit 1; fi";
     let svg = svg_for(10, 10, "", "M0 0 l1000 0 0 1000z", "");
-    let body = body.replace("SVG", svg.trim_end());
-    let fake = FakePotrace::new(&body);
+    let fake = FakePotrace::answering("once", &svg);
     let bin = fake.bin.clone();
     let mut r = Rig::with_env(move |e| e.potrace_binary = bin);
     r.open_text("doc.svg", BLANK);
@@ -1090,7 +1108,7 @@ fn mismatch(a: &image::GrayImage, b: &image::GrayImage) -> f64 {
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 #[cfg_attr(
     all(sumi_hosts, not(sumi_potrace)),
-    ignore = "needs potrace at /usr/bin/potrace"
+    ignore = "needs a real potrace: none on PATH, and SUMI_POTRACE_BINARY is not set"
 )]
 fn traced_shapes_render_like_the_source_in_real_inkscape() {
     require_hosts();
@@ -1162,7 +1180,7 @@ fn traced_shapes_render_like_the_source_in_real_inkscape() {
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 #[cfg_attr(
     all(sumi_hosts, not(sumi_potrace)),
-    ignore = "needs potrace at /usr/bin/potrace"
+    ignore = "needs a real potrace: none on PATH, and SUMI_POTRACE_BINARY is not set"
 )]
 fn stacked_levels_render_as_tones_in_real_inkscape() {
     require_hosts();
@@ -1205,7 +1223,7 @@ fn stacked_levels_render_as_tones_in_real_inkscape() {
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 #[cfg_attr(
     all(sumi_hosts, not(sumi_potrace)),
-    ignore = "needs potrace at /usr/bin/potrace"
+    ignore = "needs a real potrace: none on PATH, and SUMI_POTRACE_BINARY is not set"
 )]
 fn trace_survives_inkscape_sync_and_save() {
     require_hosts();
@@ -1224,14 +1242,14 @@ fn trace_survives_inkscape_sync_and_save() {
 
 #[test]
 fn a_potrace_that_exits_but_leaves_a_child_holding_its_output_does_not_hang() {
-    // The leader answers and exits; a background child keeps stdout and stdin open.
+    // The leader answers and exits; a background child keeps stdout open.
     let svg = svg_for(10, 10, "", "M0 0 l1000 0 0 1000 -1000 0z", "");
-    let body = format!(
-        "{}\nsleep 300 &\necho $! > \"$(dirname \"$0\")/child\"\nexit 0",
-        cat_answer(&svg)
-    );
     let t = Instant::now();
-    let (fake, _r, v) = run_fake(&body, json!({}), |e| e.op_timeout = Duration::from_secs(3));
+    let (fake, _r, v) = run_fake(
+        FakePotrace::answering("answer-leave-child", &svg),
+        json!({}),
+        |e| e.op_timeout = Duration::from_secs(3),
+    );
     assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
     assert!(v.is_ok(), "{v:?}");
     let pid: u32 = std::fs::read_to_string(fake.file("child"))
@@ -1249,13 +1267,21 @@ fn a_potrace_that_exits_but_leaves_a_child_holding_its_output_does_not_hang() {
 }
 
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "reads /proc/self/limits; Windows limits are a job object"
+)]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "reads /proc/self/limits; the macOS limits are checked in sumi_core::sys::macos"
+)]
 fn potrace_runs_under_resource_limits() {
     let svg = svg_for(10, 10, "", "M0 0 l1000 0 0 1000 -1000 0z", "");
-    let body = format!(
-        "cat /proc/self/limits > \"$(dirname \"$0\")/limits\"\n{}",
-        cat_answer(&svg)
+    let (fake, _r, v) = run_fake(
+        FakePotrace::answering("answer-limits", &svg),
+        json!({}),
+        |_| {},
     );
-    let (fake, _r, v) = run_fake(&body, json!({}), |_| {});
     v.unwrap();
     let limits = std::fs::read_to_string(fake.file("limits")).unwrap();
     let row = |name: &str| -> Vec<String> {
@@ -1284,7 +1310,7 @@ fn potrace_runs_under_resource_limits() {
 fn a_level_with_only_speckles_is_skipped_not_an_error() {
     // What potrace answers when turdsize removed every shape: a group without a path.
     let empty = svg_for(10, 10, "", "", "");
-    let (_, _r, v) = run_fake(&cat_answer(&empty), json!({}), |_| {});
+    let (_, _r, v) = run_fake(FakePotrace::answering("answer", &empty), json!({}), |_| {});
     let e = v.unwrap_err();
     assert_eq!(e.code, ErrorCode::ValidationError, "{e:?}");
     assert!(
@@ -1297,8 +1323,12 @@ fn a_level_with_only_speckles_is_skipped_not_an_error() {
 }
 
 #[test]
-#[cfg_attr(not(sumi_potrace), ignore = "needs potrace at /usr/bin/potrace")]
-fn real_potrace_skips_a_level_of_only_speckles_and_keeps_the_rest() {
+#[cfg_attr(
+    not(sumi_potrace),
+    ignore = "needs a real potrace: none on PATH, and SUMI_POTRACE_BINARY is not set"
+)]
+fn a_level_of_real_speckles_is_skipped_and_the_solid_one_kept() {
+    // A level holding only 1-pixel dots is skipped, the solid square is kept.
     let (mut r, img) = rig(|p| {
         write_png(p, 60, 60, |x, y| {
             if x == 50 && y % 10 == 5 {
@@ -1333,7 +1363,10 @@ fn real_potrace_skips_a_level_of_only_speckles_and_keeps_the_rest() {
 }
 
 #[test]
-#[cfg_attr(not(sumi_potrace), ignore = "needs potrace at /usr/bin/potrace")]
+#[cfg_attr(
+    not(sumi_potrace),
+    ignore = "needs a real potrace: none on PATH, and SUMI_POTRACE_BINARY is not set"
+)]
 fn translucent_ink_is_read_as_the_program_that_painted_it_shows_it() {
     let (mut r, png) = rig(|p| write_png(p, 8, 8, |_, _| [0, 0, 0, 89]));
     let at = |r: &mut Rig, blend: &str| {

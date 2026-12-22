@@ -10,31 +10,57 @@ GIMP and Inkscape for AI agents.
 Both run warm and headless. No plug-ins, no arbitrary Python: agents write confined JavaScript, every round commits whole or rolls
 back exactly, and a cheap preview shows the result. Use it from the command line (`sumi`) or over MCP (`sumi mcp`).
 
-Runs on Linux x86_64 with glibc 2.36 or newer. Needs GIMP 3.2 and Inkscape 1.4, which it does not install.
+Runs on Linux x86_64 with glibc 2.36 or newer, macOS on Apple silicon (11 or newer) and 64-bit Windows 11. Needs GIMP 3.2 and
+Inkscape 1.4, which it does not install.
 
 ## Install
+
+On Linux or macOS:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/andresperezl/sumi/main/install.sh | sh
 ```
 
-This puts the latest [release](https://github.com/andresperezl/sumi/releases) in `~/.local/share/sumi`, links `~/.local/bin/sumi`
-to it, and says whether GIMP and Inkscape were found. The download is checked against the release's `SHA256SUMS`, which comes from
-GitHub too; releases are not signed. Run it again to update. For one version, or to remove sumi:
+On Windows, in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/andresperezl/sumi/main/install.ps1 | iex
+```
+
+On Linux and macOS this puts the latest [release](https://github.com/andresperezl/sumi/releases) in `~/.local/share/sumi` and
+links `~/.local/bin/sumi` to it; on Windows it puts it in `%LOCALAPPDATA%\sumi` and adds its `bin` to your user PATH, which
+uninstalling takes out again. Each says whether GIMP and Inkscape were found. The download is checked against the release's
+`SHA256SUMS`, which comes from GitHub too. Run it again to update. For one version, or to remove sumi:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/andresperezl/sumi/main/install.sh | sh -s -- --version 0.3.2
 curl -fsSL https://raw.githubusercontent.com/andresperezl/sumi/main/install.sh | sh -s -- uninstall
 ```
 
-sumi looks for `/usr/bin/gimp-console` and `/usr/bin/inkscape`; `SUMI_GIMP_BINARY` and `SUMI_INKSCAPE_BINARY` point it elsewhere.
-`potrace` 1.16 is optional, for tracing pictures into paths. Sessions live in `~/.sumi` (or `SUMI_RUNTIME_DIR`; on a
-memory-backed directory such as tmpfs, their checkpoints count as memory in use). The first
-GIMP session takes about 6 s, later ones about 1.5 s.
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/andresperezl/sumi/main/install.ps1))) -Version 0.3.2
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/andresperezl/sumi/main/install.ps1))) uninstall
+```
+
+Releases are not signed. Installed this way, the files are not marked as downloaded (the install tests check this); on macOS sumi
+carries only the ad-hoc signature every Apple silicon program has. An archive fetched with a browser
+is marked: macOS may then refuse to open it (`xattr -d com.apple.quarantine` removes the mark) and Windows SmartScreen may warn
+(`Unblock-File` removes it).
+
+sumi looks for GIMP and Inkscape in `/usr/bin` on Linux, in `/Applications` on macOS, and under `Program Files` or
+`%LOCALAPPDATA%\Programs` on Windows; `SUMI_GIMP_BINARY` and `SUMI_INKSCAPE_BINARY` point it elsewhere. `potrace` 1.16 is
+optional, for tracing pictures into paths; on Windows it is found on PATH or through `SUMI_POTRACE_BINARY`. Sessions live in `~/.sumi` (or `SUMI_RUNTIME_DIR`; on a
+memory-backed directory such as tmpfs, their checkpoints count as memory in use); on Windows that is `%USERPROFILE%\.sumi`. The
+first GIMP session takes about 6 s on Linux, later ones about 1.5 s; on macOS and Windows the first one after installing GIMP can
+take up to a minute.
 
 GIMP and Inkscape run with a profile and a data directory of sumi's own, in that directory: your preferences, plug-ins, extensions
 and list of recently used files are neither read nor changed, and your own fonts are seen through a link. What they leave in your
-home are the caches of fontconfig, babl and GEGL in `~/.cache`, as any program using those libraries does.
+home are the caches of fontconfig, babl and GEGL in `~/.cache` (on macOS, GIMP's fontconfig cache in `~/Library/Caches/GIMP`), as any program using those libraries does.
+
+On macOS the Inkscape app bundle moves its data, configuration and cache under `~/Library` whatever the environment says, so sumi
+also gives Inkscape a home directory of its own. Inkscape reads the profile sumi gives it first and the bundle leaves it alone, so
+that home hides only what Inkscape finds through `HOME` outside the profile: your font folders, which are linked, and GTK's own files.
 
 ## Set up your agent
 
@@ -43,8 +69,10 @@ Paste this to your agent:
 ```text
 Set up sumi: GIMP and Inkscape for AI agents
 (https://github.com/andresperezl/sumi):
-1. Install it (Linux x86_64):
+1. Install it. Linux or macOS:
    curl -fsSL https://raw.githubusercontent.com/andresperezl/sumi/main/install.sh | sh
+   Windows (PowerShell):
+   irm https://raw.githubusercontent.com/andresperezl/sumi/main/install.ps1 | iex
    Then run: ~/.local/bin/sumi doctor
    "ok": true at the top means it is ready. If gimp or inkscape is
    not ok, sumi needs GIMP 3.2 and Inkscape 1.4: tell the user which
@@ -129,7 +157,11 @@ references). GIMP and Inkscape themselves run as the user and are not sandboxed,
 - One document per session and one request at a time. Use more sessions for more documents.
 - GIMP has no adjustment layers, and sumi cannot find objects in photos or fill in missing content.
 - RGB only: no CMYK, PDF/X or print marks. GIMP sessions export raster formats; PDF, SVG, EPS and PS come from Inkscape sessions.
-- Linux only, with GIMP 3.2 and Inkscape 1.4.
+- GIMP 3.2 and Inkscape 1.4 only.
+- On macOS and Windows sumi promises less than on Linux. Memory is guarded by sampling, without the kernel limit behind it, so
+  a very fast jump can get past the guard. On macOS a host ends within about 100 ms of a killed daemon, but a GIMP busy in one
+  operation ends only after it if its watcher is killed too. The tracer's memory is not limited on macOS, and its limits are
+  not tested on Windows. Results are equal to the byte on one machine, not across systems: fonts and builds differ.
 
 [DESIGN.md](DESIGN.md#12-known-limits) lists the finer ones.
 

@@ -4,12 +4,11 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::fs::OpenOptions;
 use std::io::{Read, Write};
-use std::os::unix::net::{UnixListener, UnixStream};
-use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
 use std::process::{Child, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 use sumi_core::memory::{KillWatch, MemoryPolicy};
+use sumi_core::sys::{self, BridgeListener, BridgeStream};
 use sumi_core::{ErrorCode, SumiError, SumiResult};
 use sumi_protocol::bridge::{BRIDGE_PROTOCOL_VERSION, BRIDGE_SOCK_ENV};
 
@@ -47,8 +46,8 @@ enum ReadFail {
 
 pub struct Host {
     child: Child,
-    pgid: i32,
-    stream: UnixStream,
+    /// None until the bridge has connected.
+    stream: Option<BridgeStream>,
     buf: Vec<u8>,
     next_id: u64,
     /// Set once the process group has been killed and the child reaped.
@@ -63,7 +62,7 @@ pub struct Host {
 }
 
 pub fn describe_status(status: ExitStatus) -> String {
-    if let Some(sig) = status.signal() {
+    if let Some(sig) = sys::signal(&status) {
         format!("signal {sig}")
     } else if let Some(code) = status.code() {
         format!("exit code {code}")
@@ -118,16 +117,7 @@ impl Host {
     /// Spawn gimp-console running the bridge, wait for it to connect and read its hello.
     pub fn launch(spec: &LaunchSpec) -> SumiResult<Host> {
         let deadline = Instant::now() + spec.startup_timeout;
-        let _ = std::fs::remove_file(spec.sock);
-        // GIMP connects to the same (possibly aliased, short) address.
-        let addr = sumi_core::runtime::socket_address(spec.sock)?;
-        let listener = UnixListener::bind(&addr).map_err(|e| {
-            SumiError::io(format!(
-                "cannot listen on bridge socket {}: {e}",
-                addr.display()
-            ))
-        })?;
-        listener.set_nonblocking(true)?;
+        let mut listener = BridgeListener::bind(spec.sock)?;
         let log = OpenOptions::new()
             .create(true)
             .append(true)
@@ -150,7 +140,7 @@ impl Host {
             .env("GIMP3_CACHEDIR", &cache)
             .env("GIMP3_TEMPDIR", &temp)
             .env("XDG_DATA_HOME", spec.data_home)
-            .env(BRIDGE_SOCK_ENV, &addr)
+            .env(BRIDGE_SOCK_ENV, listener.address())
             .stdin(Stdio::null())
             .stdout(log)
             .stderr(log_err);
@@ -159,39 +149,31 @@ impl Host {
                 cmd.env(k, v);
             }
         }
+        // GLib on Windows starts one session bus for the user, from whichever GIMP is first; killing that
+        // GIMP's group would end the bus under every other session.
+        if cfg!(windows) {
+            cmd.env("DBUS_SESSION_BUS_ADDRESS", "disabled:");
+        }
         if spec.reproducible {
             cmd.env("BABL_TOLERANCE", "-1");
         }
         if let Some(limit) = spec.memory.document_limit(spec.host_tmp) {
             cmd.env(DOC_LIMIT_ENV, limit.to_string());
         }
-        let daemon_pid = std::process::id() as libc::pid_t;
-        // SAFETY: only async-signal-safe libc calls between fork and exec.
-        unsafe {
-            cmd.pre_exec(move || {
-                if libc::setpgid(0, 0) != 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL as libc::c_ulong);
-                // The daemon died between fork and prctl: never run as an orphan.
-                if libc::getppid() != daemon_pid {
-                    libc::_exit(1);
-                }
-                Ok(())
-            });
-        }
-        let child = cmd.spawn().map_err(|e| {
+        let how = sys::Spawn {
+            group: true,
+            die_with_us: true,
+            ..Default::default()
+        };
+        let child = sys::spawn(cmd, how).map_err(|e| {
             let _ = std::fs::remove_file(spec.sock);
             SumiError::host_unavailable(format!("cannot start {}: {e}", spec.binary.display()))
                 .with_detail("binary", json!(spec.binary))
         })?;
-        let pgid = child.id() as i32;
 
         let mut host = Host {
             child,
-            pgid,
-            // placeholder replaced once the bridge connects
-            stream: UnixStream::pair()?.0,
+            stream: None,
             buf: Vec::new(),
             next_id: 1,
             dead: false,
@@ -212,12 +194,11 @@ impl Host {
 
         loop {
             match listener.accept() {
-                Ok((stream, _)) => {
-                    stream.set_nonblocking(false)?;
-                    host.stream = stream;
+                Ok(Some(stream)) => {
+                    host.stream = Some(stream);
                     break;
                 }
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                Ok(None) => {}
                 Err(e) => {
                     return Err(fail(
                         &mut host,
@@ -307,8 +288,7 @@ impl Host {
             return;
         }
         self.dead = true;
-        // SAFETY: plain syscall on the group this process created.
-        unsafe { libc::killpg(self.pgid, libc::SIGKILL) };
+        sys::kill_group(self.child.id());
         let _ = self.child.wait();
     }
 
@@ -333,10 +313,14 @@ impl Host {
                 return Err(ReadFail::Timeout);
             }
             let slice = (deadline - now).min(POLL_SLICE);
-            self.stream
+            let stream = self
+                .stream
+                .as_mut()
+                .ok_or_else(|| ReadFail::Io("the bridge is not connected".into()))?;
+            stream
                 .set_read_timeout(Some(slice))
                 .map_err(|e| ReadFail::Io(e.to_string()))?;
-            match self.stream.read(&mut chunk) {
+            match stream.read(&mut chunk) {
                 Ok(0) => {
                     return Err(match self.child.try_wait() {
                         Ok(Some(status)) => ReadFail::Exited(status),
@@ -372,7 +356,7 @@ impl Host {
         }
         let status = exit.map_or_else(|| how.to_string(), describe_status);
         self.kill_group();
-        let signal = exit.and_then(|s| s.signal());
+        let signal = exit.and_then(|s| sys::signal(&s));
         // A failed allocation aborts GIMP, which its own handler may turn into an exit code.
         let memory = self.watch.memory_kill(signal, &log_tail(&self.log));
         let e = match memory {
@@ -382,7 +366,7 @@ impl Host {
             ))
             .with_detail("reason", json!("memory"))
             .with_detail("memory", k.details),
-            None if signal == Some(libc::SIGKILL) => SumiError::host_crashed(format!(
+            None if signal == Some(sys::SIGKILL) => SumiError::host_crashed(format!(
                 "GIMP died while running {op} (signal 9: killed from outside, usually because the system ran out of memory)"
             ))
             .with_detail("reason", json!("killed")),
@@ -404,8 +388,11 @@ impl Host {
         let mut line = json!({"id": id, "op": op, "params": params}).to_string();
         line.push('\n');
         let deadline = Instant::now() + timeout;
-        let _ = self.stream.set_write_timeout(Some(Duration::from_secs(10)));
-        if let Err(e) = self.stream.write_all(line.as_bytes()) {
+        let Some(stream) = self.stream.as_mut() else {
+            return Err(SumiError::host_crashed("GIMP is not running"));
+        };
+        let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
+        if let Err(e) = stream.write_all(line.as_bytes()) {
             return Err(self.crashed(op, None, &format!("write failed: {e}")));
         }
         let raw = match self.read_line(deadline) {

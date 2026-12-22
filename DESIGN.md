@@ -102,7 +102,7 @@ Crates (`crates/`):
 | Crate | Role | Where |
 |---|---|---|
 | sumi-protocol | wire types, framing, error codes, bridge messages | `src/` |
-| sumi-core | `Backend` + `SvgDocument` + `BackendFactory` traits, value types, `ScriptHost`, path confinement, runtime layout, manifest, `MockBackend` | `src/` |
+| sumi-core | `Backend` + `SvgDocument` + `BackendFactory` traits, value types, `ScriptHost`, path confinement, runtime layout, manifest, `MockBackend`; `sys`, the only code that depends on the operating system | `src/` |
 | sumi-spec | registry (all command specs), validator, describe/search/guide | `src/specs/`, `src/guide.md` |
 | sumi-script | QuickJS engine, fs API, module loader, DOM cache | `src/engine.rs` |
 | sumi-imaging | PNG stats/compare/downscale/background | `src/lib.rs` |

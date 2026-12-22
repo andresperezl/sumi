@@ -460,7 +460,7 @@ fn a_ninth_observer_is_refused_and_a_stuck_one_delays_nobody() {
     let addr = sumi_core::runtime::socket_address(&b.rt.socket_path(S)).unwrap();
     let mut stuck: Vec<_> = (0..8)
         .map(|_| {
-            let mut s = std::os::unix::net::UnixStream::connect(&addr).unwrap();
+            let mut s = sumi_core::sys::UnixStream::connect(&addr).unwrap();
             write_frame(&mut s, &Request::new("session.watch", json!({}))).unwrap();
             // Served, and from here on it reads nothing.
             read_frame(&mut s).unwrap().unwrap();

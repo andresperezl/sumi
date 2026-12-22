@@ -19,6 +19,7 @@ fn q(r: &mut Rig, id: &str) -> Value {
 }
 
 fn reference_boxes(svg: &str) -> Vec<(String, [f64; 4])> {
+    sumi_core::testing::require_private_home();
     let dir = tempfile::tempdir().unwrap();
     let f = dir.path().join("r.svg");
     std::fs::write(&f, svg).unwrap();

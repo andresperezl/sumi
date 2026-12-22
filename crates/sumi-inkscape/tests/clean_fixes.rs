@@ -124,6 +124,10 @@ fn a_font_that_is_not_installed_is_named_once() {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 #[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS draws the arrows and the CJK character with other fonts than the test expects"
+)]
+#[cfg_attr(
     all(sumi_hosts, not(sumi_fontconfig)),
     ignore = "needs fontconfig's fc-match"
 )]

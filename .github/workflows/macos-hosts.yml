@@ -1,0 +1,285 @@
+name: macos-hosts
+
+# The suites that start GIMP and Inkscape, the end-to-end tests and the kill loops, each in a job of
+# its own with a time limit per step and per test.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SUMI_GIMP_BINARY: /Applications/GIMP.app/Contents/MacOS/gimp-console
+  SUMI_INKSCAPE_BINARY: /Applications/Inkscape.app/Contents/MacOS/inkscape
+
+jobs:
+  cold-start:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: macos-hosts-none
+          restore-keys: macos-cargo-${{ hashFiles('Cargo.lock') }}-
+      - name: Restore GIMP and Inkscape
+        id: apps
+        uses: actions/cache/restore@v6
+        with:
+          key: macos-gimp-inkscape-1
+          path: |
+            /Applications/GIMP.app
+            /Applications/Inkscape.app
+      - name: Install GIMP and Inkscape
+        if: steps.apps.outputs.cache-hit != 'true'
+        timeout-minutes: 10
+        run: brew install --cask gimp inkscape
+      - name: Build sumi
+        timeout-minutes: 12
+        run: cargo build -p sumi-cli --locked
+      - name: First GIMP session on a fresh profile, nothing warmed before it
+        timeout-minutes: 5
+        run: scripts/cold-start.sh
+
+  gimp:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: macos-hosts-none
+          restore-keys: macos-cargo-${{ hashFiles('Cargo.lock') }}-
+      - name: Restore GIMP and Inkscape
+        id: apps
+        uses: actions/cache/restore@v6
+        with:
+          key: macos-gimp-inkscape-1
+          path: |
+            /Applications/GIMP.app
+            /Applications/Inkscape.app
+      - name: Install GIMP and Inkscape
+        if: steps.apps.outputs.cache-hit != 'true'
+        timeout-minutes: 10
+        run: brew install --cask gimp inkscape
+      - name: Build the tests
+        timeout-minutes: 15
+        env:
+          SUMI_HOST_TESTS: "1"
+        run: cargo build -p sumi-fake --locked && cargo test -p sumi-gimp --no-run --locked
+      - name: sumi-gimp host tests, one at a time
+        timeout-minutes: 25
+        env:
+          SUMI_HOST_TESTS: "1"
+        run: scripts/test-each.py --limit 240 --jobs 2 -- -p sumi-gimp
+
+  inkscape:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: macos-hosts-none
+          restore-keys: macos-cargo-${{ hashFiles('Cargo.lock') }}-
+      - name: Restore GIMP and Inkscape
+        id: apps
+        uses: actions/cache/restore@v6
+        with:
+          key: macos-gimp-inkscape-1
+          path: |
+            /Applications/GIMP.app
+            /Applications/Inkscape.app
+      - name: Install GIMP and Inkscape
+        if: steps.apps.outputs.cache-hit != 'true'
+        timeout-minutes: 10
+        run: brew install --cask gimp inkscape
+      - name: potrace, ImageMagick, and Inkscape on the PATH
+        timeout-minutes: 8
+        run: |
+          brew install potrace fontconfig imagemagick
+          echo /Applications/Inkscape.app/Contents/MacOS >> "$GITHUB_PATH"
+      - name: Build the tests
+        timeout-minutes: 15
+        env:
+          SUMI_HOST_TESTS: "1"
+        run: cargo build -p sumi-fake --locked && cargo test -p sumi-inkscape --no-run --locked
+      - name: sumi-inkscape host tests, one at a time
+        timeout-minutes: 30
+        env:
+          SUMI_HOST_TESTS: "1"
+        run: scripts/test-each.py --limit 120 --jobs 2 -- -p sumi-inkscape
+
+  rest:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: macos-hosts-none
+          restore-keys: macos-cargo-${{ hashFiles('Cargo.lock') }}-
+      - name: Restore GIMP and Inkscape
+        id: apps
+        uses: actions/cache/restore@v6
+        with:
+          key: macos-gimp-inkscape-1
+          path: |
+            /Applications/GIMP.app
+            /Applications/Inkscape.app
+      - name: Install GIMP and Inkscape
+        if: steps.apps.outputs.cache-hit != 'true'
+        timeout-minutes: 10
+        run: brew install --cask gimp inkscape
+      - name: potrace, ImageMagick, and Inkscape on the PATH
+        timeout-minutes: 8
+        run: |
+          brew install potrace fontconfig imagemagick
+          echo /Applications/Inkscape.app/Contents/MacOS >> "$GITHUB_PATH"
+      - name: Where the app keeps its examples
+        timeout-minutes: 2
+        run: find /Applications/Inkscape.app -type d -name examples | head
+      - name: Build sumi
+        timeout-minutes: 12
+        run: cargo build -p sumi-cli --locked
+      - name: The font folders the bundle's fontconfig names
+        timeout-minutes: 2
+        run: |
+          r=/Applications/Inkscape.app/Contents/Resources/etc/fonts
+          grep -h '<dir' "$r/fonts.conf" "$r"/conf.d/*.conf 2>/dev/null | sort -u
+      - name: A font only in the user's own folder is drawn
+        timeout-minutes: 8
+        run: scripts/user-font.sh
+      - name: Host tests of the other crates, one at a time
+        timeout-minutes: 30
+        env:
+          SUMI_HOST_TESTS: "1"
+        run: scripts/test-each.py --limit 240 --jobs 2 -- --workspace --exclude sumi-gimp --exclude sumi-inkscape --exclude sumi-e2e
+
+  e2e:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: macos-hosts-none
+          restore-keys: macos-cargo-${{ hashFiles('Cargo.lock') }}-
+      - name: Restore GIMP and Inkscape
+        id: apps
+        uses: actions/cache/restore@v6
+        with:
+          key: macos-gimp-inkscape-1
+          path: |
+            /Applications/GIMP.app
+            /Applications/Inkscape.app
+      - name: Install GIMP and Inkscape
+        if: steps.apps.outputs.cache-hit != 'true'
+        timeout-minutes: 10
+        run: brew install --cask gimp inkscape
+      - name: potrace, ImageMagick, and Inkscape on the PATH
+        timeout-minutes: 8
+        run: |
+          brew install potrace fontconfig imagemagick
+          echo /Applications/Inkscape.app/Contents/MacOS >> "$GITHUB_PATH"
+      - name: Build sumi
+        timeout-minutes: 12
+        run: cargo build -p sumi-cli --locked
+      - name: End-to-end tests, one at a time
+        timeout-minutes: 45
+        env:
+          SUMI_E2E: "1"
+        run: scripts/test-each.py --limit 300 --jobs 1 -- -p sumi-e2e --test cli_animate --test cli_gimp --test cli_inkscape --test cli_trace --test confinement --test disk --test latency --test lifecycle --test mcp --test memory --test watching
+      - name: Nothing left running
+        timeout-minutes: 2
+        run: scripts/left-running.sh
+
+  e2e-losses:
+    runs-on: macos-latest
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: macos-hosts-none
+          restore-keys: macos-cargo-${{ hashFiles('Cargo.lock') }}-
+      - name: Restore GIMP and Inkscape
+        id: apps
+        uses: actions/cache/restore@v6
+        with:
+          key: macos-gimp-inkscape-1
+          path: |
+            /Applications/GIMP.app
+            /Applications/Inkscape.app
+      - name: Install GIMP and Inkscape
+        if: steps.apps.outputs.cache-hit != 'true'
+        timeout-minutes: 10
+        run: brew install --cask gimp inkscape
+      - name: potrace, ImageMagick, and Inkscape on the PATH
+        timeout-minutes: 8
+        run: |
+          brew install potrace fontconfig imagemagick
+          echo /Applications/Inkscape.app/Contents/MacOS >> "$GITHUB_PATH"
+      - name: Build sumi
+        timeout-minutes: 12
+        run: cargo build -p sumi-cli --locked
+      - name: The kill loops of the end-to-end tests
+        timeout-minutes: 55
+        env:
+          SUMI_E2E: "1"
+        run: scripts/test-each.py --limit 1200 --jobs 1 -- -p sumi-e2e --test losses
+      - name: Nothing left running
+        timeout-minutes: 2
+        run: scripts/left-running.sh
+
+  kill-loops:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: macos-hosts-none
+          restore-keys: macos-cargo-${{ hashFiles('Cargo.lock') }}-
+      - name: Restore GIMP and Inkscape
+        id: apps
+        uses: actions/cache/restore@v6
+        with:
+          key: macos-gimp-inkscape-1
+          path: |
+            /Applications/GIMP.app
+            /Applications/Inkscape.app
+      - name: Install GIMP and Inkscape
+        if: steps.apps.outputs.cache-hit != 'true'
+        timeout-minutes: 10
+        run: brew install --cask gimp inkscape
+      - name: Build the tests
+        timeout-minutes: 10
+        run: cargo test -p sumi-core --lib --no-run --locked
+      - name: A busy GIMP when its daemon is killed, with and without the watcher
+        timeout-minutes: 15
+        run: scripts/test-each.py --ignored --only sys::macos --limit 400 --jobs 1 -- -p sumi-core --lib

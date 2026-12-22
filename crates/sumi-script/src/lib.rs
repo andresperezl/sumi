@@ -69,6 +69,12 @@ impl ScriptEngine {
         self.dom_parses
     }
 
+    /// Whether the SVG DOM bundle has been evaluated in the current context (for tests).
+    #[doc(hidden)]
+    pub fn dom_bundle_loaded(&self) -> bool {
+        self.inner.as_ref().is_some_and(engine::Inner::dom_loaded)
+    }
+
     fn rebuild(&mut self) -> SumiResult<()> {
         self.inner = None;
         self.inner = Some(engine::Inner::new(self.dom_parses)?);

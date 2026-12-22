@@ -254,7 +254,7 @@ fn rewrite(dir: &Path, entries: impl IntoIterator<Item = Entry>) -> std::io::Res
     }
     let tmp = dir.join("changes.tmp");
     std::fs::write(&tmp, text)?;
-    std::fs::rename(tmp, dir.join(FILE))
+    sumi_core::sys::replace(tmp, dir.join(FILE))
 }
 
 // ---- what executor, observers and the picture worker share
@@ -431,7 +431,7 @@ impl Feed {
     fn add_frame(&self, seq: u64, from: &Path, width: u32, height: u32) -> std::io::Result<()> {
         let file = picture_file(seq);
         let bytes = from.metadata()?.len();
-        std::fs::rename(from, self.dir.join(&file))?;
+        sumi_core::sys::replace(from, self.dir.join(&file))?;
         let f = Frame {
             seq,
             file,

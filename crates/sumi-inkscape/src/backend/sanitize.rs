@@ -57,7 +57,7 @@ impl<'a> Ctx<'a> {
     pub fn new(base: Option<&'a Path>, allowed: &[PathBuf]) -> Self {
         let mut dirs: Vec<PathBuf> = Vec::new();
         for d in allowed.iter().map(PathBuf::as_path).chain(base) {
-            if let Ok(c) = d.canonicalize()
+            if let Ok(c) = sumi_core::paths::canonical(d)
                 && !dirs.contains(&c)
             {
                 dirs.push(c);
@@ -342,11 +342,8 @@ impl Site<'_, '_> {
                     .originals
                     .entry(key(&l.target))
                     .or_insert_with(|| value.to_string());
-                let mut s = if plain {
-                    target.to_string()
-                } else {
-                    url_encode_path(target)
-                };
+                let target = url_slashes(target);
+                let mut s = if plain { target } else { file_url(&target) };
                 s.push_str(&l.suffix);
                 return Some(s);
             }
@@ -372,7 +369,7 @@ impl Site<'_, '_> {
                 }
             }
         };
-        let mut s = path.to_string_lossy().into_owned();
+        let mut s = url_slashes(&path.to_string_lossy());
         if l.encoded && !plain {
             s = percent_encode_path(&s);
         }
@@ -509,13 +506,22 @@ impl Site<'_, '_> {
         let end = url.find(['?', '#']).unwrap_or(url.len());
         let (p, suffix) = url.split_at(end);
         match String::from_utf8(percent_decode_bytes(p)) {
-            Ok(d) => self.local(&d, suffix.to_string(), p.contains('%')),
+            Ok(d) => self.local(
+                sumi_core::sys::url_path(&d),
+                suffix.to_string(),
+                p.contains('%'),
+            ),
             Err(_) => Class::Bad("reference is not valid UTF-8".into()),
         }
     }
 
     fn local(&mut self, path: &str, suffix: String, encoded: bool) -> Class {
-        if path.contains('\0') || path.contains('\\') {
+        // A backslash is a separator only on Windows; references never get here with one.
+        if path.contains('\0')
+            || path
+                .chars()
+                .any(|c| c == '\\' && !std::path::is_separator(c))
+        {
             return Class::Bad("invalid character in path".into());
         }
         let candidate = Path::new(path);
@@ -534,12 +540,19 @@ impl Site<'_, '_> {
         } else {
             candidate.to_path_buf()
         };
+        // Before anything touches it: a network path alone would make the machine log in there.
+        if let Some(why) = sumi_core::sys::path_offence(&joined) {
+            return Class::Bad(why.into());
+        }
         let Some(abs) = normalize(&joined) else {
             return Class::Bad("path escapes the filesystem root".into());
         };
         let lexical = canonical_prefix(&abs);
         // `link/..` is the parent of the link's target to the kernel.
-        let kernel = joined.canonicalize().ok();
+        let kernel = sumi_core::paths::canonical(&joined).ok();
+        if let Some(why) = kernel.as_deref().and_then(sumi_core::sys::path_offence) {
+            return Class::Bad(why.into());
+        }
         for p in std::iter::once(&lexical).chain(&kernel) {
             if !self.ctx.allowed.iter().any(|d| p.starts_with(d)) {
                 return Class::Bad("outside the allowed directories".into());
@@ -889,6 +902,14 @@ fn pi_href(value: &str) -> Option<String> {
 
 // ---- paths and encodings
 
+/// References are URLs, whose separator is `/` everywhere.
+fn url_slashes(p: &str) -> String {
+    match std::path::MAIN_SEPARATOR {
+        '/' => p.to_string(),
+        sep => p.replace(sep, "/"),
+    }
+}
+
 fn scheme_len(r: &str) -> Option<usize> {
     let mut chars = r.char_indices();
     let (_, first) = chars.next()?;
@@ -896,6 +917,10 @@ fn scheme_len(r: &str) -> Option<usize> {
         return None;
     }
     for (i, c) in chars {
+        // `C:/x` is a drive on Windows, as Inkscape reads it there.
+        if c == ':' && i == 1 && cfg!(windows) && r[2..].starts_with('/') {
+            return None;
+        }
         if c == ':' {
             return Some(i);
         }
@@ -928,6 +953,17 @@ pub(crate) fn image_path(base: Option<&Path>, href: &str) -> Option<PathBuf> {
         .unwrap_or(href);
     let cut = &url[..url.find(['?', '#']).unwrap_or(url.len())];
     Some(join(&String::from_utf8(percent_decode_bytes(cut)).ok()?))
+}
+
+/// How Inkscape is given an absolute path: as is, but on Windows `C:/x` is not read as a file, only
+/// `file:///C:/x` is.
+fn file_url(path: &str) -> String {
+    match path.as_bytes() {
+        [drive, b':', b'/', ..] if cfg!(windows) && drive.is_ascii_alphabetic() => {
+            format!("file:///{}:{}", *drive as char, url_encode_path(&path[2..]))
+        }
+        _ => url_encode_path(path),
+    }
 }
 
 /// Everything but unreserved characters and `/`, so that Inkscape decodes it to exactly `s`.
@@ -968,7 +1004,7 @@ fn canonical_prefix(p: &Path) -> PathBuf {
     let mut rest: Vec<std::ffi::OsString> = Vec::new();
     let mut cur = p.to_path_buf();
     loop {
-        if let Ok(c) = cur.canonicalize() {
+        if let Ok(c) = sumi_core::paths::canonical(&cur) {
             let mut out = c;
             for r in rest.iter().rev() {
                 out.push(r);
@@ -1007,7 +1043,7 @@ pub(crate) fn percent_decode_bytes(s: &str) -> Vec<u8> {
 /// `file` as seen from the directory `from`. Symlinked directories are resolved, because `..` is
 /// taken from where they really are.
 fn relative_path(file: &Path, from: &Path) -> PathBuf {
-    let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let real = |p: &Path| sumi_core::paths::canonical(p).unwrap_or_else(|_| p.to_path_buf());
     let from = real(from);
     let file = match (file.parent(), file.file_name()) {
         (Some(dir), Some(name)) => real(dir).join(name),
@@ -1183,9 +1219,12 @@ mod tests {
                 offences(&wrap(body), Some(dir.path()))
             );
         }
-        let abs = format!(r#"<image href="{}/a.png"/>"#, dir.path().display());
+        // References are URLs: forward slashes, and `file:///C:/` on Windows.
+        let slashed = dir.path().display().to_string().replace('\\', "/");
+        let abs = format!(r#"<image href="{slashed}/a.png"/>"#);
         assert!(offences(&wrap(&abs), Some(dir.path())).is_empty());
-        let url = format!(r#"<image href="file://{}/a.png"/>"#, dir.path().display());
+        let host = if cfg!(windows) { "file:///" } else { "file://" };
+        let url = format!(r#"<image href="{host}{slashed}/a.png"/>"#);
         assert!(offences(&wrap(&url), Some(dir.path())).is_empty());
     }
 
@@ -1195,9 +1234,8 @@ mod tests {
         let doc_dir = dir.path().join("doc");
         std::fs::create_dir(&doc_dir).unwrap();
         std::fs::write(dir.path().join("secret.png"), b"x").unwrap();
-        std::os::unix::fs::symlink(dir.path().join("secret.png"), doc_dir.join("link.png"))
-            .unwrap();
-        std::os::unix::fs::symlink(dir.path(), doc_dir.join("up")).unwrap();
+        sumi_core::sys::symlink(dir.path().join("secret.png"), doc_dir.join("link.png")).unwrap();
+        sumi_core::sys::symlink(dir.path(), doc_dir.join("up")).unwrap();
         for body in [
             r#"<image href="../secret.png"/>"#,
             r#"<image href="link.png"/>"#,
@@ -1281,7 +1319,7 @@ mod tests {
     fn relative_references_are_rewritten_both_ways() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("my img.png"), b"x").unwrap();
-        let base = dir.path().canonicalize().unwrap();
+        let base = sumi_core::paths::canonical(dir.path()).unwrap();
         let svg = wrap(
             r##"<image href="my%20img.png#x"/><rect style="fill:url(my%20img.png)"/><use href="#k"/>"##,
         );

@@ -22,6 +22,21 @@ miniz_oxide = "0.8"
 base64 = "0.22"
 roxmltree = "0.20"
 tempfile = "3"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Networking_WinSock",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_IO",
+    "Win32_System_JobObjects",
+    "Win32_System_Pipes",
+    "Win32_System_ProcessStatus",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }
 
 sumi-protocol = { path = "crates/sumi-protocol" }
 sumi-core = { path = "crates/sumi-core" }
@@ -32,6 +47,7 @@ sumi-gimp = { path = "crates/sumi-gimp" }
 sumi-inkscape = { path = "crates/sumi-inkscape" }
 sumi-daemon = { path = "crates/sumi-daemon" }
 sumi-mcp = { path = "crates/sumi-mcp" }
+sumi-fake = { path = "crates/sumi-fake" }
 
 [workspace.lints.cargo]
 unused_dependencies = "allow"

@@ -22,9 +22,12 @@ const ORDINARY: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="400" h
 <flowRoot style="font-size:12px"><flowRegion><rect x="220" y="220" width="160" height="160"/></flowRegion><flowPara>alpha beta gamma delta epsilon zeta</flowPara></flowRoot>
 <text x="10" y="380"></text></svg>"##;
 
+/// The warnings by code and ids. A machine without the fonts the documents name adds `missing_font`,
+/// which is not what these tests are about.
 fn codes(warnings: &[Value]) -> Vec<(&str, Vec<&str>)> {
     warnings
         .iter()
+        .filter(|w| w["code"] != "missing_font")
         .map(|w| {
             (
                 w["code"].as_str().unwrap(),
@@ -143,6 +146,10 @@ fn message(warnings: &[Value]) -> &str {
 
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "expects exactly one warning, but macOS has no Noto Naskh Arabic and adds missing_font"
+)]
 fn text_off_the_page_is_reported() {
     require_hosts();
     let mut r = Rig::new();
@@ -165,7 +172,8 @@ fn text_off_the_page_is_reported() {
     let m = message(&img.warnings);
     for part in [
         "text 'end-anchor' lies wholly outside the page",
-        "text 'edge' runs 12.",
+        // How far it runs is the font's business: 12.x with DejaVu, 13.4 with Windows' fallback.
+        "text 'edge' runs ",
         " past the right edge of the page",
         "without id (\"no id\") lies wholly outside",
         "start is its right end",
@@ -178,7 +186,7 @@ fn text_off_the_page_is_reported() {
     let one = r
         .export("one.png", "png", json!({"ids": ["end-anchor"]}))
         .unwrap();
-    assert!(one.warnings.is_empty(), "{:?}", one.warnings);
+    assert!(codes(&one.warnings).is_empty(), "{:?}", one.warnings);
 
     r.open_text(
         "ltr.svg",

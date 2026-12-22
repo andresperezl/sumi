@@ -18,8 +18,8 @@ fn sandbox() -> Sandbox {
     magick(&["-size", "40x40", "xc:#00ff00"], &outside.join("pic.png"));
     magick(&["-size", "40x40", "xc:#0000ff"], &root.join("inside.png"));
     std::fs::write(outside.join("secret.txt"), "secret").unwrap();
-    std::os::unix::fs::symlink(outside.join("pic.png"), root.join("link.png")).unwrap();
-    std::os::unix::fs::symlink(&outside, root.join("linkdir")).unwrap();
+    sumi_core::sys::symlink(outside.join("pic.png"), root.join("link.png")).unwrap();
+    sumi_core::sys::symlink(&outside, root.join("linkdir")).unwrap();
     Sandbox { env, root, outside }
 }
 

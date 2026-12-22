@@ -32,6 +32,11 @@ fn args(rt: &RuntimeLayout) -> DaemonArgs {
 }
 
 fn start_with(configure: impl FnOnce(&mut DaemonArgs)) -> Harness {
+    // The daemon reports real paths; on macOS the temporary directory is a link. (On Windows the real
+    // path is spelled `\\?\C:\...`, which the daemon does not report.)
+    #[cfg(not(windows))]
+    let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    #[cfg(windows)]
     let dir = tempfile::tempdir().unwrap();
     let rt = RuntimeLayout::new(dir.path());
     let factory = MockFactory::default();
@@ -98,7 +103,7 @@ fn info(c: &mut Client) -> Value {
 }
 
 fn raw_request(path: &std::path::Path, req: Value) -> (Vec<Value>, Response) {
-    let mut s = std::os::unix::net::UnixStream::connect(path).unwrap();
+    let mut s = sumi_core::sys::UnixStream::connect(path).unwrap();
     write_frame(&mut s, &req).unwrap();
     let mut keepalives = vec![];
     loop {
@@ -109,6 +114,18 @@ fn raw_request(path: &std::path::Path, req: Value) -> (Vec<Value>, Response) {
             Frame::Response(r) => return (keepalives, r),
         }
     }
+}
+
+/// Whether the daemon on `path` answers a `session.ping`; false when it hangs up instead.
+fn pinged(path: &std::path::Path) -> bool {
+    let Ok(mut s) = sumi_core::sys::UnixStream::connect(path) else {
+        return false;
+    };
+    let req = json!({"cmd": "session.ping", "protocol": 1});
+    if write_frame(&mut s, &req).is_err() {
+        return false;
+    }
+    matches!(read_frame(&mut s), Ok(Some(_)))
 }
 
 #[test]
@@ -424,7 +441,7 @@ fn close_removes_files_and_save_on_close() {
     let h = start();
     let mut c = h.client();
     new_gimp(&mut c);
-    let file = h.dir.path().join("out/a.xcf");
+    let file = h.dir.path().join("out").join("a.xcf");
     c.call("session.save", json!({"path": file})).unwrap();
     assert!(file.is_file());
     assert_eq!(info(&mut c)["dirty"], false);
@@ -599,15 +616,15 @@ fn preview_numbering_and_reference() {
     let mut c = h.client();
     new_gimp(&mut c);
     let r = c.call("render.preview", json!({})).unwrap();
-    assert!(r["path"].as_str().unwrap().ends_with("previews/0001.png"));
+    assert!(std::path::Path::new(r["path"].as_str().unwrap()).ends_with("previews/0001.png"));
     assert!(r["stats"]["width"].is_number());
     let r = c.call("render.preview", json!({})).unwrap();
-    assert!(r["path"].as_str().unwrap().ends_with("previews/0002.png"));
+    assert!(std::path::Path::new(r["path"].as_str().unwrap()).ends_with("previews/0002.png"));
     let reference = r["path"].as_str().unwrap().to_string();
     let r = c
         .call("render.preview", json!({"reference": reference}))
         .unwrap();
-    assert!(r["path"].as_str().unwrap().ends_with("previews/0003.png"));
+    assert!(std::path::Path::new(r["path"].as_str().unwrap()).ends_with("previews/0003.png"));
     let cmp = &r["reference"];
     assert!(cmp["rmse"].is_number() && cmp["psnr"].is_number());
     assert!(std::path::Path::new(cmp["diff_path"].as_str().unwrap()).is_file());
@@ -633,7 +650,7 @@ fn sumi_exe() -> PathBuf {
             .expect("cargo build -p sumi-cli");
         assert!(status.success());
     });
-    target.join("debug/sumi")
+    target.join(format!("debug/sumi{}", std::env::consts::EXE_SUFFIX))
 }
 
 struct KillOnDrop(RuntimeLayout);
@@ -643,9 +660,9 @@ impl Drop for KillOnDrop {
         let _ = stop_all(&self.0);
         for name in self.0.list_sessions() {
             if let Ok(s) = std::fs::read_to_string(self.0.pid_path(&name))
-                && let Ok(pid) = s.trim().parse::<i32>()
+                && let Ok(pid) = s.trim().parse::<u32>()
             {
-                unsafe { libc::kill(pid, libc::SIGKILL) };
+                sumi_core::sys::kill(pid);
             }
         }
     }
@@ -682,7 +699,7 @@ fn spawn_real_daemon_once_for_concurrent_clients() {
     assert!(pids.iter().all(|p| *p == pids[0]), "{pids:?}");
     let pidfile = std::fs::read_to_string(rt.pid_path("spawned")).unwrap();
     assert_eq!(pidfile.trim().parse::<u64>().unwrap(), pids[0]);
-    assert!(std::path::Path::new(&format!("/proc/{}", pids[0])).exists());
+    assert!(sumi_fake::running(pids[0] as u32));
 
     let listed = list_sessions(&rt);
     assert_eq!(listed.len(), 1);
@@ -705,10 +722,7 @@ fn spawn_real_daemon_once_for_concurrent_clients() {
     assert_eq!(list_sessions(&rt)[0].state, SessionState::Stopped);
     // The process exits shortly after replying.
     let start = Instant::now();
-    while std::path::Path::new(&format!("/proc/{}", pids[0])).exists()
-        && !std::fs::read_to_string(format!("/proc/{}/stat", pids[0]))
-            .is_ok_and(|s| s.contains(") Z"))
-    {
+    while sumi_fake::running(pids[0] as u32) {
         assert!(
             start.elapsed() < Duration::from_secs(5),
             "daemon still running"
@@ -737,6 +751,10 @@ fn connect_without_spawn_reports_missing_session() {
 fn _unused(_: Request) {}
 
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "Windows has no SIGTERM: a daemon is stopped by request only"
+)]
 fn sigterm_stops_the_daemon_cleanly() {
     let exe = sumi_exe();
     let dir = tempfile::tempdir().unwrap();
@@ -749,7 +767,12 @@ fn sigterm_stops_the_daemon_cleanly() {
         .as_u64()
         .unwrap() as i32;
     drop(c);
-    unsafe { libc::kill(pid, libc::SIGTERM) };
+    #[cfg(unix)]
+    unsafe {
+        libc::kill(pid, libc::SIGTERM)
+    };
+    #[cfg(not(unix))]
+    let _ = pid;
     let start = Instant::now();
     while rt.socket_path("term").exists() || rt.pid_path("term").exists() {
         assert!(
@@ -817,8 +840,11 @@ fn ping_does_not_postpone_parking() {
     let start = Instant::now();
     let sock = h.rt.socket_path(SESSION);
     while sumi_daemon::testing::wait_for_socket(&sock, Duration::from_millis(10)) {
-        // What session.list does to every daemon.
-        let _ = raw_request(&sock, json!({"cmd": "session.ping", "protocol": 1}));
+        // What session.list does to every daemon. One that parks in this moment closes the
+        // connection without an answer, as it does for any request not yet taken.
+        if !pinged(&sock) {
+            break;
+        }
         assert!(
             start.elapsed() < Duration::from_secs(8),
             "pings kept the session alive"
@@ -834,13 +860,17 @@ fn ping_does_not_postpone_parking() {
 fn respawn_right_after_close_and_long_runtime_dirs() {
     let exe = sumi_exe();
     let dir = tempfile::tempdir().unwrap();
-    // Deep enough that daemon.sock is over the Unix socket path limit.
-    let deep = dir.path().join("r".repeat(70)).join("s".repeat(20));
+    // Deep enough that daemon.sock is over the Unix socket path limit. Windows refuses such
+    // paths with a hint instead (`long_socket_paths_are_refused_with_a_hint`).
+    let deep = match cfg!(windows) {
+        true => dir.path().to_path_buf(),
+        false => dir.path().join("r".repeat(70)).join("s".repeat(20)),
+    };
     std::fs::create_dir_all(&deep).unwrap();
     let rt = RuntimeLayout::new(&deep);
     let _guard = KillOnDrop(rt.clone());
     let name = "a-rather-long-session-name";
-    assert!(rt.socket_path(name).as_os_str().len() > 108);
+    assert!(cfg!(windows) || rt.socket_path(name).as_os_str().len() > 108);
     for _ in 0..5 {
         let mut o = ConnectOptions::new(rt.clone(), name);
         o.daemon_exe = Some(exe.clone());
@@ -1198,7 +1228,10 @@ fn a_save_that_is_rolled_back_does_not_claim_the_file() {
     ));
     assert_eq!(e.details["rolled_back"], true);
     assert!(!other.exists());
-    assert_eq!(info(&mut c)["doc"]["path"], json!(file));
+    assert_eq!(
+        info(&mut c)["doc"]["path"],
+        json!(sumi_core::paths::canonical(&file).unwrap())
+    );
     h.stop();
 }
 
@@ -1259,29 +1292,66 @@ fn an_answer_that_reached_nobody_is_given_again() {
         let mut k = h.factory.control.lock().unwrap();
         (k.crash_next_call, k.delay_next_call_ms) = (true, 400);
     }
-    let mut s = std::os::unix::net::UnixStream::connect(h.rt.socket_path(SESSION)).unwrap();
-    write_frame(
-        &mut s,
-        &Request::new("gimp.layer.new", json!({"name": "b"})),
-    )
-    .unwrap();
-    std::thread::sleep(Duration::from_millis(100));
-    drop(s);
+    {
+        let mut s = sumi_core::sys::UnixStream::connect(h.rt.socket_path(SESSION)).unwrap();
+        write_frame(
+            &mut s,
+            &Request::new("gimp.layer.new", json!({"name": "b"})),
+        )
+        .unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+    }
     std::thread::sleep(Duration::from_millis(600));
     let e = told_once(&mut c, 0);
     assert!(e.fix_hint.unwrap().contains("1 named snapshot(s) are gone"));
     h.stop();
 }
 
-/// A daemon killed at this moment leaves exactly what is on disk now.
-fn killed_now(h: &Harness) -> Harness {
-    let dir = tempfile::tempdir().unwrap();
+#[cfg(target_os = "linux")]
+fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
     let st = std::process::Command::new("cp")
         .args(["-a", "--no-target-directory"])
-        .args([h.rt.root.as_os_str(), dir.path().as_os_str()])
+        .args([from.as_os_str(), to.as_os_str()])
         .status()
         .unwrap();
     assert!(st.success());
+}
+
+/// BSD cp has no `--no-target-directory`; `from/.` into an existing directory is the same.
+#[cfg(all(unix, not(target_os = "linux")))]
+fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    let mut source = from.as_os_str().to_owned();
+    source.push("/.");
+    let st = std::process::Command::new("cp")
+        .arg("-a")
+        .args([source.as_os_str(), to.as_os_str()])
+        .status()
+        .unwrap();
+    assert!(st.success());
+}
+
+/// Sockets and the lock the live daemon holds are not copied: a killed daemon leaves neither to read.
+#[cfg(not(unix))]
+fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap().flatten() {
+        let (src, dst) = (e.path(), to.join(e.file_name()));
+        if src.extension().is_some_and(|x| x == "sock" || x == "lock") {
+            continue;
+        }
+        if e.file_type().unwrap().is_dir() {
+            copy_tree(&src, &dst);
+        } else {
+            std::fs::copy(&src, &dst).unwrap();
+        }
+    }
+}
+
+/// A daemon killed at this moment leaves exactly what is on disk now.
+fn killed_now(h: &Harness) -> Harness {
+    let dir = tempfile::tempdir().unwrap();
+    copy_tree(&h.rt.root, dir.path());
     let rt = RuntimeLayout::new(dir.path());
     let text = std::fs::read_to_string(rt.manifest_path(SESSION)).unwrap();
     let text = text.replace(h.rt.root.to_str().unwrap(), dir.path().to_str().unwrap());

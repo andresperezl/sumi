@@ -4,19 +4,22 @@ use crate::DaemonArgs;
 use crate::conn::{ConnCtx, Job, accept_loop};
 use crate::history::Feed;
 use crate::session::Session;
-use crate::util::{
-    Log, flock_exclusive, install_term_handler, open_lock_file, sweep_dead_sessions, term_requested,
-};
-use std::os::unix::net::UnixListener;
+use crate::util::{Log, open_lock_file, sweep_dead_sessions, try_lock};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use sumi_core::runtime::validate_session_name;
+use sumi_core::sys::{self, UnixListener};
 use sumi_core::*;
 use sumi_protocol::Response;
 
 pub(crate) fn run(args: DaemonArgs, factory: Arc<dyn BackendFactory>) -> SumiResult<()> {
+    if !sys::ported() {
+        return Err(SumiError::host_unavailable(
+            "sumi does not run on this system yet",
+        ));
+    }
     validate_session_name(&args.session)?;
     let rt = args.runtime.clone();
     let name = args.session.clone();
@@ -28,7 +31,7 @@ pub(crate) fn run(args: DaemonArgs, factory: Arc<dyn BackendFactory>) -> SumiRes
     let lock = open_lock_file(&rt.lock_path(&name))?;
     // Others take it for a moment to see whether we are alive.
     let until = Instant::now() + Duration::from_millis(500);
-    while !flock_exclusive(&lock, false)? {
+    while !try_lock(&lock)? {
         if Instant::now() < until {
             std::thread::sleep(Duration::from_millis(5));
             continue;
@@ -40,7 +43,7 @@ pub(crate) fn run(args: DaemonArgs, factory: Arc<dyn BackendFactory>) -> SumiRes
     }
     let log = Log::new(rt.log_path(&name));
     log.line(&format!("daemon starting (pid {})", std::process::id()));
-    install_term_handler();
+    sys::catch_terminate();
 
     // Only the lock holder may touch these files: anything already there is stale.
     let sock_path = rt.socket_path(&name);
@@ -98,7 +101,7 @@ pub(crate) fn run(args: DaemonArgs, factory: Arc<dyn BackendFactory>) -> SumiRes
 
 fn serve(session: &mut Session, rx: &Receiver<Job>) {
     while !session.done {
-        if term_requested() {
+        if sys::terminate_requested() {
             session.park("SIGTERM");
             break;
         }

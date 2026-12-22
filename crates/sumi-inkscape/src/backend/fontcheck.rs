@@ -372,7 +372,11 @@ fn order(fc_list: &Path, stack: &[String], weight: u32, style: &str) -> Option<V
 }
 
 fn fc_match(fc_list: &Path, stack: &[String], extra: &str, sorted: bool) -> Option<String> {
-    let binary = fc_list.with_file_name("fc-match");
+    // sumi's own `sumi-fc-list` has `sumi-fc-match` beside it; a real `fc-list` has `fc-match`.
+    let own = fc_list
+        .file_stem()
+        .is_some_and(|s| s.eq_ignore_ascii_case("sumi-fc-list"));
+    let binary = fc_list.with_file_name(if own { "sumi-fc-match" } else { "fc-match" });
     if !binary.is_absolute() {
         return None;
     }
@@ -391,15 +395,14 @@ fn fc_match(fc_list: &Path, stack: &[String], extra: &str, sorted: bool) -> Opti
         })
         .take(8)
         .collect();
-    let mut child = Command::new(binary)
-        .args(["--format", "%{family[0]}\n"])
+    let mut cmd = Command::new(binary);
+    cmd.args(["--format", "%{family[0]}\n"])
         .args(sorted.then_some("-s"))
         .args(["--", &format!("{}{extra}", pattern.join(","))])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
+        .stderr(Stdio::null());
+    let mut child = sys::spawn(&mut cmd, sys::Spawn::default()).ok()?;
     // read while it runs: a long listing would fill the pipe
     let stdout = child.stdout.take()?;
     let limit = if sorted { 200_000 } else { 200 };

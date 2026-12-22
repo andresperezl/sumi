@@ -29,14 +29,12 @@ impl RuntimeLayout {
         Self { root: root.into() }
     }
 
-    /// `SUMI_RUNTIME_DIR`, else `$HOME/.sumi`.
+    /// `SUMI_RUNTIME_DIR`, else `.sumi` in the home directory.
     pub fn from_env() -> Self {
         if let Some(dir) = std::env::var_os(RUNTIME_DIR_ENV) {
             return Self::new(dir);
         }
-        let home = std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("/tmp"));
+        let home = crate::sys::home().unwrap_or_else(std::env::temp_dir);
         Self::new(home.join(".sumi"))
     }
 
@@ -56,6 +54,12 @@ impl RuntimeLayout {
         self.host_data_home_beside(own.as_deref())
     }
 
+    /// The `HOME` an Inkscape is given (see [`crate::sys::host_home`]): sumi's own, beside
+    /// [`Self::host_data_home`]. `None` where Inkscape keeps to `XDG_DATA_HOME`.
+    pub fn host_home(&self) -> std::io::Result<Option<PathBuf>> {
+        crate::sys::host_home(&self.root.join("host-home"), crate::sys::home().as_deref())
+    }
+
     fn host_data_home_beside(&self, own: Option<&Path>) -> std::io::Result<PathBuf> {
         let dir = self.root.join("host-data");
         std::fs::create_dir_all(&dir)?;
@@ -64,10 +68,16 @@ impl RuntimeLayout {
             && fonts.is_dir()
             && link.symlink_metadata().is_err()
         {
-            std::os::unix::fs::symlink(&fonts, &link)?;
+            // Windows may refuse a link to an unprivileged user; its fonts are not kept there anyway.
+            if let Err(e) = crate::sys::symlink(&fonts, &link)
+                && cfg!(unix)
+            {
+                return Err(e);
+            }
         }
         Ok(dir)
     }
+
     pub fn session_dir(&self, name: &str) -> PathBuf {
         self.sessions_dir().join(name)
     }
@@ -105,7 +115,7 @@ impl RuntimeLayout {
     }
     pub fn set_aside(&self, name: &str, ckpt: &Path) -> std::io::Result<PathBuf> {
         let to = self.unrestored_path(name, ckpt);
-        std::fs::rename(ckpt, &to)?;
+        crate::sys::replace(ckpt, &to)?;
         Ok(to)
     }
     pub fn gimp_profile_dir(&self, name: &str) -> PathBuf {
@@ -152,84 +162,10 @@ pub const MAX_SOCKET_PATH: usize = 100;
 /// `$XDG_RUNTIME_DIR/sumi-sock` or `/tmp/sumi-sock-<uid>`, created 0700 and refused if another
 /// user owns it or it is group/world-accessible.
 pub fn socket_address(path: &Path) -> SumiResult<PathBuf> {
-    use std::os::unix::ffi::OsStrExt;
-    if path.as_os_str().as_bytes().len() <= MAX_SOCKET_PATH {
+    if path.as_os_str().as_encoded_bytes().len() <= MAX_SOCKET_PATH {
         return Ok(path.to_path_buf());
     }
-    let (Some(dir), Some(file)) = (path.parent(), path.file_name()) else {
-        return Err(SumiError::validation(format!(
-            "bad socket path {}",
-            path.display()
-        )));
-    };
-    let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
-    let base = alias_base()?;
-    let link = base.join(format!("{:016x}", fnv1a(dir.as_os_str().as_bytes())));
-    match std::fs::read_link(&link) {
-        Ok(target) if target == dir => {}
-        _ => {
-            prune_dangling(&base);
-            // Replace atomically: concurrent processes may race to create the same alias.
-            let tmp = base.join(format!(
-                ".{:016x}.{}",
-                fnv1a(dir.as_os_str().as_bytes()),
-                std::process::id()
-            ));
-            let _ = std::fs::remove_file(&tmp);
-            std::os::unix::fs::symlink(&dir, &tmp)
-                .and_then(|()| std::fs::rename(&tmp, &link))
-                .map_err(|e| SumiError::io(format!("socket alias {}: {e}", link.display())))?;
-        }
-    }
-    let short = link.join(file);
-    if short.as_os_str().as_bytes().len() > MAX_SOCKET_PATH {
-        return Err(SumiError::io(format!(
-            "socket path {} is too long for a Unix socket ({} bytes, limit {MAX_SOCKET_PATH}) and the alias {} is too",
-            path.display(),
-            path.as_os_str().as_bytes().len(),
-            short.display()
-        ))
-        .with_hint("Use a shorter runtime directory: --runtime-dir DIR or SUMI_RUNTIME_DIR."));
-    }
-    Ok(short)
-}
-
-/// Drop aliases whose directory is gone (a daemon killed before it could remove its own).
-fn prune_dangling(base: &Path) {
-    for e in std::fs::read_dir(base).into_iter().flatten().flatten() {
-        let p = e.path();
-        if std::fs::symlink_metadata(&p).is_ok_and(|m| m.file_type().is_symlink()) && !p.exists() {
-            let _ = std::fs::remove_file(&p);
-        }
-    }
-}
-
-fn fnv1a(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf29ce484222325u64, |h, b| {
-        (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)
-    })
-}
-
-fn alias_base() -> SumiResult<PathBuf> {
-    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
-    let uid = unsafe { libc::getuid() };
-    let base = match std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from) {
-        Some(x) if x.is_dir() && x.as_os_str().len() < 60 => x.join("sumi-sock"),
-        _ => PathBuf::from(format!("/tmp/sumi-sock-{uid}")),
-    };
-    let _ = std::fs::DirBuilder::new().mode(0o700).create(&base);
-    let m = std::fs::symlink_metadata(&base)
-        .map_err(|e| SumiError::io(format!("socket alias dir {}: {e}", base.display())))?;
-    if !m.is_dir() || m.uid() != uid || m.permissions().mode() & 0o077 != 0 {
-        return Err(SumiError::permission(format!(
-            "socket alias dir {} is not a private directory owned by uid {uid}",
-            base.display()
-        ))
-        .with_hint(
-            "Remove it, or use a shorter runtime directory (--runtime-dir) so no alias is needed.",
-        ));
-    }
-    Ok(base)
+    crate::sys::socket_alias(path)
 }
 
 /// 1-64 chars of [A-Za-z0-9_.-], not starting with '.' or '-'.
@@ -349,14 +285,7 @@ impl SavedFile {
 
 /// Inode and modification time in nanoseconds.
 fn stamp(p: &Path) -> Option<(u64, u64)> {
-    use std::os::unix::fs::MetadataExt;
-    let m = p.metadata().ok().filter(|m| m.is_file())?;
-    Some((
-        m.ino(),
-        (m.mtime() as u64)
-            .wrapping_mul(1_000_000_000)
-            .wrapping_add(m.mtime_nsec() as u64),
-    ))
+    crate::sys::file_id(p)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -472,7 +401,7 @@ impl SessionManifest {
             &tmp,
             serde_json::to_vec_pretty(self).expect("manifest serializes"),
         )?;
-        std::fs::rename(&tmp, path)?;
+        crate::sys::replace(&tmp, path)?;
         Ok(())
     }
 }
@@ -514,13 +443,25 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
+    fn long_socket_paths_are_refused_with_a_hint() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("x".repeat(110)).join("daemon.sock");
+        let e = socket_address(&sock).unwrap_err();
+        assert!(e.fix_hint.unwrap().contains("SUMI_RUNTIME_DIR"));
+        let short = dir.path().join("s.sock");
+        assert_eq!(socket_address(&short).unwrap(), short);
+    }
+
+    #[test]
+    #[cfg(unix)]
     fn long_socket_paths_go_through_a_working_alias() {
         let dir = tempfile::tempdir().unwrap();
         let deep = dir.path().join("x".repeat(60)).join("y".repeat(60));
         std::fs::create_dir_all(&deep).unwrap();
         let sock = deep.join("daemon.sock");
         assert!(
-            std::os::unix::net::UnixListener::bind(&sock).is_err(),
+            crate::sys::UnixListener::bind(&sock).is_err(),
             "test path must be too long"
         );
         let addr = socket_address(&sock).unwrap();
@@ -529,10 +470,10 @@ mod tests {
             "{}",
             addr.display()
         );
-        let l = std::os::unix::net::UnixListener::bind(&addr).unwrap();
+        let l = crate::sys::UnixListener::bind(&addr).unwrap();
         assert!(sock.exists(), "the socket file lives in the real directory");
         // A second computation (another process) reaches the same socket.
-        std::os::unix::net::UnixStream::connect(socket_address(&sock).unwrap()).unwrap();
+        crate::sys::UnixStream::connect(socket_address(&sock).unwrap()).unwrap();
         drop(l);
         std::fs::remove_file(addr.parent().unwrap()).unwrap();
         let short = dir.path().join("s.sock");
@@ -577,5 +518,24 @@ mod tests {
         assert_eq!(SessionManifest::read(&rt.manifest_path("s1")).unwrap(), m);
         assert_eq!(rt.list_sessions(), vec!["s1".to_string()]);
         assert!(rt.socket_path("s1").as_os_str().len() < 108);
+    }
+
+    #[test]
+    fn inkscape_gets_a_home_of_its_own_only_where_its_bundle_needs_one() {
+        let t = tempfile::tempdir().unwrap();
+        let real = t.path().join("real");
+        std::fs::create_dir_all(real.join("Library/Fonts")).unwrap();
+        let rt = RuntimeLayout::new(t.path().join("rt"));
+        let own = crate::sys::host_home(&rt.root.join("host-home"), Some(&real)).unwrap();
+        if cfg!(target_os = "macos") {
+            let own = own.unwrap();
+            assert_eq!(own, rt.root.join("host-home"));
+            assert_eq!(
+                std::fs::read_link(own.join("Library/Fonts")).unwrap(),
+                real.join("Library/Fonts")
+            );
+        } else {
+            assert_eq!(own, None);
+        }
     }
 }

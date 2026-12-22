@@ -6,9 +6,8 @@
 //! [`GuardState`] and recovers the document.
 
 use crate::memory::{self, MemoryKill, MemoryPolicy, Room};
+use crate::sys::{self, Lock, descendants};
 use std::fs::{File, OpenOptions};
-use std::os::fd::AsRawFd;
-use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -132,28 +131,16 @@ struct Peer {
 }
 
 fn registry_dir() -> PathBuf {
-    let base = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .filter(|d| d.is_dir())
-        .unwrap_or_else(|| {
-            // SAFETY: plain syscall.
-            PathBuf::from(format!("/tmp/sumi-{}", unsafe { libc::getuid() }))
-        });
-    base.join("sumi-sessions")
-}
-
-pub(crate) fn flock(f: &File, op: i32) -> bool {
-    // SAFETY: plain syscall on an open descriptor.
-    unsafe { libc::flock(f.as_raw_fd(), op) == 0 }
+    sys::session_base().join("sumi-sessions")
 }
 
 impl Entry {
     fn create(dir: &Path, name: &str, home: &Path, cap: &str) -> std::io::Result<Entry> {
         static N: AtomicU64 = AtomicU64::new(0);
         if !dir.parent().is_some_and(Path::is_dir) {
-            memory::private_dir(dir.parent().unwrap_or(dir));
+            sys::private_dir(dir.parent().unwrap_or(dir));
         }
-        if !memory::private_dir(dir) {
+        if !sys::private_dir(dir) {
             return Err(std::io::Error::other("the session registry is not ours"));
         }
         let id = format!(
@@ -164,7 +151,7 @@ impl Entry {
         // Others delete unlocked entries: it gets its real name once it is locked.
         let (tmp, path) = (dir.join(format!(".{id}")), dir.join(&id));
         let file = File::create(&tmp)?;
-        flock(&file, libc::LOCK_EX);
+        let _ = sys::lock(&file, Lock::Exclusive, true);
         let mut e = Entry {
             path: path.clone(),
             file,
@@ -174,7 +161,7 @@ impl Entry {
             base: None,
         };
         e.publish(None);
-        std::fs::rename(&tmp, &path)?;
+        crate::sys::replace(&tmp, &path)?;
         Ok(e)
     }
 
@@ -187,7 +174,7 @@ impl Entry {
             self.name,
             self.home.display()
         );
-        let _ = self.file.write_all_at(text.as_bytes(), 0);
+        let _ = sys::write_at_start(&self.file, text.as_bytes());
         let _ = self.file.set_len(text.len() as u64);
     }
 }
@@ -215,7 +202,7 @@ fn peers(dir: &Path) -> Vec<Peer> {
         let Ok(f) = File::open(e.path()) else {
             continue;
         };
-        if flock(&f, libc::LOCK_SH | libc::LOCK_NB) {
+        if sys::lock(&f, Lock::Shared, false).unwrap_or(false) {
             // Its daemon is gone.
             let _ = std::fs::remove_file(e.path());
             continue;
@@ -252,56 +239,11 @@ fn victim<'a>(peers: &'a [Peer], room: &Room, cap: &str) -> Option<&'a Peer> {
 
 // ---- processes
 
-/// Everything `root` started, directly or not.
-pub(crate) fn descendants(root: u32) -> Vec<u32> {
-    let mut out: Vec<u32> = Vec::new();
-    let mut next = vec![root];
-    while let Some(pid) = next.pop() {
-        let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else {
-            continue;
-        };
-        for t in tasks.flatten() {
-            let kids = std::fs::read_to_string(t.path().join("children")).unwrap_or_default();
-            for kid in kids.split_whitespace().filter_map(|k| k.parse().ok()) {
-                out.push(kid);
-                next.push(kid);
-            }
-        }
-    }
-    out
-}
-
-/// Sum of some `Vm*`/`Rss*` fields of /proc/PID/status, in bytes.
-fn status_bytes(pid: u32, keys: &[&str]) -> u64 {
-    let t = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
-    t.lines()
-        .filter_map(|l| l.split_once(':'))
-        .filter(|(k, _)| keys.contains(k))
-        .filter_map(|(_, v)| v.split_whitespace().next()?.parse::<u64>().ok())
-        .sum::<u64>()
-        * 1024
-}
-
-/// Memory that only ending the process would free.
-pub fn process_use(pid: u32) -> u64 {
-    status_bytes(pid, &["RssAnon", "RssShmem"])
-}
+pub use crate::sys::process_use;
 
 /// [`process_use`] of a process and everything it started.
 pub fn tree_use(root: u32) -> u64 {
     process_use(root) + descendants(root).into_iter().map(process_use).sum::<u64>()
-}
-
-/// Should the kernel ever have to choose, it takes sumi's hosts and not the user's programs.
-fn volunteer(pid: u32) {
-    let _ = std::fs::write(format!("/proc/{pid}/oom_score_adj"), "900");
-}
-
-pub(crate) fn kill_all(pids: &[u32]) {
-    for &p in pids {
-        // SAFETY: plain syscall.
-        unsafe { libc::kill(p as libc::pid_t, libc::SIGKILL) };
-    }
 }
 
 // ---- the guard
@@ -380,7 +322,7 @@ fn watch(policy: &MemoryPolicy, dir: &Path, quit: &AtomicBool) {
                 .write(true)
                 .open(dir.join("turn"));
             if let Ok(t) = &turn {
-                flock(t, libc::LOCK_EX);
+                let _ = sys::lock(t, Lock::Exclusive, true);
             }
             let all = peers(dir);
             let low = policy.rooms().into_iter().find(|r| r.headroom() == 0);
@@ -403,7 +345,7 @@ fn watch(policy: &MemoryPolicy, dir: &Path, quit: &AtomicBool) {
         let headroom = rooms.iter().map(Room::headroom).min().unwrap_or(u64::MAX);
         kids.iter()
             .filter(|p| !known.contains(p))
-            .for_each(|&p| volunteer(p));
+            .for_each(|&p| sys::volunteer(p));
         known = kids;
         if scoped {
             // Half the reserve is for what happens between two looks.
@@ -412,7 +354,7 @@ fn watch(policy: &MemoryPolicy, dir: &Path, quit: &AtomicBool) {
                 .map(|r| r.available.saturating_sub(r.reserve / 2).max(r.reserve / 2))
                 .min()
                 .unwrap_or(u64::MAX);
-            memory::set_slice_limit(more);
+            sys::set_slice_limit(more);
         }
         let nap = Duration::from_secs_f64(headroom as f64 / FILL_RATE as f64);
         std::thread::park_timeout(nap.clamp(LOOK_MIN, LOOK_MAX));
@@ -465,9 +407,9 @@ fn stop(policy: &MemoryPolicy, dir: &Path, sample: &Sample, kids: &[u32], cause:
     }
     let before = policy.tightest().available;
     let held: u64 = kids.iter().copied().map(process_use).sum();
-    kill_all(kids);
-    // The kernel returns a dead process's pages after it is gone from /proc. Until they are back
-    // nobody may decide again, or an innocent session goes too.
+    kids.iter().for_each(|&p| sys::kill(p));
+    // The kernel returns a dead process's pages after the process itself is gone. Until they are
+    // back nobody may decide again, or an innocent session goes too.
     let until = Instant::now() + Duration::from_secs(3);
     while policy.tightest().available < before + held / 2 && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(5));
@@ -547,10 +489,16 @@ mod tests {
 
     #[test]
     fn children_are_found_and_counted() {
-        let mut c = std::process::Command::new("sleep")
-            .arg("5")
-            .spawn()
-            .unwrap();
+        let mut c = if cfg!(windows) {
+            let mut c = std::process::Command::new("ping");
+            c.args(["-n", "6", "127.0.0.1"]);
+            c
+        } else {
+            let mut c = std::process::Command::new("sleep");
+            c.arg("5");
+            c
+        };
+        let mut c = c.stdout(std::process::Stdio::null()).spawn().unwrap();
         assert!(descendants(std::process::id()).contains(&c.id()));
         assert!(tree_use(std::process::id()) > process_use(c.id()));
         c.kill().unwrap();

@@ -38,10 +38,10 @@ fn fault(
         Ok(m) if !m.is_file() => "is not a file",
         Ok(_) if std::fs::File::open(&path).is_err() => "cannot be read",
         Ok(_) => {
-            let canon = path.canonicalize().ok();
+            let canon = sumi_core::paths::canonical(&path).ok();
             let bad = failed
                 .iter()
-                .any(|f| *f == path || f.canonicalize().ok() == canon);
+                .any(|f| *f == path || sumi_core::paths::canonical(f).ok() == canon);
             if !bad {
                 return None;
             }

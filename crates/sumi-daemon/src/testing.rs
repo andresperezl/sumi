@@ -1,11 +1,11 @@
 //! Test helpers for packages that talk to a daemon (CLI, MCP, e2e).
 
 use serde_json::Value;
-use std::os::unix::net::UnixListener;
 use std::path::Path;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use sumi_core::runtime::RuntimeLayout;
+use sumi_core::sys::UnixListener;
 use sumi_protocol::framing::{read_frame, write_frame};
 use sumi_protocol::{Request, Response, SumiError};
 
@@ -72,7 +72,7 @@ pub fn wait_for_socket(path: &Path, timeout: std::time::Duration) -> bool {
         let Ok(addr) = sumi_core::runtime::socket_address(path) else {
             return false;
         };
-        if std::os::unix::net::UnixStream::connect(addr).is_ok() {
+        if sumi_core::sys::UnixStream::connect(addr).is_ok() {
             return true;
         }
         std::thread::sleep(std::time::Duration::from_millis(20));

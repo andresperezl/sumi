@@ -2,7 +2,7 @@ mod common;
 use common::*;
 use serde_json::json;
 use std::fs;
-use std::os::unix::fs::symlink;
+use sumi_core::sys::symlink;
 use sumi_protocol::ErrorCode;
 use sumi_script::ScriptEngine;
 
@@ -167,8 +167,9 @@ fn failure_restores_prior_content_and_absence() {
         serde_json::from_value(e.details["files_restored"].clone()).unwrap();
     let r = canon(&root);
     for f in ["keep.txt", "gone.txt", "new/deep/f.txt", "b.bin"] {
+        let p: std::path::PathBuf = f.split('/').collect();
         assert!(
-            restored.contains(&r.join(f).display().to_string()),
+            restored.contains(&r.join(p).display().to_string()),
             "{f} in {restored:?}"
         );
     }
@@ -420,9 +421,8 @@ fn module_paths_are_not_writable_through_fs() {
     fs::write(lib.join("h.js"), "export const f = 1;").unwrap();
     let mut r = req_root("const a = fs.read('".to_string().as_str(), &root);
     r.code = format!(
-        "const t = fs.read('{}'); let w = 'no'; try {{ fs.write('{}', 'x') }} catch (e) {{ w = e.code }} return [t, w]",
-        lib.join("h.js").display(),
-        lib.join("h.js").display()
+        "const t = fs.read({0}); let w = 'no'; try {{ fs.write({0}, 'x') }} catch (e) {{ w = e.code }} return [t, w]",
+        json!(lib.join("h.js").display().to_string())
     );
     r.module_paths = vec![lib.clone()];
     let o = ScriptEngine::new()

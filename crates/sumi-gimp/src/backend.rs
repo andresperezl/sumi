@@ -385,7 +385,7 @@ impl Backend for GimpBackend {
         let part = part_path(path);
         let params = json!({"id": id.0, "path": path_str(&part)});
         self.op_request(ops::SNAPSHOT_WRITE, params)?;
-        Ok(std::fs::rename(&part, path)?)
+        Ok(sumi_core::sys::replace(&part, path)?)
     }
 
     fn snapshot_load(&mut self, id: SnapshotId, path: &Path) -> SumiResult<()> {
@@ -408,7 +408,7 @@ impl Backend for GimpBackend {
         let _ = std::fs::remove_file(&part);
         self.op_request(ops::DOC_SAVE, json!({"path": path_str(&part)}))?;
         if part != path {
-            std::fs::rename(&part, path)?;
+            sumi_core::sys::replace(&part, path)?;
         }
         let meta = meta_path(path);
         let meta_tmp = {
@@ -417,7 +417,7 @@ impl Backend for GimpBackend {
             PathBuf::from(s)
         };
         std::fs::write(&meta_tmp, json!({"doc_path": self.doc_path}).to_string())?;
-        std::fs::rename(&meta_tmp, &meta)?;
+        sumi_core::sys::replace(&meta_tmp, &meta)?;
         Ok(())
     }
 

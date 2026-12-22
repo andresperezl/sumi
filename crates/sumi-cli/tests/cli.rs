@@ -1,5 +1,6 @@
 use serde_json::{Value, json};
 use std::io::Write;
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use sumi_core::runtime::RuntimeLayout;
@@ -12,6 +13,10 @@ struct Out {
 }
 
 fn sumi(rt: &std::path::Path, args: &[&str], stdin: Option<&str>) -> Out {
+    if args.contains(&"doctor") {
+        // doctor starts the installed GIMP and Inkscape.
+        sumi_core::testing::require_private_home();
+    }
     let mut c = Command::new(env!("CARGO_BIN_EXE_sumi"));
     c.env("SUMI_RUNTIME_DIR", rt)
         .env_remove("SUMI_SESSION")
@@ -124,6 +129,8 @@ fn schema_validation_before_daemon() {
     assert_eq!(json_of(&o)["error"]["code"], "UNKNOWN_COMMAND");
 }
 
+const ABS: &str = if cfg!(windows) { r"C:\abs" } else { "/abs" };
+
 #[test]
 fn script_forms_and_absolute_paths() {
     let dir = tempfile::tempdir().unwrap();
@@ -143,7 +150,7 @@ fn script_forms_and_absolute_paths() {
             "--params",
             "{\"n\":1}",
             "--module_paths",
-            "[\"m\",\"/abs\"]",
+            json!(["m", ABS]).to_string().as_str(),
         ],
         None,
     );
@@ -156,12 +163,20 @@ fn script_forms_and_absolute_paths() {
     assert_eq!(o2.code, 0, "{}", o2.stdout);
     let reqs = seen.lock().unwrap().clone();
     assert_eq!(reqs[0].cmd, "script.run");
-    assert_eq!(reqs[0].params["path"], json!(format!("{cwd}/file.js")));
+    assert_eq!(
+        reqs[0].params["path"],
+        json!(
+            std::path::Path::new(&cwd)
+                .join("file.js")
+                .display()
+                .to_string()
+        )
+    );
     assert_eq!(reqs[0].params["root"], json!(cwd));
     assert_eq!(reqs[0].params["params"], json!({"n": 1}));
     assert_eq!(
         reqs[0].params["module_paths"],
-        json!([format!("{cwd}/m"), "/abs"])
+        json!([Path::new(&cwd).join("m").display().to_string(), ABS])
     );
     assert_eq!(reqs[1].params["code"], json!("return 1+1"));
     assert!(reqs[1].params.get("path").is_none());
@@ -307,11 +322,9 @@ fn session_list_and_stop_all_do_not_spawn() {
     ignore = "needs SUMI_HOST_TESTS=1: runs GIMP and Inkscape"
 )]
 fn doctor_finds_hosts() {
-    for bin in ["/usr/bin/gimp-console", "/usr/bin/inkscape"] {
-        assert!(
-            std::path::Path::new(bin).exists(),
-            "host tests are on but {bin} is missing"
-        );
+    for var in ["SUMI_GIMP_BINARY", "SUMI_INKSCAPE_BINARY"] {
+        let bin = sumi_core::default_binary(var);
+        assert!(bin.exists(), "host tests are on but {var} is {bin:?}");
     }
     let dir = tempfile::tempdir().unwrap();
     let o = sumi(dir.path(), &["doctor"], None);
@@ -380,25 +393,15 @@ fn watching_starts_nothing_and_ends_with_its_reader() {
 /// caller waiting on a pipe the caller left open to it.
 #[test]
 fn a_started_daemon_holds_none_of_its_callers_pipes() {
-    use std::os::fd::AsRawFd;
-    use std::os::unix::process::CommandExt;
     let dir = tempfile::tempdir().unwrap();
     let (mut r, w) = std::io::pipe().unwrap();
-    let fd = w.as_raw_fd();
     let mut c = Command::new(env!("CARGO_BIN_EXE_sumi"));
     c.env("SUMI_RUNTIME_DIR", dir.path())
         .args(["--session", "p", "session.ping"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    // Leave the pipe open in the child, as a shell leaves its own.
-    // SAFETY: fcntl is async-signal-safe and runs between fork and exec.
-    unsafe {
-        c.pre_exec(move || {
-            libc::fcntl(fd, libc::F_SETFD, 0);
-            Ok(())
-        });
-    }
+    pass_down(&w, &mut c);
     assert!(c.status().unwrap().success());
     drop(w);
     let (tx, rx) = std::sync::mpsc::channel();
@@ -412,7 +415,33 @@ fn a_started_daemon_holds_none_of_its_callers_pipes() {
     assert!(ended, "the daemon still holds its caller's pipe");
 }
 
+/// Leave the pipe open in the child, as a shell or ssh leaves its own.
+#[cfg(unix)]
+fn pass_down(w: &std::io::PipeWriter, c: &mut Command) {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::process::CommandExt;
+    let fd = w.as_raw_fd();
+    // SAFETY: fcntl is async-signal-safe and runs between fork and exec.
+    unsafe {
+        c.pre_exec(move || {
+            libc::fcntl(fd, libc::F_SETFD, 0);
+            Ok(())
+        });
+    }
+}
+
+#[cfg(windows)]
+fn pass_down(w: &std::io::PipeWriter, _: &mut Command) {
+    use std::os::windows::io::AsRawHandle;
+    unsafe extern "system" {
+        fn SetHandleInformation(h: *mut std::ffi::c_void, mask: u32, flags: u32) -> i32;
+    }
+    // SAFETY: our own open handle.
+    unsafe { SetHandleInformation(w.as_raw_handle(), 1, 1) };
+}
+
 fn doctor_potrace(rt: &std::path::Path, binary: &std::path::Path) -> (i32, Value) {
+    sumi_core::testing::require_private_home();
     let o = Command::new(env!("CARGO_BIN_EXE_sumi"))
         .env("SUMI_RUNTIME_DIR", rt)
         .env("SUMI_POTRACE_BINARY", binary)
@@ -434,7 +463,6 @@ fn doctor_potrace(rt: &std::path::Path, binary: &std::path::Path) -> (i32, Value
 
 #[test]
 fn doctor_reports_potrace_without_failing_when_it_is_missing() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let (_, missing) = doctor_potrace(dir.path(), std::path::Path::new("/nonexistent/potrace"));
     assert_eq!(missing["ok"], false);
@@ -445,10 +473,8 @@ fn doctor_reports_potrace_without_failing_when_it_is_missing() {
         "{d}"
     );
 
-    let fake = dir.path().join("potrace");
-    std::fs::write(&fake, "#!/bin/sh\necho 'potrace 1.16. fake'\n").unwrap();
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let (_, ok) = doctor_potrace(dir.path(), &fake);
+    let potrace = sumi_fake::Fake::new("fake-says-potrace");
+    let (_, ok) = doctor_potrace(dir.path(), &potrace.bin);
     assert_eq!(ok["ok"], true);
     assert!(
         ok["detail"]
@@ -458,15 +484,18 @@ fn doctor_reports_potrace_without_failing_when_it_is_missing() {
     );
 
     // Something that is not potrace does not count.
-    std::fs::write(&fake, "#!/bin/sh\necho 'hello 9.9'\n").unwrap();
-    let (_, wrong) = doctor_potrace(dir.path(), &fake);
+    let hello = sumi_fake::Fake::new("fake-says-hello-9-9");
+    let (_, wrong) = doctor_potrace(dir.path(), &hello.bin);
     assert_eq!(wrong["ok"], false);
+}
 
-    // A missing potrace alone never makes doctor fail: with both hosts installed it exits 0.
-    if std::path::Path::new("/usr/bin/gimp-console").exists()
-        && std::path::Path::new("/usr/bin/inkscape").exists()
-    {
-        let (code, _) = doctor_potrace(dir.path(), std::path::Path::new("/nonexistent/potrace"));
-        assert_eq!(code, 0);
-    }
+#[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_HOST_TESTS=1: runs GIMP and Inkscape"
+)]
+fn a_missing_potrace_alone_does_not_fail_doctor() {
+    let dir = tempfile::tempdir().unwrap();
+    let (code, _) = doctor_potrace(dir.path(), std::path::Path::new("/nonexistent/potrace"));
+    assert_eq!(code, 0);
 }

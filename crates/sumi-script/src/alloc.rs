@@ -5,6 +5,7 @@
 use rquickjs::allocator::Allocator;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
+use sumi_core::sys::usable_size;
 
 #[derive(Default)]
 pub struct Heap {
@@ -55,7 +56,7 @@ impl<F: Fn() -> bool> ScriptAlloc<F> {
 
     fn book(&self, p: *mut libc::c_void) -> *mut u8 {
         // SAFETY: null or a live block of malloc.
-        let n = unsafe { libc::malloc_usable_size(p) };
+        let n = unsafe { usable_size(p.cast()) };
         self.heap.used.fetch_add(n, Relaxed);
         p.cast()
     }
@@ -78,13 +79,13 @@ unsafe impl<F: Fn() -> bool> Allocator for ScriptAlloc<F> {
     }
 
     unsafe fn dealloc(&mut self, ptr: *mut u8) {
-        let n = unsafe { libc::malloc_usable_size(ptr.cast()) };
+        let n = unsafe { usable_size(ptr) };
         self.heap.used.fetch_sub(n, Relaxed);
         unsafe { libc::free(ptr.cast()) };
     }
 
     unsafe fn realloc(&mut self, ptr: *mut u8, new_size: usize) -> *mut u8 {
-        let had = unsafe { libc::malloc_usable_size(ptr.cast()) };
+        let had = unsafe { usable_size(ptr) };
         if new_size > had && !self.admits(new_size - had) {
             return std::ptr::null_mut();
         }
@@ -97,6 +98,6 @@ unsafe impl<F: Fn() -> bool> Allocator for ScriptAlloc<F> {
     }
 
     unsafe fn usable_size(ptr: *mut u8) -> usize {
-        unsafe { libc::malloc_usable_size(ptr.cast()) }
+        unsafe { usable_size(ptr) }
     }
 }

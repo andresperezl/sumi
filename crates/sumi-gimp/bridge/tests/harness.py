@@ -15,16 +15,20 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BRIDGE_DIR = os.path.dirname(HERE)
 GIMP = os.environ.get("SUMI_GIMP_BINARY", "/usr/bin/gimp-console")
-# What GIMP and the libraries under it write stays out of the developer's home, as in cargo's tests.
 TEST_HOME = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(BRIDGE_DIR))), "target", "test-home")
-for _kind in ("config", "data", "cache", "state"):
-    os.environ[f"XDG_{_kind.upper()}_HOME"] = os.path.join(TEST_HOME, _kind)
+# What GIMP and the libraries under it write must stay out of the developer's home: refuse to start unless the
+# four XDG variables name directories elsewhere, for example
+#   for d in config data cache state; do export XDG_${d^^}_HOME=$PWD/target/test-home/$d; done
+sys.path.insert(0, os.path.join(os.path.dirname(TEST_HOME), "..", "scripts"))
+import privhome  # noqa: E402
+privhome.require_private_home()
 SEED = os.path.join(TEST_HOME, "cache", "sumi-test", "gimp-profile-seed")
 
 

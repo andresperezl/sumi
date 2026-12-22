@@ -18,6 +18,7 @@ bin=${SUMI_BIN:-$repo/target/debug/sumi}
 for d in CONFIG DATA CACHE STATE; do
   export "XDG_${d}_HOME=$repo/target/test-home/$(echo "$d" | tr A-Z a-z)"
 done
+python3 "$repo/scripts/privhome.py" || exit 2
 [ -x "$bin" ] || { echo "missing $bin (cargo build --workspace)" >&2; exit 2; }
 
 files=("$@")

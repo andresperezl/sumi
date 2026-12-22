@@ -3,15 +3,14 @@
 //! the response is ready.
 
 use crate::history::Feed;
-use crate::util::{Log, poll_readable};
+use crate::util::Log;
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::os::fd::AsRawFd;
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
+use sumi_core::sys::{UnixListener, UnixStream, readable};
 use sumi_protocol::framing::{read_frame, write_frame};
 use sumi_protocol::messages::KEEPALIVE_INTERVAL;
 use sumi_protocol::{ErrorCode, Frame, PROTOCOL_VERSION, Request, Response, SumiError};
@@ -69,9 +68,8 @@ impl ConnCtx {
 
 pub(crate) fn accept_loop(listener: UnixListener, ctx: Arc<ConnCtx>) {
     let _ = listener.set_nonblocking(true);
-    let fd = listener.as_raw_fd();
     while !ctx.stopping.load(Ordering::SeqCst) {
-        if !poll_readable(fd, 50) {
+        if !readable(&listener, 50) {
             continue;
         }
         match listener.accept() {

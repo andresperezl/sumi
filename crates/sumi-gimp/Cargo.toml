@@ -14,7 +14,6 @@ workspace = true
 [dependencies]
 base64.workspace = true
 gif = { version = "0.13", default-features = false, features = ["std"] }
-libc.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sumi-core.workspace = true
@@ -22,4 +21,5 @@ sumi-protocol.workspace = true
 sumi-spec.workspace = true
 
 [dev-dependencies]
+sumi-fake.workspace = true
 tempfile.workspace = true

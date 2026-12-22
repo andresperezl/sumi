@@ -1,12 +1,11 @@
-//! Small helpers shared by the daemon and the client: clock, log file, file locks, signals.
+//! Small helpers shared by the daemon and the client: clock, log file, file locks.
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
-use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use sumi_core::runtime::{RuntimeLayout, SessionManifest};
+use sumi_core::sys::{self, Lock};
 
 pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
@@ -49,7 +48,7 @@ pub(crate) fn sweep_dead_sessions(rt: &RuntimeLayout) {
         let journal = sumi_core::files::Journal::pending(&dir);
         if (filled || journal)
             && let Ok(lock) = open_lock_file(&rt.lock_path(&name))
-            && flock_exclusive(&lock, false).unwrap_or(false)
+            && try_lock(&lock).unwrap_or(false)
         {
             let _ = std::fs::remove_dir_all(&tmp);
             if journal {
@@ -72,34 +71,16 @@ fn forget_old_history(rt: &RuntimeLayout, name: &str) {
     if dir.is_dir()
         && old()
         && let Ok(lock) = open_lock_file(&rt.lock_path(name))
-        && flock_exclusive(&lock, false).unwrap_or(false)
+        && try_lock(&lock).unwrap_or(false)
         && old()
     {
         let _ = crate::history::expire(&dir);
     }
 }
 
-/// Take an exclusive `flock`. Returns false when another open file description holds it
-/// (`block == false`).
-pub(crate) fn flock_exclusive(file: &File, block: bool) -> std::io::Result<bool> {
-    let flags = if block {
-        libc::LOCK_EX
-    } else {
-        libc::LOCK_EX | libc::LOCK_NB
-    };
-    loop {
-        // SAFETY: plain syscall on a file descriptor owned by `file`.
-        let rc = unsafe { libc::flock(file.as_raw_fd(), flags) };
-        if rc == 0 {
-            return Ok(true);
-        }
-        let err = std::io::Error::last_os_error();
-        match err.kind() {
-            std::io::ErrorKind::WouldBlock => return Ok(false),
-            std::io::ErrorKind::Interrupted => continue,
-            _ => return Err(err),
-        }
-    }
+/// Take the lock for us alone. Returns false when somebody else holds it.
+pub(crate) fn try_lock(file: &File) -> std::io::Result<bool> {
+    sys::lock(file, Lock::Exclusive, false)
 }
 
 pub(crate) fn open_lock_file(path: &Path) -> std::io::Result<File> {
@@ -109,39 +90,6 @@ pub(crate) fn open_lock_file(path: &Path) -> std::io::Result<File> {
         .read(true)
         .write(true)
         .open(path)
-}
-
-static TERM_FLAG: AtomicBool = AtomicBool::new(false);
-
-extern "C" fn on_term(_sig: libc::c_int) {
-    TERM_FLAG.store(true, Ordering::SeqCst);
-}
-
-/// Route SIGTERM to a flag the executor polls (treated like idle parking).
-pub(crate) fn install_term_handler() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| {
-        // SAFETY: the handler only stores to an atomic, which is async-signal-safe.
-        unsafe {
-            libc::signal(libc::SIGTERM, on_term as *const () as libc::sighandler_t);
-        }
-    });
-}
-
-pub(crate) fn term_requested() -> bool {
-    TERM_FLAG.load(Ordering::SeqCst)
-}
-
-/// Wait until `fd` is readable or `timeout_ms` passes.
-pub(crate) fn poll_readable(fd: i32, timeout_ms: i32) -> bool {
-    let mut p = libc::pollfd {
-        fd,
-        events: libc::POLLIN,
-        revents: 0,
-    };
-    // SAFETY: one valid pollfd for the duration of the call.
-    let rc = unsafe { libc::poll(&mut p, 1, timeout_ms) };
-    rc > 0 && (p.revents & libc::POLLIN) != 0
 }
 
 #[cfg(test)]

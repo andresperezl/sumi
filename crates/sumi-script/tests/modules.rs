@@ -2,7 +2,7 @@ mod common;
 use common::*;
 use serde_json::json;
 use std::fs;
-use std::os::unix::fs::symlink;
+use sumi_core::sys::symlink;
 use sumi_protocol::ErrorCode;
 use sumi_script::ScriptEngine;
 
@@ -203,7 +203,10 @@ fn paths_outside_root_and_module_paths_are_refused() {
     for code in [
         "import {o} from '../outside.js'; return o".to_string(),
         "import {o} from './../outside.js'; return o".to_string(),
-        format!("import {{o}} from '{}'; return o", abs.display()),
+        format!(
+            "import {{o}} from {}; return o",
+            json!(abs.display().to_string())
+        ),
         "import {o} from './link.js'; return o".to_string(),
         "import {x} from './otherlink/x.js'; return x".to_string(),
         "return (await import('../outside.js')).o".to_string(),

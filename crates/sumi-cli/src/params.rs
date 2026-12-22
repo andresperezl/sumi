@@ -305,9 +305,14 @@ mod tests {
         let spec = Registry::global().get("script.run").unwrap();
         let mut m = Map::new();
         m.insert("root".into(), json!("./a/../b"));
-        m.insert("module_paths".into(), json!(["m", "/abs"]));
-        absolutize_paths(spec, &mut m, Path::new("/cwd"));
-        assert_eq!(m["root"], json!("/cwd/b"));
-        assert_eq!(m["module_paths"], json!(["/cwd/m", "/abs"]));
+        let (cwd, abs) = match cfg!(windows) {
+            true => (r"C:\cwd", r"C:\abs"),
+            false => ("/cwd", "/abs"),
+        };
+        m.insert("module_paths".into(), json!(["m", abs]));
+        absolutize_paths(spec, &mut m, Path::new(cwd));
+        let under = |p: &str| Path::new(cwd).join(p).display().to_string();
+        assert_eq!(m["root"], json!(under("b")));
+        assert_eq!(m["module_paths"], json!([under("m"), abs]));
     }
 }
