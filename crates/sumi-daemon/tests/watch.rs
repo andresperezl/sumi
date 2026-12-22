@@ -422,6 +422,7 @@ fn history_is_paged_from_the_newest() {
         layer(&mut c, &format!("l{n}"));
     }
     let rt = b.rt.clone();
+    b.past();
     let page = |p: Value| {
         let h = history(&rt, S, &p).unwrap();
         let seqs: Vec<u64> = h["changes"]
