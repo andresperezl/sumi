@@ -171,9 +171,7 @@ fn assert_same(name: &str, format: &str, sizes: (u64, u64), d: &Diff) {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn nasty_document_renders_the_same() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     let src = r.path("nasty.svg");
     std::fs::write(&src, NASTY).unwrap();
@@ -193,9 +191,7 @@ fn nasty_document_renders_the_same() {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn cleaning_combines_with_the_other_export_options() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     let src = r.path("nasty.svg");
     std::fs::write(&src, NASTY).unwrap();
@@ -222,9 +218,7 @@ fn cleaning_combines_with_the_other_export_options() {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn inkscape_examples_render_the_same() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let mut files: Vec<PathBuf> = std::fs::read_dir("/usr/share/inkscape/examples")
         .map(|d| d.filter_map(|e| e.ok().map(|e| e.path())).collect())
         .unwrap_or_default();

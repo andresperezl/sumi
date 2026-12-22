@@ -45,9 +45,7 @@ fn reference_boxes(svg: &str) -> Vec<(String, [f64; 4])> {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn query_matches_inkscape() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     r.open_text("g.svg", GEO);
     let all = r.call("inkscape.query", json!({})).unwrap();
@@ -99,9 +97,7 @@ fn query_matches_inkscape() {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn query_units_follow_the_viewbox() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     r.open_text("mm.svg", r##"<svg xmlns="http://www.w3.org/2000/svg" width="210mm" height="297mm" viewBox="0 0 210 297"><rect id="r" x="10" y="20" width="30" height="40" fill="#f00"/></svg>"##);
     let b = q(&mut r, "r");
@@ -117,9 +113,7 @@ fn query_units_follow_the_viewbox() {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn query_selector_assigns_ids() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     r.open_text("s.svg", r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect x="10" y="10" width="20" height="20"/><rect id="keep" x="50" y="50" width="20" height="20"/></svg>"##);
     let g0 = r.b.svg().unwrap().generation();
@@ -145,9 +139,7 @@ fn query_selector_assigns_ids() {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn boolean_operations() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     let area_a = {
         r.open_text("g.svg", GEO);
@@ -257,9 +249,7 @@ fn boolean_operations() {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn other_geometry_commands() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     r.open_text("g.svg", GEO);
     // object.to_path: text becomes a path keeping aria-label; rect becomes a path
@@ -380,9 +370,7 @@ fn other_geometry_commands() {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn action_run_and_list() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     r.open_text("g.svg", GEO);
     let g0 = r.b.svg().unwrap().generation();
@@ -479,9 +467,7 @@ fn action_run_and_list() {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn inspect_reports_structure_and_boxes() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     r.open_text("i.svg", r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" width="400" height="300" viewBox="0 0 400 300"><g id="layer1" inkscape:groupmode="layer" inkscape:label="Shapes"><rect id="r1" x="10" y="20" width="30" height="40"/><g id="grp"><circle id="c1" cx="100" cy="100" r="10"/></g></g><text id="t1" x="5" y="250">Hi</text></svg>"##);
     let v = r.b.inspect(&json!({})).unwrap();
@@ -516,9 +502,7 @@ fn inspect_reports_structure_and_boxes() {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn boolean_results_keep_presentation_attribute_paint() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     r.open_text("p.svg", GEO);
     // a: fill + stroke as presentation attributes; c: fill attribute, unrelated to the op.

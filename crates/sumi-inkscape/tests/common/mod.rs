@@ -6,13 +6,12 @@ use sumi_core::runtime::RuntimeLayout;
 use sumi_core::*;
 use sumi_inkscape::InkscapeBackend;
 
-pub fn host_tests_enabled() -> bool {
-    if std::env::var_os("SUMI_HOST_TESTS").is_some() {
-        true
-    } else {
-        eprintln!("skipped: set SUMI_HOST_TESTS=1 to run tests that start Inkscape");
-        false
-    }
+/// A test that starts Inkscape is listed as ignored unless SUMI_HOST_TESTS is set; run on request without it, it fails.
+pub fn require_hosts() {
+    assert!(
+        std::env::var_os("SUMI_HOST_TESTS").is_some(),
+        "set SUMI_HOST_TESTS=1 (starts Inkscape)"
+    );
 }
 
 pub struct Rig {

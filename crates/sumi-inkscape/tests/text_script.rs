@@ -2,7 +2,6 @@
 mod common;
 use common::*;
 use serde_json::{Value, json};
-use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 use sumi_core::script::{ScriptHost, ScriptRequest};
@@ -71,23 +70,18 @@ fn blank(width: u32, height: u32) -> String {
     )
 }
 
-fn has_font(family: &str) -> bool {
-    Command::new("fc-list")
-        .args([&format!(":family={family}"), "family"])
-        .output()
-        .is_ok_and(|o| !o.stdout.is_empty())
-}
-
 fn num(v: &Value) -> f64 {
     v.as_f64().unwrap()
 }
 
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
+#[cfg_attr(
+    all(sumi_hosts, not(sumi_font_liberation_serif)),
+    ignore = "needs the font Liberation Serif"
+)]
 fn measuring_uses_what_the_text_will_inherit() {
-    if !host_tests_enabled() || !has_font("Liberation Serif") {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     r.open_text("m.svg", &blank(1000, 600));
     let (v, warned) = script(
@@ -129,10 +123,12 @@ fn measuring_uses_what_the_text_will_inherit() {
 
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
+#[cfg_attr(
+    all(sumi_hosts, not(sumi_font_noto_naskh_arabic)),
+    ignore = "needs the font Noto Naskh Arabic"
+)]
 fn wrapped_lines_are_shaped_alone_and_keep_their_spaces() {
-    if !host_tests_enabled() || !has_font("Noto Naskh Arabic") {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     r.open_text("a.svg", &blank(400, 250));
     let text = "تركها أحدهم مفتوحة على الطاولة قرب النافذة الكبيرة";
@@ -171,10 +167,12 @@ fn wrapped_lines_are_shaped_alone_and_keep_their_spaces() {
 
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
+#[cfg_attr(
+    all(sumi_hosts, not(sumi_font_noto_color_emoji)),
+    ignore = "needs the font Noto Color Emoji"
+)]
 fn colour_emoji_take_their_room() {
-    if !host_tests_enabled() || !has_font("Noto Color Emoji") {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     r.open_text("e.svg", &blank(400, 200));
     let (v, warned) = script(
@@ -206,9 +204,7 @@ fn colour_emoji_take_their_room() {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn lines_break_where_the_script_allows() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     r.open_text("b.svg", &blank(400, 200));
     let (v, warned) = script(

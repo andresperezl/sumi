@@ -18,9 +18,7 @@ fn region(x: f64, y: f64, w: f64, h: f64) -> Option<Rect> {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn preview_sizes_regions_and_background() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     r.open_text("wide.svg", SIMPLE);
     for max in [64, 400, 1000, 1024] {
@@ -120,9 +118,7 @@ fn png_size_of(p: &std::path::Path) -> (u32, u32) {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn edit_preview_cycles_are_fast() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     r.open_text("cycle.svg", SIMPLE);
     r.preview("warm.png", 512);
@@ -156,9 +152,7 @@ fn edit_preview_cycles_are_fast() {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn exports() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     r.open_text("e.svg", SIMPLE);
     let res = r.export("w.png", "png", json!({"width": 200})).unwrap();
@@ -275,9 +269,7 @@ fn exports() {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn relative_images_in_the_document_directory_render() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     let png = r.path("red.png");
     // 2x2 red PNG written by Inkscape itself
@@ -324,9 +316,7 @@ fn relative_images_in_the_document_directory_render() {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn exports_are_reproducible() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     r.open_text(
         "doc.svg",

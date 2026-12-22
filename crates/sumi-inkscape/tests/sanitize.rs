@@ -75,9 +75,7 @@ fn public_sanitize_function() {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn hostile_documents_are_refused_everywhere() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     // Control: Inkscape itself happily renders an outside file when asked directly.
     let outside = tempfile::tempdir().unwrap();
     let secret = outside.path().join("secret.png");
@@ -352,9 +350,7 @@ fn hostile_documents_are_refused_everywhere() {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn actions_cannot_introduce_references() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     r.open_text("d.svg", &wrap(r##"<image id="im" width="10" height="10" href="data:image/png;base64,iVBORw0KGgo="/>"##));
     for a in [
@@ -389,9 +385,7 @@ fn actions_cannot_introduce_references() {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn what_is_checked_is_what_inkscape_reads() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     let outside = tempfile::tempdir().unwrap();
     let png = |path: &Path, rgb: [u8; 3]| {
@@ -510,9 +504,7 @@ fn what_is_checked_is_what_inkscape_reads() {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn geometry_commands_keep_the_references_as_written() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     let png = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/dot.png");
     for name in ["ha#sh.png", "pct%41.png", "p q.png"] {

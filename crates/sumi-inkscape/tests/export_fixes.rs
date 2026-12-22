@@ -11,9 +11,7 @@ use sumi_core::PreviewRequest;
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn broken_linked_images_are_reported() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     let png = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/dot.png")).unwrap();
     std::fs::write(r.path("ok.png"), &png).unwrap();
@@ -60,10 +58,6 @@ fn svg(body: &str) -> String {
     )
 }
 
-fn has(program: &str) -> bool {
-    Command::new(program).arg("-v").output().is_ok()
-}
-
 /// The exported PDF as pdftoppm draws it, one pixel per user unit.
 fn raster(r: &mut Rig, name: &str, options: Value) -> (PathBuf, ExportResult) {
     let done = r.export(&format!("{name}.pdf"), "pdf", options).unwrap();
@@ -96,10 +90,12 @@ fn images(path: &Path) -> Vec<(u32, u32)> {
 
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
+#[cfg_attr(
+    all(sumi_hosts, not(sumi_poppler)),
+    ignore = "needs poppler's pdftoppm, pdfinfo and pdfimages"
+)]
 fn pdf_applies_text_opacity_once() {
-    if !host_tests_enabled() || !has("pdftoppm") {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     let text = r##"<text x="10" y="80" font-size="80" opacity="0.5">██</text><text x="10" y="180" font-size="80" style="fill:#000;opacity:50%">██</text>"##;
     r.open_text("o.svg", &svg(text));
@@ -116,10 +112,12 @@ fn pdf_applies_text_opacity_once() {
 
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
+#[cfg_attr(
+    all(sumi_hosts, not(sumi_poppler)),
+    ignore = "needs poppler's pdftoppm, pdfinfo and pdfimages"
+)]
 fn pdf_keeps_filtered_content_under_a_use_with_x_y() {
-    if !host_tests_enabled() || !has("pdftoppm") {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     let body = r##"<defs><filter id="f"><feGaussianBlur stdDeviation="1"/></filter><rect id="b" width="60" height="40"/><g id="g"><use href="#b" x="20" y="20" filter="url(#f)"/></g><symbol id="s" overflow="visible"><use href="#b" x="20" y="20" filter="url(#f)"/></symbol></defs><use href="#g" x="20" y="60"/><use href="#s" x="150" y="0" width="100" height="100" transform="translate(0 60)"/>"##;
     r.open_text("u.svg", &svg(body));
@@ -131,10 +129,12 @@ fn pdf_keeps_filtered_content_under_a_use_with_x_y() {
 
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
+#[cfg_attr(
+    all(sumi_hosts, not(sumi_poppler)),
+    ignore = "needs poppler's pdftoppm, pdfinfo and pdfimages"
+)]
 fn pdf_rasterises_at_the_requested_dpi() {
-    if !host_tests_enabled() || !has("pdftoppm") || !has("pdfimages") {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     let body = r##"<defs><mask id="m"><rect width="300" height="200" fill="#808080"/></mask><filter id="f"><feGaussianBlur stdDeviation="2"/></filter></defs><g transform="translate(10 10)"><line x1="0" y1="20" x2="200" y2="20" stroke="#000" stroke-width="20" mask="url(#m)"/></g><rect x="50" y="100" width="80" height="60" filter="url(#f)"/>"##;
     r.open_text("m.svg", &svg(body));
@@ -158,10 +158,12 @@ fn pdf_rasterises_at_the_requested_dpi() {
 
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
+#[cfg_attr(
+    all(sumi_hosts, not(sumi_poppler)),
+    ignore = "needs poppler's pdftoppm, pdfinfo and pdfimages"
+)]
 fn pdf_gets_trim_and_bleed_boxes() {
-    if !host_tests_enabled() || !has("pdfinfo") {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     r.open_text(
         "t.svg",
@@ -214,10 +216,12 @@ fn pdf_gets_trim_and_bleed_boxes() {
 
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
+#[cfg_attr(
+    all(sumi_hosts, not(sumi_poppler)),
+    ignore = "needs poppler's pdftoppm, pdfinfo and pdfimages"
+)]
 fn inkscape_pages_all_export_to_pdf() {
-    if !host_tests_enabled() || !has("pdftoppm") || !has("pdfinfo") {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     let doc = r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" width="200" height="100" viewBox="0 0 200 100"><sodipodi:namedview id="nv"><inkscape:page x="0" y="0" width="200" height="100"/><inkscape:page x="220" y="0" width="100" height="100"/></sodipodi:namedview><defs><mask id="m" maskUnits="userSpaceOnUse" x="0" y="0" width="400" height="100"><rect width="400" height="100" fill="#fff"/></mask></defs><rect x="230" y="10" width="50" height="50" fill="#00f" mask="url(#m)"/></svg>"##;
     r.open_text("p.svg", doc);
@@ -247,9 +251,7 @@ fn inkscape_pages_all_export_to_pdf() {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn an_unpainted_rect_frames_an_export_by_id() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     r.open_text(
         "f.svg",
@@ -264,9 +266,7 @@ fn an_unpainted_rect_frames_an_export_by_id() {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn ids_with_spaces_open_but_are_refused_by_geometry_commands() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     r.open_text(
         "s.svg",
@@ -284,9 +284,7 @@ fn ids_with_spaces_open_but_are_refused_by_geometry_commands() {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn a_png_larger_than_cairo_draws_is_refused_and_svgz_is_compressed() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     r.open_text("i.svg", r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50"><rect width="9" height="9"/></svg>"#);
     for o in [
@@ -303,10 +301,12 @@ fn a_png_larger_than_cairo_draws_is_refused_and_svgz_is_compressed() {
 
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
+#[cfg_attr(
+    all(sumi_hosts, not(sumi_poppler)),
+    ignore = "needs poppler's pdftoppm, pdfinfo and pdfimages"
+)]
 fn a_pdf_takes_a_date_and_is_fixed_without() {
-    if !host_tests_enabled() || !has("pdfinfo") {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     r.open_text("d.svg", &svg("<rect width='9' height='9'/>"));
     let date = |r: &Rig, name: &str| {
@@ -340,10 +340,12 @@ fn a_pdf_takes_a_date_and_is_fixed_without() {
 
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
+#[cfg_attr(
+    all(sumi_hosts, not(sumi_poppler)),
+    ignore = "needs poppler's pdftoppm, pdfinfo and pdfimages"
+)]
 fn masks_cost_their_own_area_and_not_the_page() {
-    if !host_tests_enabled() || !has("pdfimages") {
-        return;
-    }
+    require_hosts();
     let rects: String = (0..60)
         .map(|i| {
             let (x, y) = (10 + i % 10 * 25, 10 + i / 10 * 25);
@@ -381,9 +383,7 @@ fn masks_cost_their_own_area_and_not_the_page() {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn an_unnamed_element_does_not_take_the_id_of_a_later_one() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     let body = "<defs><clipPath id='c'><rect width='9' height='9'/></clipPath></defs><rect width='10' height='10'/><rect id='rect1' x='100' y='50' width='40' height='20'/><rect class='k' x='5' y='5' width='30' height='20'/>";
     r.open_text("d.svg", &svg(body));
@@ -399,10 +399,12 @@ fn an_unnamed_element_does_not_take_the_id_of_a_later_one() {
 
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
+#[cfg_attr(
+    all(sumi_hosts, not(sumi_poppler)),
+    ignore = "needs poppler's pdftoppm, pdfinfo and pdfimages"
+)]
 fn pages_of_a_pdf_keep_their_exact_size() {
-    if !host_tests_enabled() || !has("pdfinfo") || !has("pdftoppm") {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     r.open_text("p.svg", r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" width="210mm" height="297mm" viewBox="0 0 210 297"><sodipodi:namedview id="nv"><inkscape:page x="0" y="0" width="210" height="297"/><inkscape:page x="220" y="0" width="105" height="75"/></sodipodi:namedview><rect x="220" y="0" width="105" height="75" fill="#00f"/></svg>"##);
     for (name, options) in [
@@ -439,10 +441,12 @@ fn pages_of_a_pdf_keep_their_exact_size() {
 
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
+#[cfg_attr(
+    all(sumi_hosts, not(sumi_poppler)),
+    ignore = "needs poppler's pdftoppm, pdfinfo and pdfimages"
+)]
 fn text_exported_by_id_keeps_its_opacity_and_its_mask_resolution() {
-    if !host_tests_enabled() || !has("pdftoppm") || !has("pdfimages") {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     let body = r##"<defs><mask id="m"><rect width="300" height="200" fill="#fff"/></mask></defs><text id="t" x="10" y="80" font-size="80" opacity=".5">██</text><rect id="r" width="90" height="90" opacity=".5" mask="url(#m)"/>"##;
     r.open_text("t.svg", &svg(body));
@@ -461,10 +465,12 @@ fn text_exported_by_id_keeps_its_opacity_and_its_mask_resolution() {
 
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
+#[cfg_attr(
+    all(sumi_hosts, not(sumi_poppler)),
+    ignore = "needs poppler's pdftoppm, pdfinfo and pdfimages"
+)]
 fn filters_and_masks_in_translucent_groups_print_at_their_strength() {
-    if !host_tests_enabled() || !has("pdftoppm") {
-        return;
-    }
+    require_hosts();
     let r = |a: &str| format!(r#"<rect x="5" y="5" width="50" height="30" {a}/>"#);
     let f = r##"filter="url(#f)""##;
     let m = r##"mask="url(#ma)""##;
@@ -529,10 +535,12 @@ fn ink(path: &Path, x: u32, y: u32, w: u32, h: u32) -> f64 {
 
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
+#[cfg_attr(
+    all(sumi_hosts, not(sumi_poppler)),
+    ignore = "needs poppler's pdftoppm, pdfinfo and pdfimages"
+)]
 fn translucent_text_prints_as_it_previews_wherever_the_opacity_comes_from() {
-    if !host_tests_enabled() || !has("pdftoppm") {
-        return;
-    }
+    require_hosts();
     let cases = [
         r#"<text x="5" y="30" opacity=".5">HH</text>"#,
         r#"<text x="5" y="30" class="m">HH</text>"#,
@@ -610,9 +618,7 @@ fn translucent_text_prints_as_it_previews_wherever_the_opacity_comes_from() {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn opacity_from_rules_the_fix_cannot_follow_is_reported() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     r.open_text("a.svg", &svg("<style>g > .k{opacity:.5} @media print{text{opacity:.4}}</style><g><text id='t' class='k' y='30'>H</text></g>"));
     let done = r.export("a.pdf", "pdf", json!({})).unwrap();
@@ -644,10 +650,12 @@ fn boxes(path: &Path, name: &str) -> Vec<[f64; 4]> {
 
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
+#[cfg_attr(
+    all(sumi_hosts, not(sumi_poppler)),
+    ignore = "needs poppler's pdftoppm, pdfinfo and pdfimages"
+)]
 fn every_page_of_a_pdf_is_its_own_rectangle() {
-    if !host_tests_enabled() || !has("pdfinfo") || !has("pdftoppm") {
-        return;
-    }
+    require_hosts();
     // x, y, width, height in millimetres; the canvas is none of them.
     let layouts: [&[[f64; 4]]; 4] = [
         &[
@@ -744,9 +752,7 @@ fn every_page_of_a_pdf_is_its_own_rectangle() {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn svg_exports_keep_their_links_and_tell_no_paths() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     let dir = r.path("a");
     std::fs::create_dir_all(dir.join("img")).unwrap();
@@ -835,9 +841,7 @@ fn corners(path: &Path) -> (u32, u32, Vec<[u8; 4]>) {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn one_page_exports_to_png_and_previews_alone() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     r.open_text("prog.svg", &programme());
     let before = r.text();
@@ -873,9 +877,7 @@ fn one_page_exports_to_png_and_previews_alone() {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn one_page_exports_to_svg_that_reopens_as_that_page() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     r.open_text("prog.svg", &programme());
     let before = r.text();
@@ -922,10 +924,12 @@ fn one_page_exports_to_svg_that_reopens_as_that_page() {
 
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
+#[cfg_attr(
+    all(sumi_hosts, not(sumi_poppler)),
+    ignore = "needs poppler's pdftoppm, pdfinfo and pdfimages"
+)]
 fn one_page_exports_to_a_one_page_pdf() {
-    if !host_tests_enabled() || !has("pdftoppm") || !has("pdfinfo") {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     r.open_text("prog.svg", &programme());
     let (png, _) = raster(&mut r, "p3", json!({"page": 3, "bleed": 3}));
@@ -946,9 +950,7 @@ fn one_page_exports_to_a_one_page_pdf() {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn a_page_that_does_not_exist_or_does_not_combine_is_refused() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     r.open_text("prog.svg", &programme());
     for format in ["png", "svg", "pdf"] {
@@ -991,9 +993,7 @@ fn a_page_that_does_not_exist_or_does_not_combine_is_refused() {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn a_document_without_pages_is_page_one() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     r.open_text("o.svg", &svg(r##"<rect width="300" height="200" fill="#00f"/><rect id="off" x="400" width="50" height="50" fill="#f00"/>"##));
     let done = r.export("one.png", "png", json!({"page": 1})).unwrap();
@@ -1012,9 +1012,7 @@ fn a_document_without_pages_is_page_one() {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn pages_are_placed_from_the_document_corner_whatever_the_view_box() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     // Inkscape adds the viewBox origin: page 2 starts at user x 100, which is red.
     let mut r = Rig::new();
     r.open_text("v.svg", &format!(r##"<svg {NS} width="600" height="200" viewBox="-50 0 300 100"><sodipodi:namedview id="nv"><inkscape:page x="10" y="0" width="40" height="100"/><inkscape:page x="150" y="0" width="50" height="100"/></sodipodi:namedview><rect id="red" x="100" y="0" width="50" height="100" fill="#f00"/><rect id="blue" x="150" y="0" width="50" height="100" fill="#00f" transform="translate(0 0)"/></svg>"##));

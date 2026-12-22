@@ -302,12 +302,16 @@ fn session_list_and_stop_all_do_not_spawn() {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_HOST_TESTS=1: runs GIMP and Inkscape"
+)]
 fn doctor_finds_hosts() {
-    if !std::path::Path::new("/usr/bin/gimp-console").exists()
-        || !std::path::Path::new("/usr/bin/inkscape").exists()
-    {
-        eprintln!("skipped: GIMP or Inkscape not installed");
-        return;
+    for bin in ["/usr/bin/gimp-console", "/usr/bin/inkscape"] {
+        assert!(
+            std::path::Path::new(bin).exists(),
+            "host tests are on but {bin} is missing"
+        );
     }
     let dir = tempfile::tempdir().unwrap();
     let o = sumi(dir.path(), &["doctor"], None);

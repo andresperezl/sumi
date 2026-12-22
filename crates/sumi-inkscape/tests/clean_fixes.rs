@@ -2,7 +2,6 @@
 mod common;
 use common::*;
 use serde_json::{Value, json};
-use std::process::Command;
 use sumi_core::Backend;
 
 const HEAD: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" width="100" height="100" viewBox="0 0 100 100">"#;
@@ -20,9 +19,7 @@ fn star(id: &str, d: &str) -> String {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn a_clean_export_says_when_a_shape_will_look_different() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     r.open_text(
         "s.svg",
@@ -67,9 +64,7 @@ fn a_clean_export_says_when_a_shape_will_look_different() {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn an_isolated_clean_export_keeps_what_the_element_uses() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     r.open_text(
         "i.svg",
@@ -95,10 +90,12 @@ fn an_isolated_clean_export_keeps_what_the_element_uses() {
 
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
+#[cfg_attr(
+    all(sumi_hosts, not(sumi_fontconfig)),
+    ignore = "needs fontconfig's fc-match"
+)]
 fn a_font_that_is_not_installed_is_named_once() {
-    if !host_tests_enabled() || !Command::new("fc-match").arg("--version").output().is_ok() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     r.open_text(
         "f.svg",
@@ -126,10 +123,12 @@ fn a_font_that_is_not_installed_is_named_once() {
 
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
+#[cfg_attr(
+    all(sumi_hosts, not(sumi_fontconfig)),
+    ignore = "needs fontconfig's fc-match"
+)]
 fn characters_a_family_lacks_name_the_font_that_draws_them() {
-    if !host_tests_enabled() || !Command::new("fc-match").arg("--version").output().is_ok() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     r.open_text(
         "g.svg",

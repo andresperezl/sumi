@@ -866,10 +866,12 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        not(sumi_tmpfs_layout),
+        ignore = "needs /dev/shm in memory and /var/tmp on disk"
+    )]
     fn a_tmpfs_runtime_moves_host_files_to_disk() {
-        if !memory_backed(Path::new("/dev/shm")) || memory_backed(Path::new("/var/tmp")) {
-            return;
-        }
+        assert!(memory_backed(Path::new("/dev/shm")) && !memory_backed(Path::new("/var/tmp")));
         let rt = RuntimeLayout::new("/dev/shm/sumi-test-nowhere");
         let d = host_tmp_dir(&rt, "s");
         assert!(d.starts_with("/var/tmp"), "{}", d.display());

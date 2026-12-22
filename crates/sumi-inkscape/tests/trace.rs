@@ -17,15 +17,6 @@ const BLANK: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" heig
 </svg>
 "##;
 
-fn real_potrace() -> bool {
-    if Path::new("/usr/bin/potrace").exists() {
-        true
-    } else {
-        eprintln!("skipped: /usr/bin/potrace is not installed");
-        false
-    }
-}
-
 fn write_png(path: &Path, w: u32, h: u32, f: impl Fn(u32, u32) -> [u8; 4]) {
     let img = image::RgbaImage::from_fn(w, h, |x, y| image::Rgba(f(x, y)));
     img.save(path).unwrap();
@@ -136,10 +127,8 @@ fn trace(r: &mut Rig, params: Value) -> SumiResult<Value> {
 // ------------------------------------------------------------------ results
 
 #[test]
+#[cfg_attr(not(sumi_potrace), ignore = "needs potrace at /usr/bin/potrace")]
 fn a_rectangle_traces_exactly_into_the_box() {
-    if !real_potrace() {
-        return;
-    }
     let (mut r, img) = rig(rect_png);
     let v = trace(
         &mut r,
@@ -179,10 +168,8 @@ fn a_rectangle_traces_exactly_into_the_box() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_potrace), ignore = "needs potrace at /usr/bin/potrace")]
 fn default_box_is_one_unit_per_pixel_and_both_dimensions_stretch() {
-    if !real_potrace() {
-        return;
-    }
     let (mut r, img) = rig(rect_png);
     let v = trace(&mut r, json!({"path": img})).unwrap();
     assert_eq!(v["ids"], json!(["trace"]));
@@ -209,10 +196,8 @@ fn default_box_is_one_unit_per_pixel_and_both_dimensions_stretch() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_potrace), ignore = "needs potrace at /usr/bin/potrace")]
 fn shapes_curves_holes_and_speckles() {
-    if !real_potrace() {
-        return;
-    }
     // A ring (outer + hole), a disc, and a 1-pixel speckle.
     let (mut r, img) = rig(|p| {
         write_png(p, 100, 60, |x, y| {
@@ -246,10 +231,8 @@ fn shapes_curves_holes_and_speckles() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_potrace), ignore = "needs potrace at /usr/bin/potrace")]
 fn smoothing_options_change_the_curves() {
-    if !real_potrace() {
-        return;
-    }
     let (mut r, img) = rig(|p| {
         write_png(p, 60, 60, |x, y| {
             if ((x as f64 - 30.0).powi(2) + (y as f64 - 30.0).powi(2)).sqrt() < 20.0 {
@@ -279,10 +262,8 @@ fn smoothing_options_change_the_curves() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_potrace), ignore = "needs potrace at /usr/bin/potrace")]
 fn threshold_invert_and_alpha_pick_the_ink() {
-    if !real_potrace() {
-        return;
-    }
     // Bands 10 px wide: black, grey (100), light (200), white; all opaque.
     let (mut r, img) = rig(|p| {
         write_png(p, 40, 10, |x, _| {
@@ -348,10 +329,8 @@ fn threshold_invert_and_alpha_pick_the_ink() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_potrace), ignore = "needs potrace at /usr/bin/potrace")]
 fn levels_stack_lightest_first_with_stepped_opacity() {
-    if !real_potrace() {
-        return;
-    }
     // Four vertical bands of value 40, 100, 160, 220 on white.
     let (mut r, img) = rig(|p| {
         write_png(p, 80, 20, |x, _| {
@@ -420,10 +399,8 @@ fn levels_stack_lightest_first_with_stepped_opacity() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_potrace), ignore = "needs potrace at /usr/bin/potrace")]
 fn color_alpha_becomes_fill_opacity() {
-    if !real_potrace() {
-        return;
-    }
     let (mut r, img) = rig(rect_png);
     trace(
         &mut r,
@@ -435,10 +412,8 @@ fn color_alpha_becomes_fill_opacity() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_potrace), ignore = "needs potrace at /usr/bin/potrace")]
 fn jpeg_is_accepted() {
-    if !real_potrace() {
-        return;
-    }
     let (mut r, _) = rig(|_| {});
     let jpg = r.path("in.jpg");
     image::RgbImage::from_fn(40, 30, |x, y| {
@@ -462,10 +437,8 @@ fn jpeg_is_accepted() {
 // ------------------------------------------------------------------ placement in the document
 
 #[test]
+#[cfg_attr(not(sumi_potrace), ignore = "needs potrace at /usr/bin/potrace")]
 fn parent_namespaces_and_self_closing_parents() {
-    if !real_potrace() {
-        return;
-    }
     let (mut r, img) = rig(rect_png);
     // Into an empty self-closing group: it gets a closing tag.
     trace(&mut r, json!({"path": img, "parent": "layer", "id": "a"})).unwrap();
@@ -531,10 +504,8 @@ fn bad_parents_and_duplicate_ids_are_refused_before_any_work() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_potrace), ignore = "needs potrace at /usr/bin/potrace")]
 fn ids_never_collide_across_calls_or_levels() {
-    if !real_potrace() {
-        return;
-    }
     let (mut r, img) = rig(rect_png);
     let two = json!([{"threshold": 0.5}, {"threshold": 0.6}]);
     trace(&mut r, json!({"path": img, "id": "x", "levels": two})).unwrap();
@@ -1117,10 +1088,12 @@ fn mismatch(a: &image::GrayImage, b: &image::GrayImage) -> f64 {
 
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
+#[cfg_attr(
+    all(sumi_hosts, not(sumi_potrace)),
+    ignore = "needs potrace at /usr/bin/potrace"
+)]
 fn traced_shapes_render_like_the_source_in_real_inkscape() {
-    if !host_tests_enabled() || !real_potrace() {
-        return;
-    }
+    require_hosts();
     // Distinct shapes: disc, ring (hole), rectangle, triangle, thin diagonal line, two blobs.
     let (w, h) = (400u32, 300u32);
     let shape = |x: u32, y: u32| -> bool {
@@ -1187,10 +1160,12 @@ fn traced_shapes_render_like_the_source_in_real_inkscape() {
 
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
+#[cfg_attr(
+    all(sumi_hosts, not(sumi_potrace)),
+    ignore = "needs potrace at /usr/bin/potrace"
+)]
 fn stacked_levels_render_as_tones_in_real_inkscape() {
-    if !host_tests_enabled() || !real_potrace() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     r.open_text(
         "doc.svg",
@@ -1228,10 +1203,12 @@ fn stacked_levels_render_as_tones_in_real_inkscape() {
 
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
+#[cfg_attr(
+    all(sumi_hosts, not(sumi_potrace)),
+    ignore = "needs potrace at /usr/bin/potrace"
+)]
 fn trace_survives_inkscape_sync_and_save() {
-    if !host_tests_enabled() || !real_potrace() {
-        return;
-    }
+    require_hosts();
     let (mut r, img) = rig(rect_png);
     trace(
         &mut r,
@@ -1317,11 +1294,11 @@ fn a_level_with_only_speckles_is_skipped_not_an_error() {
             .contains("lower turdsize"),
         "{e:?}"
     );
+}
 
-    // Real potrace: a level holding only 1-pixel dots is skipped, the solid square is kept.
-    if !real_potrace() {
-        return;
-    }
+#[test]
+#[cfg_attr(not(sumi_potrace), ignore = "needs potrace at /usr/bin/potrace")]
+fn real_potrace_skips_a_level_of_only_speckles_and_keeps_the_rest() {
     let (mut r, img) = rig(|p| {
         write_png(p, 60, 60, |x, y| {
             if x == 50 && y % 10 == 5 {
@@ -1356,10 +1333,8 @@ fn a_level_with_only_speckles_is_skipped_not_an_error() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_potrace), ignore = "needs potrace at /usr/bin/potrace")]
 fn translucent_ink_is_read_as_the_program_that_painted_it_shows_it() {
-    if !real_potrace() {
-        return;
-    }
     let (mut r, png) = rig(|p| write_png(p, 8, 8, |_, _| [0, 0, 0, 89]));
     let at = |r: &mut Rig, blend: &str| {
         let v = trace(

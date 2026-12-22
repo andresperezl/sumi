@@ -149,8 +149,9 @@ SUMI_HOST_TESTS=1 cargo test --workspace -- --test-threads=1
 python3 -m unittest discover -s crates/sumi-gimp/bridge/tests
 ```
 
-Tests that start GIMP or Inkscape are listed as ignored, with the setting they need, unless it is set: the first block ends with
-about 130 of them, the second with one (the half-hour check in `watching.rs`). `SUMI_HOST_TESTS=1` runs the end-to-end tests too.
+Tests that start GIMP or Inkscape, or need a program, a font or a kind of machine that is not there, are listed as ignored with what
+they need: the first block ends with about 140 of them, the second with one (the half-hour check in `watching.rs`) where every program
+and font is installed. `SUMI_HOST_TESTS=1` runs the end-to-end tests too.
 
 Try things by hand with a temporary `SUMI_RUNTIME_DIR`, and end with `sumi session.stop_all`. [DESIGN.md](DESIGN.md) is the design.
 

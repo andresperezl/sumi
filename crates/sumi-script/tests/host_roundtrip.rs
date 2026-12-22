@@ -39,16 +39,10 @@ fn read_example(p: &Path) -> Option<String> {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn inkscape_examples_roundtrip_through_the_engine_pixel_identically() {
-    if std::env::var("SUMI_HOST_TESTS").as_deref() != Ok("1") {
-        eprintln!("skipping: set SUMI_HOST_TESTS=1 to run the Inkscape round-trip");
-        return;
-    }
     let dir = Path::new("/usr/share/inkscape/examples");
-    if !dir.is_dir() {
-        eprintln!("skipping: {} not found", dir.display());
-        return;
-    }
+    assert!(dir.is_dir(), "{} not found", dir.display());
     let work = tempfile::tempdir().unwrap();
     let profile = work.path().join("profile");
     std::fs::create_dir(&profile).unwrap();

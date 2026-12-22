@@ -3,14 +3,6 @@ mod common;
 use common::*;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
-use std::process::Command;
-
-fn has_colour_emoji() -> bool {
-    Command::new("fc-match")
-        .args(["-f", "%{color}", ":charset=1f319"])
-        .output()
-        .is_ok_and(|o| o.stdout.starts_with(b"True"))
-}
 
 const DOC: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300" viewBox="0 0 400 300"><defs><rect id="box" x="10" y="10" width="120" height="30"/></defs>
 <text id="over" style="font-size:12px;shape-inside:url(#box)">one two three four five six seven eight nine ten eleven twelve thirteen</text>
@@ -49,10 +41,12 @@ fn codes(warnings: &[Value]) -> Vec<(&str, Vec<&str>)> {
 
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
+#[cfg_attr(
+    all(sumi_hosts, not(sumi_colour_emoji)),
+    ignore = "needs a colour emoji font"
+)]
 fn invisible_and_overflowing_text_is_reported_where_it_matters() {
-    if !host_tests_enabled() || !has_colour_emoji() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     r.open_text("w.svg", DOC);
     let both = vec![
@@ -118,9 +112,7 @@ fn invisible_and_overflowing_text_is_reported_where_it_matters() {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn flowed_text_without_an_id_is_still_reported() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     r.open_text(
         "n.svg",
@@ -152,9 +144,7 @@ fn message(warnings: &[Value]) -> &str {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn text_off_the_page_is_reported() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     r.open_text(
         "rtl.svg",
@@ -209,9 +199,7 @@ fn text_off_the_page_is_reported() {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn text_is_judged_by_the_page_it_is_on() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     r.open_text(
         "pages.svg",
@@ -262,9 +250,7 @@ fn svg_files(dir: &Path, out: &mut Vec<PathBuf>) {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn ordinary_documents_have_no_warnings() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let mut files = Vec::new();
     svg_files(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
@@ -303,9 +289,7 @@ fn ordinary_documents_have_no_warnings() {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn stroke_to_path_keeps_the_stroke_paint_as_fill_without_noise() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     r.open_text(
         "s.svg",
@@ -339,10 +323,12 @@ fn stroke_to_path_keeps_the_stroke_paint_as_fill_without_noise() {
 
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
+#[cfg_attr(
+    all(sumi_hosts, not(sumi_colour_emoji)),
+    ignore = "needs a colour emoji font"
+)]
 fn strings_are_measured_with_their_emoji() {
-    if !host_tests_enabled() || !has_colour_emoji() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     r.open_text(
         "m.svg",

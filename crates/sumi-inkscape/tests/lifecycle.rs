@@ -7,9 +7,7 @@ use sumi_core::*;
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn start_is_fast_and_documents_open_and_save() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     let t = Instant::now();
     r.b.start().unwrap();
@@ -183,10 +181,16 @@ fn checkpoint_and_recover_without_a_host() {
     )
     .unwrap();
     assert_eq!(meta["doc_path"], r.path("c.svg").to_string_lossy().as_ref());
-    // a fresh backend (parked session waking up) restores the text and the original path
-    if !host_tests_enabled() {
-        return;
-    }
+}
+
+#[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
+fn a_parked_session_wakes_with_its_text_and_path() {
+    require_hosts();
+    let mut r = Rig::new();
+    r.open_text("c.svg", SIMPLE);
+    let cp = r.path("checkpoint.svg");
+    r.b.checkpoint_write(&cp).unwrap();
     let mut r2 = Rig::new();
     let info = r2.b.recover(Some(&cp)).unwrap().unwrap();
     assert_eq!(info.path.unwrap(), r.path("c.svg"));
@@ -197,9 +201,7 @@ fn checkpoint_and_recover_without_a_host() {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn killing_inkscape_recovers_with_identical_text() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     r.open_text("k.svg", SIMPLE);
     let (p1, _) = r.preview("p1.png", 200);
@@ -242,9 +244,7 @@ fn killing_inkscape_recovers_with_identical_text() {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn shutdown_leaves_no_process_and_is_idempotent() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     r.b.start().unwrap();
     let pid = r.b.host_info().pid.unwrap();
@@ -264,9 +264,7 @@ fn shutdown_leaves_no_process_and_is_idempotent() {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn two_sessions_run_concurrently() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let handles: Vec<_> = (0..3)
         .map(|n| {
             std::thread::spawn(move || {
@@ -299,9 +297,7 @@ fn two_sessions_run_concurrently() {
 #[test]
 #[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn new_duplicate_ids_are_refused_existing_ones_reported() {
-    if !host_tests_enabled() {
-        return;
-    }
+    require_hosts();
     let mut r = Rig::new();
     r.open_text("u.svg", SIMPLE);
     // A commit that makes a second element take an existing id is refused...
