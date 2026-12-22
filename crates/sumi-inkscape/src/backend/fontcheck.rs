@@ -69,7 +69,10 @@ impl Missing {
         }
         let drawn = match &self.drawn {
             Some(d) => format!("drawn with '{d}'"),
-            None => "another font is drawn".into(),
+            None => {
+                "which font is drawn instead could not be found out; it is asked again next time"
+                    .into()
+            }
         };
         let stack = if self.stack == self.family {
             String::new()
@@ -86,12 +89,11 @@ impl Missing {
 
 impl Missing {
     fn fallback_warning(&self, g: &Glyphs, named: bool) -> Value {
-        let mut by: Vec<(String, Vec<char>)> = Vec::new();
+        let mut by: Vec<(Option<String>, Vec<char>)> = Vec::new();
         for (c, family) in &g.drawn {
-            let family = family.clone().unwrap_or_else(|| "another font".into());
-            match by.iter_mut().find(|b| b.0 == family) {
+            match by.iter_mut().find(|b| b.0 == *family) {
                 Some(b) => b.1.push(*c),
-                None => by.push((family, vec![*c])),
+                None => by.push((family.clone(), vec![*c])),
             }
         }
         let list: Vec<String> = by
@@ -102,7 +104,11 @@ impl Missing {
                     .iter()
                     .map(|c| format!("U+{:04X}", *c as u32))
                     .collect();
-                format!("'{shown}' ({}) by '{family}'", codes.join(" "))
+                let by = family.as_ref().map_or_else(
+                    || "a font not found out this time, asked again next time".into(),
+                    |f| format!("'{f}'"),
+                );
+                format!("'{shown}' ({}) by {by}", codes.join(" "))
             })
             .collect();
         let more = if self
@@ -493,11 +499,17 @@ fn fallback(
         return;
     }
     let key = (at.stack.to_vec(), weight, style);
-    let order = b
-        .font_orders
-        .entry(key)
-        .or_insert_with(|| order(&b.env.fc_list_binary, at.stack, weight, style))
-        .clone();
+    // an answer is kept for the session; a lookup that did not answer is tried again next time
+    let order = match b.font_orders.get(&key) {
+        Some(o) => o.clone(),
+        None => {
+            let o = order(&b.env.fc_list_binary, at.stack, weight, style);
+            if o.is_some() {
+                b.font_orders.insert(key, o.clone());
+            }
+            o
+        }
+    };
     let mut drawn = Vec::new();
     for c in lacking {
         let by = order.iter().flatten().find(|f| {
@@ -639,11 +651,16 @@ pub(crate) fn missing(b: &mut InkscapeBackend, doc: &Document) -> Vec<Missing> {
                 out.push(Missing {
                     family: family.to_string(),
                     stack: joined,
-                    drawn: b
-                        .font_matches
-                        .entry(stack.clone())
-                        .or_insert_with(|| substitute(&b.env.fc_list_binary, &stack))
-                        .clone(),
+                    drawn: match b.font_matches.get(&stack) {
+                        Some(d) => d.clone(),
+                        None => {
+                            let d = substitute(&b.env.fc_list_binary, &stack);
+                            if d.is_some() {
+                                b.font_matches.insert(stack.clone(), d.clone());
+                            }
+                            d
+                        }
+                    },
                     ids: Vec::new(),
                     related: HashSet::new(),
                     glyphs: None,
@@ -714,5 +731,57 @@ mod tests {
             .map(|n| inherited(n, &list, "font-family").unwrap().1)
             .collect();
         assert_eq!(got, ["B, serif", "'E'"]);
+    }
+
+    #[cfg_attr(
+        not(unix),
+        ignore = "Unix only: the stand-in fontconfig tools are shell scripts"
+    )]
+    #[test]
+    fn a_lookup_that_timed_out_is_asked_again_and_then_names_the_font() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = |name: &str, body: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            path
+        };
+        let fc_list = script(
+            "fc-list",
+            "printf 'Arial\\ten\\t80\\t0\\t100\\tFalse\\tTrue\\t20-7e\\n'\n",
+        );
+        // the first call outlasts the limit, later ones answer
+        let seen = dir.path().join("seen");
+        script(
+            "fc-match",
+            &format!(
+                "if [ -e '{0}' ]; then echo Arial; else : > '{0}'; sleep 30; fi\n",
+                seen.display()
+            ),
+        );
+        let mut env = BackendEnv::new(
+            sumi_core::runtime::RuntimeLayout::new(dir.path().join("rt")),
+            "t",
+        );
+        env.fc_list_binary = fc_list;
+        let mut b = InkscapeBackend::new(env);
+        let doc = svgdoc::parse(
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><text id="t" x="1" y="9" font-family="NoSuchFontXyz">Hi</text></svg>"#,
+        )
+        .unwrap();
+        let said = |b: &mut InkscapeBackend| {
+            missing(b, &doc)[0].warning(true)["message"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        let first = said(&mut b);
+        assert!(first.contains("could not be found out"), "{first}");
+        let second = said(&mut b);
+        assert!(second.contains("drawn with 'Arial'"), "{second}");
     }
 }
