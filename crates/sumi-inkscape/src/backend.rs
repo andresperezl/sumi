@@ -124,17 +124,28 @@ impl InkscapeBackend {
         let profile = self.env.session_dir.join("inkscape-profile");
         std::fs::create_dir_all(&profile)
             .map_err(|e| SumiError::io(format!("{}: {e}", profile.display())))?;
+        let data = self
+            .env
+            .runtime
+            .host_data_home()
+            .map_err(|e| SumiError::io(format!("{}: {e}", self.env.runtime.root.display())))?;
         // Version and action list come from short-lived processes; run them while the shell boots.
         let probe = first.then(|| {
-            let (bin, profile) = (bin.clone(), profile.clone());
+            let (bin, profile, data) = (bin.clone(), profile.clone(), data.clone());
             std::thread::spawn(move || {
-                let v = run_capture(&bin, &profile, &["--version"]);
-                let a = run_capture(&bin, &profile, &["--action-list"]);
+                let v = run_capture(&bin, &profile, &data, &["--version"]);
+                let a = run_capture(&bin, &profile, &data, &["--action-list"]);
                 (v, a)
             })
         });
-        let sh = Shell::spawn(&bin, &profile, self.env.startup_timeout, &self.env.memory)
-            .map_err(SumiError::host_unavailable)?;
+        let sh = Shell::spawn(
+            &bin,
+            &profile,
+            &data,
+            self.env.startup_timeout,
+            &self.env.memory,
+        )
+        .map_err(SumiError::host_unavailable)?;
         if let Some(h) = probe
             && let Ok((v, a)) = h.join()
         {
@@ -518,10 +529,11 @@ pub(crate) fn sanitize_references(
 
 // ---------------------------------------------------------------------- helpers
 
-fn run_capture(bin: &Path, profile: &Path, args: &[&str]) -> Option<String> {
+fn run_capture(bin: &Path, profile: &Path, data: &Path, args: &[&str]) -> Option<String> {
     let out = Command::new(bin)
         .args(args)
         .env("INKSCAPE_PROFILE_DIR", profile)
+        .env("XDG_DATA_HOME", data)
         .env("DBUS_SESSION_BUS_ADDRESS", "disabled:")
         .stdin(Stdio::null())
         .stderr(Stdio::null())

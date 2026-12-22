@@ -135,6 +135,7 @@ impl GimpBackend {
             startup_timeout: self.env.startup_timeout,
             memory: &self.env.memory,
             host_tmp: &self.env.host_tmp,
+            data_home: &self.env.runtime.host_data_home()?,
         })?;
         if let Some(errs) = host.load_errors.take() {
             host.shutdown_or_kill(false);

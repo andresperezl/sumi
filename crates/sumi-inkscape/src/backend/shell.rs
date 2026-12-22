@@ -46,6 +46,7 @@ impl Shell {
     pub fn spawn(
         binary: &Path,
         profile_dir: &Path,
+        data_home: &Path,
         startup: Duration,
         memory: &MemoryPolicy,
     ) -> Result<Shell, String> {
@@ -56,6 +57,7 @@ impl Shell {
         let cmd = &mut launch.cmd;
         cmd.arg("--shell")
             .env("INKSCAPE_PROFILE_DIR", profile_dir)
+            .env("XDG_DATA_HOME", data_home)
             // cairo dates PDFs from this (it ignores 0): a fixed date makes exports reproducible
             // unless the user chose one. Noon, so that no time zone shows another day.
             .env(

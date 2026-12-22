@@ -87,7 +87,9 @@ mine" ] || fail "touched files that are not sumi's"
 ok "other people's files stay"
 
 install uninstall
-# GIMP keeps GTK's list of recent files, as it does without sumi.
-left=$(find "$HOME" ! -type d ! -name recently-used.xbel)
-[ -z "$left" ] && [ ! -e "$prefix" ] || fail "left behind: $left"
-ok "uninstalled, nothing left"
+[ ! -e "$prefix" ] || fail "$prefix is still there"
+# What is left in the home after doctor, a session in each program and uninstalling: only the caches
+# the libraries under GIMP and Inkscape keep for any program that uses them.
+left=$(cd "$HOME" && find . ! -type d | sed 's|^\./||' | grep -vE '^\.cache/(fontconfig|babl|gegl-0\.4)/' || true)
+[ -z "$left" ] || fail "left in the home: $left"
+ok "uninstalled; only library caches are left in the home"

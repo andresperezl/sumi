@@ -154,6 +154,7 @@ pub fn ensure_seed(env: &BackendEnv, bridge_dir: &Path) -> SumiResult<(PathBuf, 
         startup_timeout: env.startup_timeout,
         memory: &env.memory,
         host_tmp: &root.join("gimp-seed-tmp"),
+        data_home: &env.runtime.host_data_home()?,
     })
     .inspect_err(|_| {
         let _ = fs::remove_dir_all(&tmp);

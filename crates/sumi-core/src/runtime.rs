@@ -43,6 +43,31 @@ impl RuntimeLayout {
     pub fn sessions_dir(&self) -> PathBuf {
         self.root.join("sessions")
     }
+
+    /// The data directory (`XDG_DATA_HOME`) GIMP and Inkscape are given: sumi's own, so that what
+    /// they record there, such as GTK's list of recently used files, stays off the user's desktop.
+    /// The user's own fonts stay visible through a link. One per runtime directory, so that
+    /// fontconfig caches it once.
+    pub fn host_data_home(&self) -> std::io::Result<PathBuf> {
+        let own = std::env::var_os("XDG_DATA_HOME")
+            .filter(|d| !d.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")));
+        self.host_data_home_beside(own.as_deref())
+    }
+
+    fn host_data_home_beside(&self, own: Option<&Path>) -> std::io::Result<PathBuf> {
+        let dir = self.root.join("host-data");
+        std::fs::create_dir_all(&dir)?;
+        let link = dir.join("fonts");
+        if let Some(fonts) = own.map(|d| d.join("fonts"))
+            && fonts.is_dir()
+            && link.symlink_metadata().is_err()
+        {
+            std::os::unix::fs::symlink(&fonts, &link)?;
+        }
+        Ok(dir)
+    }
     pub fn session_dir(&self, name: &str) -> PathBuf {
         self.sessions_dir().join(name)
     }
@@ -455,6 +480,28 @@ impl SessionManifest {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_hosts_data_directory_is_sumis_own_and_shows_the_users_fonts() {
+        let t = tempfile::tempdir().unwrap();
+        let rt = RuntimeLayout::new(t.path().join("rt"));
+        let own = t.path().join("share");
+        let none = rt.host_data_home_beside(Some(&own)).unwrap();
+        assert_eq!(none, rt.root.join("host-data"));
+        assert!(
+            none.join("fonts").symlink_metadata().is_err(),
+            "no fonts of the user's, no link"
+        );
+        std::fs::create_dir_all(own.join("fonts")).unwrap();
+        std::fs::write(own.join("fonts/mine.ttf"), b"x").unwrap();
+        let dir = rt.host_data_home_beside(Some(&own)).unwrap();
+        assert_eq!(std::fs::read(dir.join("fonts/mine.ttf")).unwrap(), b"x");
+        assert_eq!(
+            rt.host_data_home_beside(None).unwrap(),
+            dir,
+            "the same one every time"
+        );
+    }
 
     #[test]
     fn session_names() {

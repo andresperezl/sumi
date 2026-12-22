@@ -34,6 +34,8 @@ pub struct LaunchSpec<'a> {
     pub memory: &'a MemoryPolicy,
     /// GIMP's swap file and temporary files.
     pub host_tmp: &'a Path,
+    /// What GIMP takes for the user's data directory (`RuntimeLayout::host_data_home`).
+    pub data_home: &'a Path,
 }
 
 enum ReadFail {
@@ -147,6 +149,7 @@ impl Host {
             .env("GIMP3_DIRECTORY", spec.profile)
             .env("GIMP3_CACHEDIR", &cache)
             .env("GIMP3_TEMPDIR", &temp)
+            .env("XDG_DATA_HOME", spec.data_home)
             .env(BRIDGE_SOCK_ENV, &addr)
             .stdin(Stdio::null())
             .stdout(log)

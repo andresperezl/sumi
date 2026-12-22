@@ -32,6 +32,10 @@ sumi looks for `/usr/bin/gimp-console` and `/usr/bin/inkscape`; `SUMI_GIMP_BINAR
 memory-backed directory such as tmpfs, their checkpoints count as memory in use). The first
 GIMP session takes about 6 s, later ones about 1.5 s.
 
+GIMP and Inkscape run with a profile and a data directory of sumi's own, in that directory: your preferences, plug-ins, extensions
+and list of recently used files are neither read nor changed, and your own fonts are seen through a link. What they leave in your
+home are the caches of fontconfig, babl and GEGL in `~/.cache`, as any program using those libraries does.
+
 ## Set up your agent
 
 Paste this to your agent:

@@ -113,8 +113,18 @@ fn binary(env: &str, default: &str) -> PathBuf {
 }
 
 fn version_of(bin: &Path) -> Result<String, String> {
+    // Inkscape writes a profile even for --version; one of its own keeps the check from leaving anything.
+    let scratch = std::env::temp_dir().join(format!("sumi-doctor-{}", std::process::id()));
+    let found = version_in(bin, &scratch);
+    let _ = std::fs::remove_dir_all(&scratch);
+    found
+}
+
+fn version_in(bin: &Path, scratch: &Path) -> Result<String, String> {
     let mut child = Command::new(bin)
         .arg("--version")
+        .env("INKSCAPE_PROFILE_DIR", scratch.join("profile"))
+        .env("XDG_DATA_HOME", scratch.join("data"))
         // Concurrent Inkscape instances crash while registering on the session bus.
         .env("DBUS_SESSION_BUS_ADDRESS", "disabled:")
         .stdin(Stdio::null())
