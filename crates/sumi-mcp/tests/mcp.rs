@@ -901,3 +901,21 @@ fn the_card_is_answered_while_a_round_runs() {
     let mut h = h;
     h.daemon.take().unwrap().join().unwrap().unwrap();
 }
+
+#[test]
+#[cfg_attr(
+    not(sumi_node),
+    ignore = "needs node on PATH: runs the card's own script"
+)]
+fn the_cards_script() {
+    let out = std::process::Command::new("node")
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/card_view.mjs"))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

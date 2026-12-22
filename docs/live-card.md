@@ -115,5 +115,6 @@ so it shrinks back after "Full size".
 
 In the MCP crate, against a real daemon with the pretended backend: the messages, unchanged for clients without the extension and with
 `--no-card`; following, stepping back and paging; a newer card superseding an older one; no backend call from any poll; a 3000×2000
-photograph sent under 100,000 characters; and the card answered within a round of 2 s, over the real stdio loop. The view's own logic
-runs only in a client.
+photograph sent under 100,000 characters; and the card answered within a round of 2 s, over the real stdio loop. The view's script
+runs in node against a pretended host (`tests/card_view.mjs`, where node is found): a click or poll asked for while a call is out waits
+its turn rather than being lost, and never are two calls out at once.

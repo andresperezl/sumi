@@ -35,7 +35,7 @@ button[hidden]{display:none}
 "use strict";
 const $ = (id) => document.getElementById(id);
 const KEY = "io.github.andresperezl.sumi/card", QUIET = 60e3, PAUSE = 30 * 60e3, KEEP = 200;
-let nextId = 1, pending = new Map(), card = null, timer = null, busy = false;
+let nextId = 1, pending = new Map(), card = null, timer = null, queue = Promise.resolve();
 let changes = [], last = null, shown = null, viewing = null, lastChange = Date.now();
 let stopped = "", modes = [], mode = "inline";
 
@@ -91,8 +91,14 @@ function draw(s) {
   if (viewing == null) strip.scrollLeft = strip.scrollWidth;
 }
 
-async function call(args) {
-  busy = true;
+// One call out at a time; a click or poll asked for meanwhile waits its turn.
+function call(args) {
+  const r = queue.then(() => ask(args));
+  queue = r.catch(() => {});
+  return r;
+}
+
+async function ask(args) {
   try {
     const r = await request("tools/call", { name: "session_card", arguments: { session: card.session, card: card.card, ...args } });
     if (r.isError) { stop("stopped: " + ((r.content && r.content[0] && r.content[0].text) || "error"), true); return null; }
@@ -100,12 +106,12 @@ async function call(args) {
   } catch (e) {
     // A refusal: asking again would only ask the user again.
     stop("stopped: " + (e && e.message || e), true); return null;
-  } finally { busy = false; }
+  }
 }
 
 async function poll() {
   clearTimeout(timer);
-  if (busy || stopped || !card || viewing != null) return;
+  if (stopped || !card || viewing != null) return;
   const args = {};
   if (last != null) args.after = last;
   if (shown != null) args.shown = shown;
@@ -121,6 +127,7 @@ async function poll() {
 }
 
 function schedule() {
+  clearTimeout(timer);
   if (stopped || document.hidden || viewing != null) return;
   const quiet = Date.now() - lastChange;
   if (quiet > PAUSE) return stop("Paused after half an hour without a change.", true);
@@ -128,7 +135,7 @@ function schedule() {
 }
 
 async function step(seq) {
-  if (!card || busy) return;
+  if (!card) return;
   clearTimeout(timer); viewing = seq;
   const r = await call({ frame: seq });
   if (!r) return;
@@ -139,7 +146,7 @@ async function step(seq) {
 }
 
 async function older() {
-  if (!changes.length || busy) return;
+  if (!changes.length) return;
   const r = await call({ before: changes[0].seq });
   const add = r && r.structuredContent && r.structuredContent.changes || [];
   changes = add.filter((c) => c.seq < changes[0].seq).concat(changes);
