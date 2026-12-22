@@ -659,6 +659,18 @@ impl Card {
             json!({"code": code, "post": {"preview": {}}}),
         );
         assert_ne!(r["isError"], true, "{r}");
+        self.settle();
+    }
+
+    /// The daemon answers first and records the change and its picture after, before it serves
+    /// the next request: after a ping, the history holds everything asked so far.
+    fn settle(&self) {
+        let mut o = sumi_daemon::client::ConnectOptions::new(self.rt.clone(), self.name);
+        o.spawn = false;
+        sumi_daemon::client::Client::connect(&o)
+            .unwrap()
+            .call("session.ping", json!({}))
+            .unwrap();
     }
 
     fn stop(mut self, s: &mut McpServer) {
@@ -699,6 +711,7 @@ fn a_card_follows_its_session_and_steps_back() {
         a.as_object_mut()
             .unwrap()
             .extend(extra.as_object().unwrap().clone());
+        h.settle();
         call(s, "session_card", a)
     };
 
@@ -781,6 +794,7 @@ fn a_new_document_shows_none_of_the_old_ones_pictures() {
         a.as_object_mut()
             .unwrap()
             .extend(extra.as_object().unwrap().clone());
+        h.settle();
         call(s, "session_card", a)
     };
     let r = ask(&mut s, json!({"frame": 3}));
