@@ -1,6 +1,6 @@
 //! `sumi` entry point. The daemon client and MCP configurations rely on these command lines:
 //! `sumi daemon --session NAME --runtime-dir DIR` and
-//! `sumi mcp [--session NAME] [--runtime-dir DIR] [--no-output-schema]`.
+//! `sumi mcp [--session NAME] [--runtime-dir DIR] [--no-output-schema] [--no-card]`.
 
 mod local;
 mod params;
@@ -181,6 +181,7 @@ fn run_hidden(args: &[String]) -> SumiResult<()> {
             runtime: runtime(args),
             default_session: flag(args, "--session"),
             no_output_schema: args.iter().any(|a| a == "--no-output-schema"),
+            no_card: args.iter().any(|a| a == "--no-card"),
         }),
     }
 }

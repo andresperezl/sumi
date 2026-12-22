@@ -1,12 +1,14 @@
-//! MCP server. Public API: [`McpArgs`], [`run_stdio`], [`McpServer`].
+//! MCP server. Public API: [`McpArgs`], [`run_stdio`], [`serve`], [`McpServer`].
 //! Tool catalog and result shape: DESIGN.md §8.
 
 mod call;
+mod card;
 mod images;
 mod tools;
 
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
+use std::sync::{Arc, Mutex};
 use sumi_core::runtime::RuntimeLayout;
 use sumi_protocol::{SumiError, SumiResult};
 
@@ -20,12 +22,16 @@ pub struct McpArgs {
     pub default_session: Option<String>,
     /// Drop outputSchema from tools/list to save tokens.
     pub no_output_schema: bool,
+    /// `sumi mcp --no-card`: offer no card, even to clients that draw MCP Apps.
+    pub no_card: bool,
 }
 
 /// Transport-free server state: feed it parsed JSON-RPC messages, get replies.
 pub struct McpServer {
     pub args: McpArgs,
     tools_cache: Option<Vec<Value>>,
+    /// The client draws MCP Apps.
+    card: bool,
 }
 
 fn rpc_error(id: Value, code: i64, message: impl Into<String>) -> Value {
@@ -41,6 +47,7 @@ impl McpServer {
         Self {
             args,
             tools_cache: None,
+            card: false,
         }
     }
 
@@ -102,23 +109,51 @@ impl McpServer {
                         .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.into())));
                     sumi_protocol::messages::labels(strings)
                 });
-                call::call_tool(&self.args, name, args, origin)
+                let session = args["session"]
+                    .as_str()
+                    .map(str::to_string)
+                    .or_else(|| self.args.default_session.clone());
+                if self.card && name == card::TOOL {
+                    return Ok(card::answer(&self.args.runtime, &args)
+                        .unwrap_or_else(|e| call::error_result(&e)));
+                }
+                let mut r = call::call_tool(&self.args, name, args, origin)?;
+                if self.card
+                    && matches!(name, "session_new" | "session_open")
+                    && r["isError"] != true
+                    && let Some(s) = session
+                {
+                    r["_meta"] = card::identity(&s);
+                }
+                Ok(r)
             }
+            "resources/list" if self.card => Ok(json!({"resources": [card::resource()]})),
+            "resources/read" if self.card => params["uri"]
+                .as_str()
+                .and_then(card::read)
+                .ok_or((-32002, "resource not found".to_string())),
             "resources/list" => Ok(json!({"resources": []})),
             "prompts/list" => Ok(json!({"prompts": []})),
             other => Err((-32601, format!("method not found: {other}"))),
         }
     }
 
-    fn initialize(&self, params: &Value) -> Value {
+    fn initialize(&mut self, params: &Value) -> Value {
+        self.card = !self.args.no_card && card::declared(params);
+        self.tools_cache = None;
         let version = params
             .get("protocolVersion")
             .and_then(Value::as_str)
             .filter(|v| SUPPORTED_PROTOCOLS.contains(v))
             .unwrap_or(LATEST_PROTOCOL);
+        let mut capabilities = json!({"tools": {"listChanged": false}});
+        if self.card {
+            capabilities["resources"] = json!({});
+            capabilities["extensions"] = json!({card::EXTENSION: {}});
+        }
         json!({
             "protocolVersion": version,
-            "capabilities": {"tools": {"listChanged": false}},
+            "capabilities": capabilities,
             "serverInfo": {"name": "sumi", "version": env!("CARGO_PKG_VERSION")},
             "instructions": tools::instructions(self.args.default_session.as_deref()),
         })
@@ -126,8 +161,20 @@ impl McpServer {
 
     fn tools(&mut self) -> Vec<Value> {
         let no_schema = self.args.no_output_schema;
+        let with_card = self.card;
         self.tools_cache
-            .get_or_insert_with(|| tools::list(no_schema))
+            .get_or_insert_with(|| {
+                let mut t = tools::list(no_schema);
+                if with_card {
+                    for tool in &mut t {
+                        if matches!(tool["name"].as_str(), Some("session_new" | "session_open")) {
+                            tool["_meta"] = json!({"ui": {"resourceUri": card::URI}});
+                        }
+                    }
+                    t.push(card::tool());
+                }
+                t
+            })
             .clone()
     }
 }
@@ -139,23 +186,74 @@ pub fn run_stdio(args: McpArgs) -> SumiResult<()> {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
     sumi_daemon::client::set_client_name(format!("mcp-{}-{started}", std::process::id()));
-    let mut server = McpServer::new(args);
-    let stdin = std::io::stdin();
-    let mut stdout = std::io::stdout().lock();
-    for line in stdin.lock().split(b'\n') {
-        let line = line.map_err(|e| SumiError::io(format!("reading stdin: {e}")))?;
+    serve(args, std::io::stdin().lock(), std::io::stdout())
+}
+
+/// Serve newline-delimited JSON-RPC from `input` to `output` until `input` ends. Each answer is
+/// written whole, as one line.
+pub fn serve(
+    args: McpArgs,
+    input: impl BufRead,
+    output: impl Write + Send + 'static,
+) -> SumiResult<()> {
+    let out = Arc::new(Mutex::new(output));
+    let write = move |r: &Value| -> SumiResult<()> {
+        let mut o = out.lock().unwrap_or_else(|e| e.into_inner());
+        writeln!(o, "{r}")
+            .and_then(|_| o.flush())
+            .map_err(|e| SumiError::io(format!("writing the answer: {e}")))
+    };
+    // The agent's messages are handled one at a time and in order, away from the reader, so that
+    // the card waits for no round and no round for the card.
+    let (rt, no_card) = (args.runtime.clone(), args.no_card);
+    let (tx, rx) = std::sync::mpsc::channel::<Value>();
+    let agent = {
+        let write = write.clone();
+        std::thread::spawn(move || -> SumiResult<()> {
+            let mut server = McpServer::new(args);
+            for msg in rx {
+                if let Some(r) = server.handle(msg) {
+                    write(&r)?;
+                }
+            }
+            Ok(())
+        })
+    };
+    let mut card = false;
+    for line in input.split(b'\n') {
+        let line = line.map_err(|e| SumiError::io(format!("reading a request: {e}")))?;
         if line.trim_ascii().is_empty() {
             continue;
         }
-        let reply = match serde_json::from_slice::<Value>(&line) {
-            Ok(msg) => server.handle(msg),
-            Err(e) => Some(rpc_error(Value::Null, -32700, format!("parse error: {e}"))),
+        let msg = match serde_json::from_slice::<Value>(&line) {
+            Ok(msg) => msg,
+            Err(e) => {
+                write(&rpc_error(Value::Null, -32700, format!("parse error: {e}")))?;
+                continue;
+            }
         };
-        if let Some(r) = reply {
-            writeln!(stdout, "{r}")
-                .and_then(|_| stdout.flush())
-                .map_err(|e| SumiError::io(format!("writing stdout: {e}")))?;
+        if msg["method"] == "initialize" {
+            card = !no_card && card::declared(&msg["params"]);
+        }
+        if card
+            && msg["method"] == "tools/call"
+            && msg["params"]["name"] == card::TOOL
+            && !msg["id"].is_null()
+        {
+            let (rt, write) = (rt.clone(), write.clone());
+            std::thread::spawn(move || {
+                let a = &msg["params"]["arguments"];
+                let r = card::answer(&rt, a).unwrap_or_else(|e| call::error_result(&e));
+                let _ = write(&rpc_result(msg["id"].clone(), r));
+            });
+            continue;
+        }
+        if tx.send(msg).is_err() {
+            break;
         }
     }
-    Ok(())
+    drop(tx);
+    agent
+        .join()
+        .unwrap_or_else(|_| Err(SumiError::internal("the MCP worker panicked")))
 }

@@ -11,6 +11,7 @@ fn server(rt: &RuntimeLayout, default_session: Option<&str>, no_schema: bool) ->
         runtime: rt.clone(),
         default_session: default_session.map(str::to_string),
         no_output_schema: no_schema,
+        no_card: false,
     })
 }
 
@@ -510,4 +511,367 @@ fn describe_tool() {
             .is_empty(),
         "{schema}"
     );
+}
+
+#[test]
+fn the_card_is_offered_only_to_clients_that_draw_it() {
+    let rt = RuntimeLayout::new(tempfile::tempdir().unwrap().path());
+    let plain =
+        |s: &mut McpServer| rpc(s, "initialize", json!({"capabilities": {}}))["result"].clone();
+    let mut s = server(&rt, None, false);
+    let before = (plain(&mut s), rpc(&mut s, "tools/list", json!({})));
+    let ui = json!({"capabilities": {"extensions": {"io.modelcontextprotocol/ui":
+        {"mimeTypes": ["text/html;profile=mcp-app"]}}}});
+    let r = rpc(&mut s, "initialize", ui)["result"].clone();
+    assert!(r["capabilities"]["resources"].is_object());
+    assert!(r["capabilities"]["extensions"]["io.modelcontextprotocol/ui"].is_object());
+    let tools = rpc(&mut s, "tools/list", json!({}))["result"]["tools"].clone();
+    let get = |n: &str| {
+        tools
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == n)
+            .cloned()
+    };
+    assert_eq!(
+        get("session_open").unwrap()["_meta"]["ui"]["resourceUri"],
+        "ui://sumi/card.html"
+    );
+    assert_eq!(
+        get("session_card").unwrap()["_meta"]["ui"]["visibility"],
+        json!(["app"])
+    );
+    let html = rpc(
+        &mut s,
+        "resources/read",
+        json!({"uri": "ui://sumi/card.html"}),
+    );
+    let c = &html["result"]["contents"][0];
+    assert_eq!(c["mimeType"], "text/html;profile=mcp-app");
+    assert!(c["text"].as_str().unwrap().len() < 24_000);
+    let after = (plain(&mut s), rpc(&mut s, "tools/list", json!({})));
+    assert_eq!(before, after, "unchanged for clients without the extension");
+    assert_eq!(
+        rpc(
+            &mut s,
+            "resources/read",
+            json!({"uri": "ui://sumi/card.html"})
+        )["error"]["code"],
+        -32601
+    );
+}
+
+#[test]
+fn a_card_of_an_unknown_session_says_so() {
+    let rt = RuntimeLayout::new(tempfile::tempdir().unwrap().path());
+    let mut s = server(&rt, None, false);
+    let ui = json!({"capabilities": {"extensions": {"io.modelcontextprotocol/ui":
+        {"mimeTypes": ["text/html;profile=mcp-app"]}}}});
+    rpc(&mut s, "initialize", ui);
+    let r = call(&mut s, "session_card", json!({"session": "nobody"}));
+    assert_eq!(r["isError"], true);
+    assert!(
+        r["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("no session")
+    );
+}
+
+const UI: &str = "io.modelcontextprotocol/ui";
+
+fn ui_init() -> Value {
+    json!({"capabilities": {"extensions": {UI: {"mimeTypes": ["text/html;profile=mcp-app"]}}}})
+}
+
+#[test]
+fn no_card_keeps_it_off_for_a_client_that_draws_it() {
+    let rt = RuntimeLayout::new(tempfile::tempdir().unwrap().path());
+    let mut plain = server(&rt, None, false);
+    let want = (
+        rpc(&mut plain, "initialize", json!({"capabilities": {}}))["result"].clone(),
+        rpc(&mut plain, "tools/list", json!({})),
+    );
+    let mut s = McpServer::new(McpArgs {
+        runtime: rt.clone(),
+        default_session: None,
+        no_output_schema: false,
+        no_card: true,
+    });
+    let got = (
+        rpc(&mut s, "initialize", ui_init())["result"].clone(),
+        rpc(&mut s, "tools/list", json!({})),
+    );
+    assert_eq!(want, got);
+    let r = rpc(
+        &mut s,
+        "tools/call",
+        json!({"name": "session_card", "arguments": {"session": "t"}}),
+    );
+    assert!(
+        r["error"].is_object() || r["result"]["isError"] == true,
+        "{r}"
+    );
+}
+
+/// A real daemon with the pretended backend, for one session.
+struct Card {
+    name: &'static str,
+    dir: tempfile::TempDir,
+    rt: RuntimeLayout,
+    factory: sumi_core::mock::MockFactory,
+    daemon: Option<std::thread::JoinHandle<sumi_core::SumiResult<()>>>,
+}
+
+impl Card {
+    fn start(name: &'static str) -> Card {
+        let dir = tempfile::tempdir().unwrap();
+        let rt = RuntimeLayout::new(dir.path());
+        let factory = sumi_core::mock::MockFactory::default();
+        let mut a = sumi_daemon::DaemonArgs::new(rt.clone(), name);
+        a.idle_timeout = std::time::Duration::ZERO;
+        let daemon = Some(sumi_daemon::testing::spawn_in_thread(
+            a,
+            Arc::new(factory.clone()),
+        ));
+        Card {
+            name,
+            dir,
+            rt,
+            factory,
+            daemon,
+        }
+    }
+
+    fn server(&self) -> McpServer {
+        let mut s = server(&self.rt, Some(self.name), false);
+        rpc(&mut s, "initialize", ui_init());
+        s
+    }
+
+    /// A round whose result is previewed whole, which gives the change its picture.
+    fn round(&self, s: &mut McpServer, name: &str) {
+        let code = format!("gimp.layer.new({{name:'{name}'}})");
+        let r = call(
+            s,
+            "script_run",
+            json!({"code": code, "post": {"preview": {}}}),
+        );
+        assert_ne!(r["isError"], true, "{r}");
+    }
+
+    fn stop(mut self, s: &mut McpServer) {
+        call(s, "session_close", json!({}));
+        self.daemon.take().unwrap().join().unwrap().unwrap();
+        drop(self.dir);
+    }
+}
+
+fn card_of(r: &Value) -> Value {
+    r["_meta"]["io.github.andresperezl.sumi/card"].clone()
+}
+
+fn image(r: &Value) -> Option<String> {
+    r["content"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["type"] == "image")
+        .map(|c| c["data"].as_str().unwrap().to_string())
+}
+
+#[test]
+fn a_card_follows_its_session_and_steps_back() {
+    let h = Card::start("follow");
+    let mut s = h.server();
+    let opened = call(
+        &mut s,
+        "session_new",
+        json!({"backend": "gimp", "width": 2, "height": 2}),
+    );
+    let id = card_of(&opened);
+    assert_eq!(id["session"], "follow");
+    h.round(&mut s, "a");
+    h.round(&mut s, "b");
+    let ask = |s: &mut McpServer, extra: Value| {
+        let mut a = json!({"session": "follow", "card": id["card"]});
+        a.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        call(s, "session_card", a)
+    };
+
+    let before = h.factory.control.lock().unwrap().calls.len();
+    let r = ask(&mut s, json!({}));
+    let st = &r["structuredContent"];
+    assert_eq!(st["state"], "running");
+    assert_eq!(st["superseded"], false);
+    let seqs: Vec<u64> = st["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["seq"].as_u64().unwrap())
+        .collect();
+    assert_eq!(seqs, [1, 2, 3]);
+    assert_eq!(st["changes"][2]["picture"], true);
+    assert!(!st.to_string().contains("path"), "{st}");
+    assert_eq!(st["picture"], 3);
+    assert!(image(&r).is_some());
+
+    // The picture it shows is not sent again; new changes come after `after`.
+    let r = ask(&mut s, json!({"after": 3, "shown": 3}));
+    assert!(image(&r).is_none());
+    assert_eq!(r["structuredContent"]["changes"], json!([]));
+    let calls = h.factory.control.lock().unwrap().calls.clone();
+    assert_eq!(
+        calls.len(),
+        before,
+        "the card reached the session: {calls:?}"
+    );
+    h.round(&mut s, "c");
+    let r = ask(&mut s, json!({"after": 3, "shown": 3}));
+    assert_eq!(r["structuredContent"]["changes"][0]["seq"], 4);
+    assert_eq!(r["structuredContent"]["picture"], 4);
+
+    // Stepping back: the picture of that change, or of the nearest one before it.
+    let r = ask(&mut s, json!({"frame": 2}));
+    assert_eq!(r["structuredContent"]["picture"], 2);
+    assert!(image(&r).is_some());
+    let r = ask(&mut s, json!({"frame": 1}));
+    assert_eq!(r["structuredContent"]["picture"], Value::Null);
+    assert!(image(&r).is_none());
+    let r = ask(&mut s, json!({"before": 3}));
+    assert_eq!(
+        r["structuredContent"]["changes"].as_array().unwrap().len(),
+        2
+    );
+    assert!(image(&r).is_none());
+
+    // A newer card for the session: the old one learns of it.
+    let newer = card_of(&call(
+        &mut s,
+        "session_open",
+        json!({"path": h.dir.path().join("nope.xcf")}),
+    ));
+    assert_eq!(newer, Value::Null, "a failed open gets no card");
+    let again = card_of(&call(
+        &mut s,
+        "session_new",
+        json!({"backend": "gimp", "width": 2, "height": 2}),
+    ));
+    assert!(again["card"].as_u64() > id["card"].as_u64());
+    assert_eq!(
+        ask(&mut s, json!({}))["structuredContent"]["superseded"],
+        true
+    );
+    h.stop(&mut s);
+}
+
+#[test]
+fn a_large_picture_is_made_small_enough() {
+    let h = Card::start("large");
+    let mut s = h.server();
+    call(
+        &mut s,
+        "session_new",
+        json!({"backend": "gimp", "width": 2, "height": 2}),
+    );
+    h.round(&mut s, "a");
+    let frames = h.rt.history_dir("large");
+    let png = std::fs::read_dir(&frames)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|x| x == "png"))
+        .unwrap();
+    write_png_with(&png, 3000, 2000, photo);
+    let r = call(&mut s, "session_card", json!({"session": "large"}));
+    let data = image(&r).unwrap();
+    assert!(data.len() <= 100_000, "{}", data.len());
+    h.stop(&mut s);
+}
+
+/// Lines written by `serve`, one at a time.
+#[derive(Clone)]
+struct Lines(std::sync::mpsc::Sender<Value>, Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Lines {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        let mut buf = self.1.lock().unwrap();
+        buf.extend_from_slice(b);
+        while let Some(i) = buf.iter().position(|c| *c == b'\n') {
+            let line: Vec<u8> = buf.drain(..=i).collect();
+            let _ = self
+                .0
+                .send(serde_json::from_slice(&line).expect("one whole line"));
+        }
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn the_card_is_answered_while_a_round_runs() {
+    use std::io::Write;
+    let h = Card::start("busy");
+    let (rx_in, mut tx_in) = std::io::pipe().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let args = McpArgs {
+        runtime: h.rt.clone(),
+        default_session: Some("busy".into()),
+        no_output_schema: false,
+        no_card: false,
+    };
+    let out = Lines(tx, Arc::default());
+    let served = std::thread::spawn(move || {
+        sumi_mcp::serve(args, std::io::BufReader::new(rx_in), out).unwrap()
+    });
+    let mut send = |id: u64, method: &str, params: Value| {
+        let m = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+        writeln!(tx_in, "{m}").unwrap();
+    };
+    let next = || rx.recv_timeout(std::time::Duration::from_secs(20)).unwrap();
+    send(1, "initialize", ui_init());
+    assert_eq!(next()["id"], 1);
+    let tool = |name: &str, a: Value| json!({"name": name, "arguments": a});
+    send(
+        2,
+        "tools/call",
+        tool(
+            "session_new",
+            json!({"backend": "gimp", "width": 2, "height": 2}),
+        ),
+    );
+    assert_eq!(next()["id"], 2);
+    h.factory.control.lock().unwrap().delay_next_call_ms = 2000;
+    let started = std::time::Instant::now();
+    send(
+        3,
+        "tools/call",
+        tool(
+            "script_run",
+            json!({"code": "gimp.layer.new({name:'slow'})"}),
+        ),
+    );
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    send(
+        4,
+        "tools/call",
+        tool("session_card", json!({"session": "busy"})),
+    );
+    let first = next();
+    assert_eq!(first["id"], 4, "{first}");
+    assert!(started.elapsed() < std::time::Duration::from_millis(1500));
+    assert_eq!(first["result"]["structuredContent"]["state"], "running");
+    assert_eq!(next()["id"], 3);
+    send(5, "tools/call", tool("session_close", json!({})));
+    assert_eq!(next()["id"], 5);
+    drop(send);
+    drop(tx_in);
+    served.join().unwrap();
+    let mut h = h;
+    h.daemon.take().unwrap().join().unwrap().unwrap();
 }
