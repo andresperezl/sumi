@@ -82,7 +82,7 @@ that sumi returns.
 - **`session_card` is the only added tool.** `visibility: ["app"]` obliges the client to hide it from the model. One tool and not two,
   because clients may ask the user for permission per tool.
 - One call answers everything: the state, the changes after `after` (or the newest 50 before `before`), and as an image block the picture of
-  `frame` (or of the newest change before it that has one), else the newest picture if the card shows another (`shown`). `shown` is apart
+  `frame` (or of the newest change before it in the same document that has one), else the newest picture if the card shows another (`shown`). `shown` is apart
   from `after` because a picture is often drawn after its change was told, once the session is quiet. Changes come without paths or sizes.
 - **Picture size.** Clients limit what a tool result or a message between view and client may carry. The picture is sent at up to 768 px
   as JPEG and made smaller until it is under 100,000 characters of base64.

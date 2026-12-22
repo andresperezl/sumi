@@ -188,10 +188,15 @@ pub fn answer(rt: &RuntimeLayout, args: &Value) -> SumiResult<Value> {
     if let Some(f) = n("frame") {
         near["before"] = json!(f + 1);
     }
-    let framed = history(near)?["changes"]
-        .as_array()
-        .and_then(|c| c.iter().rev().find(|c| c["frame"]["path"].is_string()))
-        .cloned();
+    // Never a picture of the document a `new` or `open` replaced.
+    let framed = history(near)?["changes"].as_array().and_then(|c| {
+        let doc = &c.last()?["doc"];
+        c.iter()
+            .rev()
+            .take_while(|c| &c["doc"] == doc)
+            .find(|c| c["frame"]["path"].is_string())
+            .cloned()
+    });
     let picture_seq = framed.as_ref().and_then(|c| c["seq"].as_u64());
     let mut content = vec![];
     let mut sent = Value::Null;

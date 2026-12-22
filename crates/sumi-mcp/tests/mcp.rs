@@ -769,6 +769,32 @@ fn a_card_follows_its_session_and_steps_back() {
 }
 
 #[test]
+fn a_new_document_shows_none_of_the_old_ones_pictures() {
+    let h = Card::start("replaced");
+    let mut s = h.server();
+    let new = json!({"backend": "gimp", "width": 2, "height": 2});
+    call(&mut s, "session_new", new.clone());
+    h.round(&mut s, "a");
+    let id = card_of(&call(&mut s, "session_new", new));
+    let ask = |s: &mut McpServer, extra: Value| {
+        let mut a = json!({"session": "replaced", "card": id["card"]});
+        a.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        call(s, "session_card", a)
+    };
+    let r = ask(&mut s, json!({"frame": 3}));
+    assert_eq!(r["structuredContent"]["picture"], Value::Null, "{r}");
+    assert!(image(&r).is_none());
+    let r = ask(&mut s, json!({}));
+    assert_eq!(r["structuredContent"]["picture"], Value::Null, "{r}");
+    assert!(image(&r).is_none());
+    let r = ask(&mut s, json!({"frame": 2}));
+    assert_eq!(r["structuredContent"]["picture"], 2);
+    h.stop(&mut s);
+}
+
+#[test]
 fn a_large_picture_is_made_small_enough() {
     let h = Card::start("large");
     let mut s = h.server();
