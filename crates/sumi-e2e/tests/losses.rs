@@ -469,12 +469,20 @@ const STAGES: [Stage; 9] = [
 ];
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn gimp_never_goes_back_silently() {
     require_e2e!();
     run(false, &STAGES);
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn inkscape_never_goes_back_silently() {
     require_e2e!();
     run(true, &STAGES);
@@ -569,6 +577,10 @@ fn two_clients(ink: bool) {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn two_clients_are_each_told_of_what_they_lost() {
     require_e2e!();
     two_clients(false);
@@ -576,6 +588,10 @@ fn two_clients_are_each_told_of_what_they_lost() {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn many_quick_rounds_in_inkscape_are_all_kept() {
     require_e2e!();
     let env = Env::new();

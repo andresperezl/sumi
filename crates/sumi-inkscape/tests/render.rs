@@ -16,6 +16,7 @@ fn region(x: f64, y: f64, w: f64, h: f64) -> Option<Rect> {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn preview_sizes_regions_and_background() {
     if !host_tests_enabled() {
         return;
@@ -117,6 +118,7 @@ fn png_size_of(p: &std::path::Path) -> (u32, u32) {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn edit_preview_cycles_are_fast() {
     if !host_tests_enabled() {
         return;
@@ -152,6 +154,7 @@ fn edit_preview_cycles_are_fast() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn exports() {
     if !host_tests_enabled() {
         return;
@@ -270,6 +273,7 @@ fn exports() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn relative_images_in_the_document_directory_render() {
     if !host_tests_enabled() {
         return;
@@ -318,6 +322,7 @@ fn relative_images_in_the_document_directory_render() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn exports_are_reproducible() {
     if !host_tests_enabled() {
         return;

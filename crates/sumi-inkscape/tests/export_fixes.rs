@@ -9,6 +9,7 @@ use sumi_core::ExportResult;
 use sumi_core::PreviewRequest;
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn broken_linked_images_are_reported() {
     if !host_tests_enabled() {
         return;
@@ -94,6 +95,7 @@ fn images(path: &Path) -> Vec<(u32, u32)> {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn pdf_applies_text_opacity_once() {
     if !host_tests_enabled() || !has("pdftoppm") {
         return;
@@ -113,6 +115,7 @@ fn pdf_applies_text_opacity_once() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn pdf_keeps_filtered_content_under_a_use_with_x_y() {
     if !host_tests_enabled() || !has("pdftoppm") {
         return;
@@ -127,6 +130,7 @@ fn pdf_keeps_filtered_content_under_a_use_with_x_y() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn pdf_rasterises_at_the_requested_dpi() {
     if !host_tests_enabled() || !has("pdftoppm") || !has("pdfimages") {
         return;
@@ -153,6 +157,7 @@ fn pdf_rasterises_at_the_requested_dpi() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn pdf_gets_trim_and_bleed_boxes() {
     if !host_tests_enabled() || !has("pdfinfo") {
         return;
@@ -208,6 +213,7 @@ fn pdf_gets_trim_and_bleed_boxes() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn inkscape_pages_all_export_to_pdf() {
     if !host_tests_enabled() || !has("pdftoppm") || !has("pdfinfo") {
         return;
@@ -239,6 +245,7 @@ fn inkscape_pages_all_export_to_pdf() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn an_unpainted_rect_frames_an_export_by_id() {
     if !host_tests_enabled() {
         return;
@@ -255,6 +262,7 @@ fn an_unpainted_rect_frames_an_export_by_id() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn ids_with_spaces_open_but_are_refused_by_geometry_commands() {
     if !host_tests_enabled() {
         return;
@@ -274,6 +282,7 @@ fn ids_with_spaces_open_but_are_refused_by_geometry_commands() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn a_png_larger_than_cairo_draws_is_refused_and_svgz_is_compressed() {
     if !host_tests_enabled() {
         return;
@@ -293,6 +302,7 @@ fn a_png_larger_than_cairo_draws_is_refused_and_svgz_is_compressed() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn a_pdf_takes_a_date_and_is_fixed_without() {
     if !host_tests_enabled() || !has("pdfinfo") {
         return;
@@ -329,6 +339,7 @@ fn a_pdf_takes_a_date_and_is_fixed_without() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn masks_cost_their_own_area_and_not_the_page() {
     if !host_tests_enabled() || !has("pdfimages") {
         return;
@@ -368,6 +379,7 @@ fn masks_cost_their_own_area_and_not_the_page() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn an_unnamed_element_does_not_take_the_id_of_a_later_one() {
     if !host_tests_enabled() {
         return;
@@ -386,6 +398,7 @@ fn an_unnamed_element_does_not_take_the_id_of_a_later_one() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn pages_of_a_pdf_keep_their_exact_size() {
     if !host_tests_enabled() || !has("pdfinfo") || !has("pdftoppm") {
         return;
@@ -425,6 +438,7 @@ fn pages_of_a_pdf_keep_their_exact_size() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn text_exported_by_id_keeps_its_opacity_and_its_mask_resolution() {
     if !host_tests_enabled() || !has("pdftoppm") || !has("pdfimages") {
         return;
@@ -446,6 +460,7 @@ fn text_exported_by_id_keeps_its_opacity_and_its_mask_resolution() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn filters_and_masks_in_translucent_groups_print_at_their_strength() {
     if !host_tests_enabled() || !has("pdftoppm") {
         return;
@@ -513,6 +528,7 @@ fn ink(path: &Path, x: u32, y: u32, w: u32, h: u32) -> f64 {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn translucent_text_prints_as_it_previews_wherever_the_opacity_comes_from() {
     if !host_tests_enabled() || !has("pdftoppm") {
         return;
@@ -592,6 +608,7 @@ fn translucent_text_prints_as_it_previews_wherever_the_opacity_comes_from() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn opacity_from_rules_the_fix_cannot_follow_is_reported() {
     if !host_tests_enabled() {
         return;
@@ -626,6 +643,7 @@ fn boxes(path: &Path, name: &str) -> Vec<[f64; 4]> {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn every_page_of_a_pdf_is_its_own_rectangle() {
     if !host_tests_enabled() || !has("pdfinfo") || !has("pdftoppm") {
         return;
@@ -724,6 +742,7 @@ fn every_page_of_a_pdf_is_its_own_rectangle() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn svg_exports_keep_their_links_and_tell_no_paths() {
     if !host_tests_enabled() {
         return;
@@ -814,6 +833,7 @@ fn corners(path: &Path) -> (u32, u32, Vec<[u8; 4]>) {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn one_page_exports_to_png_and_previews_alone() {
     if !host_tests_enabled() {
         return;
@@ -851,6 +871,7 @@ fn one_page_exports_to_png_and_previews_alone() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn one_page_exports_to_svg_that_reopens_as_that_page() {
     if !host_tests_enabled() {
         return;
@@ -900,6 +921,7 @@ fn one_page_exports_to_svg_that_reopens_as_that_page() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn one_page_exports_to_a_one_page_pdf() {
     if !host_tests_enabled() || !has("pdftoppm") || !has("pdfinfo") {
         return;
@@ -922,6 +944,7 @@ fn one_page_exports_to_a_one_page_pdf() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn a_page_that_does_not_exist_or_does_not_combine_is_refused() {
     if !host_tests_enabled() {
         return;
@@ -966,6 +989,7 @@ fn a_page_that_does_not_exist_or_does_not_combine_is_refused() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn a_document_without_pages_is_page_one() {
     if !host_tests_enabled() {
         return;
@@ -986,6 +1010,7 @@ fn a_document_without_pages_is_page_one() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn pages_are_placed_from_the_document_corner_whatever_the_view_box() {
     if !host_tests_enabled() {
         return;

@@ -4,15 +4,6 @@
 use serde_json::{Value, json};
 use sumi_e2e::*;
 
-fn potrace_installed() -> bool {
-    if std::path::Path::new("/usr/bin/potrace").exists() {
-        true
-    } else {
-        eprintln!("skipped: /usr/bin/potrace is not installed");
-        false
-    }
-}
-
 fn path_ids(env: &Env, s: &str) -> Vec<String> {
     let v = env.ok(s, "doc.inspect", json!({}));
     let mut out = Vec::new();
@@ -31,11 +22,16 @@ fn path_ids(env: &Env, s: &str) -> Vec<String> {
 }
 
 #[test]
+#[cfg_attr(
+    all(sumi_hosts, not(sumi_potrace)),
+    ignore = "needs potrace: /usr/bin/potrace is not installed"
+)]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn gimp_ink_becomes_paths_with_rollback_undo_and_confinement() {
     require_e2e!();
-    if !potrace_installed() {
-        return;
-    }
     let env = Env::new();
 
     // Paint ink in GIMP: a disc and a rectangle on white, and export it.
@@ -228,6 +224,10 @@ fn gimp_ink_becomes_paths_with_rollback_undo_and_confinement() {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn missing_potrace_is_a_clear_error_and_doctor_reports_it() {
     require_e2e!();
     let env = Env::new().with_env("SUMI_POTRACE_BINARY", "/nonexistent/potrace");
@@ -280,11 +280,16 @@ fn missing_potrace_is_a_clear_error_and_doctor_reports_it() {
 }
 
 #[test]
+#[cfg_attr(
+    all(sumi_hosts, not(sumi_potrace)),
+    ignore = "needs potrace: /usr/bin/potrace is not installed"
+)]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn doctor_reports_potrace_available() {
     require_e2e!();
-    if !potrace_installed() {
-        return;
-    }
     let env = Env::new();
     let d = env.run_args("x", &["doctor"], 60);
     assert_eq!(d.code, 0, "{}", d.stdout);
@@ -301,11 +306,16 @@ fn doctor_reports_potrace_available() {
 }
 
 #[test]
+#[cfg_attr(
+    all(sumi_hosts, not(sumi_potrace)),
+    ignore = "needs potrace: /usr/bin/potrace is not installed"
+)]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn a_wash_traces_at_the_tone_gimp_showed() {
     require_e2e!();
-    if !potrace_installed() {
-        return;
-    }
     let env = Env::new();
     let (layer, flat) = (env.path("layer.png"), env.path("flat.png"));
     env.ok(
@@ -331,6 +341,10 @@ fn a_wash_traces_at_the_tone_gimp_showed() {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn reproducible_sessions_start_gimp_accordingly() {
     require_e2e!();
     let env = Env::new();

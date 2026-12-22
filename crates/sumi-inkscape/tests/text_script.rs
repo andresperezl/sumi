@@ -83,6 +83,7 @@ fn num(v: &Value) -> f64 {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn measuring_uses_what_the_text_will_inherit() {
     if !host_tests_enabled() || !has_font("Liberation Serif") {
         return;
@@ -127,6 +128,7 @@ fn measuring_uses_what_the_text_will_inherit() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn wrapped_lines_are_shaped_alone_and_keep_their_spaces() {
     if !host_tests_enabled() || !has_font("Noto Naskh Arabic") {
         return;
@@ -168,6 +170,7 @@ fn wrapped_lines_are_shaped_alone_and_keep_their_spaces() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn colour_emoji_take_their_room() {
     if !host_tests_enabled() || !has_font("Noto Color Emoji") {
         return;
@@ -201,6 +204,7 @@ fn colour_emoji_take_their_room() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn lines_break_where_the_script_allows() {
     if !host_tests_enabled() {
         return;

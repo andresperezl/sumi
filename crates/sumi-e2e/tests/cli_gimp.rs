@@ -34,6 +34,10 @@ fn preview(env: &Env, session: &str) -> std::path::PathBuf {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn gimp_rounds_rollback_undo_export_save() {
     require_e2e!();
     let env = Env::new();
@@ -209,6 +213,10 @@ fn magick_crop(src: &std::path::Path, dst: &std::path::Path, geom: &str) {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn gimp_invalid_call_leaves_document_unchanged() {
     require_e2e!();
     let env = Env::new();
@@ -261,6 +269,10 @@ fn gimp_invalid_call_leaves_document_unchanged() {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn a_script_result_repeats_the_warnings_of_its_commands() {
     require_e2e!();
     let env = Env::new();

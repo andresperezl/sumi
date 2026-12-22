@@ -18,6 +18,7 @@ fn star(id: &str, d: &str) -> String {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn a_clean_export_says_when_a_shape_will_look_different() {
     if !host_tests_enabled() {
         return;
@@ -64,6 +65,7 @@ fn a_clean_export_says_when_a_shape_will_look_different() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn an_isolated_clean_export_keeps_what_the_element_uses() {
     if !host_tests_enabled() {
         return;
@@ -92,6 +94,7 @@ fn an_isolated_clean_export_keeps_what_the_element_uses() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn a_font_that_is_not_installed_is_named_once() {
     if !host_tests_enabled() || !Command::new("fc-match").arg("--version").output().is_ok() {
         return;
@@ -122,6 +125,7 @@ fn a_font_that_is_not_installed_is_named_once() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn characters_a_family_lacks_name_the_font_that_draws_them() {
     if !host_tests_enabled() || !Command::new("fc-match").arg("--version").output().is_ok() {
         return;

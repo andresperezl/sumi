@@ -9,10 +9,7 @@ macro_rules! small_disk {
         let env = Env::new().with_env("SUMI_MEMORY", "900M");
         match env.with_env("SUMI_DISK_RESERVE", $reserve).small_disk($mib) {
             Some(env) => env,
-            None => {
-                eprintln!("skipped: needs user namespaces");
-                return;
-            }
+            None => panic!("the build found user namespaces, but a small disk could not be made"),
         }
     }};
 }
@@ -38,6 +35,14 @@ fn refused(o: &Out) -> &Value {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
+#[cfg_attr(
+    all(sumi_hosts, not(sumi_small_disk)),
+    ignore = "needs user namespaces: mounts a small private disk"
+)]
 fn a_swap_file_that_meets_a_full_disk_is_reported_and_the_document_comes_back() {
     let env = small_disk!(300, "off");
     let doc = json!({"backend": "gimp", "width": 4000, "height": 4000});
@@ -53,6 +58,14 @@ fn a_swap_file_that_meets_a_full_disk_is_reported_and_the_document_comes_back() 
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
+#[cfg_attr(
+    all(sumi_hosts, not(sumi_small_disk)),
+    ignore = "needs user namespaces: mounts a small private disk"
+)]
 fn nothing_is_started_on_a_disk_without_room() {
     let env = small_disk!(1000, "300M");
     let doc = json!({"backend": "gimp", "width": 400, "height": 300});
@@ -88,6 +101,14 @@ fn nothing_is_started_on_a_disk_without_room() {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
+#[cfg_attr(
+    all(sumi_hosts, not(sumi_small_disk)),
+    ignore = "needs user namespaces: mounts a small private disk"
+)]
 fn a_file_that_does_not_fit_leaves_the_old_one() {
     for (backend, name) in [("gimp", "a.bmp"), ("inkscape", "a.png")] {
         let env = small_disk!(200, "off");

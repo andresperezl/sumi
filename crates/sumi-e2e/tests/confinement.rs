@@ -50,6 +50,10 @@ fn layer_names(env: &Env, s: &str) -> Vec<String> {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn gimp_script_paths_outside_root_are_denied() {
     require_e2e!();
     let sb = sandbox();
@@ -135,6 +139,10 @@ fn gimp_script_paths_outside_root_are_denied() {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn script_without_root_has_no_file_access() {
     require_e2e!();
     let sb = sandbox();
@@ -182,6 +190,10 @@ fn script_without_root_has_no_file_access() {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn script_cannot_call_session_open() {
     require_e2e!();
     let sb = sandbox();
@@ -200,6 +212,10 @@ fn script_cannot_call_session_open() {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn gimp_pdb_and_gegl_allowlists() {
     require_e2e!();
     let sb = sandbox();
@@ -259,6 +275,10 @@ fn gimp_pdb_and_gegl_allowlists() {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn inkscape_action_allowlist() {
     require_e2e!();
     let sb = sandbox();
@@ -307,6 +327,10 @@ fn inkscape_action_allowlist() {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn infinite_loop_times_out_and_rolls_back() {
     require_e2e!();
     let sb = sandbox();

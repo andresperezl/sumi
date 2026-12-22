@@ -9,6 +9,10 @@ fn median(v: &mut [u128]) -> u128 {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn latency_table() {
     require_e2e!();
     let env = Env::new();

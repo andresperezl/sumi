@@ -43,6 +43,7 @@ fn reference_boxes(svg: &str) -> Vec<(String, [f64; 4])> {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn query_matches_inkscape() {
     if !host_tests_enabled() {
         return;
@@ -96,6 +97,7 @@ fn query_matches_inkscape() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn query_units_follow_the_viewbox() {
     if !host_tests_enabled() {
         return;
@@ -113,6 +115,7 @@ fn query_units_follow_the_viewbox() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn query_selector_assigns_ids() {
     if !host_tests_enabled() {
         return;
@@ -140,6 +143,7 @@ fn query_selector_assigns_ids() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn boolean_operations() {
     if !host_tests_enabled() {
         return;
@@ -251,6 +255,7 @@ fn boolean_operations() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn other_geometry_commands() {
     if !host_tests_enabled() {
         return;
@@ -373,6 +378,7 @@ fn other_geometry_commands() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn action_run_and_list() {
     if !host_tests_enabled() {
         return;
@@ -471,6 +477,7 @@ fn action_run_and_list() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn inspect_reports_structure_and_boxes() {
     if !host_tests_enabled() {
         return;
@@ -507,6 +514,7 @@ fn inspect_reports_structure_and_boxes() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn boolean_results_keep_presentation_attribute_paint() {
     if !host_tests_enabled() {
         return;

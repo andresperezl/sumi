@@ -59,6 +59,7 @@ fn req(code: &str) -> ScriptRequest {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn every_svg_helper_works_and_bbox_matches_query() {
     if !host_tests_enabled() {
         return;
@@ -106,6 +107,7 @@ fn every_svg_helper_works_and_bbox_matches_query() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn measure_wrap_and_fit_use_inkscape_and_leave_no_residue() {
     if !host_tests_enabled() {
         return;

@@ -1116,6 +1116,7 @@ fn mismatch(a: &image::GrayImage, b: &image::GrayImage) -> f64 {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn traced_shapes_render_like_the_source_in_real_inkscape() {
     if !host_tests_enabled() || !real_potrace() {
         return;
@@ -1185,6 +1186,7 @@ fn traced_shapes_render_like_the_source_in_real_inkscape() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn stacked_levels_render_as_tones_in_real_inkscape() {
     if !host_tests_enabled() || !real_potrace() {
         return;
@@ -1225,6 +1227,7 @@ fn stacked_levels_render_as_tones_in_real_inkscape() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn trace_survives_inkscape_sync_and_save() {
     if !host_tests_enabled() || !real_potrace() {
         return;

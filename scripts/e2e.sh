@@ -5,7 +5,7 @@ set -u
 cd "$(dirname "$0")/.."
 cargo build -p sumi-cli || exit 1
 
-TMP=$(mktemp -d "${TMPDIR:-/tmp}/sumi-e2e.XXXXXX")
+TMP=$(mktemp -d "${TMPDIR:-/var/tmp}/sumi-e2e.XXXXXX")
 export TMPDIR="$TMP" SUMI_RUNTIME_DIR="$TMP/runtime" SUMI_E2E=1
 mkdir -p "$SUMI_RUNTIME_DIR"
 

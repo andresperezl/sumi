@@ -27,6 +27,10 @@ fn bbox(env: &Env, session: &str, id: &str) -> Value {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn inkscape_rounds_geometry_rollback_undo_export() {
     require_e2e!();
     let env = Env::new();
@@ -167,6 +171,10 @@ fn inkscape_rounds_geometry_rollback_undo_export() {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn inkscape_image_under_root_renders() {
     require_e2e!();
     let env = Env::new();
@@ -192,6 +200,10 @@ fn inkscape_image_under_root_renders() {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn inkscape_forbidden_references_are_denied() {
     require_e2e!();
     let env = Env::new();
@@ -233,6 +245,10 @@ fn inkscape_forbidden_references_are_denied() {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn inkscape_script_fs_stays_in_root() {
     require_e2e!();
     let env = Env::new();
@@ -246,6 +262,10 @@ fn inkscape_script_fs_stays_in_root() {
 /// A group and a gradient both called "skin" made url(#skin) resolve to the group,
 /// and the shapes vanished from the preview without an error.
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn duplicate_ids_fail_the_round_instead_of_vanishing() {
     require_e2e!();
     let env = Env::new();
@@ -286,6 +306,10 @@ fn duplicate_ids_fail_the_round_instead_of_vanishing() {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn export_options_reach_the_file() {
     require_e2e!();
     let env = Env::new();
@@ -325,6 +349,10 @@ fn export_options_reach_the_file() {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn every_warning_of_a_script_is_in_its_warnings_once() {
     require_e2e!();
     let env = Env::new();
@@ -359,6 +387,10 @@ fn every_warning_of_a_script_is_in_its_warnings_once() {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn one_page_previews_and_exports_alone() {
     require_e2e!();
     let env = Env::new();
@@ -406,6 +438,10 @@ fn one_page_previews_and_exports_alone() {
 
 /// On an A5 page: text-anchor end on a right-to-left line runs right of x.
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn right_to_left_text_anchored_off_the_page_warns() {
     require_e2e!();
     let env = Env::new();
@@ -440,6 +476,10 @@ return {endAnchor: svg.measure("#end-anchor"), startAnchor: svg.measure("#start-
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn fail_on_rolls_back_a_round_with_those_warnings() {
     require_e2e!();
     let env = Env::new();

@@ -97,6 +97,7 @@ fn no_leftovers(envs: &[&BackendEnv]) {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts GIMP")]
 fn seed_timing_and_concurrent_sessions() {
     if !enabled() {
         return;
@@ -156,6 +157,7 @@ fn seed_timing_and_concurrent_sessions() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts GIMP")]
 fn documents_snapshots_errors_through_rust() {
     if !enabled() {
         return;
@@ -209,6 +211,7 @@ fn documents_snapshots_errors_through_rust() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts GIMP")]
 fn kill_9_is_host_crashed_and_recover_restores_the_checkpoint() {
     if !enabled() {
         return;
@@ -269,6 +272,7 @@ fn kill_9_is_host_crashed_and_recover_restores_the_checkpoint() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts GIMP")]
 fn timeout_kills_gimp_and_its_process_group() {
     if !enabled() {
         return;
@@ -294,6 +298,7 @@ fn timeout_kills_gimp_and_its_process_group() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts GIMP")]
 fn shutdown_and_drop_leave_no_processes() {
     if !enabled() {
         return;
@@ -317,6 +322,7 @@ fn shutdown_and_drop_leave_no_processes() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts GIMP")]
 fn open_save_export_preview_through_rust() {
     if !enabled() {
         return;
@@ -412,6 +418,7 @@ fn open_save_export_preview_through_rust() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts GIMP")]
 fn checkpoint_timing_for_a_large_image() {
     if !enabled() {
         return;
@@ -451,6 +458,7 @@ fn with_orientation(jpeg: &[u8], value: u8) -> Vec<u8> {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts GIMP")]
 fn an_oriented_photo_stays_upright_through_crash_recovery() {
     if !enabled() {
         return;
@@ -485,6 +493,7 @@ fn an_oriented_photo_stays_upright_through_crash_recovery() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts GIMP")]
 fn brushes_that_cannot_repeat_are_listed_and_filters_report_their_bounds() {
     if !enabled() {
         return;

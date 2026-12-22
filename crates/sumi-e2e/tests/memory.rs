@@ -9,10 +9,7 @@ macro_rules! small_machine {
         require_e2e!();
         match Env::new().small_machine($mib) {
             Some(env) => env,
-            None => {
-                eprintln!("skipped: needs a systemd user session");
-                return;
-            }
+            None => panic!("the build found a systemd user session, but a slice could not be made"),
         }
     }};
 }
@@ -74,6 +71,14 @@ fn assert_memory_error(o: &Out, command: &str) -> Value {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
+#[cfg_attr(
+    all(sumi_hosts, not(sumi_small_machine)),
+    ignore = "needs a systemd user session: limits memory with a transient slice"
+)]
 fn a_runaway_step_is_stopped_and_the_document_comes_back() {
     let mut env = small_machine!(1536);
     new_doomed(&mut env, "s");
@@ -92,6 +97,14 @@ fn a_runaway_step_is_stopped_and_the_document_comes_back() {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
+#[cfg_attr(
+    all(sumi_hosts, not(sumi_small_machine)),
+    ignore = "needs a systemd user session: limits memory with a transient slice"
+)]
 fn before_the_first_checkpoint_the_error_says_what_is_lost() {
     let mut env = small_machine!(1536);
     new_doomed(&mut env, "s");
@@ -106,6 +119,14 @@ fn before_the_first_checkpoint_the_error_says_what_is_lost() {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
+#[cfg_attr(
+    all(sumi_hosts, not(sumi_small_machine)),
+    ignore = "needs a systemd user session: limits memory with a transient slice"
+)]
 fn a_document_too_big_for_the_machine() {
     let env = small_machine!(1024);
     let new = |w: u64| {
@@ -146,6 +167,14 @@ fn a_document_too_big_for_the_machine() {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
+#[cfg_attr(
+    all(sumi_hosts, not(sumi_small_machine)),
+    ignore = "needs a systemd user session: limits memory with a transient slice"
+)]
 fn only_the_runaway_one_of_two_sessions_is_stopped() {
     let mut env = small_machine!(2048);
     new_doomed(&mut env, "runaway");
@@ -182,6 +211,14 @@ fn only_the_runaway_one_of_two_sessions_is_stopped() {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
+#[cfg_attr(
+    all(sumi_hosts, not(sumi_small_machine)),
+    ignore = "needs a systemd user session: limits memory with a transient slice"
+)]
 fn a_greedy_script_ends_without_taking_the_host_along() {
     let env = small_machine!(1024);
     env.ok(
@@ -207,6 +244,10 @@ fn a_greedy_script_ends_without_taking_the_host_along() {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn a_session_limit_set_by_the_user() {
     require_e2e!();
     let mut env = Env::new().with_env("SUMI_MEMORY", "700M");
@@ -223,6 +264,10 @@ fn a_session_limit_set_by_the_user() {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn named_snapshots_have_a_limit_and_undo_gives_way() {
     require_e2e!();
     let mut env = Env::new();
@@ -289,6 +334,14 @@ fn named_snapshots_have_a_limit_and_undo_gives_way() {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
+#[cfg_attr(
+    all(sumi_hosts, not(sumi_small_machine)),
+    ignore = "needs a systemd user session: limits memory with a transient slice"
+)]
 fn opening_over_a_large_document_makes_room_first() {
     let env = small_machine!(1536);
     let file = env.path("big.xcf");
@@ -320,6 +373,10 @@ fn opening_over_a_large_document_makes_room_first() {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn opening_a_file_does_not_hold_a_copy_of_it() {
     require_e2e!();
     let env = Env::new().with_env("SUMI_MEMORY", "700M");
@@ -339,6 +396,14 @@ fn opening_a_file_does_not_hold_a_copy_of_it() {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
+#[cfg_attr(
+    all(sumi_hosts, not(sumi_small_machine)),
+    ignore = "needs a systemd user session: limits memory with a transient slice"
+)]
 fn files_sumi_itself_has_no_memory_for_are_refused_before_they_are_read() {
     let env = small_machine!(900);
     env.ok(
@@ -388,6 +453,14 @@ open(sys.argv[1],'wb').write(b'\\x89PNG\\r\\n\\x1a\\n'+c(b'IHDR',struct.pack('>I
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
+#[cfg_attr(
+    all(sumi_hosts, not(sumi_small_machine)),
+    ignore = "needs a systemd user session: limits memory with a transient slice"
+)]
 fn with_the_guard_off_a_kill_is_still_explained() {
     let env = small_machine!(700).with_env("SUMI_MEMORY_RESERVE", "off");
     let doc = json!({"backend": "gimp", "width": 6000, "height": 6000});
@@ -405,6 +478,10 @@ fn with_the_guard_off_a_kill_is_still_explained() {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn settings_that_make_no_sense_are_mentioned_where_they_are_seen() {
     require_e2e!();
     for (k, v) in [

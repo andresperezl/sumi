@@ -1,5 +1,5 @@
 //! Helpers for end-to-end tests. Tests start real GIMP and Inkscape, so
-//! they run only with SUMI_E2E=1 (or SUMI_HOST_TESTS=1) and a built binary:
+//! they run only with SUMI_E2E=1 (or SUMI_HOST_TESTS=1) and a built binary, and are listed as ignored otherwise:
 //! `cargo build -p sumi-cli && SUMI_E2E=1 cargo test -p sumi-e2e -- --test-threads=1`.
 
 use serde_json::{Value, json};
@@ -22,13 +22,12 @@ pub fn enabled() -> bool {
     on("SUMI_E2E") || on("SUMI_HOST_TESTS")
 }
 
-/// Return from the test with a printed note unless host tests are enabled.
+/// Fail the test unless host tests are enabled (it is listed as ignored then, and only run on request).
 #[macro_export]
 macro_rules! require_e2e {
     () => {
         if !$crate::enabled() {
-            eprintln!("skipped: set SUMI_E2E=1 (starts GIMP and Inkscape)");
-            return;
+            panic!("set SUMI_E2E=1 (starts GIMP and Inkscape)");
         }
         assert!(
             $crate::sumi_bin().exists(),
@@ -67,6 +66,17 @@ impl Out {
     }
 }
 
+/// `TMPDIR`, else /var/tmp: /tmp is memory on some machines, and what a session writes there is charged
+/// to the memory the tests limit.
+fn test_tmp() -> PathBuf {
+    let var_tmp = Path::new("/var/tmp");
+    match std::env::var_os("TMPDIR") {
+        Some(d) if !d.is_empty() => d.into(),
+        _ if cfg!(unix) && var_tmp.is_dir() => var_tmp.into(),
+        _ => std::env::temp_dir(),
+    }
+}
+
 /// A private runtime dir, a canonical work dir and helpers to run the CLI in them.
 pub struct Env {
     pub rt: tempfile::TempDir,
@@ -100,13 +110,14 @@ impl Drop for SmallMachine {
 
 impl Env {
     pub fn new() -> Env {
+        let base = test_tmp();
         let rt = tempfile::Builder::new()
             .prefix("sumi-e2e-rt-")
-            .tempdir()
+            .tempdir_in(&base)
             .unwrap();
         let w = tempfile::Builder::new()
             .prefix("sumi-e2e-w-")
-            .tempdir()
+            .tempdir_in(&base)
             .unwrap();
         let work = w.path().canonicalize().unwrap();
         Env {

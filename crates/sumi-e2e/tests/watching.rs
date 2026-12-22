@@ -65,6 +65,10 @@ fn paint(ink: bool, n: usize) -> String {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn a_watcher_sees_changes_pictures_and_the_end() {
     require_e2e!();
     let env = Env::new();
@@ -107,6 +111,10 @@ fn a_watcher_sees_changes_pictures_and_the_end() {
 
 /// A drawing is never enlarged, whatever its units.
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn a_small_drawing_keeps_its_size() {
     require_e2e!();
     let env = Env::new();

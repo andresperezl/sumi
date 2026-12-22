@@ -48,6 +48,7 @@ fn codes(warnings: &[Value]) -> Vec<(&str, Vec<&str>)> {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn invisible_and_overflowing_text_is_reported_where_it_matters() {
     if !host_tests_enabled() || !has_colour_emoji() {
         return;
@@ -115,6 +116,7 @@ fn invisible_and_overflowing_text_is_reported_where_it_matters() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn flowed_text_without_an_id_is_still_reported() {
     if !host_tests_enabled() {
         return;
@@ -148,6 +150,7 @@ fn message(warnings: &[Value]) -> &str {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn text_off_the_page_is_reported() {
     if !host_tests_enabled() {
         return;
@@ -204,6 +207,7 @@ fn text_off_the_page_is_reported() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn text_is_judged_by_the_page_it_is_on() {
     if !host_tests_enabled() {
         return;
@@ -256,6 +260,7 @@ fn svg_files(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn ordinary_documents_have_no_warnings() {
     if !host_tests_enabled() {
         return;
@@ -296,6 +301,7 @@ fn ordinary_documents_have_no_warnings() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn stroke_to_path_keeps_the_stroke_paint_as_fill_without_noise() {
     if !host_tests_enabled() {
         return;
@@ -332,6 +338,7 @@ fn stroke_to_path_keeps_the_stroke_paint_as_fill_without_noise() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn strings_are_measured_with_their_emoji() {
     if !host_tests_enabled() || !has_colour_emoji() {
         return;

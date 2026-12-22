@@ -41,6 +41,10 @@ fn export(env: &Env, s: &str, name: &str, extra: serde_json::Value) -> std::path
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn animated_gif_frames_are_exact_small_and_repeatable() {
     require_e2e!();
     let env = Env::new();

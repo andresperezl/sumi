@@ -32,6 +32,10 @@ fn kill9(pid: u64) {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn two_backends_at_once_then_stop_all_leaves_nothing() {
     require_e2e!();
     let env = Env::new();
@@ -84,6 +88,10 @@ fn two_backends_at_once_then_stop_all_leaves_nothing() {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn idle_session_parks_and_wakes_with_its_document() {
     require_e2e!();
     let env = Env::new().with_env("SUMI_IDLE_TIMEOUT_SECS", "4");
@@ -120,6 +128,10 @@ fn idle_session_parks_and_wakes_with_its_document() {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn killed_gimp_host_recovers_to_last_committed_round() {
     require_e2e!();
     let env = Env::new();
@@ -160,6 +172,10 @@ fn killed_gimp_host_recovers_to_last_committed_round() {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn killed_inkscape_host_recovers() {
     require_e2e!();
     let env = Env::new();
@@ -202,6 +218,10 @@ fn killed_inkscape_host_recovers() {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn sigterm_to_daemon_parks_and_next_call_restores() {
     require_e2e!();
     let env = Env::new();
@@ -236,6 +256,10 @@ fn sigterm_to_daemon_parks_and_next_call_restores() {
 /// `session.list` pings every daemon; a ping must not reset the idle timer, or polling the list
 /// would keep sessions alive forever.
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn session_list_polling_must_not_postpone_parking() {
     require_e2e!();
     let env = Env::new().with_env("SUMI_IDLE_TIMEOUT_SECS", "4");
@@ -258,6 +282,10 @@ fn session_list_polling_must_not_postpone_parking() {
 /// Agents often get deep scratch directories: sockets over the 108-byte Unix limit (the daemon's
 /// and GIMP's bridge socket) must still work.
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn deep_runtime_dirs_work_for_both_backends() {
     require_e2e!();
     let base = Env::new();
@@ -293,6 +321,10 @@ fn deep_runtime_dirs_work_for_both_backends() {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn a_session_without_a_document_says_so_in_the_list() {
     require_e2e!();
     let env = Env::new();
@@ -321,6 +353,10 @@ fn a_session_without_a_document_says_so_in_the_list() {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn the_swap_file_of_a_killed_daemon_goes_when_anybody_comes_by() {
     require_e2e!();
     let env = Env::new();
@@ -340,6 +376,10 @@ fn the_swap_file_of_a_killed_daemon_goes_when_anybody_comes_by() {
 
 /// A checkpoint nobody has looked at is not thrown away by the first command that discards.
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn a_discarding_first_command_after_a_death_keeps_the_checkpoint() {
     require_e2e!();
     let cases = [
@@ -407,6 +447,10 @@ fn a_discarding_first_command_after_a_death_keeps_the_checkpoint() {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn a_failed_open_in_the_other_program_leaves_the_session_as_it_was() {
     require_e2e!();
     let env = Env::new();

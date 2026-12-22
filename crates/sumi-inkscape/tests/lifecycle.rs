@@ -5,6 +5,7 @@ use std::time::Instant;
 use sumi_core::*;
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn start_is_fast_and_documents_open_and_save() {
     if !host_tests_enabled() {
         return;
@@ -194,6 +195,7 @@ fn checkpoint_and_recover_without_a_host() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn killing_inkscape_recovers_with_identical_text() {
     if !host_tests_enabled() {
         return;
@@ -238,6 +240,7 @@ fn killing_inkscape_recovers_with_identical_text() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn shutdown_leaves_no_process_and_is_idempotent() {
     if !host_tests_enabled() {
         return;
@@ -259,6 +262,7 @@ fn shutdown_leaves_no_process_and_is_idempotent() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn two_sessions_run_concurrently() {
     if !host_tests_enabled() {
         return;
@@ -293,6 +297,7 @@ fn two_sessions_run_concurrently() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn new_duplicate_ids_are_refused_existing_ones_reported() {
     if !host_tests_enabled() {
         return;

@@ -73,6 +73,7 @@ fn public_sanitize_function() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn hostile_documents_are_refused_everywhere() {
     if !host_tests_enabled() {
         return;
@@ -349,6 +350,7 @@ fn hostile_documents_are_refused_everywhere() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn actions_cannot_introduce_references() {
     if !host_tests_enabled() {
         return;
@@ -385,6 +387,7 @@ fn actions_cannot_introduce_references() {
 /// Red is outside the allowed directory, green inside: whatever is accepted must render green or
 /// the broken-image cross, never red.
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn what_is_checked_is_what_inkscape_reads() {
     if !host_tests_enabled() {
         return;
@@ -505,6 +508,7 @@ fn what_is_checked_is_what_inkscape_reads() {
 }
 
 #[test]
+#[cfg_attr(not(sumi_hosts), ignore = "needs SUMI_HOST_TESTS=1: starts Inkscape")]
 fn geometry_commands_keep_the_references_as_written() {
     if !host_tests_enabled() {
         return;

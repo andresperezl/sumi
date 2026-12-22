@@ -14,6 +14,10 @@ fn sc(r: &Value) -> &Value {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn mcp_both_backends_round_trip() {
     require_e2e!();
     let env = Env::new();
@@ -218,6 +222,10 @@ fn mcp_both_backends_round_trip() {
 }
 
 #[test]
+#[cfg_attr(
+    not(sumi_hosts),
+    ignore = "needs SUMI_E2E=1 or SUMI_HOST_TESTS=1: starts GIMP and Inkscape"
+)]
 fn a_round_whose_answer_was_lost_is_counted_by_the_next_session_info() {
     require_e2e!();
     let env = Env::new();
