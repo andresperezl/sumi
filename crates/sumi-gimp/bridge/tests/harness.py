@@ -21,7 +21,11 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 BRIDGE_DIR = os.path.dirname(HERE)
 GIMP = os.environ.get("SUMI_GIMP_BINARY", "/usr/bin/gimp-console")
-SEED = os.path.join(os.environ.get("XDG_CACHE_HOME", os.path.expanduser("~/.cache")), "sumi-test", "gimp-profile-seed")
+# What GIMP and the libraries under it write stays out of the developer's home, as in cargo's tests.
+TEST_HOME = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(BRIDGE_DIR))), "target", "test-home")
+for _kind in ("config", "data", "cache", "state"):
+    os.environ[f"XDG_{_kind.upper()}_HOME"] = os.path.join(TEST_HOME, _kind)
+SEED = os.path.join(TEST_HOME, "cache", "sumi-test", "gimp-profile-seed")
 
 
 class BridgeError(Exception):

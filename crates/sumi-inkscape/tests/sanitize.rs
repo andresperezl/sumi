@@ -110,6 +110,7 @@ fn hostile_documents_are_refused_everywhere() {
     let st = Command::new("inkscape")
         .arg(format!("--export-filename={}", ctl_png.display()))
         .arg(&ctl)
+        .env("INKSCAPE_PROFILE_DIR", docdir.path().join("profile"))
         .env("DBUS_SESSION_BUS_ADDRESS", "disabled:")
         .output()
         .unwrap();

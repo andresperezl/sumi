@@ -25,6 +25,7 @@ fn reference_boxes(svg: &str) -> Vec<(String, [f64; 4])> {
     let out = Command::new("inkscape")
         .arg("--query-all")
         .arg(&f)
+        .env("INKSCAPE_PROFILE_DIR", dir.path().join("profile"))
         .env("DBUS_SESSION_BUS_ADDRESS", "disabled:")
         .output()
         .unwrap();

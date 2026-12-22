@@ -14,6 +14,10 @@ set -uo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 bin=${SUMI_BIN:-$repo/target/debug/sumi}
+# What GIMP, Inkscape and their libraries write (preferences, recent files, caches) stays out of your home.
+for d in CONFIG DATA CACHE STATE; do
+  export "XDG_${d}_HOME=$repo/target/test-home/$(echo "$d" | tr A-Z a-z)"
+done
 [ -x "$bin" ] || { echo "missing $bin (cargo build --workspace)" >&2; exit 2; }
 
 files=("$@")

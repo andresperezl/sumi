@@ -7,7 +7,7 @@ release=$(cd "${1:-dist}" && pwd)
 repo=$(cd "$(dirname "$0")/.." && pwd)
 t=$(mktemp -d)
 export HOME="$t/home" SUMI_RUNTIME_DIR="$t/run" SUMI_RELEASE_URL="$release"
-unset XDG_DATA_HOME SUMI_PREFIX SUMI_INSTALL SUMI_INSTALL_VERSION
+unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME SUMI_PREFIX SUMI_INSTALL SUMI_INSTALL_VERSION
 mkdir "$HOME"
 sumi="$HOME/.local/bin/sumi"
 prefix="$HOME/.local/share/sumi"
