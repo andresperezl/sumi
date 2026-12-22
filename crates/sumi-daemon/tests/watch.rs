@@ -77,6 +77,10 @@ impl Bench {
     }
 
     fn past(&self) -> Vec<Value> {
+        // The history is written just after the reply; the next request waits for it.
+        if self.daemon.is_some() {
+            self.client().call("session.ping", json!({})).unwrap();
+        }
         let h = history(&self.rt, S, &json!({})).unwrap();
         h["changes"].as_array().unwrap().clone()
     }

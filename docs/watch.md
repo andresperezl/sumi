@@ -60,7 +60,7 @@ from `client`, which decides who is told of lost rounds.
 What happened so far, from disk, also for a parked or closed session: `{"seq":43,"changes":[…],"more":true}`, each change as above plus `frame`
 (`{path,width,height}` or null). It returns the **newest** N (default 50) of those before and after the given `seq`, oldest first; `more` says
 that older ones were left out, to be had with `--before` the first one returned. To miss nothing, start `session.watch` first, then read the history, and drop what has a `seq`
-already seen. After a reconnect the same, with `--after` the last one seen.
+already seen. After a reconnect the same, with `--after` the last one seen. The change a call made is written just after its answer, so a history read at once may not have it yet; the answer itself says what the call did, and `session.watch` is the way to know what is newest.
 
 ### Pictures
 

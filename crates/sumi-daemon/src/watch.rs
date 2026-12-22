@@ -32,6 +32,30 @@ pub fn history(rt: &RuntimeLayout, session: &str, params: &Value) -> SumiResult<
     Ok(look_back(&dir, limit, n("before"), n("after")))
 }
 
+fn daemon_lives(rt: &RuntimeLayout, name: &str) -> bool {
+    !open_lock_file(&rt.lock_path(name))
+        .and_then(|l| flock_exclusive(&l, false))
+        .unwrap_or(false)
+}
+
+/// A session's state as `session.watch` names it, and its document's file name, from its files
+/// alone: nothing is asked of its daemon.
+pub fn state(rt: &RuntimeLayout, session: &str) -> (&'static str, Option<String>) {
+    let Ok(m) = SessionManifest::read(&rt.manifest_path(session)) else {
+        return ("closed", None);
+    };
+    let file = m.doc_path.as_ref().and_then(|p| p.file_name());
+    let file = file.map(|f| f.to_string_lossy().into_owned());
+    let state = match m.state {
+        SessionState::Running if daemon_lives(rt, session) => "running",
+        SessionState::Running => "died",
+        SessionState::Parked => "parked",
+        SessionState::Stopped if m.recoverable() => "died",
+        SessionState::Stopped => "closed",
+    };
+    (state, file)
+}
+
 enum News {
     Line(Value),
     /// The daemon let go of us, or refused.
@@ -231,9 +255,7 @@ impl Watcher<'_> {
     }
 
     fn daemon_lives(&self, name: &str) -> bool {
-        !open_lock_file(&self.rt.lock_path(name))
-            .and_then(|l| flock_exclusive(&l, false))
-            .unwrap_or(false)
+        daemon_lives(self.rt, name)
     }
 
     fn state(&mut self, name: &str, state: &str, m: &SessionManifest) {
