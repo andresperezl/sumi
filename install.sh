@@ -173,6 +173,51 @@ report() {
   fi
 }
 
+# From 0.5 the Linux build targets x86-64-v3 (Haswell, Zen and newer); 0.4.1 is the last version for older CPUs.
+check_cpu() {
+  [ "$platform" = linux-x86_64 ] || return 0
+  case "$version" in 0.[0-4].*) return 0 ;; esac
+  flags="$(grep -m 1 '^flags' "${SUMI_TEST_CPUINFO:-/proc/cpuinfo}" 2>/dev/null || true)"
+  for f in avx2 bmi1 bmi2 fma f16c abm movbe; do
+    case " $flags " in *" $f "*) ;; *) fail "sumi $version needs a CPU with AVX2 (x86-64-v3: Intel Haswell, AMD Excavator and later; this one lacks $f); sumi 0.4.1 is the last version for it: --version 0.4.1" ;; esac
+  done
+}
+
+# mfield FILE KEY: a top-level string or number of a session manifest.
+mfield() {
+  sed -n "s/^  \"$2\": \"\{0,1\}\([^\",]*\)\"\{0,1\},\{0,1\}\$/\1/p" "$1" | head -n 1
+}
+
+# Refuses to switch while a session of another version runs or is parked: the new version cannot carry
+# on its document or its checkpoint.
+check_sessions() {
+  root="${SUMI_RUNTIME_DIR:-$HOME/.sumi}"
+  busy=""
+  for m in "$root"/sessions/*/manifest.json; do
+    [ -f "$m" ] || continue
+    build="$(mfield "$m" build)"
+    [ "$build" != "sumi $version" ] || continue
+    state="$(mfield "$m" state)"
+    pid="$(mfield "$m" pid)"
+    case "$state" in
+      parked) ;;
+      running) case "$pid" in "" | null | *[!0-9]*) continue ;; esac; kill -0 "$pid" 2>/dev/null || continue ;;
+      *) continue ;;
+    esac
+    busy="$busy  $(mfield "$m" name) ($state, $build)
+"
+  done
+  [ -z "$busy" ] && return
+  {
+    echo "sumi install: these sessions belong to another version and would be lost by switching to $version:"
+    printf '%s' "$busy"
+    echo "Save what you need, then close each with the sumi you have now:"
+    echo "  sumi --session NAME session.close"
+    echo "(sumi session.stop_all closes the running ones; parked ones need session.close.) Then run this again."
+  } >&2
+  exit 1
+}
+
 main() {
   action=install
   wanted="${SUMI_INSTALL_VERSION:-}"
@@ -230,6 +275,8 @@ main() {
   version="${version%"-$platform.tar.gz"}"
   check_version "$version" || fail "the release at $base has no $platform build"
   [ -z "$wanted" ] || [ "$wanted" = "$version" ] || fail "the release at $base is $version, not $wanted"
+  check_cpu
+  check_sessions
   # By name from here on: "latest" may move between two downloads.
   [ "$base" != "https://github.com/$repo/releases/latest/download" ] ||
     base="https://github.com/$repo/releases/download/v$version"

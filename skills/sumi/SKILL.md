@@ -75,6 +75,15 @@ Inside `script.run` every command is a synchronous function that returns its res
 `sumi.doc.inspect({})`, `inkscape.query({ids: ["title"]})`. `params` is the `--params` JSON. `return` a small value
 (names, counts, boxes); it becomes `result`.
 
+Build long strings in an array and `join` them, not with `+=`: text with any character outside ASCII appended by
+`+=` costs time with the square of its length (2 MB in 4 KB pieces: 1.8 s; 8 MB: 27 s), while `join` stays linear
+(8 MB: 29 ms). No string holds more than about 16 million characters: a large SVG or base64 text
+built past that throws `RangeError: Invalid string length`, by `+=` and `join` alike, so write output that big in parts.
+For bulk work, build in the document with the `svg.*` helpers, or with strings and `join`, not millions of script
+objects: building small objects is about 1.5 times slower than in 0.4.1.
+A default `sort()` of numbers is numeric here (`[10, 9, 1].sort()` is `[1, 9, 10]`), and of plain objects a
+`TypeError`; pass a comparator when the order matters, as in any JavaScript.
+
 ```js
 inkscape.object.align({ids: ["sun", "box"], v: "vcenter"});
 return inkscape.query({ids: ["sun", "box"]}).items;
@@ -85,7 +94,8 @@ return inkscape.query({ids: ["sun", "box"]}).items;
 - `sumi [--session NAME] <command> --key value`. Session: `--session`, else `$SUMI_SESSION`, else `default`.
   Use a unique session name and close only your own.
 - Values parse as JSON unless the parameter is a string (`--width 640`, `--points '[[0,0],[5,5]]'`); a bare
-  `--flag` is `true`; `--json '{...}'` merges more params. Relative paths are made absolute from the cwd.
+  boolean `--flag` is `true`, and every other parameter needs a value, which may start with `-`; words after `--`
+  are never options. `--json '{...}'` merges more params. Relative paths are made absolute from the cwd.
 - `sumi script FILE|- [--root DIR] [--module_paths DIR:DIR] [--params JSON] [--timeout_ms N] [--rollback] [--json ...]`
   is `script.run`. `--root` is the only place `fs` can reach and must be a common ancestor of every file the round
   reads, writes or references (SVG `<image>` included); `--module_paths` adds read-only dirs for `import`, always
@@ -96,7 +106,7 @@ return inkscape.query({ids: ["sun", "box"]}).items;
 - stdout is exactly one JSON value (the result or `{"ok":false,"error":...}`). Errors also go to stderr as
   `error: CODE: message` and `fix: ...`. Exit status: 0 ok, 1 failure/script error/timeout, 2 usage or invalid
   params, 3 not found, 4 permission denied, 5 state or conflict, 6 GIMP/Inkscape failed or missing. A
-  `SCRIPT_ERROR` caused by a failing command exits with that command's status (`details.cause.code`).
+  `SCRIPT_ERROR` exits 1 even when a command failed inside it; that command's code is in `details.cause.code`.
 - Look commands up, never guess: `sumi describe <command> [--full]`, `sumi search <words>`, `sumi describe --errors`,
   `sumi guide [Model|Sessions|Scripts|GIMP|Inkscape|Snapshots and undo|Previews|Memory|Errors]`.
 
@@ -172,16 +182,25 @@ side by side, `snapshot.save --name v3` after each build and `snapshot.restore` 
 
 ## Sessions
 
-Names are unique addresses; `sumi session.list` shows running, parked and recoverable ones (`--all` adds closed ones)
+Names are unique addresses; `sumi session.list` shows running, parked and recoverable ones (`--all` adds closed ones;
+a session whose daemon was killed is `died`, and wakes on its next command when `recoverable`)
 and `sumi session.stop_all` closes every running session, leaving parked ones. Deep runtime directories are fine (long socket paths are aliased).
-`session.close` on a stopped session is `NOT_FOUND`. A session parks after 10 idle minutes and wakes on the next
+`session.close` on a stopped session is `NOT_FOUND`. A close (also `session.stop_all`) cancels a running round first:
+close a session only when that round's result is no longer wanted. To stop a mistaken round without closing the
+session, run `sumi --session NAME session.cancel` from another shell; another agent on the same MCP server can call
+`session_cancel`. An agent cannot cancel its own blocked call. A client that goes away (a killed `sumi`) does not
+cancel: its round finishes and lands, and the next command waits for it. Only a cancel cancels. Over MCP an interrupted
+or timed-out call is cancelled: its round is rolled back and never lands. During a round `session.ping` answers at once, with
+`busy: {cmd, ms}`; other commands wait for the round and see its result. A session parks after 10 idle minutes and wakes on the next
 command with its document and named snapshots intact (undo is gone; `session.info` shows `recovery`). After a host
 crash the daemon restores the last checkpoint and returns `HOST_CRASHED`; its `fix:` says which rounds to redo. If something
 died between two commands, the next one does not run but says so first (`details.executed: false`, `lost_rounds`),
 even when it is `session.new`, `session.open` or `session.close`: send it again to go ahead. Agents sharing a session
 each set their own `SUMI_CLIENT`, so each is told of the rounds it lost. When
-nothing was lost, recovery is silent: the document is what you last saw. A call whose answer never came may still have
-committed; compare `session.info` `round` before sending it again (`references/mcp.md`, "After a disconnect").
+nothing was lost, recovery is silent: the document is what you last saw. A round is real only once its call has
+answered. Resuming after an interrupt, do not assume the interrupted round happened: an MCP call that was cancelled
+did not, and a call whose answer never came may still have committed. Compare `session.info` `round` before sending
+it again (`references/mcp.md`, "After a disconnect").
 
 ## Traps
 
@@ -207,6 +226,8 @@ committed; compare `session.info` `round` before sending it again (`references/m
 | Text must sit on a line | `gimp.text.new({..., baseline: Y})`; the result's `baseline` is the offset from the top |
 | A PNG is too big for its use | GIMP `doc.export {colors: 64}` (indexed) or `{compression: 9}` |
 | `session.close` is NOT_FOUND | The session is not running; nothing to close |
+| `CANCELLED` | A cancel, a close or SIGTERM ended the round; it was rolled back like a failed one. Run it again if it is still wanted |
+| `HOST_CRASHED` with `details.reason` `daemon` | The round did not end 5 s after it was told to stop, so its daemon ended; the document is back without it. Run it again if it is still wanted |
 | A GIMP preview is smaller than `max_size` | GIMP previews never upscale: a small image stays small. Zoom with `region: {x, y, width, height}`; Inkscape previews scale to `max_size` |
 | A large sheet preview came out smaller | `max_size` is the longest side (default 1024, up to 4096): for 1:1 pixels pass the page's longest side |
 | `stale element` error | You wrote through a handle taken before an `inkscape.*` command; re-find it with `svg.byId` |
@@ -217,7 +238,7 @@ committed; compare `session.info` `round` before sending it again (`references/m
 
 ## Containment
 
-Agent code is confined: QuickJS (no network, no processes, `fs` only under `root`), allowlisted GIMP procedures and
+Agent code is confined: Psychoscript (no network, no processes, `fs` only under `root`), allowlisted GIMP procedures and
 GEGL ops, allowlisted Inkscape actions, and a sanitizer for SVG references. GIMP and Inkscape themselves run as the
 user and are not sandboxed (like Baku's local Blender); top-level CLI/MCP calls may name any absolute path.
 

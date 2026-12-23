@@ -101,7 +101,7 @@ so it shrinks back after "Full size".
   daemon's lock, as `session.watch` does. `sumi mcp` holds one `session.watch` per session shown, however many cards there are. That wakes
   nothing, does not count as activity, and takes one of the eight places.
 - **It counts as watching only while somebody can see it.** The view polls every 2 s, and every 10 s after a minute without a change. It
-  stops when hidden, when the session is closed, and after 30 minutes without a change ("Go on" resumes). `sumi mcp` drops the watch 30 s
+  stops when hidden, when the session is closed and cannot resume (`recoverable` false), and after 30 minutes without a change ("Go on" resumes). `sumi mcp` drops the watch 30 s
   after the last poll, and from then on no pictures are drawn for it. Clients differ in whether a card scrolled out of view counts as
   hidden.
 - **A poll costs little.** A poll that finds the history unchanged by its size and time does not read it again: well under a millisecond

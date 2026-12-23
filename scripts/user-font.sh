@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Inkscape draws a font that is installed only in the user's own font folder (macOS: the home sumi gives
-# Inkscape links to it). Needs a built target/debug/sumi, Inkscape 1.4 and Python 3.
+# Inkscape links to it). Needs a built target/sumi (or SUMI_BIN), Inkscape 1.4 and Python 3.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-sumi="$PWD/target/debug/sumi"
+sumi="${SUMI_BIN:-$PWD/target/sumi}"
 t=$(mktemp -d "${RUNNER_TEMP:-/var/tmp}/user-font.XXXXXX")
 trap '"$sumi" session.stop_all >/dev/null 2>&1 || true; rm -rf "$t"; rm -f "$HOME/Library/Fonts/SumiUserFont.ttf"' EXIT
 export SUMI_RUNTIME_DIR="$t/rt" XDG_CONFIG_HOME="$t/xdg/config" XDG_DATA_HOME="$t/xdg/data" XDG_CACHE_HOME="$t/xdg/cache" XDG_STATE_HOME="$t/xdg/state"

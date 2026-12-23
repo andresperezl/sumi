@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # One real round through the daemon in a GIMP session and in an Inkscape session; the exports are
-# checked pixel by pixel. Uses target/debug/sumi; fails on the first thing that is wrong.
+# checked pixel by pixel. Uses target/sumi (or SUMI_BIN); fails on the first thing that is wrong.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-sumi=$PWD/target/debug/sumi
+sumi=${SUMI_BIN:-$PWD/target/sumi}
 dir=$(mktemp -d "${TMPDIR:-/tmp}/sumi-round.XXXXXX")
 export SUMI_RUNTIME_DIR="$dir/rt"
 # What the programs write (preferences, recent files, caches) stays in the scratch directory.

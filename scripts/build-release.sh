@@ -1,19 +1,16 @@
 #!/usr/bin/env bash
 # Builds a release of the committed state (HEAD) for this system into DIR (default dist/): the archive
 # install.sh unpacks, and its line in SHA256SUMS (the lines of other systems' archives there stay).
-# Needs git, and on Linux docker. The release workflow runs this same script on each system.
+# Needs git, curl and Clang 16 or newer. The release workflow runs this same script.
 # Usage: scripts/build-release.sh [DIR]
-#        scripts/build-release.sh windows [DIR]   the Windows zip instead, on Windows (build-release.ps1)
 #
-# On Linux it builds in Debian 12, so the binary starts on any distribution with glibc 2.36 or newer;
-# install.sh checks for the same number. On macOS it builds for Apple silicon and macOS 11 or newer.
+# On Linux the binary must start on any distribution with glibc 2.36 or newer, as install.sh checks: it binds
+# fmod to its old version (blood/sumi/c/fmod_compat.c), and scripts/check-glibc.sh refuses a binary that needs
+# a newer glibc symbol. Blood builds for x86-64-v3 (AVX2). On macOS it builds for Apple silicon.
 set -euo pipefail
-image=rust:1.100.1-slim-bookworm
 glibc=2.36
-
-if [ "${1:-}" = windows ]; then
-  exec powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(dirname "$0")/build-release.ps1" "${2:-dist}"
-fi
+blood_version=0.0.19
+blood_install=https://github.com/anomalyco/blood/raw/2d107f137191b2c89b36998034017627a48fbf34/tools/install/install.sh
 
 out=${1:-dist}
 mkdir -p "$out"
@@ -22,65 +19,52 @@ cd "$(dirname "$0")/.."
 if [ -n "$(git status --porcelain)" ]; then
   echo "note: uncommitted changes are not in this release" >&2
 fi
-version=$(git show HEAD:Cargo.toml | sed -n 's/^version = "\(.*\)"$/\1/p' | head -n 1)
-[ -n "$version" ] || { echo "no version in Cargo.toml" >&2; exit 1; }
+version=$(git show HEAD:blood/sumi/src/protocol.blood | sed -n 's/^pub fn build_id() -> str { "sumi \(.*\)" }$/\1/p')
+[ -n "$version" ] || { echo "no version in blood/sumi/src/protocol.blood (build_id)" >&2; exit 1; }
 case "$(uname -s)" in
-  Linux) platform=linux-x86_64 triple=x86_64-unknown-linux-gnu ;;
-  Darwin) platform=macos-arm64 triple=aarch64-apple-darwin ;;
+  Linux) platform=linux-x86_64 ;;
+  Darwin) platform=macos-arm64 ;;
   *) echo "builds on Linux and macOS only" >&2; exit 1 ;;
 esac
 name=sumi-$version-$platform
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-mkdir "$work/src" "$work/cargo" "$work/target" "$work/$name"
+mkdir "$work/src" "$work/home" "$work/$name"
 git archive HEAD | tar -x -C "$work/src"
 
-# The same steps in both: the binary, the skill, the OpenCode panel, the licences of everything compiled in.
+# Blood and its packages at their pins, the binary, the skill, the OpenCode panel, the licences of everything
+# compiled in.
 build='
-    cargo build --release --locked -p sumi-cli
-    mkdir -p "$RELEASE"/bin "$RELEASE"/skills
-    cp "$CARGO_TARGET_DIR"/release/sumi "$RELEASE"/bin/sumi
+    curl -fsSL "$BLOOD_INSTALL" -o "$HOME/blood-install.sh"
+    sh "$HOME/blood-install.sh" --version "$BLOOD_VERSION" >/dev/null
+    export PATH="$HOME/.blood/bin:$PATH"
+    (cd blood && blood pkg fetch && blood build sumi.main --release -o "$RELEASE"/bin/sumi)
+    mkdir -p "$RELEASE"/skills
     cp -R skills/sumi "$RELEASE"/skills/sumi
     mkdir -p "$RELEASE"/opencode-panel
     cp -R opencode-panel/package.json opencode-panel/README.md opencode-panel/src opencode-panel/gui "$RELEASE"/opencode-panel/
     cp LICENSE "$RELEASE"/LICENSE
-    # The licences of everything compiled in.
+    blood=$HOME/.blood/toolchains/v$BLOOD_VERSION
     {
-      echo "sumi contains the following third-party software."
-      printf "\n==== linkedom and the packages bundled with it\n\n"
-      cat crates/sumi-script/vendor/LICENSE.linkedom crates/sumi-script/vendor/LICENSE.bundled
-      cargo tree --locked -p sumi-cli -e normal --prefix none --target "$TRIPLE" -f "{p}|{l}" |
-        sort -u | while IFS="|" read -r package license; do
-          case "$package" in sumi-*) continue ;; esac
-          crate=$(echo "$package" | cut -d " " -f 1)
-          crate=$crate-$(echo "$package" | cut -d " " -f 2 | sed "s/^v//")
-          printf "\n==== %s (%s)\n" "$crate" "$license"
-          find "$CARGO_HOME"/registry/src/*/"$crate" -type f \( -iname "LICEN[SC]E*" -o -iname "COPYING*" -o -iname "NOTICE*" \) |
-            sort | while read -r file; do printf "\n"; cat "$file"; done
-        done
+      cat THIRD-PARTY-NOTICES.md
+      printf "\n==== Psychoscript: LICENSE\n\n"
+      cat blood/vendor/psychoscript/LICENSE
+      printf "\n==== Blood v%s, its standard library, runtime and packages: LICENSE\n\n" "$BLOOD_VERSION"
+      cat "$blood"/LICENSE
+      printf "\n==== Blood: THIRD-PARTY-NOTICES.md, with the licence texts of the works it derives from\n\n"
+      cat "$blood"/THIRD-PARTY-NOTICES.md
+      printf "\n==== UNICODE-LICENSE.txt\n\n"
+      cat "$blood"/UNICODE-LICENSE.txt
     } > "$RELEASE"/THIRD-PARTY-LICENSES
   '
-if [ "$platform" = linux-x86_64 ]; then
-  docker run --rm --platform linux/amd64 --user "$(id -u):$(id -g)" \
-    -v "$work/src:/src" -v "$work/target:/target" -v "$work/cargo:/cargo" -v "$work/$name:/release" -w /src \
-    -e CARGO_HOME=/cargo -e CARGO_TARGET_DIR=/target -e RELEASE=/release -e TRIPLE="$triple" \
-    -e CARGO_PROFILE_RELEASE_STRIP=debuginfo -e HOME=/tmp \
-    "$image" sh -euc "$build"
-else
-  (cd "$work/src" && CARGO_HOME="$work/cargo" CARGO_TARGET_DIR="$work/target" RELEASE="$work/$name" \
-    TRIPLE="$triple" MACOSX_DEPLOYMENT_TARGET=11.0 CARGO_PROFILE_RELEASE_STRIP=debuginfo sh -euc "$build")
-fi
+(cd "$work/src" && HOME="$work/home" RELEASE="$work/$name" BLOOD_VERSION="$blood_version" \
+  BLOOD_INSTALL="$blood_install" sh -euc "$build")
 
 if [ "$platform" = linux-x86_64 ]; then
-  needs=$(grep -aoE 'GLIBC_[0-9]+\.[0-9]+' "$work/$name/bin/sumi" | sort -Vu | tail -n 1)
-  if [ "$(printf '%s\n' "GLIBC_$glibc" "$needs" | sort -V | tail -n 1)" != "GLIBC_$glibc" ]; then
-    echo "the binary needs $needs, more than install.sh checks for" >&2
-    exit 1
-  fi
+  needs=$(scripts/check-glibc.sh "$work/$name/bin/sumi" "$glibc")
 else
   needs="macOS $(otool -l "$work/$name/bin/sumi" | awk '/LC_BUILD_VERSION/ { f = 1 } f && $1 == "minos" { print $2; exit }')"
-  [ "$needs" = "macOS 11.0" ] || { echo "the binary needs $needs, not macOS 11.0" >&2; exit 1; }
 fi
 
 rm -f "$out"/sumi-*-"$platform".tar.gz

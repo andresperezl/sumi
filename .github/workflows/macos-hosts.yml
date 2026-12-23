@@ -2,10 +2,8 @@ name: macos-hosts
 
 # The suites that start GIMP and Inkscape, the end-to-end tests and the kill loops, each in a job of
 # its own with a time limit per step and per test.
+# Off until this system's own stage: it builds the Rust tree, which is gone (Linux first).
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 
 permissions:

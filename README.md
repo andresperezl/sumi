@@ -10,26 +10,19 @@ GIMP and Inkscape for AI agents.
 Both run warm and headless. No plug-ins, no arbitrary Python: agents write confined JavaScript, every round commits whole or rolls
 back exactly, and a cheap preview shows the result. Use it from the command line (`sumi`) or over MCP (`sumi mcp`).
 
-Runs on Linux x86_64 with glibc 2.36 or newer, macOS on Apple silicon (11 or newer) and 64-bit Windows 11. Needs GIMP 3.2 and
-Inkscape 1.4, which it does not install.
+0.5.0 runs on Linux; 0.4.1 is the last version for macOS and Windows until further notice.
+
+It needs x86_64 with glibc 2.36 or newer, a CPU with AVX2 (x86-64-v3: Intel Haswell, AMD Excavator and later), and GIMP 3.2
+and Inkscape 1.4, which it does not install. On a CPU without AVX2, 0.4.1 is the last version: see [CHANGELOG.md](CHANGELOG.md).
 
 ## Install
-
-On Linux or macOS:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/andresperezl/sumi/main/install.sh | sh
 ```
 
-On Windows, in PowerShell:
-
-```powershell
-irm https://raw.githubusercontent.com/andresperezl/sumi/main/install.ps1 | iex
-```
-
-On Linux and macOS this puts the latest [release](https://github.com/andresperezl/sumi/releases) in `~/.local/share/sumi` and
-links `~/.local/bin/sumi` to it; on Windows it puts it in `%LOCALAPPDATA%\sumi` and adds its `bin` to your user PATH, which
-uninstalling takes out again. Each says whether GIMP and Inkscape were found. The download is checked against the release's
+This puts the latest [release](https://github.com/andresperezl/sumi/releases) in `~/.local/share/sumi` and links
+`~/.local/bin/sumi` to it, and says whether GIMP and Inkscape were found. The download is checked against the release's
 `SHA256SUMS`, which comes from GitHub too. Run it again to update. For one version, or to remove sumi:
 
 ```sh
@@ -37,30 +30,17 @@ curl -fsSL https://raw.githubusercontent.com/andresperezl/sumi/main/install.sh |
 curl -fsSL https://raw.githubusercontent.com/andresperezl/sumi/main/install.sh | sh -s -- uninstall
 ```
 
-```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/andresperezl/sumi/main/install.ps1))) -Version 0.4.1
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/andresperezl/sumi/main/install.ps1))) uninstall
-```
+Releases are not signed.
 
-Releases are not signed. Installed this way, the files are not marked as downloaded (the install tests check this); on macOS sumi
-carries only the ad-hoc signature every Apple silicon program has. An archive fetched with a browser
-is marked: macOS may then refuse to open it (`xattr -d com.apple.quarantine` removes the mark) and Windows SmartScreen may warn
-(`Unblock-File` removes it).
-
-sumi looks for GIMP and Inkscape in `/usr/bin` on Linux, in `/Applications` on macOS, and under `Program Files` or
-`%LOCALAPPDATA%\Programs` on Windows; `SUMI_GIMP_BINARY` and `SUMI_INKSCAPE_BINARY` point it elsewhere. `potrace` 1.16 is
-optional, for tracing pictures into paths; on Windows it is found on PATH or through `SUMI_POTRACE_BINARY`. Sessions live in `~/.sumi` (or `SUMI_RUNTIME_DIR`; on a
-memory-backed directory such as tmpfs, their checkpoints count as memory in use); on Windows that is `%USERPROFILE%\.sumi`. The
-first GIMP session takes about 6 s on Linux, later ones about 1.5 s; on macOS and Windows the first one after installing GIMP can
-take up to a minute.
+sumi runs `/usr/bin/gimp-console` and `/usr/bin/inkscape`; `SUMI_GIMP_BINARY` and `SUMI_INKSCAPE_BINARY` point it elsewhere.
+`potrace` 1.16 is optional, for tracing pictures into paths (`/usr/bin/potrace`, or `SUMI_POTRACE_BINARY`), and so is
+`prlimit` from util-linux, which puts potrace under CPU-time and memory limits as well. Memory limits use the systemd user
+manager when it runs. Sessions live in `~/.sumi` (or `SUMI_RUNTIME_DIR`; on a memory-backed directory such as tmpfs, their
+checkpoints count as memory in use). The first GIMP session takes about 6 s, later ones about 1.5 s.
 
 GIMP and Inkscape run with a profile and a data directory of sumi's own, in that directory: your preferences, plug-ins, extensions
 and list of recently used files are neither read nor changed, and your own fonts are seen through a link. What they leave in your
-home are the caches of fontconfig, babl and GEGL in `~/.cache` (on macOS, GIMP's fontconfig cache in `~/Library/Caches/GIMP`), as any program using those libraries does.
-
-On macOS the Inkscape app bundle moves its data, configuration and cache under `~/Library` whatever the environment says, so sumi
-also gives Inkscape a home directory of its own. Inkscape reads the profile sumi gives it first and the bundle leaves it alone, so
-that home hides only what Inkscape finds through `HOME` outside the profile: your font folders, which are linked, and GTK's own files.
+home are the caches of fontconfig, babl and GEGL in `~/.cache`, as any program using those libraries does.
 
 ## Set up your agent
 
@@ -69,10 +49,8 @@ Paste this to your agent:
 ```text
 Set up sumi: GIMP and Inkscape for AI agents
 (https://github.com/andresperezl/sumi):
-1. Install it. Linux or macOS:
+1. Install it (Linux x86_64):
    curl -fsSL https://raw.githubusercontent.com/andresperezl/sumi/main/install.sh | sh
-   Windows (PowerShell):
-   irm https://raw.githubusercontent.com/andresperezl/sumi/main/install.ps1 | iex
    Then run: ~/.local/bin/sumi doctor
    "ok": true at the top means it is ready. If gimp or inkscape is
    not ok, sumi needs GIMP 3.2 and Inkscape 1.4: tell the user which
@@ -149,10 +127,11 @@ sessions, which a switch in the panel lists. Add it to `plugins` in `opencode.js
 { "plugins": ["{env:HOME}/.local/share/sumi/current/opencode-panel"] }
 ```
 
-On Windows the path is `{env:LOCALAPPDATA}/sumi/current/opencode-panel`. OpenCode asks once to enable it and asks again when an
+OpenCode asks once to enable it and asks again when an
 update changes the panel. Restart OpenCode after updating sumi: OpenCode keeps the version it loaded, and the installer keeps the
 previous version but removes older ones. It needs sumi 0.2.0 or newer, and OpenCode's plugin interface for panels is still
-experimental. It has been run on Linux; on macOS and Windows, and in OpenCode's web client, it is untested. More in
+experimental. It has not been tried in OpenCode's web client. What it reads from sumi is fixed in
+[docs/panel-contract.md](docs/panel-contract.md); more in
 [opencode-panel/README.md](opencode-panel/README.md).
 
 ## For agents
@@ -160,57 +139,55 @@ experimental. It has been run on Linux; on macOS and Windows, and in OpenCode's 
 [`skills/sumi/SKILL.md`](skills/sumi/SKILL.md) is the agent skill: the loop, rollback semantics, the GIMP and SVG traps.
 `references/gimp.md`, `references/svg.md` and `references/mcp.md` go deeper. `sumi guide [topic]`, `sumi describe <command> --full` and
 `sumi search <words>` print the same material from the binary.
+What changed for agents since 0.4.1 is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Containment
 
-Agent code is confined (QuickJS, `fs` under the script root, allowlisted GIMP procedures and Inkscape actions, a sanitizer for SVG
-references). GIMP and Inkscape themselves run as the user and are not sandboxed, like Baku's local Blender editor.
+Agent code is confined: scripts run in Psychoscript, a JavaScript engine with no network, processes or host modules; `fs`
+reaches only the script root; GIMP procedures and Inkscape actions are allowlisted; and SVG references pass a sanitizer. GIMP and Inkscape themselves run as the user and are not sandboxed, like Baku's local Blender editor.
 
 ## Limits
 
 - **Only `session.save` keeps work for good.** Undo (20 steps, no redo) lives in memory and ends with a crash or ten idle minutes; the
   document itself comes back.
 - If GIMP crashes, the last round or rounds can be lost; Inkscape crashes lose nothing. sumi says what was lost, except after a power cut.
-- One document per session and one request at a time. Use more sessions for more documents.
+- One document per session and one round at a time; `session.ping` answers while a round runs, with what is running. Use
+  more sessions for more documents.
 - GIMP has no adjustment layers, and sumi cannot find objects in photos or fill in missing content.
 - RGB only: no CMYK, PDF/X or print marks. GIMP sessions export raster formats; PDF, SVG, EPS and PS come from Inkscape sessions.
 - GIMP 3.2 and Inkscape 1.4 only.
-- On macOS and Windows sumi promises less than on Linux. Memory is guarded by sampling, without the kernel limit behind it, so
-  a very fast jump can get past the guard. On macOS a host ends within about 100 ms of a killed daemon, but a GIMP busy in one
-  operation ends only after it if its watcher is killed too. The tracer's memory is not limited on macOS, and its limits are
-  not tested on Windows. Results are equal to the byte on one machine, not across systems: fonts and builds differ.
+- Results are equal to the byte on one machine, not across systems: fonts and builds differ.
 
 [DESIGN.md](DESIGN.md#12-known-limits) lists the finer ones.
 
 ## Development
 
-Building needs a current stable Rust (made with 1.100):
+sumi is a [Blood](https://github.com/anomalyco/blood) workspace in `blood/`. Building needs Blood 0.0.19 and Clang 16 or
+newer:
 
 ```sh
-cargo install --locked --path crates/sumi-cli                       # installs ~/.cargo/bin/sumi
+curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh && sh install.sh
+blood toolchain install 0.0.19
 ```
 
-To check a change, run the first block; if it touches GIMP or Inkscape, also the second, which needs both programs:
+Blood's own packages (`image`, `xml`, `regex` and the others) are fetched at the compiler's version and pinned by
+`package.lock`. Psychoscript, the JavaScript engine, is in `blood/vendor/psychoscript` with sumi's patches from
+`blood/patches/psychoscript`; its `VENDOR` note names the upstream commit.
+
+From `blood/`:
 
 ```sh
-cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-scripts/check-docs.sh                                               # every example in the skill and guide; needs both programs
-
-SUMI_HOST_TESTS=1 cargo test --workspace -- --test-threads=1
-python3 -m unittest discover -s crates/sumi-gimp/bridge/tests
+blood pkg fetch                                                     # once, and after package.lock changes
+blood build sumi.main -o ../target/sumi                             # the sumi binary
+blood test sumi                                                     # unit tests
+SUMI_BIN=$PWD/../target/sumi e2e/run                                # end-to-end tests; need GIMP, Inkscape and potrace
+SUMI_BIN=$PWD/../target/sumi ../scripts/check-docs.sh               # every example in the skill and guide
 ```
 
-Tests that start GIMP or Inkscape, or need a program, a font or a kind of machine that is not there, are listed as ignored with what
-they need: the first block ends with about 140 of them, the second with one (the half-hour check in `watching.rs`) where every program
-and font is installed. `SUMI_HOST_TESTS=1` runs the end-to-end tests too.
-
-Try things by hand with a temporary `SUMI_RUNTIME_DIR`, and end with `sumi session.stop_all`. [DESIGN.md](DESIGN.md) is the design.
-
-A release is a tag: set `version` in `Cargo.toml`, run `cargo check` so `Cargo.lock` follows, commit, then
-`git tag v0.4.1 && git push origin main v0.4.1`. GitHub Actions builds it, tests the installer with it and publishes it. To do the
-same by hand, with Docker: `scripts/build-release.sh dist && scripts/test-install.sh dist`.
+The guide and the error list are `blood/sumi/texts/`; after editing them run `python3 blood/sumi/gen_texts.py`. Every
+difference from 0.4.1 is listed in `blood/sumi/DIFFERENCES.md` and `blood/svgdom/DIFFERENCES.md`, and the conform corpus in
+`blood/conform/` compares the two builds' answers. Try things by hand with a temporary `SUMI_RUNTIME_DIR`, and end with
+`sumi session.stop_all`. [DESIGN.md](DESIGN.md) is the design.
 
 ## Credits
 
@@ -219,4 +196,4 @@ sumi is modelled on [Baku](https://github.com/anomalyco/Baku), which does this f
 The logo was made with sumi: a marbling disc computed in a sumi script and drawn through Inkscape and GIMP sessions.
 [`assets/logo/`](assets/logo/README.md) has the files and how to use them.
 
-MIT licensed ([LICENSE](LICENSE)).
+MIT licensed ([LICENSE](LICENSE)); the software and data built into sumi from others are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

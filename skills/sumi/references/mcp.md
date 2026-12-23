@@ -27,7 +27,8 @@ Every daemon tool takes the command's own parameters plus an optional `session` 
 | `render_preview` | `render.preview` (attaches the image) |
 | `doc_export`, `doc_inspect` | `doc.*` |
 | `sumi_exec {command: "session.history"}` | what happened to the document so far, with paths of small pictures; also for a parked or closed session. The last call's change is written just after its answer, so it may be missing if read at once |
-| `session_list` | lists running, parked and recoverable sessions in this runtime root (`all: true` adds closed ones; no daemon needed) |
+| `session_list` | lists running, parked and recoverable sessions in this runtime root (`all: true` adds closed ones; no daemon needed). `died`: the daemon was killed; with `recoverable` the next call brings the document back |
+| `session_cancel {session?}` | `session.cancel`: stops that session's running round, which answers `CANCELLED` and is rolled back; the session stays open. Answered at once, beside the blocked call; for another agent on the same server, since a call cannot cancel itself |
 | `sumi_exec {session?, command, params}` | any other command, e.g. `gimp.layer.new`, `image.stats`, `inkscape.query`, `session.stop_all` |
 | `sumi_describe {command?, full?, topic?, query?}` | `{command}` short signature, `{command, full: true}` schema and examples, `{topic}` a guide section, `{query}` a search |
 
@@ -76,8 +77,9 @@ Result: `structuredContent` is the `script.run` result (`result`, `logs`, `round
 
 ## After a disconnect, or retrying a call
 
-A call whose answer never came (the server or the connection died) may still have run: the round commits in the daemon whether
-or not anyone is left to hear the reply. Do not send it again blind; ask `session_info` first and compare `round` with the
+A round is real only once its call has answered. A call that was interrupted or timed out by the client was cancelled:
+its round was rolled back. A call whose answer never came because the server or the connection died may still have run:
+without a cancel the round commits in the daemon whether or not anyone is left to hear the reply. Do not send it again blind; ask `session_info` first and compare `round` with the
 `round` of the last answer you did get:
 
 - one higher: the call committed; do not repeat it;
@@ -120,5 +122,8 @@ A failing call returns `isError: true` with two text blocks: `CODE: message` plu
 
 Use a unique session name per task (`session_list` shows what exists); close only your own with `session_close`, or call
 `sumi_exec {command: "session.stop_all"}` when you own the runtime. One request runs at a time per session; use another session for
-parallel work. A session parks after 10 idle minutes and wakes on its next call with its document and named snapshots; undo is
+parallel work. One `sumi mcp` runs calls to different sessions at once (up to 8) and answers each when it finishes, so answers can
+come in another order; calls to one session run in the order sent. Cancelling a call (`notifications/cancelled`, sent when the user interrupts a turn or the client times the call out)
+stops its round in the daemon and rolls it back, and the call gets no answer. A client that goes away without cancelling
+does not stop the round: it finishes and lands. A session parks after 10 idle minutes and wakes on its next call with its document and named snapshots; undo is
 cleared. Client timeouts: rounds that run long (large filters) can take seconds; set `timeout_ms` in `script_run` for them.

@@ -2,10 +2,8 @@ name: macos
 
 # macOS: quick tests first, one test at a time with a time limit, then one real round in a GIMP
 # session and in an Inkscape session.
+# Off until this system's own stage: it builds the Rust tree, which is gone (Linux first).
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 
 permissions:

@@ -10,14 +10,14 @@ command registry exposed identically through a CLI (`sumi`), an MCP server (`sum
 
 | Question | Decision | Why |
 |---|---|---|
-| Stack | Rust workspace, one `sumi` binary; Python only inside GIMP | A real sandbox through embedded QuickJS, and one self-contained binary |
+| Stack | A Blood workspace (`blood/`), one `sumi` binary for Linux x86_64; Python only inside GIMP | A real sandbox through Psychoscript, a JavaScript engine written in Blood, and one self-contained binary |
 | Keep GIMP warm | `gimp-console -i` runs our Python bridge via `--batch-interpreter=python-fu-eval`; the bridge connects back to the daemon over a Unix socket and serves JSON lines | A start takes 1.3–1.8 s, a round trip well under 1 ms |
 | Keep Inkscape warm | An `inkscape --shell` process; the **SVG text lives in sumi** and is synced into Inkscape (close and open, ~8 ms) only when an Inkscape-only operation or render needs it | An Inkscape crash loses nothing |
-| What agents write | JavaScript in QuickJS (rquickjs) inside the daemon. Every registry command is a synchronous JS function. Inkscape sessions get a real W3C DOM (`doc`) via vendored linkedom | No ambient files, network or processes; time and memory limits both recover |
+| What agents write | JavaScript in Psychoscript inside the daemon. Every registry command is a synchronous JS function. Inkscape sessions get a W3C DOM (`doc`) whose tree the daemon holds (`blood/svgdom`) | No ambient files, network or processes; time and memory limits both recover |
 | Confinement | The JS sandbox and a fixed op table. Paths are confined to a script root; PDB procedures and Inkscape actions are allowlisted; SVG external references are refused | Python inside GIMP is unconfined (`subprocess` works), so agent code never reaches it |
-| Rollback | Every mutating round takes an exact snapshot first and restores it on failure. GIMP: `Image.duplicate()`. Inkscape: the SVG text (an `Arc<str>`) | GIMP's PDB can group undo steps but not perform an undo |
+| Rollback | Every mutating round takes an exact snapshot first and restores it on failure. GIMP: `Image.duplicate()`. Inkscape: the SVG text | GIMP's PDB can group undo steps but not perform an undo |
 | Undo | A ring of pre-round snapshots (default 20); `snapshot.undo {steps}` | same |
-| Previews | GIMP up to 1024 px: `Image.get_thumbnail`. Larger or a region: duplicate, crop, scale, PNG. Inkscape: `export-do` at the requested width. Stats and diffs are computed in Rust | 2–23 ms, always current |
+| Previews | GIMP up to 1024 px: `Image.get_thumbnail`. Larger or a region: duplicate, crop, scale, PNG. Inkscape: `export-do` at the requested width. Stats and diffs are computed in sumi with Blood's `image` package | 2–23 ms, always current |
 | Layer handles | GIMP layers are addressed by **name** | GIMP keeps names unique in an image and they survive a duplicate; item ids do not |
 | Sessions | One daemon process per named session, Unix socket, length-prefixed JSON, idle parking (10 min) to a checkpoint in the native format | A crash or a slow command touches one session |
 | Host containment | None: GIMP and Inkscape run as the user. Agent code is confined (above), the host processes are not | They get the trust they have on the desktop (§6.6) |
@@ -25,7 +25,8 @@ command registry exposed identically through a CLI (`sumi`), an MCP server (`sum
 
 ## 2. What the code relies on
 
-Behaviour of the hosts and libraries that the code depends on, seen with GIMP 3.2.8, Inkscape 1.4.4 and rquickjs 0.15.
+Behaviour of the hosts and libraries that the code depends on, seen with GIMP 3.2.8, Inkscape 1.4.4, Blood 0.0.19 and Psychoscript
+02a9545 with the patch in `blood/patches/psychoscript/`.
 
 **GIMP**
 - A batch command that never returns keeps `gimp-console` alive and serving. When the daemon dies the bridge reads the end of its
@@ -43,7 +44,7 @@ Behaviour of the hosts and libraries that the code depends on, seen with GIMP 3.
 - A GEGL filter in `normal` mode composites over the original, so the bridge maps it to `replace` (colour-to-alpha needs it).
 - `Gegl.Color.new` returns a sentinel for text it cannot read: `util.color` checks CSS colours itself.
 - A TIFF thumbnail comes back as an extra layer when the file is opened, so the export leaves it out.
-- Opening a checkpoint would make it the document's path: the path is kept in Rust.
+- Opening a checkpoint would make it the document's path: the path is kept in the daemon.
 - An empty selection means "everything" to GIMP. After a `gimp.select.*` call that selected nothing, commands that work within the
   selection are refused until something is selected or `gimp.select.set` is called.
 
@@ -58,18 +59,19 @@ Behaviour of the hosts and libraries that the code depends on, seen with GIMP 3.
 - `object-trace` segfaults headless: `inkscape.trace` runs `potrace` instead (§10.1).
 
 **Scripts and the DOM**
-- QuickJS asks its interrupt handler only every ~10 000 jumps or calls, so one long built-in can overrun `timeout_ms`. A quarter of
-  a second later the allocator refuses and the stack limit drops, which ends it.
-- linkedom needs an `Intl.NumberFormat` shim in QuickJS; `Intl` is removed once the bundle is loaded.
-- When a command replaces the document, linkedom's mutating methods throw `stale element` on nodes of the old one.
+- Psychoscript reads the deadline and the stop flag between instructions and within long built-ins and string joins, so a
+  script ends within a fraction of a second of either. Its own limits (array length, string length, pending promises) throw a
+  `RangeError` before sumi's heap limit is reached.
+- The DOM's tree lives in the daemon (`blood/svgdom/src/dom.blood`); scripts hold handles into it (`blood/svgdom/js/`). When a
+  command replaces the document, handles to nodes of the old one throw `stale element`.
 - `inkscape.query` may assign ids, so it is marked as mutating; a round counts as one only if the SVG text changed.
-- `SvgDocument::replace_text` refuses text that repeats an id its predecessor did not repeat: Inkscape resolves such references to
+- Committing new SVG text refuses text that repeats an id its predecessor did not repeat: Inkscape resolves such references to
   the wrong element. Files opened with duplicates stay editable.
 
 **Processes and clients**
-- `PR_SET_PDEATHSIG` fires when the spawning *thread* exits: hosts are started from the daemon's long-lived executor thread. They check
-  `getppid()` after setting it, in case the daemon died in between.
-- Unix socket paths over 100 bytes go through `sumi_core::runtime::socket_address`: a private directory (`$XDG_RUNTIME_DIR/sumi-sock`
+- Hosts die with the daemon: they run in a systemd scope under `sumi.slice` when the user manager can make one, else through
+  `setpriv --pdeathsig KILL`.
+- Unix socket paths over 100 bytes go through `socket_address` (`blood/sumi/src/host.blood`): a private directory (`$XDG_RUNTIME_DIR/sumi-sock`
   or `/tmp/sumi-sock-<uid>`, mode 0700) with a symlink to the session's, named by a hash. The daemon removes it on exit.
 - A client waits for a stopping daemon to release `daemon.lock` before it starts a new one.
 - `session.ping` does not count as activity, so `session.list` never postpones parking.
@@ -84,40 +86,38 @@ Behaviour of the hosts and libraries that the code depends on, seen with GIMP 3.
 ```
  agent ──CLI──► sumi <cmd> ─┐                       one process per session
  agent ──MCP──► sumi mcp ───┼─ Unix socket ───► sumi daemon --session NAME
-                            │  4-byte BE length    ├─ executor thread (one request at a time)
+                            │  4-byte BE length    ├─ round task (one request at a time)
                             │  + JSON frames       │   ├─ registry dispatch + validation + path confinement
                             │                      │   ├─ rounds: pre-snapshot, commit/restore, undo ring
-                            │                      │   ├─ ScriptEngine (QuickJS, DOM cache for SVG)
+                            │                      │   ├─ script engine (Psychoscript; the SVG DOM held in the daemon)
                             │                      │   └─ Backend (one of):
                             │                      │        GimpBackend ── Unix socket, JSON lines ──► gimp-console
                             │                      │                         (sumi_bridge Python, fixed op table)
                             │                      │        InkscapeBackend ── stdin/stdout ──► inkscape --shell
                             │                      │                         (SVG text held in sumi)
-                            │                      └─ connection threads: read requests, send keepalives
+                            │                      └─ I/O task: connections, keepalives, ping, cancel, the memory guard
                             └─ spawns the daemon on first use (flock on daemon.lock)
 ```
 
-Crates (`crates/`):
+Packages (`blood/`, one Blood workspace):
 
-| Crate | Role | Where |
+| Package | Role | Where |
 |---|---|---|
-| sumi-protocol | wire types, framing, error codes, bridge messages | `src/` |
-| sumi-core | `Backend` + `SvgDocument` + `BackendFactory` traits, value types, `ScriptHost`, path confinement, runtime layout, manifest, `MockBackend`; `sys`, the only code that depends on the operating system | `src/` |
-| sumi-spec | registry (all command specs), validator, describe/search/guide | `src/specs/`, `src/guide.md` |
-| sumi-script | QuickJS engine, fs API, module loader, DOM cache | `src/engine.rs` |
-| sumi-imaging | PNG stats/compare/downscale/background | `src/lib.rs` |
-| sumi-gimp | GimpBackend (Rust) + `bridge/sumi_bridge` (Python) | `src/backend/`, `bridge/` |
-| sumi-inkscape | InkscapeBackend, action allowlist, reference sanitizer, `svg` prelude (in sumi-script) | `src/backend/` |
-| sumi-daemon | daemon server, client library, test helpers | `src/session.rs` |
-| sumi-mcp | MCP stdio server | `src/tools.rs` |
-| sumi-cli | `sumi` binary | `src/main.rs` |
-| sumi-e2e | end-to-end tests against real hosts | `tests/` |
+| sumi | the `sumi` binary: CLI, MCP server, daemon, registry, GIMP and Inkscape backends, scripts, memory guard | `sumi/src/` |
+| svgdom | the SVG document and the `doc` DOM scripts see | `svgdom/src/`, `svgdom/js/` |
+| refs | the SVG reference sanitizer | `refs/src/` |
+| conform | records 0.4.1 and 0.5.0 answers to a corpus of requests and compares them | `conform/` |
+| e2e | end-to-end tests against real hosts | `e2e/src/` |
+| psychoscript | the JavaScript engine, vendored with sumi's patch | `vendor/psychoscript/`, `patches/` |
+
+The GIMP bridge is Python, in `sumi/bridge/`, and is embedded in the binary (`sumi/src/bridge_data.blood`, by
+`sumi/gen_bridge.py`). The guide and the error list are `sumi/texts/` (embedded by `sumi/gen_texts.py`). The conform corpus's
+baseline is 0.4.1's answers, recorded from its release.
 
 ## 4. Command surface
 
-The registry in `crates/sumi-spec/src/specs/` is the source of truth (params/result schemas,
-examples, flags). Counts are pinned by `crates/sumi-spec/tests/registry.rs`: 17 session-scope,
-58 GIMP, 13 Inkscape, 8 local.
+The registry (`blood/sumi/src/spec_data.blood`, 0.4.1's specs as data) is the source of truth (params/result schemas,
+examples, flags).
 
 Spec flags: `scope` (session | gimp | inkscape | local), `effect` (read | mutate | control),
 `script` (allowed | refused), `doc_access` (none | read | write, for the SVG DOM cache),
@@ -150,7 +150,7 @@ things a DOM cannot do (geometry, text metrics, rendering).
 
 ## 5. Protocols
 
-### 5.1 Client ↔ daemon (`sumi-protocol`)
+### 5.1 Client ↔ daemon (`blood/sumi/src/protocol.blood`)
 
 - Socket `<runtime>/sessions/<name>/daemon.sock`. Frame = u32 big-endian length + UTF-8 JSON,
   max 32 MiB.
@@ -159,9 +159,11 @@ things a DOM cannot do (geometry, text metrics, rendering).
 - While working the daemon writes `{"keepalive":true}` every 250 ms on every connection whose
   request is queued or running, and may write `{"progress":{...}}`. Clients give up after 30 s of
   silence. One request per connection at a time; a connection may send many sequentially.
+- The I/O task answers `session.ping` at once, with `busy: {cmd, ms}` during a round, and `session.cancel {id?}`, which tells
+  the running round to stop (§9). Every other request waits for the round.
 - A request with another `protocol` → `PROTOCOL_MISMATCH` before anything runs.
 - SumiError `{code, message, fix_hint?, retryable, details?}`. Codes and exit statuses:
-  `sumi-protocol/src/error.rs` (`sumi describe --errors` prints them).
+  `blood/sumi/src/error.blood` (`sumi describe --errors` prints them).
 
 ### 5.2 CLI conventions
 
@@ -172,13 +174,14 @@ parses value as JSON when the schema type is not string (so `--width 640`, `--po
 Relative `x-sumi-path` params (and `script.run` `root`, `module_paths`) are absolutized against
 the cwd. `sumi script FILE|- [--root DIR] [--params JSON] [--timeout_ms N] [--rollback]` is
 `script.run`. stdout is exactly one JSON value (the result, or `{"ok":false,"error":...}`);
-`guide`/`describe`/`search`/`--help` print text. Exit status = `ErrorCode::exit_code`.
+`guide`/`describe`/`search`/`--help` print text. Exit status: `exit_code_of` in `error.blood`; a `SCRIPT_ERROR` exits 1
+whatever failed inside it.
 
-### 5.3 Daemon ↔ GIMP bridge (`sumi-protocol/src/bridge.rs`, `bridge/sumi_bridge/server.py`)
+### 5.3 Daemon ↔ GIMP bridge (`blood/sumi/src/host.blood`, `blood/sumi/bridge/sumi_bridge/server.py`)
 
 - The daemon listens on `<session>/bridge.sock`, starts
-  `gimp-console <gimp_console_args(bridge_dir)>` with `GIMP3_DIRECTORY=<session>/gimp-profile`
-  and `SUMI_BRIDGE_SOCK`, in its own process group with `PR_SET_PDEATHSIG=SIGKILL`, and accepts
+  `gimp-console` with `GIMP3_DIRECTORY=<session>/gimp-profile` and `SUMI_BRIDGE_SOCK`, in its own process group, dying with
+  the daemon (§2), and accepts
   one connection within `startup_timeout`.
 - Newline-delimited JSON. First line from the bridge: `BridgeHello {bridge, protocol, gimp_version,
   python_version, ops[]}` (+ `load_errors` if an ops module failed to import: the backend refuses
@@ -210,12 +213,12 @@ the cwd. `sumi script FILE|- [--root DIR] [--params JSON] [--timeout_ms N] [--ro
 | `_debug.sleep` | {ms} | {} (timeout tests) |
 
 `_ping`, `_doc.new`, `_doc.info`, `_snapshot.*`, `_debug.*` are implemented and tested
-(`bridge/tests/test_core.py`). `_debug.*` exist so bridge packages can test independently.
+(`blood/sumi/bridge/tests/test_core.py`). `_debug.*` exist so bridge packages can test independently.
 
 ### 5.4 Daemon ↔ Inkscape (private)
 
 `inkscape --shell` with `INKSCAPE_PROFILE_DIR=<session>/inkscape-profile`, own process group,
-PDEATHSIG. Write one line of `;`-separated actions; read stdout until it ends with `> `; the
+dying with the daemon. Write one line of `;`-separated actions; read stdout until it ends with `> `; the
 first stdout line is the echo; stderr lines are warnings. Per-call timeout (default 60 s) → kill +
 restart (text is in sumi, so recovery is exact). Sync: if Inkscape's loaded generation ≠ the
 document's, sanitize references, write `<scratch>/sync-<gen>.svg`, `file-close`, `file-open`.
@@ -226,14 +229,15 @@ actions never contain `;` or `,` (scratch names are generated).
 
 ### 6.1 Engine
 
-One `ScriptEngine` per daemon (QuickJS runtime + context reused across runs). Each run:
-set memory limit (`max_heap_mb`), set the interrupt deadline (`timeout_ms`), install globals,
-wrap the code in `(async () => { <code> })()`, drive the job queue until the promise settles,
+Psychoscript runs inside the daemon, with fresh built-ins for each run. Each run: set the heap limit (`max_heap_mb`, live
+data only), the deadline (`timeout_ms`) and the stop flag, install globals,
+wrap the code in an async function, drive the job queue until the promise settles,
 convert the value with `JSON.stringify` semantics (`undefined` → null, functions dropped, a
 cycle → SCRIPT_ERROR). Result over 1 MiB → `result: null` + `result_file` in session scratch
 (the daemon writes it); over 64 MiB → RESOURCE_LIMIT. `path` scripts may be `.js` or `.mjs`;
 ES module `import` of relative specifiers resolves against the importing file's directory, then
-root, then `module_paths` (read-only). Bare specifiers (package names) are refused.
+root, then `module_paths` (read-only); sumi lowers the modules itself before the engine sees them. Bare specifiers (package
+names) are refused. `eval` and `Function` of strings are not available.
 
 ### 6.2 Globals
 
@@ -242,13 +246,13 @@ root, then `module_paths` (read-only). Bare specifiers (package names) are refus
 | `sumi` | all | `sumi.<group>.<name>(params)` for every non-local command, e.g. `sumi.render.preview({})`, `sumi.snapshot.save({name})`, `sumi.gimp.layer.new({...})` |
 | `gimp` | GIMP | alias of `sumi.gimp` |
 | `inkscape` | Inkscape | alias of `sumi.inkscape` |
-| `doc` | Inkscape | linkedom `XMLDocument` of the SVG (rebound after any `doc_access: write` command) |
+| `doc` | Inkscape | the SVG as an `XMLDocument` whose tree the daemon holds (rebound after any `doc_access: write` command) |
 | `svg` | Inkscape | helpers, §6.4 |
 | `params` | all | `script.run` params |
 | `console` | all | log/info/warn/error → `logs` (max 1 MiB, then `logs_truncated`) |
 | `fs` | all | §6.5; every method throws PERMISSION_DENIED without `root` |
 | `TextEncoder`, `TextDecoder` | all | UTF-8 only (byte lengths, decoding `fs.read_bytes`) |
-| `DOMParser` | Inkscape | linkedom's parser for detached documents (checking an SVG read with `fs.read`) |
+| `DOMParser` | Inkscape | a parser for detached documents (checking an SVG read with `fs.read`) |
 | `atob`, `btoa` | all | base64 (pixel data for `gimp.pixels.*`) |
 
 Command functions are synchronous and return the command's result object. `await` is allowed and
@@ -258,15 +262,14 @@ SumiError; uncaught → SCRIPT_ERROR with `details.cause`.
 ### 6.3 Dispatch from scripts
 
 Inside a run the daemon dispatches like a top-level request with these differences: path params
-use `Confine::Rooted{root, module_paths}` (or `Denied` without root); `script: refused` commands →
+are confined to `root` and `module_paths` (or refused without root); `script: refused` commands →
 UNSUPPORTED; no per-command rounds (the run is one round); in `rollback:true` runs
 `session.save`, `doc.export`, `snapshot.save|restore|delete` are UNSUPPORTED. DOM cache rule for
-Inkscape: before a command with `doc_access` read/write the engine serializes the DOM and calls
-`svg_replace` if the text changed; after a write command it re-parses if the generation changed.
-At the end of a successful run it flushes once more. Element references held across a write
+Inkscape: before a command with `doc_access` read/write the daemon writes the DOM's edits into the SVG text if there are any;
+after a write command it re-reads the tree if the generation changed. At the end of a successful run it flushes once more. Element references held across a write
 command are stale (they belong to the old document): re-query by id.
 
-### 6.4 `svg` helpers (`crates/sumi-script/js/svg_prelude.js`)
+### 6.4 `svg` helpers (`blood/svgdom/js/svg_prelude.js`)
 
 ```
 svg.root                       // doc.documentElement
@@ -288,7 +291,7 @@ svg.toString() -> string
 `write_bytes(path, Uint8Array|ArrayBuffer)`, `list(dir) -> [{name, kind, bytes}]`,
 `exists(path)`, `stat(path) -> {kind, bytes, mtime_ms}`, `mkdir(path)`, `remove(path)`. Writes
 create parents. `read` decodes UTF-8 into a JavaScript string, so `.length` counts UTF-16 units,
-not bytes: sizes come from `stat().bytes` or `new TextEncoder().encode(s).length`. All paths go through `Confine::resolve`. Journal: before the first write or remove
+not bytes: sizes come from `stat().bytes` or `new TextEncoder().encode(s).length`. All paths are confined to the root. Journal: before the first write or remove
 of a path in a run, keep its prior bytes (or "absent"); on failure or probe, restore in reverse
 order and report `details.files_restored`. Limits: 256 MiB per file read, 1 GiB journal.
 
@@ -305,10 +308,10 @@ requests may name any absolute path (the caller already has a shell). TOCTOU rac
 concurrent local processes are out of scope.
 
 SVG references may point under the document's directory, under any `script.run` root used in the
-session (the daemon calls `Backend::allow_reference_dir(root)` at the start of each rooted run),
+session (each rooted run adds its root),
 or under `SUMI_SVG_ALLOWED_DIRS`. In an unsaved document relative references are refused; use
 absolute paths under the script root. The check also runs when a script's DOM edits are committed
-(`SvgDocument::replace_text`), so a round that adds a forbidden reference fails and rolls back in
+(when the new SVG text is committed), so a round that adds a forbidden reference fails and rolls back in
 that round; a file opened from disk with one opens, but render, export and `inkscape.*` refuse it.
 
 Refusals: PDB procedures matching file I/O, interpreters, plug-in/extension management, GUI,
@@ -325,7 +328,7 @@ anything but `#fragment`, `data:` and files under the document directory or scri
   it calls `snapshot_restore(pre)`, drops it, and adds `details.rolled_back: true`. On success, if
   the round mutated (any mutating command ran, or the SVG generation changed) it pushes `pre` onto
   the undo ring, clears nothing else, increments `round`, sets `dirty`; otherwise drops `pre`.
-- Files (`sumi-core/src/files.rs`): everything written for the user goes to `.sumi-part-*` beside the target and is renamed when
+- Files (`blood/sumi/src/files.blood`): everything written for the user goes to `.sumi-part-*` beside the target and is renamed when
   complete. What a script replaces or removes is kept first, as a second name of the same file in `.sumi-undo-*` (a copy where
   links do not work), and recorded in `<session>/files.journal` before it happens. Rollback puts it back; so does the next
   daemon when this one is killed, unless the manifest says the request had finished (`done`), and so does any daemon or
@@ -381,8 +384,8 @@ anything but `#fragment`, `data:` and files under the document directory or scri
 ## 8. Previews and MCP
 
 `render.preview`: the daemon picks `path` (default `<session>/previews/NNNN.png`, NNNN
-increasing), calls `backend.preview`, then `sumi_imaging::stats`; with `reference` it calls
-`sumi_imaging::compare` writing `<stem>.diff.png` and `<stem>.cmp.png`. `post.preview` in
+increasing), asks the backend for the PNG, then computes its stats; with `reference` it compares the two (resizing `b` with Blood's
+bilinear filter when the sizes differ), writing `<stem>.diff.png` and `<stem>.cmp.png`. `post.preview` in
 script.run does the same after commit and lists every preview in `previews`.
 
 MCP (`sumi mcp`, stdio JSON-RPC 2.0, newline-delimited): `initialize` (server info, short
@@ -395,26 +398,34 @@ images]. For `returns_image` results the PNG at `path` (or the last of `previews
 ≤ 768 px (`attach: "full"`: 2000 px, or less if the PNG would exceed 3.7 MB) and attached as `{"type":"image","mimeType":"image/png","data":<base64>}`; `attach:
 "full"` also attaches the side-by-side comparison; `"none"` attaches nothing. Errors: `isError:
 true`, text `CODE: message\nfix: hint`, `structuredContent: {error}`. Relative paths resolve
-against the server's cwd. Daemons are spawned on demand.
+against the server's cwd. Daemons are spawned on demand. Up to 8 tool calls run at once; calls to one session run in the
+order sent, and answers are matched by id. `notifications/cancelled` sends `session.cancel` for its call's round.
 
 ## 9. Session lifecycle
 
-- Spawn: `Client::connect` with `spawn` tries the socket; on failure takes `daemon.lock` (flock),
+- Spawn: the client tries the socket; on failure takes `daemon.lock` (flock),
   re-tries, else runs `<exe> daemon --session NAME --runtime-dir DIR` detached (setsid, stdin
   null, stdout/stderr → daemon.log) and waits ≤ 10 s for the socket.
 - The daemon holds an exclusive flock on `daemon.lock` for its lifetime (a second daemon exits
   with INVALID_STATE), writes `daemon.pid` and `manifest.json` (state running), and serves until
   `session.close`, idle timeout, or SIGTERM (treated like park).
-- Backends start lazily on `session.new`/`session.open`; switching backend shuts the old one down.
+- Stopping a round: `session.cancel`, `session.close`, `session.stop_all` and SIGTERM set the stop flag (`Tick.stop` in
+  `blood/sumi/src/host.blood`), as the memory guard does. Script code, DOM work, potrace and the helper programs (`fc-list`,
+  `fc-match`, `--version` checks, in `helper.blood`) look at it and end the round as `CANCELLED`, rolled back. A host step that
+  has not ended 300 ms after a cancel has its host processes stopped, and the session recovers as after a crash. A round still
+  running 5 s after any stop ends the daemon (`HOST_CRASHED`, `details.reason` `daemon`); the next command brings the
+  document back from its checkpoint.
+- Backends start lazily on `session.new`/`session.open`; opening the other kind of file starts that host beside the old one and
+  shuts the old one down once the file has opened.
 - Idle (default 600 s, `SUMI_IDLE_TIMEOUT_SECS`, 0 = never): with a document, write checkpoint,
   manifest state `parked` (doc_path, dirty, round), exit. Without one, state `stopped`, exit.
 - Wake: a new daemon finding `parked` restores the checkpoint via `recover`, keeps `dirty`/`round`,
   sets `recovery: {from: "parked", checkpoint, round}`; named snapshots were written to `named-N.*` and come back, the undo
   history is gone.
-- Watching ([docs/watch.md](docs/watch.md)): the executor appends each committed change to `history/changes.jsonl` after the answer is out
-  (`Session::publish`), and `session.watch` is served by its connection's thread from there. The states are numbered by `seq`, not `rev`:
+- Watching ([docs/watch.md](docs/watch.md)): the round task appends each committed change to `history/changes.jsonl` after the answer is out
+  (`Session.publish`), and `session.watch` is served from there. The states are numbered by `seq`, not `rev`:
   `rev` is used again after a crash. A picture for observers is drawn only while somebody watches and after at least a second and 20 times its
-  own duration of quiet (`History::quiet_needed`); a request can then meet one, but too rarely to add 1 % (`crates/sumi-e2e/tests/watching.rs` measures it).
+  own duration of quiet; a request can then meet one, but too rarely to add 1 % (`blood/e2e/src/watching_tests.blood` measures it).
 - `session.list` reads manifests and pings sockets (never spawns). `session.stop_all` closes each. It and every daemon that
   starts delete the swap files of sessions whose daemon was killed.
 
@@ -441,33 +452,34 @@ the document's own tags, because GIMP's export adds timestamps and random ids); 
 are dated from `SOURCE_DATE_EPOCH`; PS/EPS lose cairo's wall-clock `%%CreationDate` comment (cairo
 ignores the variable there). Tests export every format twice across a clock second.
 
-Never leave a host running: process groups, PDEATHSIG, kill after 5 s on shutdown, and every test
+Never leave a host running: process groups, dying with the daemon, kill after 5 s on shutdown, and every test
 uses timeouts.
 
 ### 10.1 potrace (`inkscape.trace`)
 
 The only external program sumi runs besides the two hosts, and the only one that parses a file whose
 content an agent chose, so it is treated as a security boundary. Binary: `SUMI_POTRACE_BINARY` or
-`/usr/bin/potrace` (`BackendEnv::potrace_binary`, read once when the daemon builds the backend); it must be an
-absolute path to an executable file answering `potrace 1.x` to `--version`, else `HOST_UNAVAILABLE` with the
+`/usr/bin/potrace` (read once when the daemon builds the backend); it must be an
+absolute path to an executable file answering `potrace 1.x` to `--version` within 1 s, else `HOST_UNAVAILABLE` with the
 install hint. `sumi doctor` reports it as an optional check (its absence does not fail `doctor`). Nothing else
 in sumi touches it.
 
 - The image path is an `x-sumi-path: read` parameter like any other (confined to the script root in scripts).
   It is opened `O_NONBLOCK` and must be a regular file (a FIFO or `/dev/zero` is refused, not read).
-  sumi decodes it with `image` (PNG and JPEG only, by content), refuses from the header, before allocating, what would
+  sumi decodes it with Blood's `image` package (PNG and JPEG only, by content), refuses from the header, before allocating, what would
   need more than a quarter of the machine's memory, and holds the result as one byte per pixel.
 - potrace never sees the agent's file: sumi thresholds the pixels (Rec. 709 luma on white, or alpha) into a 1-bit
   PBM it writes itself and pipes that to potrace's **stdin**; the SVG comes back on **stdout**. No path, id or
   colour reaches the command line, which is fixed apart from validated numbers
   (`-b svg --flat -u 100 -t N -a X -O Y [-n] -o -`; `-k` is not needed because sumi does the thresholding).
-- The child runs with a cleared environment (`LC_ALL=C` only), its own process group, `PR_SET_PDEATHSIG`,
-  rlimits (CPU, address space of the machine's memory, 1 MiB file size, 32 descriptors, no core), a 60 s wall budget shared by all
-  levels (the script deadline if sooner), at most 48 MiB of stdout and 16 KiB of stderr kept; on timeout or
-  runaway output its whole group is killed. Exit is detected with `waitid(WNOWAIT)` and the group is killed
-  before the leader is reaped, so a descendant left holding the pipes dies too (and the group id cannot have been
-  reused); pipe readers are waited for only until the deadline, so a pipe held by a process that escaped the group
-  is an error, not a hung daemon. The document is only changed after every level succeeded.
+- The child runs with a cleared environment (`LC_ALL=C` only), its own process group, in the host's scope or dying with the
+  daemon, and, where util-linux's `prlimit` is installed, under CPU-time and address-space limits (the machine's memory) as a
+  backstop. A 60 s wall budget is shared by all levels (the script deadline if sooner), and at most 48 MiB of stdout and
+  16 KiB of stderr are kept. It is a host like GIMP and Inkscape: the memory guard counts it in the session, and a stop
+  (§9) or the budget ends it within one look at the flag (about 40 ms); on any of these, on runaway output and after it
+  exits, its whole group is killed, so a descendant left holding the pipes dies too. A trace the guard stops answers as a
+  guard-stopped Inkscape step (`HOST_CRASHED`, `reason: memory`), since the guard ends every process of the session. The
+  document is only changed after every level succeeded.
 - potrace's answer is not inserted: the SVG is parsed, its viewBox, `translate scale` transform and single `<path>`
   are checked against the bitmap, and only the path data is kept, re-emitted by a strict tokenizer (`M L C Z`)
   as relative coordinates rounded once per absolute position inside the target box. Anything else in the output
@@ -501,10 +513,10 @@ Two separate things: not wasting memory, and not taking the machine down when a 
 - GIMP would size its tile cache as half of the RAM for each process: sumi gives each host half of the memory that is
   free above the reserve, divided by the open sessions, at least 128 MiB. GIMP reads it only at start. Swap and temporary files go to disk
   (`SUMI_SCRATCH_DIR`, else the runtime dir, else `/var/tmp` if that is RAM-backed; `doctor` warns when all are).
-- Undo steps of an Inkscape session share content-defined pieces (`backend/history.rs`).
+- Undo steps of an Inkscape session share content-defined pieces (`blood/sumi/src/inkhistory.blood`).
 
-**The guard** (`sumi-core/src/guard.rs`): one thread per daemon samples the machine's `MemAvailable` and every cgroup limit above
-it, every 400 ms down to 15 ms as headroom shrinks. Below the reserve, the daemons agree through locked files in
+**The guard** (`blood/sumi/src/memory.blood`): the daemon's I/O task samples the machine's `MemAvailable` and every cgroup limit
+above it, every 400 ms down to 15 ms as headroom shrinks, also while a round runs. Below the reserve, the daemons agree through locked files in
 `$XDG_RUNTIME_DIR/sumi-sessions` on one victim: the running command that grew most, else the largest session. A script that holds the
 memory is stopped before its host. The victim is killed with its cause recorded, and nothing else is decided until the memory is back.
 
@@ -526,7 +538,7 @@ larger estimate of what is left.
   (`memory.max` follows the reserve, `OOMPolicy=kill`) where systemd is available, and with `oom_score_adj` 900.
 - `RLIMIT_DATA` was tried and dropped: a refused allocation crashes GIMP in ways that look like a bug.
 
-**Disk** (`sumi-core/src/disk.rs`): a bounded tile cache in memory and the rest in a swap file is how GIMP works, so sumi sets the cache
+**Disk**: a bounded tile cache in memory and the rest in a swap file is how GIMP works, so sumi sets the cache
 size and the swap directory (above) and leaves it at that.
 
 - Before a round, an export or an `fs.write`, the volume has to have 1 GiB free (`SUMI_DISK_RESERVE`), else RESOURCE_LIMIT with
@@ -535,7 +547,8 @@ size and the swap directory (above) and leaves it at that.
   host's log after each request; on such a warning the host is dropped as if it had died, and the document comes back from its checkpoint.
 - Other failures next to a full disk get the same `reason` and say which disk.
 
-Failures are provoked in `crates/sumi-e2e/tests/memory.rs`, inside small capped slices, and in `tests/disk.rs` on small, full volumes.
+Failures are provoked in `blood/e2e/src/memory_tests.blood`, inside small capped slices, and in `disk_tests.blood` on small, full
+volumes.
 
 ## 11. Out of scope
 
@@ -545,7 +558,7 @@ Failures are provoked in `crates/sumi-e2e/tests/memory.rs`, inside small capped 
 - Redo; named snapshots that survive crashes.
 - SMIL animation, CMYK and PDF/X, color management settings.
 - Script-Fu, Python-Fu or Inkscape Python extensions exposed to agents.
-- GPU, remote/farm execution, Windows and macOS.
+- GPU, remote/farm execution. This build is for Linux.
 - Concurrent requests within one session (they queue).
 - An extension/plugin system for sumi itself.
 
@@ -557,7 +570,8 @@ What a user meets first is in the [README](README.md#limits). Further, by area:
 - GIMP and Inkscape are not sandboxed: an image or SVG that exploits one of their parsers is not contained. Agent code is (§6).
   Commands called from the CLI or MCP, outside a script, may name any path the user can read or write.
 - An SVG may reference images anywhere below the directory it is saved in; one saved in `$HOME` can reference all of it.
-- Time inside a GIMP or Inkscape call is bounded only by the host timeout, not by the script's `timeout_ms`.
+- A GIMP or Inkscape step does not look at the script's `timeout_ms` or a stop: past them its host is stopped, and the
+  session recovers as after a crash.
 
 **State and recovery**
 - Records are not forced to disk (`fsync`) after each round, so a power cut can lose the last seconds unnoticed. So can a disk that is
@@ -583,10 +597,10 @@ What a user meets first is in the [README](README.md#limits). Further, by area:
 - `inkscape.path.simplify` rounds small corners.
 - `shape-inside` text is drawn by Inkscape only; use `text_to_path` for other programs. Text on a path, right-to-left, Indic and
   letter-spaced text looks right in a PDF but is extracted from it in pieces.
-- SVG documents are limited to 256 MiB and 500 levels; the DOM takes about 1 s to parse 1.4 MB.
+- SVG documents are limited to 256 MiB and 500 levels.
 
 **Clients**
-- MCP was tested with sumi's own driver and the MCP Inspector (`--strict`). Clients that start servers without their environment need
+- MCP is tested with sumi's own driver (the conform corpus and `blood/sumi/tests/mcp_concurrency.py`). Clients that start servers without their environment need
   `sumi mcp --runtime-dir DIR`.
 - The live card ([docs/live-card.md](docs/live-card.md)) is drawn by Claude Desktop and by OpenCode's desktop application behind
   `experimental.mcp_apps`; other MCP Apps clients are untried. Where a client asks before each tool call, the card stops at the first

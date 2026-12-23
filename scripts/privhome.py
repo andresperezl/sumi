@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """What every script and test that starts GIMP, Inkscape or potrace checks first: the directories those
-programs write to (preferences, recent files, caches) must not be the real home's. The same rule, in Rust,
-is `sumi_core::testing::require_private_home`.
+programs write to (preferences, recent files, caches) must not be the real home's. The same rule, in Blood,
+is `e2e.require_private_home`.
 
 As a program: exits 1 with the reason when the environment is not private. As a module: `require_private_home()`.
 """
@@ -13,7 +13,7 @@ VARS = ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME")
 
 def _refusal(var, why):
     return (f"{var} {why}. A test that starts GIMP, Inkscape or potrace must not write into your home: run it "
-            "through cargo (`.cargo/config.toml` sets these), or set XDG_CONFIG_HOME, XDG_DATA_HOME, "
+            "through blood/e2e/run (it sets these), or set XDG_CONFIG_HOME, XDG_DATA_HOME, "
             "XDG_CACHE_HOME and XDG_STATE_HOME to directories under target/test-home.")
 
 

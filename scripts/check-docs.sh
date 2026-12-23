@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs every ```sh and ```js block of the agent docs against the real GIMP and Inkscape.
 # Usage: scripts/check-docs.sh [FILE...]   (default: SKILL.md, references/*.md, guide.md)
-# SUMI_BIN overrides the binary (default target/debug/sumi).
+# SUMI_BIN overrides the binary (default target/sumi).
 #
 # Conventions for doc authors:
 #   - fences must start at column 0; a block preceded by `<!-- no-check -->` is skipped, and one preceded
@@ -13,17 +13,17 @@
 set -uo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
-bin=${SUMI_BIN:-$repo/target/debug/sumi}
+bin=${SUMI_BIN:-$repo/target/sumi}
 # What GIMP, Inkscape and their libraries write (preferences, recent files, caches) stays out of your home.
 for d in CONFIG DATA CACHE STATE; do
   export "XDG_${d}_HOME=$repo/target/test-home/$(echo "$d" | tr A-Z a-z)"
 done
 python3 "$repo/scripts/privhome.py" || exit 2
-[ -x "$bin" ] || { echo "missing $bin (cargo build --workspace)" >&2; exit 2; }
+[ -x "$bin" ] || { echo "missing $bin ((cd blood && blood build sumi.main --release -o ../target/sumi))" >&2; exit 2; }
 
 files=("$@")
 if [ ${#files[@]} -eq 0 ]; then
-  files=("$repo/skills/sumi/SKILL.md" "$repo"/skills/sumi/references/*.md "$repo/crates/sumi-spec/src/guide.md")
+  files=("$repo/skills/sumi/SKILL.md" "$repo"/skills/sumi/references/*.md "$repo/blood/sumi/texts/guide.md")
 fi
 
 have_potrace=0

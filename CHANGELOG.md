@@ -1,0 +1,66 @@
+# Changelog
+
+## 0.5.0
+
+sumi is now written in [Blood](https://github.com/anomalyco/blood), and scripts run in Psychoscript instead of QuickJS.
+Commands, parameters, results and the `doc` DOM are the same as in 0.4.1 except where listed below.
+
+### Platforms
+
+- 0.5.0 runs on Linux; 0.4.1 is the last version for macOS and Windows until further notice.
+- x86_64 with glibc 2.36 or newer, on a CPU with AVX2 (x86-64-v3: Intel Haswell, AMD Excavator and later).
+- CPUs without AVX2 are no longer supported. **0.4.1 is the last version for them**:
+  `curl -fsSL https://raw.githubusercontent.com/andresperezl/sumi/v0.4.1/install.sh | sh -s -- --version 0.4.1`.
+
+### Upgrading from 0.4.1
+
+- Close your 0.4.1 sessions first: 0.5.0 cannot carry on a 0.4.1 document or checkpoint. The installer refuses to
+  switch while a session of another version runs or is parked, and lists each with the command that closes it
+  (`sumi --session NAME session.close`). On a CPU without AVX2 it names 0.4.1 instead.
+- A 0.4.1 daemon still running is named, not used: commands to it answer `INVALID_STATE` with `details.daemon_build`;
+  `session.close` and `session.stop_all` still end it.
+
+### What agents meet
+
+- **Scripts.** Engine messages are worded differently and stacks differ: read `error.code`, `details.line` and
+  `details.cause.code`, never the stack text. A failed script exits 1 whatever failed inside it (0.4.1 used the cause's status). The engine's own limits
+  (arrays of more than 33554432 items, strings past about 16 million characters, 10000 pending promises) are a
+  `SCRIPT_ERROR` with a `RangeError`, not `RESOURCE_LIMIT`: build long text with an array and `join`. `max_heap_mb`
+  counts what the script holds; what it drops is collected during the run. `eval` and `Function` of strings are not
+  available, built-in globals cannot be reassigned, and a named import a module does not export is `undefined`.
+- **Speed.** Most work is faster: a round on a large Inkscape document takes 89 ms (0.4.1: 382 ms), and 20,000
+  `svg.el` paths 636 ms (0.4.1: 1,242 ms). Building many small script objects is about 1.5 times slower, though more
+  of them fit before the heap limit (5.6 million, 0.4.1 3.7 million). A tiny GIMP round costs about 8 ms more. `+=` onto
+  text with any character outside ASCII costs time with the square of its length (2 MB in 4 KB pieces: 1.8 s, 0.4.1
+  5 ms); `join` is linear. Build bulk content with the `svg.*` helpers or strings and `join`.
+- **Rounds can be cancelled.** `sumi --session NAME session.cancel` (MCP tool `session_cancel`) cancels the running
+  round from another shell or agent and keeps the session; idle, it answers `{cancelled: false}`. `session.close`,
+  `session.stop_all` and SIGTERM cancel a running round instead of waiting for it, and MCP `notifications/cancelled`
+  cancels the call's round. The round answers `CANCELLED` and is rolled back,
+  files included. **Interrupting an MCP call now undoes it**: a `script_run` stopped by the user's interrupt, or timed out
+  by the client, is rolled back and never lands, where 0.4.1 finished it and its change appeared seconds later. A round
+  is real only once its call has answered. A client that goes away without cancelling (a killed `sumi`) does not cancel:
+  the round finishes and lands. A round still running 5 s after it was told to stop, or 5 s past its `timeout_ms`, ends its daemon:
+  the call gets the memory guard's `RESOURCE_LIMIT` or the script's `TIMEOUT` when one of those ended it, otherwise
+  `HOST_CRASHED` with `details.reason` `daemon`; the next command brings the document back without it.
+- **`died` means the daemon ended on its own**, in `session.list` and `session.watch` alike: the list says `died` for a
+  killed daemon (0.4.1 said `stopped`), and the watch says `closed` for a session sumi stopped that can still resume
+  (0.4.1 said `died`). `recoverable` says whether the document comes back.
+- **A session answers during a round.** `session.ping` answers at once, with `busy: {cmd, ms}` while a round runs;
+  other commands wait for the round. MCP tool calls to different sessions run at the same time.
+- **Helpers.** `fc-list` and `fc-match` have 3 s to answer and the `--version` checks 1 s; a stop ends them and potrace
+  without stopping Inkscape. A trace the memory guard stops answers as any guard-stopped Inkscape step does.
+- **Inkscape documents.** An edit that would leave unreadable XML (a prefix without its namespace) is refused: declare the
+  namespace on the root first. A DOCTYPE may declare only plain entities. A file reference that cannot be decoded exactly
+  is refused: write `%25` for a literal `%`. Every CSS colour name works as an export background. Clean SVG export may
+  write numbers with an exponent.
+- **Numbers.** A whole number prints as `16`, never `16.0`. `image.compare` resizes with another filter, so figures for
+  pictures of different sizes differ slightly.
+- **Command line.** A value that starts with `-` can be passed as it is; `--` ends the options.
+- **image.compare** refuses inputs of more than a third of the pixel limit with `RESOURCE_LIMIT` and a hint, before
+  decoding them: its side-by-side picture is three times as large.
+- **Watching** costs the agent less: the quiet before a picture follows the median of the agent's recent rounds and is
+  at most 60 s.
+
+Every difference from 0.4.1, with the reason for it, is in [blood/sumi/DIFFERENCES.md](blood/sumi/DIFFERENCES.md) and
+[blood/svgdom/DIFFERENCES.md](blood/svgdom/DIFFERENCES.md).

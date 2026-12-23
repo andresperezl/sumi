@@ -89,6 +89,33 @@ SUMI_RELEASE_URL="$t/nowhere" refused "no release at"
 [ -z "$(find "$prefix/versions" -maxdepth 1 -name '.install*')" ] || fail "temporary files stayed"
 ok "refusals leave the install alone"
 
+# Sessions of another version: a running or parked one stops the switch, a closed one or a dead daemon does not.
+manifest() { # manifest NAME STATE BUILD PID
+  mkdir -p "$SUMI_RUNTIME_DIR/sessions/$1"
+  printf '{\n  "name": "%s",\n  "state": "%s",\n  "pid": %s,\n  "protocol": 1,\n  "build": "%s"\n}\n' "$1" "$2" "$4" "$3" > "$SUMI_RUNTIME_DIR/sessions/$1/manifest.json"
+}
+sleep 300 & alive=$!
+true & dead=$!; wait "$dead"
+manifest old-parked parked "sumi 0.4.1" null
+refused "old-parked (parked, sumi 0.4.1)"
+rm -r "$SUMI_RUNTIME_DIR/sessions/old-parked"
+manifest old-running running "sumi 0.4.1" "$alive"
+refused "session.close"
+manifest old-running running "sumi 0.4.1" "$dead"
+manifest old-closed stopped "sumi 0.4.1" null
+manifest same parked "sumi $version" null
+install >/dev/null || fail "refused for a dead daemon, a closed session or one of this version"
+kill "$alive"
+rm -r "$SUMI_RUNTIME_DIR/sessions/old-running" "$SUMI_RUNTIME_DIR/sessions/old-closed" "$SUMI_RUNTIME_DIR/sessions/same"
+ok "sessions of another version that run or are parked stop the switch"
+
+if [ "$platform" = linux-x86_64 ]; then
+  printf 'flags\t\t: fpu sse sse2 ssse3 sse4_1 sse4_2 avx\n' > "$t/old-cpu"
+  SUMI_TEST_CPUINFO="$t/old-cpu" refused "sumi 0.4.1 is the last version for it"
+  SUMI_TEST_CPUINFO="$t/old-cpu" refused "is $version, not 0.4.1" --version 0.4.1
+  ok "a CPU without AVX2 is pointed at 0.4.1, and 0.4.1 is not refused for it"
+fi
+
 mkdir -p "$t/own/bin" "$t/own/data"
 echo mine > "$t/own/bin/sumi"
 SUMI_INSTALL="$t/own/bin" SUMI_PREFIX="$t/fresh" refused "was not made by this script"

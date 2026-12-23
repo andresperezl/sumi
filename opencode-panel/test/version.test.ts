@@ -8,8 +8,8 @@ const read = (file: string) => readFileSync(join(import.meta.dir, "..", file), "
 test("the plugin has one version, and inside sumi's tree it is sumi's", () => {
   const manifest = /^version = "([^"]+)"/m.exec(read("gui/plugin.toml"))![1]
   expect(JSON.parse(read("package.json")).version).toBe(manifest)
-  const cargo = join(import.meta.dir, "..", "..", "Cargo.toml")
-  if (!existsSync(cargo)) return
-  const sumi = /\[workspace\.package\][^[]*?^version = "([^"]+)"/ms.exec(readFileSync(cargo, "utf8"))?.[1]
+  const protocol = join(import.meta.dir, "..", "..", "blood", "sumi", "src", "protocol.blood")
+  if (!existsSync(protocol)) return
+  const sumi = /build_id\(\) -> str \{ "sumi ([^"]+)" \}/.exec(readFileSync(protocol, "utf8"))?.[1]
   if (sumi) expect(manifest).toBe(sumi)
 })

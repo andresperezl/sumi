@@ -8,7 +8,7 @@ SUMI_RUNTIME_DIR=$(mktemp -d "${TMPDIR:-/tmp}/sumi-cold.XXXXXX")
 # What the programs write (preferences, recent files, caches) stays beside the runtime directory.
 export XDG_CONFIG_HOME="$SUMI_RUNTIME_DIR/xdg/config" XDG_DATA_HOME="$SUMI_RUNTIME_DIR/xdg/data" XDG_CACHE_HOME="$SUMI_RUNTIME_DIR/xdg/cache" XDG_STATE_HOME="$SUMI_RUNTIME_DIR/xdg/state"
 python3 scripts/privhome.py
-sumi=$PWD/target/debug/sumi
+sumi=${SUMI_BIN:-$PWD/target/sumi}
 trap '"$sumi" session.stop_all >/dev/null 2>&1 || true' EXIT
 echo "first start of GIMP (limit 150 s)"
 start=$(date +%s)

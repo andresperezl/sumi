@@ -25,7 +25,7 @@ parked, and with the closed ones that have a history. What happened before it st
 
 | Line | When | Fields |
 |---|---|---|
-| `session` | first for each session, then whenever `state` or `name` changes | `state`: `running`, `parked`, `closed`, `died` (its daemon was killed), `unsupported` (its daemon is older than this). `name`: the document's file name without its directory, null before it has one. `backend`: null without a document. `seq`, `at_ms`: its latest change, 0 and null if none. `frame`: the newest picture there is, `{seq, path, width, height}` or null; `origin`: that of the latest change that has one, or null |
+| `session` | first for each session, then whenever `state` or `name` changes | `state`: `running`, `parked`, `closed` (sumi closed it, or stopped it without a fresh checkpoint: it may still wake with its document), `died` (its daemon ended without a close or a park: killed, crashed, or the machine stopped), `unsupported` (its daemon is older than this). `name`: the document's file name without its directory, null before it has one. `backend`: null without a document. `seq`, `at_ms`: its latest change, 0 and null if none. `frame`: the newest picture there is, `{seq, path, width, height}` or null; `origin`: that of the latest change that has one, or null |
 | `change` | the document is now in another committed state | `kind`: `new`, `open`, `round`, `undo`, `restore` (a named snapshot), `recovered` (brought back after a crash, with `lost_rounds`) |
 | `frame` | a picture of the state after change `seq` is ready | `path`, `width`, `height` |
 | `error` | this session cannot be watched for now, because it has 8 observers already. Said once; the command goes on trying | `error`: `{code, message, fix_hint, …}` |
@@ -96,7 +96,8 @@ and never changes. It may be deleted later to save space: a missing file means j
   A closed session is known by its `history/`, where its last name is kept.
 - **Pictures** are the executor's lowest priority: drawn when somebody watches, the answer is out and the session has been quiet for 20
   times as long as the document's last picture took, one second at least and 2 s when that is not known. Where a picture takes more than 1.5
-  times as long as the agent's own rounds, the quiet grows by as much. One is drawn for the latest state only,
+  times as long as the agent's own rounds, the quiet grows by as much. The agent's rounds count by the median of the last nine
+  that changed the document, the quiet is 60 s at most, and a picture still owed is drawn when a watched session parks or closes. One is drawn for the latest state only,
   and none without a change. None is drawn when memory or disk is short; one that fails is not tried again before the next change.
 - **For nothing:** a whole-canvas preview the agent asked for after a round (`render.preview`, `post.preview`, at least 512 px or the
   document's size) becomes that change's picture, watched or not; a larger one is made small on a thread of its own. A state named by `same_as` uses the picture it already has.

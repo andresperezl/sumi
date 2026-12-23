@@ -13,10 +13,7 @@ It reads sumi through `sumi session.watch` and `sumi session.history` ([docs/wat
 Add the directory to `plugins` in `opencode.json` or `opencode.jsonc`, then open the panel with `/sumi` or `Mod+Shift+U`. The path must be absolute. In a sumi release the plugin sits next to the skill, in `opencode-panel`:
 
 ```jsonc
-// Linux and macOS
 { "plugins": ["{env:HOME}/.local/share/sumi/current/opencode-panel"] }
-// Windows
-{ "plugins": ["{env:LOCALAPPDATA}/sumi/current/opencode-panel"] }
 ```
 
 `current` is the link the installer keeps to the newest version. Use your own prefix if you installed sumi with `SUMI_PREFIX`.
@@ -62,7 +59,7 @@ A session two conversations changed belongs to both. While owners are being read
 
 ## Notes on OpenCode
 
-Written for the desktop application of OpenCode 2.6, on Linux; the GUI plugin contract it uses (1.22) is experimental and may change. The web client, macOS and Windows have not been tried: the paths above for macOS and Windows follow sumi's installers.
+Written for the desktop application of OpenCode 2.6, on Linux; the GUI plugin contract it uses (1.22) is experimental and may change. The web client has not been tried. What the panel reads from sumi is fixed in [docs/panel-contract.md](../docs/panel-contract.md).
 
 - Each directory gets its own copy of a plugin module, so process-wide state lives on `globalThis`.
 - The first RPC into a directory that has not loaded yet fails with `rpc.unavailable`; the panel retries.
