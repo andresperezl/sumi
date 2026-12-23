@@ -1,0 +1,1117 @@
+namespace sumi
+
+// script.run: one round around a Psychoscript run, and the host functions the script calls.
+// The session moves into a layer for the run, so host calls can reach it; the VM's clock is
+// wrapped, so that a long run keeps serving connections and ends when the memory guard says so.
+
+priv const MAX_INLINE_RESULT: u64 = 1_048_576
+priv const MAX_RESULT_BYTES: u64 = 67_108_864
+priv const MAX_LOG_BYTES: u64 = 1_048_576
+priv const MAX_READ_BYTES: u64 = 268_435_456
+priv const MAX_MODULE_BYTES: u64 = 16_777_216
+priv const MAX_SCRIPT_SOURCE: u64 = 67_108_864
+/// The longest string a VM holds, in UTF-16 units; Psychoscript cuts longer ones short silently.
+priv const PS_MAX_STRING: u64 = 16_777_216
+priv const CORE_NAME: str = "<sumi-core>"
+priv const SVGDOM_NAME: str = "<sumi-svgdom>"
+/// What the user's code and its modules get from the core, in this order (gimp only with a GIMP document).
+priv const SCOPE_NAMES: str = "require, sumi, params, console, fs, queueMicrotask, performance"
+priv const HOST_FNS: [str; 9] = ["__sumi_call", "__sumi_part", "__sumi_part_bytes", "__sumi_log", "__sumi_fs", "__sumi_resolve", "__sumi_done", "__sumi_failed", "__sumi_now"]
+/// What an Inkscape document adds: the tree's calls and the svg helpers' natives.
+priv const SVGDOM_FNS: [str; 3] = ["__svgdom_gen", "__svgdom_warn", "__svgdom_breaks"]
+priv const SVGDOM_SCOPE: str = "doc, svg, inkscape, DOMParser"
+
+pub struct ScriptRun {
+    pub s: Session
+    pub cx: Cx
+    pub probe: bool
+    pub filename: str
+    pub root: Option<str>
+    pub module_paths: Vec<str>
+    pub max_read: u64
+    pub started_ns: u64
+    pub logs: Vec<std.json.Value> = []
+    pub log_bytes: u64 = 0
+    pub logs_truncated: bool = false
+    pub written: Vec<str> = []
+    pub journaled: Vec<str> = []
+    pub host_calls: u64 = 0
+    pub module_error: Option<SumiError> = .None
+    /// The result as JSON text; .None for undefined.
+    pub result: Option<str> = .None
+    pub finished: bool = false
+    /// What the script threw: {error, name, message, stack, cause} or {error: false, shown}.
+    pub failure: Option<std.json.Value> = .None
+    pub pending: str = ""
+    pub pending_bytes: Vec<u8> = []
+    pub ps_outcome: Option<ps.Outcome> = .None
+}
+
+priv struct RunOutcome {
+    pub result: Option<str>
+    pub logs: Vec<std.json.Value>
+    pub logs_truncated: bool
+    pub files_written: Vec<str>
+    pub host_calls: u64
+    pub elapsed_ms: f64
+}
+
+/// Holds the run while the VM has it.
+priv service RunSlot {
+    fn put(move r: ScriptRun)
+    fn take() -> Option<ScriptRun>
+    fn call(name: str, args: Vec<ps.Value>) -> ps.Return
+    fn module(name: str) -> ps.ModuleSource
+}
+
+priv layer RunSlot.Live(): RunSlot needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
+    let st: std.sync.Shared<std.sync.Mutex<Vec<ScriptRun>>> = std.sync.Shared.new_mutex<Vec<ScriptRun>>([])
+
+    fn put(move r: ScriptRun) {
+        std.sync.Shared.with_mutex<Vec<ScriptRun>, ()>(st, |mut v: Vec<ScriptRun>| { v.push(move r) })
+    }
+    fn take() -> Option<ScriptRun> {
+        std.sync.Shared.with_mutex<Vec<ScriptRun>, Option<ScriptRun>>(st, |mut v: Vec<ScriptRun>| -> Option<ScriptRun> { if v.len() == 0 { .None } else { try { .Some(v.remove(0)?) } catch { _ => .None } } })
+    }
+    fn call(name: str, args: Vec<ps.Value>) -> ps.Return {
+        std.sync.Shared.with_mutex<Vec<ScriptRun>, ps.Return>(st, |mut v: Vec<ScriptRun>| -> ps.Return {
+            if v.len() == 0 { return ps.Return.Fail { failure: ps.failure("HostFailure", "no script run is active") } }
+            ScriptRun.host(mut v[0], name, args)
+        })
+    }
+    fn module(name: str) -> ps.ModuleSource {
+        std.sync.Shared.with_mutex<Vec<ScriptRun>, ps.ModuleSource>(st, |mut v: Vec<ScriptRun>| -> ps.ModuleSource {
+            if v.len() == 0 { return ps.ModuleSource.Missing { failure: ps.failure("ModuleNotFound", "no script run is active") } }
+            ScriptRun.load_module(mut v[0], name)
+        })
+    }
+}
+
+priv layer ScriptHost: ps.Host needs { RunSlot } {
+    fn call(name: str, args: Vec<ps.Value>) -> ps.Return { RunSlot.call(name, args) }
+    fn decide(_d: ps.Decision) -> ps.Verdict { ps.Verdict.Allow }
+    fn derive(_d: ps.Derivation) -> ps.Derived { ps.Derived.Allow }
+    fn resolve(ns: str, _path: Vec<str>) -> ps.Resolved { ps.Resolved.Missing { failure: ps.failure("NotFound", "${ns} is not defined") } }
+    fn module(name: str) -> ps.ModuleSource { RunSlot.module(name) }
+    fn fetch(_req: ps.FetchRequest) -> ps.FetchResponse { ps.FetchResponse.Unhandled }
+}
+
+/// The clock the VM measures its deadline with: it lets the daemon tick now and then, and jumps
+/// past every deadline once the memory guard wants the script to end.
+priv layer ScriptClock: std.sys.Clock needs { std.sys.Clock, Tick } {
+    fn now() -> u64 {
+        let held: u64 = Tick.script_held()
+        if held != 0 { held } else { std.sys.Clock.now() + Tick.script_clock() }
+    }
+    ..
+}
+
+// ---- values crossing to and from the VM
+
+priv fn ps_text(v: ps.Value) -> Option<str> {
+    match v {
+        ps.Value.Str { value, .. } => .Some(value.clone()),
+        ps.Value.Labeled { value, .. } => ps_text(value),
+        _ => .None,
+    }
+}
+
+priv fn arg_text(args: Vec<ps.Value>, i: u64) -> Option<str> {
+    if i >= args.len() { return .None }
+    ps_text(args[i])
+}
+
+priv fn arg_num(args: Vec<ps.Value>, i: u64) -> f64 {
+    if i >= args.len() { return -1.0 }
+    match args[i] { ps.Value.Number { value } => value, _ => -1.0 }
+}
+
+priv fn arg_is(args: Vec<ps.Value>, i: u64, what: str) -> bool {
+    if i >= args.len() { return what == "undefined" }
+    match args[i] {
+        ps.Value.Null => what == "null",
+        ps.Value.Undefined => what == "undefined",
+        _ => false,
+    }
+}
+
+/// UTF-16 length of UTF-8 text.
+priv fn utf16_len(s: str) -> u64 {
+    let n: u64 = 0
+    for b in std.bytes.of_str(s) {
+        if b < 0x80u8 || b >= 0xc0u8 { n += 1 }
+        if b >= 0xf0u8 { n += 1 }
+    }
+    n
+}
+
+priv fn ok_str(s: str) -> ps.Return { ps.Return.Value { value: ps.str(s) } }
+priv fn ok_undef() -> ps.Return { ps.Return.Value { value: ps.Value.Undefined } }
+
+/// The error a script sees: thrown as a SumiError by the core.
+priv fn host_err(e: SumiError) -> ps.Return {
+    ps.Return.Value { value: ps.Value.Object { keys: ["__sumi_err"], values: [ps.str(sumi_error_json(e).encode())] } }
+}
+
+/// `{code, message, fix_hint?, retryable, details?}`, as a script's error carries it.
+pub fn sumi_error_json(e: SumiError) -> std.json.Value {
+    let o = std.json.object()
+    o.push("code", jstr(e.code))
+    o.push("message", jstr(e.message))
+    if e.fix_hint is .Some(h) { o.push("fix_hint", jstr(h)) }
+    o.push("retryable", jbool(e.retryable))
+    if !e.details.is_null() { o.push("details", e.details.clone()) }
+    o.finish()
+}
+
+/// Text handed to the VM; longer than it can hold is refused rather than cut short.
+priv fn ok_text(s: str, what: str) -> ps.Return {
+    if s.len() > PS_MAX_STRING {
+        let n: u64 = utf16_len(s)
+        if n > PS_MAX_STRING {
+            return host_err(e_resource("${what} is ${n} characters, more than the ${PS_MAX_STRING} a script string can hold")
+                .hint("Read it in pieces with fs.read_bytes(path, {offset, length})."))
+        }
+    }
+    ok_str(s)
+}
+
+pub fn ScriptRun.take_text(mut r: ScriptRun, args: Vec<ps.Value>, i: u64) -> Option<str> {
+    if arg_is(args, i, "null") { return .Some(std.mem.replace(mut r.pending, "")) }
+    arg_text(args, i)
+}
+
+pub fn ScriptRun.take_bytes(mut r: ScriptRun, args: Vec<ps.Value>, i: u64) -> Option<Vec<u8>> {
+    if arg_is(args, i, "null") { return .Some(std.mem.replace(mut r.pending_bytes, [])) }
+    if i >= args.len() { return .None }
+    match args[i] { ps.Value.Bytes { data } => .Some(data.clone()), _ => .None }
+}
+
+// ---- host functions
+
+pub fn ScriptRun.host(mut r: ScriptRun, name: str, args: Vec<ps.Value>) -> ps.Return needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
+    match name {
+        "__sumi_call" => {
+            let cmd: str = arg_text(args, 0) ?? ""
+            let text: str = r.take_text(args, 1) ?? "{}"
+            r.host_calls += 1
+            let .Some(params) = jparse(text) else { return host_err(e_validation("bad params JSON")) }
+            match r.command(cmd, params) {
+                .Ok(v) => ok_text(v.encode(), "the result of ${cmd}"),
+                .Err(e) => host_err(e),
+            }
+        },
+        "__sumi_part" => {
+            if arg_text(args, 0) is .Some(t) { r.pending.push(t) }
+            ok_undef()
+        },
+        "__sumi_part_bytes" => {
+            if args.len() > 0 { if args[0] is ps.Value.Bytes { data } { for b in data { r.pending_bytes.push(b) } } }
+            ok_undef()
+        },
+        "__sumi_log" => {
+            let level: str = arg_text(args, 0) ?? "log"
+            let msg: str = r.take_text(args, 1) ?? ""
+            r.log(level, msg)
+            ok_undef()
+        },
+        "__sumi_fs" => r.fs_call(args),
+        "__sumi_resolve" => {
+            let spec: str = arg_text(args, 0) ?? ""
+            let base: str = arg_text(args, 1) ?? r.filename
+            match r.resolve_module(base, spec) {
+                .Ok(p) => ok_str(p),
+                .Err(e) => {
+                    r.module_error = .Some(e.clone())
+                    host_err(e)
+                },
+            }
+        },
+        "__sumi_done" => {
+            r.finished = true
+            r.result = if arg_is(args, 0, "undefined") { .None } else { r.take_text(args, 0) }
+            ok_undef()
+        },
+        "__sumi_failed" => {
+            r.finished = true
+            let text: str = r.take_text(args, 0) ?? "{}"
+            r.failure = .Some(jparse(text) ?? jempty())
+            ok_undef()
+        },
+        "__svgdom_gen" => ps.Return.Value { value: ps.num(r.s.bk.ink.gen.to_f64()) },
+        "__svgdom_warn" => {
+            if jparse(arg_text(args, 0) ?? "") is .Some(w) { if r.s.script_warnings.len() < 20 { add_warning(mut r.s.script_warnings, w) } }
+            ok_undef()
+        },
+        "__svgdom_breaks" => {
+            let items: Vec<ps.Value> = []
+            for p in svgdom.line_pieces(arg_text(args, 0) ?? "") { items.push(ps.str(p)) }
+            ps.Return.Value { value: ps.Value.Array { items } }
+        },
+        "__sumi_now" => {
+            let ns: u64 = std.sys.Clock.now() - r.started_ns
+            ps.Return.Value { value: ps.num(ns.to_f64() / 1000000.0) }
+        },
+        _ => {
+            if name.starts_with("__d_") && r.s.has_doc && r.s.bk.ink_kind {
+                let before: u64 = r.s.bk.ink.gen
+                let out: ps.Return = match r.s.bk.ink.dom_call(name, args) { .Ok(ret) => ret, .Err(e) => host_err(e) }
+                if r.s.bk.ink.gen != before && name == "__d_flush" {
+                    r.cx.mutated = true
+                    r.cx.saved_clean = false
+                }
+                return out
+            }
+            ps.Return.Fail { failure: ps.failure("HostFailure", "no host function ${name}") }
+        },
+    }
+}
+
+pub fn ScriptRun.log(mut r: ScriptRun, level: str, msg: str) {
+    if r.logs_truncated { return }
+    if r.log_bytes + msg.len() > MAX_LOG_BYTES {
+        r.logs_truncated = true
+        return
+    }
+    r.log_bytes += msg.len()
+    let o = std.json.object()
+    o.push("level", jstr(level))
+    o.push("message", jstr(msg))
+    r.logs.push(o.finish())
+}
+
+/// One command called by the script.
+pub fn ScriptRun.command(mut r: ScriptRun, cmd: str, params: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
+    let .Some(spec) = r.s.reg.get(cmd) else { return .Err(unknown_command(r.s.reg, cmd)) }
+    if spec_scope(spec) == "local" { return .Err(e_unsupported("${cmd} is not available inside script.run")) }
+    if !spec_script_allowed(spec) {
+        return .Err(e_unsupported("${cmd} cannot be called from script.run").hint("Make this call as its own request, before or after the script."))
+    }
+    let name: str = spec_name(spec)
+    let persists: bool = name == "session.save" || name == "doc.export" || name == "snapshot.save" || name == "snapshot.restore" || name == "snapshot.delete"
+    if r.cx.probe && persists {
+        return .Err(e_unsupported("${cmd} is not allowed in a rollback:true run (it would persist state)")
+            .hint("Run again without rollback:true once the probe looks right."))
+    }
+    // A failing run puts back what a command wrote; a call that is refused writes nothing.
+    if !r.cx.probe && (name == "doc.export" || name == "session.save") {
+        if r.s.prepare(spec, params, r.cx) is .Ok(p) {
+            let target: Option<str> = match jget_str(p, "path") { .Some(t) => .Some(t), .None => if name == "session.save" { r.s.doc_path.clone() } else { .None } }
+            if target is .Some(t) { if !is_dir(t) { r.protect(t)? } }
+        }
+    }
+    let p: std.json.Value = r.s.prepare(spec, params, r.cx)?
+    // The session's own waits look at memory with the session's guard.
+    if Tick.disarm() is .Some(g) { r.s.guard = g }
+    let res: Result<std.json.Value, SumiError> = r.s.exec(spec, p, mut r.cx)
+    Tick.arm(r.s.policy, r.s.guard)
+    if res is .Err(e) {
+        if e.code == "HOST_CRASHED" && r.cx.crash is .None { r.cx.crash = .Some(e.clone()) }
+    }
+    res
+}
+
+// ---- the fs API: confined paths, a journal that puts back what a failed run changed
+
+priv fn fs_io_error(kind: std.sys.IoKind, path: str) -> SumiError {
+    let m: str = "${path}: ${io_kind_text(kind)}"
+    match kind {
+        .NotFound => e_not_found(m),
+        .Denied => e_permission(m),
+        .Exists => e_exists(m),
+        _ => e_io(m),
+    }
+}
+
+priv fn kind_name(k: std.sys.FileKind) -> str {
+    match k { .File => "file", .Dir => "dir", .Symlink => "symlink", .Other => "other" }
+}
+
+pub fn ScriptRun.fs_call(mut r: ScriptRun, args: Vec<ps.Value>) -> ps.Return needs { std.os.Libc, std.sys.Fs, CSys, std.sys.ProcSys } {
+    let op: str = arg_text(args, 0) ?? ""
+    let path: str = arg_text(args, 1) ?? ""
+    match op {
+        "read" => match r.fs_read_range(path, 0, .None) {
+            .Ok(b) => {
+                let t: str = std.text.from_utf8(b) catch { std.Malformed { .. } => return host_err(e_io("'${path}' is not valid UTF-8").hint("Use fs.read_bytes for binary files.")) }
+                ok_text(t, path)
+            },
+            .Err(e) => host_err(e),
+        },
+        "read_bytes" => {
+            let off: f64 = arg_num(args, 2)
+            let len: f64 = arg_num(args, 3)
+            let length: Option<u64> = if len >= 0.0 { .Some(len.to_u64()) } else { .None }
+            match r.fs_read_range(path, if off > 0.0 { off.to_u64() } else { 0 }, length) {
+                .Ok(b) => ps.Return.Value { value: ps.Value.Bytes { data: b } },
+                .Err(e) => host_err(e),
+            }
+        },
+        "write" => {
+            let text: str = r.take_text(args, 2) ?? ""
+            match r.fs_write(path, std.bytes.of_str(text)) { .Ok(()) => ok_undef(), .Err(e) => host_err(e) }
+        },
+        "write_bytes" => {
+            let data: Vec<u8> = r.take_bytes(args, 2) ?? []
+            match r.fs_write(path, data) { .Ok(()) => ok_undef(), .Err(e) => host_err(e) }
+        },
+        "exists" => match r.s.files_confine(r.cx).resolve(path, "read") {
+            .Ok(p) => ps.Return.Value { value: ps.Value.Bool { value: exists(p) } },
+            .Err(e) => host_err(e),
+        },
+        "stat" => match r.fs_stat(path) { .Ok(v) => ok_str(v.encode()), .Err(e) => host_err(e) },
+        "list" => match r.fs_list(path) { .Ok(v) => ok_text(v.encode(), path), .Err(e) => host_err(e) },
+        "mkdir" => match r.fs_mkdir(path) { .Ok(()) => ok_undef(), .Err(e) => host_err(e) },
+        "remove" => match r.fs_remove(path) { .Ok(()) => ok_undef(), .Err(e) => host_err(e) },
+        _ => host_err(e_internal("no fs operation ${op}")),
+    }
+}
+
+pub fn Session.files_confine(_s: Session, cx: Cx) -> Confine { cx.confine.clone() }
+
+priv fn ScriptRun.resolve_read(r: ScriptRun, raw: str) -> Result<str, SumiError> needs { std.sys.Fs } {
+    r.cx.confine.resolve(raw, "read")
+}
+
+/// For mutation: also refuse any symlink (dangling ones slip past resolving).
+priv fn ScriptRun.resolve_write(r: ScriptRun, raw: str) -> Result<str, SumiError> needs { std.sys.Fs } {
+    let p: str = r.cx.confine.resolve(raw, "write")?
+    if r.root is .Some(root) {
+        let a: str = p.clone()
+        loop {
+            if !inside(a, root) { break }
+            let link: bool = try { let st: std.sys.Stat = std.sys.Fs.lstat(a)?; st.kind is std.sys.FileKind.Symlink } catch { std.sys.IoError { .. } => false }
+            if link {
+                return .Err(e_permission("path '${raw}' goes through the symlink ${a}; writes never follow symlinks"))
+            }
+            if a == "/" || a.len() == 0 { break }
+            a = parent_dir(a)
+        }
+    }
+    .Ok(p)
+}
+
+pub fn ScriptRun.fs_read_range(r: ScriptRun, raw: str, offset: u64, length: Option<u64>) -> Result<Vec<u8>, SumiError> needs { std.sys.Fs } {
+    let p: str = r.resolve_read(raw)?
+    let st: std.sys.Stat = std.sys.Fs.stat(p) catch { std.sys.IoError { kind, .. } => return .Err(fs_io_error(kind, p)) }
+    if !(st.kind is std.sys.FileKind.File) { return .Err(e_io("${p} is not a file")) }
+    let avail: u64 = if st.len > offset { st.len - offset } else { 0 }
+    let want: u64 = match length { .Some(l) => std.num.min(l, avail), .None => avail }
+    if want > r.max_read {
+        return .Err(e_resource("reading ${want} bytes of ${p} exceeds the read limit of ${r.max_read} bytes")
+            .hint("Read it in pieces with fs.read_bytes(path, {offset, length})."))
+    }
+    if want == 0 { return .Ok([]) }
+    let fd: std.os.Fd = std.sys.Fs.open(p, std.sys.OpenHow.Read) catch { std.sys.IoError { kind, .. } => return .Err(fs_io_error(kind, p)) }
+    let out: Result<Vec<u8>, SumiError> = try { .Ok(std.sys.Fs.read_exact_at(fd, offset, want)?) } catch { std.sys.IoError { kind, .. } => .Err(fs_io_error(kind, p)) }
+    std.sys.Fs.close_quiet(move fd)
+    out
+}
+
+pub fn ScriptRun.fs_stat(r: ScriptRun, raw: str) -> Result<std.json.Value, SumiError> needs { std.sys.Fs } {
+    let p: str = r.resolve_read(raw)?
+    let st: std.sys.Stat = std.sys.Fs.stat(p) catch { std.sys.IoError { kind, .. } => return .Err(fs_io_error(kind, p)) }
+    let o = std.json.object()
+    o.push("kind", jstr(kind_name(st.kind)))
+    o.push("bytes", ju(st.len))
+    o.push("mtime_ms", jf(st.modified.ns.to_f64() / 1000000.0))
+    .Ok(o.finish())
+}
+
+pub fn ScriptRun.fs_list(r: ScriptRun, raw: str) -> Result<std.json.Value, SumiError> needs { std.sys.Fs } {
+    let p: str = r.resolve_read(raw)?
+    let es: Vec<std.sys.DirEntry> = std.sys.Fs.list(p) catch { std.sys.IoError { kind, .. } => return .Err(fs_io_error(kind, p)) }
+    let rows: Vec<(str, str, u64)> = []
+    for e in es {
+        if is_internal(e.name) { continue }
+        let st: std.sys.Stat = std.sys.Fs.lstat("${p}/${e.name}") catch { std.sys.IoError { kind, .. } => return .Err(fs_io_error(kind, p)) }
+        let k: str = kind_name(st.kind)
+        rows.push((e.name.clone(), k, if st.kind is std.sys.FileKind.File { st.len } else { 0 }))
+    }
+    rows.sort_by { a, b => a.0.cmp(b.0) }
+    let out: Vec<std.json.Value> = []
+    for row in rows {
+        let o = std.json.object()
+        o.push("name", jstr(row.0))
+        o.push("kind", jstr(row.1))
+        o.push("bytes", ju(row.2))
+        out.push(o.finish())
+    }
+    .Ok(jlist(out))
+}
+
+/// Keep the pre-run state of `p` the first time the run touches it.
+priv fn ScriptRun.journal_file(mut r: ScriptRun, p: str) -> Result<(), SumiError> needs { std.sys.Fs, std.os.Libc, CSys, std.sys.ProcSys } {
+    for j in r.journaled { if j == p { return .Ok(()) } }
+    let not_file: bool = try { let st: std.sys.Stat = std.sys.Fs.lstat(p)?; !(st.kind is std.sys.FileKind.File) } catch { std.sys.IoError { .. } => false }
+    if not_file { return .Err(e_io("${p} is not a file")) }
+    r.s.files.keep(p, r.root)?
+    r.journaled.push(p.clone())
+    .Ok(())
+}
+
+/// Directories from the top down that `dir` needs and that are not there.
+priv fn missing_dirs(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let up: Vec<str> = []
+    let a: str = dir.clone()
+    while a.len() > 0 && a != "/" && !exists(a) {
+        up.push(a.clone())
+        a = parent_dir(a)
+    }
+    let out: Vec<str> = []
+    let i: u64 = up.len()
+    while i > 0 {
+        i -= 1
+        out.push(up[i].clone())
+    }
+    out
+}
+
+/// A command is about to write `p`: a failing run puts back what was there.
+pub fn ScriptRun.protect(mut r: ScriptRun, p: str) -> Result<(), SumiError> needs { std.sys.Fs, std.os.Libc, CSys, std.sys.ProcSys } {
+    for d in missing_dirs(parent_dir(p)) { r.s.files.dir_created(d)? }
+    r.journal_file(p)
+}
+
+priv fn ScriptRun.make_dirs(mut r: ScriptRun, dir: str) -> Result<(), SumiError> needs { std.sys.Fs } {
+    for d in missing_dirs(dir) {
+        r.s.files.dir_created(d)?
+        std.sys.Fs.create_dir(d) catch {
+            std.sys.IoError { kind, path } => {
+                if !(kind is std.sys.IoKind.Exists && is_dir(d)) { return .Err(fs_io_error(kind, d)) }
+            }
+        }
+    }
+    .Ok(())
+}
+
+pub fn ScriptRun.fs_write(mut r: ScriptRun, raw: str, data: Vec<u8>) -> Result<(), SumiError> needs { std.sys.Fs, std.os.Libc, CSys, std.sys.ProcSys } {
+    let p: str = r.resolve_write(raw)?
+    if is_dir(p) { return .Err(e_io("${p} is a directory")) }
+    r.make_dirs(parent_dir(p))?
+    r.s.files.room_for(p)?
+    r.journal_file(p)?
+    r.s.files.write(p, data)?
+    for w in r.written { if w == p { return .Ok(()) } }
+    r.written.push(p)
+    .Ok(())
+}
+
+pub fn ScriptRun.fs_mkdir(mut r: ScriptRun, raw: str) -> Result<(), SumiError> needs { std.sys.Fs } {
+    let p: str = r.resolve_write(raw)?
+    if exists(p) && !is_dir(p) { return .Err(e_exists("${p} exists and is not a directory")) }
+    r.make_dirs(p)
+}
+
+pub fn ScriptRun.fs_remove(mut r: ScriptRun, raw: str) -> Result<(), SumiError> needs { std.sys.Fs, std.os.Libc, CSys, std.sys.ProcSys } {
+    let p: str = r.resolve_write(raw)?
+    if r.root == .Some(p.clone()) { return .Err(e_permission("the script root itself cannot be removed")) }
+    let st: std.sys.Stat = std.sys.Fs.lstat(p) catch { std.sys.IoError { kind, .. } => return .Err(fs_io_error(kind, p)) }
+    if st.kind is std.sys.FileKind.Dir {
+        if !remove_dir(p) {
+            let has: bool = try { std.sys.Fs.list(p)?.len() > 0 } catch { std.sys.IoError { .. } => false }
+            if has { return .Err(e_io("${p} is not empty").hint("Remove its files first; fs.remove never deletes recursively.")) }
+            return .Err(e_io("${p}: cannot remove the directory"))
+        }
+        r.s.files.dir_removed(p, st.mode.to_u32())?
+        return .Ok(())
+    }
+    r.journal_file(p)?
+    std.sys.Fs.remove(p) catch { std.sys.IoError { kind, .. } => return .Err(fs_io_error(kind, p)) }
+    .Ok(())
+}
+
+// ---- modules: confined to the script root and module_paths
+
+priv fn has_js_ext(p: str) -> bool { p.ends_with(".js") || p.ends_with(".mjs") }
+
+priv fn ScriptRun.module_allowed(r: ScriptRun, p: str) -> bool {
+    if r.root is .Some(root) { if inside(p, root) { return true } }
+    for d in r.module_paths { if inside(p, d) { return true } }
+    false
+}
+
+pub fn ScriptRun.resolve_module(r: ScriptRun, base: str, spec: str) -> Result<str, SumiError> needs { std.sys.Fs } {
+    let relative: bool = spec == "." || spec == ".." || spec.starts_with("./") || spec.starts_with("../")
+    let candidates: Vec<str> = []
+    if relative {
+        if base.starts_with("/") { candidates.push(std.path.normalize("${parent_dir(base)}/${spec}")) }
+        if r.root is .Some(root) { candidates.push(std.path.normalize("${root}/${spec}")) }
+        for d in r.module_paths { candidates.push(std.path.normalize("${d}/${spec}")) }
+    } else if spec.starts_with("/") {
+        candidates.push(std.path.normalize(spec))
+    } else {
+        let file: bool = spec.ends_with(".js") || spec.ends_with(".mjs")
+        let example: str = if file && !std.text.contains(spec, ":") { spec.clone() } else { "helper.js" }
+        return .Err(e_unsupported("cannot import '${spec}': bare specifiers (packages, node:, https:) are not available")
+            .hint("Import './${example}': every import starts with ./ or ../, also for files in root or module_paths."))
+    }
+    let outside: Option<str> = .None
+    for c in candidates {
+        let tries: Vec<str> = [c.clone()]
+        if !has_js_ext(c) {
+            tries.push("${c}.js")
+            tries.push("${c}.mjs")
+        }
+        for t in tries {
+            let real: str = std.sys.Fs.resolve(t) catch { std.sys.IoError { .. } => continue }
+            if !is_file(real) { continue }
+            if r.module_allowed(real) { return .Ok(real) }
+            if outside is .None { outside = .Some(real) }
+        }
+    }
+    match outside {
+        .Some(real) => .Err(e_permission("import '${spec}' resolves to ${real} which is outside the script root and module_paths")),
+        .None => .Err(e_not_found("cannot find module '${spec}' (imported from ${base})")),
+    }
+}
+
+/// ESM lowered to what the VM runs; the line it adds goes on the first line of the code, so that
+/// line numbers stay those of the file.
+priv fn lower_esm(code: str) -> Option<str> {
+    let low: ps.EsmLowered = ps.ps_lower_esm_to_cjs(code, false, 0)
+    if !low.ok || !low.is_esm { return .None }
+    .Some(std.text.replace(low.code, "exports.__esModule = true;\n", "exports.__esModule = true; "))
+}
+
+priv fn ScriptRun.module_refused(mut r: ScriptRun, e: SumiError) -> ps.ModuleSource {
+    r.module_error = .Some(e.clone())
+    ps.ModuleSource.Missing { failure: ps.failure("ModuleError", "${e.code}: ${e.message}") }
+}
+
+pub fn ScriptRun.load_module(mut r: ScriptRun, name: str) -> ps.ModuleSource needs { std.sys.Fs } {
+    if name == CORE_NAME { return ps.ModuleSource.Code { name: CORE_NAME, code: CORE_JS } }
+    if name == SVGDOM_NAME { return ps.ModuleSource.Code { name: SVGDOM_NAME, code: "${svgdom.BUNDLE_JS}\nreturn globalThis.__svgdom;" } }
+    let real: str = std.sys.Fs.resolve(name) catch {
+        std.sys.IoError { kind, .. } => {
+            let e: SumiError = e_not_found("${name}: ${io_kind_text(kind)}")
+            return r.module_refused(e)
+        }
+    }
+    if !has_js_ext(real) || !r.module_allowed(real) {
+        let e: SumiError = e_permission("module ${real} is not a .js/.mjs file under the script root or module_paths")
+        return r.module_refused(e)
+    }
+    if file_len(real) > MAX_MODULE_BYTES {
+        let e: SumiError = e_resource("module ${real} is larger than ${MAX_MODULE_BYTES} bytes")
+        return r.module_refused(e)
+    }
+    let source: str = std.sys.Fs.read_text(real) catch {
+        std.sys.IoError { kind, .. } => {
+            let e: SumiError = e_io("${real}: ${io_kind_text(kind)}")
+            return r.module_refused(e)
+        },
+        std.Malformed { .. } => {
+            let e: SumiError = e_io("${real} is not valid UTF-8")
+            return r.module_refused(e)
+        },
+    }
+    let low: ps.EsmLowered = ps.ps_lower_esm_to_cjs(source, false, 0)
+    if !low.ok {
+        r.module_error = .None
+        return ps.ModuleSource.Missing { failure: ps.failure("SyntaxError", "${low.error} (in ${real})") }
+    }
+    let body: str = rewrite_dynamic_import(lower_esm(source) ?? source)
+    let names: str = scope_names(if r.s.has_doc { r.s.kind.clone() } else { .None })
+    ps.ModuleSource.Code { name: real, code: "return function (exports, ${names}) { ${body}\nreturn exports; };" }
+}
+
+// ---- one run
+
+priv fn scope_names(backend: Option<str>) -> str {
+    match backend {
+        .Some("gimp") => "${SCOPE_NAMES}, gimp",
+        .Some("inkscape") => "${SCOPE_NAMES}, ${SVGDOM_SCOPE}",
+        _ => SCOPE_NAMES,
+    }
+}
+
+/// {command: 0 none, 1 read, 2 write}: what each command does with the document.
+priv fn access_json(reg: Registry) -> str {
+    let o = std.json.object()
+    for sp in reg.specs {
+        let a: str = spec_doc_access(sp)
+        if a != "none" { o.push(spec_name(sp), ju(if a == "write" { 2 } else { 1 })) }
+    }
+    o.finish().encode()
+}
+
+priv fn commands_json(reg: Registry) -> str {
+    let names: Vec<std.json.Value> = []
+    for sp in reg.specs { if spec_scope(sp) != "local" { names.push(jstr(spec_name(sp))) } }
+    jlist(names).encode()
+}
+
+/// Remove frames of sumi's own code.
+priv fn clean_stack(stack: str) -> str {
+    let kept: Vec<str> = []
+    for l in std.text.split(stack, "\n") { if !std.text.contains(l, CORE_NAME) { kept.push(l.clone()) } }
+    std.text.join(kept, "\n")
+}
+
+/// 1-based line of the first stack frame inside the user's file.
+priv fn user_line(stack: str, filename: str) -> Option<u64> {
+    for l0 in std.text.split(stack, "\n") {
+        let l: str = std.text.trim(l0)
+        if !l.starts_with("at ") { continue }
+        let loc: str = match (std.text.rfind(l, "(") catch { _ => U64_MAX }, std.text.rfind(l, ")") catch { _ => U64_MAX }) {
+            (a, b) if a != U64_MAX && b != U64_MAX && a < b => l[(a + 1)..b].clone(),
+            _ => l[3..l.len()].clone(),
+        }
+        // file:line:col
+        let c2: u64 = std.text.rfind(loc, ":") catch { _ => continue }
+        let head: str = loc[0..c2].clone()
+        let c1: u64 = std.text.rfind(head, ":") catch { _ => continue }
+        let file: str = head[0..c1].clone()
+        let line: str = head[(c1 + 1)..head.len()].clone()
+        if file == filename { if parse_u64_opt(line) is .Some(n) { return .Some(n) } }
+    }
+    .None
+}
+
+priv fn first_line(s: str) -> str {
+    match std.text.split_once(s, "\n") catch { _ => return s.clone() } { p => p.before }
+}
+
+/// What the script threw, as the error of the round.
+priv fn script_failure(info: std.json.Value, filename: str, module_error: Option<SumiError>) -> SumiError {
+    if jget_bool(info, "error") != .Some(true) {
+        let shown: str = jget_str(info, "shown") ?? "undefined"
+        return e_script("Uncaught ${shown}")
+    }
+    let name: str = jget_str(info, "name") ?? "Error"
+    let message: str = jget_str(info, "message") ?? ""
+    let stack: str = jget_str(info, "stack") ?? ""
+    for m in ["out of memory", "string too long", "allocation failed"] {
+        if std.text.contains(message, m) {
+            return e_resource("the script ran out of room: ${name}: ${message}").hint("Allocate less or process data in pieces (arrays and typed arrays hold at most 33554432 items), or raise max_heap_mb.")
+        }
+    }
+    if jget_bool(info, "result") == .Some(true) && name == "RangeError" && message == "Invalid string length" {
+        return e_resource("the script's result is too large to send: as JSON it passes 16777216 characters").hint("Return less: write large data to a file, or return it over several rounds.")
+    }
+    let cause: Option<std.json.Value> = match jget_str(info, "cause") { .Some(t) => jparse(t), .None => .None }
+    if cause is .None {
+        if module_error is .Some(m) {
+            if std.text.contains(message, m.message) || std.text.contains(message, "module") { cause = .Some(sumi_error_json(m)) }
+        }
+    }
+    let msg: str = match cause {
+        .Some(c) => "${jget_str(c, "code") ?? "ERROR"}: ${jget_str(c, "message") ?? ""}",
+        .None => "${name}: ${message}",
+    }
+    let e: SumiError = e_script(msg)
+    let cleaned: str = clean_stack(stack)
+    if user_line(cleaned, filename) is .Some(n) { e = e.detail("line", ju(n)) }
+    e = e.detail("stack", jstr(cleaned))
+    for pair in [("gimp", "GIMP"), ("inkscape", "Inkscape"), ("svg", "Inkscape")] {
+        if message == "${pair.0} is not defined" || message == "Unknown identifier '${pair.0}'." {
+            e = e.hint("${pair.0}.* exists only in a session with a document of ${pair.1}, and this one has none: use another session, or start with session.new or session.open.")
+        }
+    }
+    if cause is .Some(c) {
+        if jget_str(c, "fix_hint") is .Some(fix) {
+            e = e.hint("${std.text.trim_end(fix)} Nothing of this run was kept; details.stack shows where it failed.")
+        }
+        e = e.detail("cause", c)
+    }
+    e
+}
+
+priv fn never_settles() -> SumiError {
+    e_script("the script is waiting on a promise that can never settle (there are no timers or I/O to wait for)")
+        .hint("Command functions are synchronous; do not await timers or events.")
+}
+
+priv fn heap_error(heap: u64) -> SumiError {
+    e_resource("script exceeded its heap limit of ${heap} bytes").hint("Allocate less, process data in pieces, or raise max_heap_mb.")
+}
+
+/// A failure the VM itself reported (limits, syntax).
+priv fn vm_failure(err: ps.RunError, filename: str, timeout_ms: u64, heap: u64) -> SumiError {
+    match err.kind {
+        "TimeoutExceeded" => e_timeout("script exceeded its ${timeout_ms} ms timeout"),
+        "MemoryLimitExceeded" => heap_error(heap),
+        _ => {
+            if std.text.contains(err.message, "unresolved promise") { return never_settles() }
+            let m: str = first_line(err.message)
+            let e: SumiError = e_script(m)
+            if err.located {
+                e = e.detail("line", ju(err.line.to_u64()))
+                e = e.detail("stack", jstr("    at ${filename}:${err.line}:${err.column}"))
+            }
+            e
+        },
+    }
+}
+
+priv fn Session.hollow(s: Session) -> Session {
+    Session {
+        reg: Registry { names: [], specs: [], index: Map.new() }, args: s.args.clone(), layout: s.layout.clone(), name: "", session_dir: "", log_path: "",
+        env: s.env.clone(), policy: MemoryPolicy {}, guard: GuardState {}, bk: backend_new(s.env, "gimp", false), files: Journal {}, history: History {},
+    }
+}
+
+priv fn spec_for(code: str, filename: str, params: std.json.Value, backend: Option<str>, cmds: str, access: str, timeout_ms: u64, heap: u64) -> (ps.RunSpec, ps.Script) {
+    let spec: ps.RunSpec = ps.run_spec_default()
+    let globals: Vec<ps.Global> = []
+    for n in HOST_FNS { globals.push(ps.Global.HostFn { name: n.clone() }) }
+    globals.push(ps.Global.Value { name: "__sumi_params", value: ps.str(params.encode()) })
+    globals.push(ps.Global.Value { name: "__sumi_cmds", value: ps.str(cmds) })
+    globals.push(ps.Global.Value { name: "__sumi_backend", value: match backend { .Some(b) => ps.str(b), .None => ps.Value.Null } })
+    globals.push(ps.Global.Value { name: "__sumi_filename", value: ps.str(filename) })
+    if backend == .Some("inkscape") {
+        for n in svgdom.DOM_FNS { globals.push(ps.Global.HostFn { name: n.clone() }) }
+        for n in SVGDOM_FNS { globals.push(ps.Global.HostFn { name: n.clone() }) }
+        globals.push(ps.Global.Value { name: "__sumi_access", value: ps.str(access) })
+    }
+    spec.globals = globals
+    spec.limits.timeout_ms = .Some(timeout_ms)
+    spec.limits.max_heap_bytes = .Some(heap)
+    // Above this, an array or typed array is refused at creation; 32 MiB of bytes fits.
+    spec.limits.max_array_length = .Some(33_554_432)
+    spec.limits.max_value_depth = .Some(256)
+    spec.limits.max_source_bytes = .Some(MAX_SCRIPT_SOURCE)
+    let body: str = code.clone()
+    let pre: str = ""
+    if lower_esm(code) is .Some(low) {
+        body = low
+        pre = "var exports = {}; "
+    }
+    let names: str = scope_names(backend)
+    body = rewrite_dynamic_import(body)
+    let text: str = "${pre}return __ps_module(\"${CORE_NAME}\")(async (${names}) => { ${body}\n});"
+    (spec, ps.Script { name: filename.clone(), code: text })
+}
+
+/// The run itself: the session moves into the run for its host calls and comes back after.
+priv fn Session.run_script(mut s: Session, code: str, filename: str, params: std.json.Value, root: Option<str>, module_paths: Vec<str>, timeout_ms: u64, heap: u64, mut cx: Cx) -> Result<RunOutcome, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
+    let started: u64 = std.sys.Clock.now()
+    let backend: Option<str> = if s.has_doc { s.kind.clone() } else { .None }
+    let roots: Vec<str> = []
+    if root is .Some(r0) {
+        roots.push(std.sys.Fs.resolve(r0) catch { std.sys.IoError { kind, .. } => return .Err(e_not_found("script root ${r0}: ${io_kind_text(kind)}")) })
+    }
+    if s.kind == .Some("inkscape") && roots.len() > 0 { s.bk.ink.allow_reference_dir(roots[0]) }
+    let mps: Vec<str> = []
+    for m in module_paths { mps.push(std.sys.Fs.resolve(m) catch { std.sys.IoError { kind, .. } => return .Err(e_not_found("module path ${m}: ${io_kind_text(kind)}")) }) }
+    let max_read: u64 = if heap == 0 { MAX_READ_BYTES } else { std.num.min(MAX_READ_BYTES, heap / 2) }
+    let access: str = if backend == .Some("inkscape") { access_json(s.reg) } else { "{}" }
+    let built: (ps.RunSpec, ps.Script) = spec_for(code, filename, params, backend, commands_json(s.reg), access, timeout_ms, heap)
+    if backend == .Some("inkscape") { s.bk.ink.dom.begin_run() }
+    let ctx: MemoryCtx = s.memory_ctx()
+    let taken: Session = std.mem.replace(mut s, s.hollow())
+    let policy: MemoryPolicy = taken.policy.clone()
+    let guard: GuardState = taken.guard.clone()
+    let run: ScriptRun = ScriptRun {
+        s: taken, cx: cx.clone(), probe: cx.probe, filename: filename.clone(), root: if roots.len() > 0 { .Some(roots[0].clone()) } else { .None },
+        module_paths: mps, max_read, started_ns: started,
+    }
+    let got: Option<ScriptRun> = provide { RunSlot.Live } {
+        RunSlot.put(move run)
+        Tick.round_facts(cx.deadline_ns ?? 0, timeout_ms, ctx)
+        Tick.arm(policy, guard)
+        let o: ps.Outcome = provide { ScriptHost, ScriptClock, ps.InternalSecrets } { ps.run_pure(built.0, built.1) }
+        let r: Option<ScriptRun> = RunSlot.take()
+        let g: Option<GuardState> = Tick.disarm()
+        Tick.round_facts(0, 0, MemoryCtx {})
+        match r {
+            .Some(x) => {
+                if g is .Some(g2) { x.s.guard = g2.clone() }
+                x.ps_outcome = .Some(o)
+                .Some(x)
+            },
+            .None => .None,
+        }
+    }
+    // The run only ever leaves the slot here.
+    let .Some(back) = got else { return .Err(e_internal("the script run went missing")) }
+    std.mem.swap(mut s, mut back.s)
+    cx = back.cx.clone()
+    let stopped: bool = s.guard.script_stop
+    let elapsed_ns: u64 = std.sys.Clock.now() - started
+    let failed: Option<SumiError> = if stopped {
+        .Some(e_resource("the script was stopped").hint("Hold less in memory: process data in pieces."))
+    } else {
+        match back.ps_outcome {
+            .Some(o) => match o.result {
+                ps.RunResult.Failed { error } => .Some(vm_failure(error, filename, timeout_ms, heap)),
+                ps.RunResult.Done { .. } => match back.failure {
+                    .Some(info) => .Some(script_failure(info, filename, back.module_error.clone())),
+                    .None => if !back.finished { .Some(never_settles()) } else if elapsed_ns > timeout_ms * 1000000 {
+                        // Noticed its deadline only after the last check (a slow call right before returning).
+                        .Some(e_timeout("script exceeded its ${timeout_ms} ms timeout"))
+                    } else { .None },
+                },
+            },
+            .None => .Some(e_internal("the script did not run")),
+        }
+    }
+    // A host that died, even in a call the script caught, decides the outcome.
+    if failed is .None {
+        if cx.crash is .Some(c) { failed = .Some(c.clone()) }
+    }
+    match failed {
+        .Some(e) => {
+            let restored: Vec<str> = s.files.restore()
+            .Err(e.detail("logs", jlist(back.logs)).detail("files_restored", jstrs(restored)))
+        },
+        .None => {
+            if back.probe { let _b: Vec<str> = s.files.restore() } else if !s.files.durable() { s.files.commit() }
+            .Ok(RunOutcome {
+                result: back.result.clone(), logs: back.logs.clone(), logs_truncated: back.logs_truncated, files_written: back.written.clone(),
+                host_calls: back.host_calls, elapsed_ms: elapsed_ns.to_f64() / 1000000.0,
+            })
+        },
+    }
+}
+
+// ---- the round
+
+/// `{path?}` style step params, made absolute against root and checked before anything runs.
+priv fn absolutize_against(schema: std.json.Value, v: std.json.Value, root: str) -> std.json.Value {
+    if jhas(schema, "x-sumi-path") {
+        if v is std.json.Value.Str { value } {
+            if !value.starts_with("/") { return jstr("${root}/${value}") }
+        }
+        return v.clone()
+    }
+    let props: std.json.Value = jat(schema, "properties")
+    if !jis_obj(props) || !jis_obj(v) { return v.clone() }
+    let out: std.json.Value = v.clone()
+    for k in jkeys(props) {
+        if jget(v, k) is .Some(child) { out = jset(out, k, absolutize_against(jat(props, k), child, root)) }
+    }
+    out
+}
+
+priv fn Session.prepare_post(s: Session, post: std.json.Value, root: Option<str>) -> Result<std.json.Value, SumiError> needs { std.sys.Fs } {
+    let out: std.json.Value = jempty()
+    for key in jkeys(post) {
+        let value: std.json.Value = jat(post, key)
+        if key == "preview" || key == "export" {
+            let name: str = if key == "preview" { "render.preview" } else { "doc.export" }
+            let .Some(spec) = s.reg.get(name) else { return .Err(e_internal("${name} is not registered")) }
+            let p: std.json.Value = if value.is_null() { jempty() } else { value.clone() }
+            if root is .Some(r) { p = absolutize_against(jat(spec, "params"), p, r) }
+            if check_params(spec, p) is .Err(e) { return .Err(SumiError { message: "post.${key}: ${e.message}", ..e.clone() }) }
+            p = confine_params(jat(spec, "params"), p, Confine {})?
+            out = jset(out, key, p)
+        } else if key == "snapshot" {
+            let .Some(n) = jget_str(post, "snapshot") else { return .Err(e_validation("post.snapshot must be a snapshot name string")) }
+            out = jset(out, key, jstr(n))
+        } else {
+            return .Err(e_validation("post has no step '${key}' (known: preview, export, snapshot)"))
+        }
+    }
+    .Ok(out)
+}
+
+/// Add `w` unless one with its code and ids (and message, when it names no ids) is there.
+priv fn add_warning_once(mut list: Vec<std.json.Value>, w: std.json.Value) {
+    if !jis_obj(w) { return }
+    let anonymous: bool = jitems(jat(w, "ids")).len() == 0
+    for o in list {
+        if jsame(jat(o, "code"), jat(w, "code")) && jsame(jat(o, "ids"), jat(w, "ids")) && (!anonymous || jsame(jat(o, "message"), jat(w, "message"))) { return }
+    }
+    list.push(w.clone())
+}
+
+/// script.run as one round, with post steps after commit.
+pub fn Session.script_round(mut s: Session, params: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
+    let probe: bool = jget_bool(params, "rollback") ?? false
+    let post: std.json.Value = match jget(params, "post") {
+        .None => jempty(),
+        .Some(v) => if v.is_null() { jempty() } else if jis_obj(v) { v.clone() } else { return .Err(e_validation("post must be an object")) },
+    }
+    let fail_on: Vec<str> = []
+    for x in jitems(jat(params, "fail_on")) { if x is std.json.Value.Str { value } { fail_on.push(value.clone()) } }
+    if probe && (jhas(post, "export") || jhas(post, "snapshot")) {
+        return .Err(e_unsupported("post.export and post.snapshot persist state and cannot be used with rollback:true"))
+    }
+    let root: Option<str> = jget_str(params, "root")
+    let post_params: std.json.Value = s.prepare_post(post, root)?
+    let code_p: Option<str> = jget_str(params, "code")
+    let path_p: Option<str> = jget_str(params, "path")
+    let (code, filename): (str, str) = match (code_p, path_p) {
+        (.Some(_), .Some(_)) => return .Err(e_validation("pass code or path, not both")),
+        (.None, .None) => return .Err(e_validation("pass code or path").hint("script.run {code:'...'} or script.run {path:'/work/a.js'}")),
+        (.Some(c), .None) => (c, "<inline>"),
+        (.None, .Some(p)) => {
+            let t: str = std.sys.Fs.read_text(p) catch {
+                std.sys.IoError { kind, .. } => {
+                    if kind is std.sys.IoKind.NotFound { return .Err(e_not_found("script file ${p}: ${io_kind_text(kind)}")) }
+                    return .Err(e_io("reading script file ${p}: ${io_kind_text(kind)}"))
+                },
+                std.Malformed { .. } => return .Err(e_io("reading script file ${p}: stream did not contain valid UTF-8")),
+            }
+            (t, p)
+        },
+    }
+    let module_paths: Vec<str> = []
+    for x in jitems(jat(params, "module_paths")) { if x is std.json.Value.Str { value } { module_paths.push(value.clone()) } }
+    let confine: Confine = match root { .Some(r) => confine_rooted(r, module_paths)?, .None => confine_denied() }
+    let timeout_ms: u64 = jget_u64(params, "timeout_ms") ?? 60000
+    let heap_mb: u64 = jget_u64(params, "max_heap_mb") ?? 512
+    let wanted: u64 = if heap_mb > U64_MAX / MIB { U64_MAX } else { heap_mb * MIB }
+    let room: u64 = s.policy.tightest().headroom() / 4 * 3
+    let heap: u64 = if s.policy.guarded() { std.num.min(wanted, std.num.max(room, 16 * MIB)) } else { wanted }
+    s.script_warnings = []
+    let pre: Pre = s.begin_round()?
+    let started: u64 = std.sys.Clock.now()
+    let cx: Cx = Cx { confine, in_script: true, probe, deadline_ns: .Some(started + timeout_ms * 1000000) }
+    let script_params: std.json.Value = match jget(params, "params") { .Some(v) => v.clone(), .None => jempty() }
+    let outcome: Result<RunOutcome, SumiError> = s.run_script(code, filename, script_params, root, module_paths, timeout_ms, heap, mut cx)
+
+    if cx.crash is .Some(c0) {
+        let crash: SumiError = c0.clone()
+        if outcome is .Err(e) { if jget(e.details, "files_restored") is .Some(f) { crash = crash.detail("files_restored", f) } }
+        if jget_str(crash.details, "reason") == .Some("timeout") && std.sys.Clock.now() - started >= timeout_ms * 1000000 {
+            crash = crash.detail(DEADLINE, ju(timeout_ms))
+        }
+        return .Err(s.abort_round(pre, crash))
+    }
+    let out: RunOutcome = match outcome {
+        .Ok(o) => o,
+        .Err(e) => {
+            let e2: SumiError = if e.code == "RESOURCE_LIMIT" && heap < wanted && std.text.contains(e.message, "heap limit") {
+                e.hint("That is what there was room for in memory when the script started, less than max_heap_mb allows (${heap_mb} MiB): process data in pieces, or close other sessions.")
+            } else { e }
+            return .Err(s.abort_round(pre, e2))
+        },
+    }
+    let (result, result_file): (std.json.Value, Option<str>) = match s.spill_result(out.result) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(s.abort_round(pre, e)),
+    }
+    let mutated: bool = cx.mutated
+    let warnings: Vec<std.json.Value> = []
+    if fail_on.len() > 0 {
+        let found: Vec<std.json.Value> = []
+        for w in s.script_warnings { add_warning_once(mut found, w) }
+        if s.has_doc {
+            match s.bk.check_warnings() {
+                .Ok(ws) => { for w in ws { add_warning_once(mut found, w) } },
+                .Err(e) => return .Err(s.abort_round(pre, e)),
+            }
+        }
+        let kept: Vec<std.json.Value> = []
+        for w in found {
+            let named: bool = false
+            for c in fail_on { if c == "all" || jget_str(w, "code") == .Some(c.clone()) { named = true } }
+            if named { kept.push(w.clone()) }
+        }
+        if kept.len() > 0 {
+            let codes: Vec<str> = []
+            for w in kept { if jget_str(w, "code") is .Some(c) { add_unique(mut codes, c) } }
+            let e: SumiError = e_validation("the round gave warnings fail_on names (${std.text.join(codes, ", ")}), so it was rolled back")
+                .detail("warnings", jlist(kept))
+                .hint("Fix what details.warnings describes and run again, or leave the code out of fail_on.")
+            return .Err(s.abort_round(pre, e))
+        }
+    }
+
+    let previews: Vec<str> = std.mem.replace(mut cx.previews, [])
+    let post_out: std.json.Value = jempty()
+    if probe {
+        // Show what the probe produced, then put everything back.
+        if jget(post_params, "preview") is .Some(p) {
+            let pcx: Cx = Cx {}
+            match s.render_preview(p, mut pcx) {
+                .Ok(v) => {
+                    for x in pcx.previews { previews.push(x.clone()) }
+                    post_out = jset(post_out, "preview", v)
+                },
+                .Err(e) => {
+                    if e.code == "HOST_CRASHED" { return .Err(e) }
+                    post_out = jset(post_out, "error", e.to_json())
+                },
+            }
+        }
+        s.history.withdraw_offer()
+        s.restore_and_drop(pre)?
+    } else {
+        let dirty_after: bool = !cx.saved_clean
+        let d: bool = if mutated { dirty_after } else { s.dirty }
+        s.commit_round(pre, mutated, d)
+        for step in ["preview", "export", "snapshot"] {
+            let .Some(p) = jget(post_params, step) else { continue }
+            let r: Result<std.json.Value, SumiError> = match step {
+                "preview" => {
+                    let pcx: Cx = Cx {}
+                    let v: Result<std.json.Value, SumiError> = s.render_preview(p, mut pcx)
+                    for x in pcx.previews { previews.push(x.clone()) }
+                    v
+                },
+                "export" => match s.reg.get("doc.export") {
+                    .Some(spec) => {
+                        let ecx: Cx = Cx {}
+                        s.exec(spec, p, mut ecx)
+                    },
+                    .None => .Err(e_internal("doc.export is not registered")),
+                },
+                _ => match s.reg.get("snapshot.save") {
+                    .Some(spec) => {
+                        let o = std.json.object()
+                        o.push("name", p.clone())
+                        o.push("overwrite", jbool(true))
+                        let scx: Cx = Cx {}
+                        match s.exec(spec, o.finish(), mut scx) { .Ok(_) => .Ok(p.clone()), .Err(e) => .Err(e) }
+                    },
+                    .None => .Err(e_internal("snapshot.save is not registered")),
+                },
+            }
+            match r {
+                .Ok(v) => { post_out = jset(post_out, step, v) },
+                .Err(e) => {
+                    let e2: SumiError = if e.code == "HOST_CRASHED" { s.handle_crash(e) } else { e }
+                    post_out = jset(post_out, "error", e2.to_json())
+                    break
+                },
+            }
+        }
+    }
+    if mutated && !probe && s.has_doc { for w in s.bk.round_warnings() { add_warning_once(mut warnings, w) } }
+    for st in ["preview", "export"] { for w in jitems(jat(jat(post_out, st), "warnings")) { add_warning_once(mut warnings, w) } }
+    for w in s.script_warnings { add_warning_once(mut warnings, w) }
+    s.script_warnings = []
+
+    let res = std.json.object()
+    res.push("result", result)
+    res.push("logs", jlist(out.logs))
+    res.push("logs_truncated", jbool(out.logs_truncated))
+    res.push("round", ju(s.round))
+    res.push("mutated", jbool(mutated && !probe))
+    res.push("elapsed_ms", jf(out.elapsed_ms))
+    res.push("files_written", jstrs(out.files_written))
+    res.push("host_calls", ju(out.host_calls))
+    res.push("previews", jstrs(previews))
+    if warnings.len() > 0 { res.push("warnings", jlist(warnings)) }
+    if result_file is .Some(f) { res.push("result_file", jstr(f)) }
+    if probe {
+        res.push("rolled_back", jbool(true))
+        res.push("would_mutate", jbool(mutated))
+    }
+    if jkeys(post_out).len() > 0 { res.push("post", post_out) }
+    .Ok(res.finish())
+}
+
+/// Results larger than 1 MiB go to a file in the session scratch directory.
+priv fn Session.spill_result(mut s: Session, text: Option<str>) -> Result<(std.json.Value, Option<str>), SumiError> needs { std.sys.Fs } {
+    let .Some(t) = text else { return .Ok((jnull(), .None)) }
+    if t.len() > MAX_RESULT_BYTES {
+        return .Err(e_resource("script result is ${t.len()} bytes, over the ${MAX_RESULT_BYTES} byte limit")
+            .hint("Return a summary, or write the data to a file with fs.write."))
+    }
+    if t.len() <= MAX_INLINE_RESULT {
+        let v: std.json.Value = jparse(t) ?? return .Err(e_script("result is not valid JSON"))
+        return .Ok((v, .None))
+    }
+    let dir: str = s.layout.scratch_dir(s.name)
+    mkdirs(dir)?
+    let n: u64 = s.next_result
+    s.next_result += 1
+    let path: str = "${dir}/result-${pad4(n)}.json"
+    std.sys.Fs.write(path, std.bytes.of_str(t)) catch { std.sys.IoError { kind, path: p } => return .Err(io_error(kind, p)) }
+    .Ok((jnull(), .Some(path)))
+}

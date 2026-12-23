@@ -1,0 +1,25 @@
+namespace sumi
+
+priv fn node_path() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let path: str = std.sys.Env.var_non_empty("PATH") ?? "/usr/bin"
+    for d in path.split(":") {
+        let p: str = "${d}/node"
+        if std.sys.Fs.exists(p) catch { std.sys.IoError { .. } => false } { return .Some(p) }
+    }
+    .None
+}
+
+/// The card's own script against a pretended host (tests/card_view.mjs); skipped where node is missing.
+test "the_cards_script" {
+    provide { std.sys.Host } {
+        if node_path() is .Some(node) {
+            let cmd = std.sys.Command { program: node, args: ["sumi/tests/card_view.mjs"], cwd: ".", env: .None, stdout: .Capture, stderr: .Capture, timeout_ns: 60_000_000_000 }
+            let o: std.sys.BytesOutput = std.sys.run_bytes(cmd, 0) catch { std.sys.IoError { .. } => std.sys.BytesOutput { status: std.sys.Exit.Unknown, stdout: [], stderr: [] } }
+            let ok: bool = o.status is std.sys.Exit.Code { code: 0 }
+            if !ok {
+                let _d = dbg("${std.text.from_utf8_lossy(o.stdout.view_of())}${std.text.from_utf8_lossy(o.stderr.view_of())}")
+            }
+            assert ok
+        }
+    }
+}

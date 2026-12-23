@@ -1,0 +1,22 @@
+namespace sumi
+
+priv fn token_word(t: std.json.Token) -> str {
+    match t {
+        .Open => "`{`", .Close => "`}`", .OpenList => "`[`", .CloseList => "`]`", .Comma => "`,`", .Colon => "`:`",
+        .Str => "a string", .Number => "a number", .True | .False => "a boolean", .Null => "null",
+        .End => "the end of the text", .Missing => "nothing", .Other => "an invalid character",
+    }
+}
+
+/// `text` as a value, or what is wrong with it and where (`expected a JSON value, found \`]\` at line 1 column 4`).
+pub fn parse_json_text(text: str) -> Result<std.json.Value, str> {
+    let r: Result<std.json.Value, std.json.Bad> = try std.json.Value.parse(text)
+    match r {
+        .Ok(v) => .Ok(v),
+        .Err(e) => {
+            let at: std.json.Location = e.location(std.bytes.of_str(text).view_of())
+            let want: str = if e.expected == "str" { "a string" } else { e.expected.clone() }
+            .Err("expected ${want}, found ${token_word(e.found)} at line ${at.line} column ${at.column}")
+        },
+    }
+}

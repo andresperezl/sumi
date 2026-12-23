@@ -1,0 +1,62 @@
+namespace sumi
+
+priv fn test_picture(w: u32, h: u32, alpha: u8, noisy: bool) -> image.Image {
+    let px: Vec<u8> = []
+    let seed: u64 = 12345
+    for i in 0..(w.to_u64() * h.to_u64()) {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+        let n: u8 = if noisy { (seed >> 56).to_u8() } else { 0u8 }
+        px.push(((i % 256) ^ n.to_u64()).to_u8())
+        px.push(n)
+        px.push(200u8)
+        px.push(alpha)
+    }
+    image.Image { w, h, pixels: px }
+}
+
+priv fn attachment_text(r: Result<(Vec<u8>, str), SumiError>) -> str {
+    match r {
+        .Ok(got) => {
+            let size: str = try { let h: image.Image = image.decode(got.0.view_of(), image.Caps {})?; "${h.w}x${h.h}" } catch { _ => "undecodable" }
+            "${got.1} ${size}"
+        },
+        .Err(e) => e.message.clone(),
+    }
+}
+
+test "an attachment keeps PNG for drawings and small pictures, JPEG for big opaque photographs" {
+    let ok: str = provide { std.sys.Host } { std.r#test.with_temp_dir<str>("sumi-img", |dir: str| -> str {
+        let a: str = "${dir}/a.png"
+        if save_png(test_picture(300u32, 200u32, 255u8, true), a) is .Err(_) { return "save a" }
+        let jpeg: str = attachment_text(image_attachment(a, 150, true))
+        let png: str = attachment_text(image_attachment(a, 150, false))
+        let b: str = "${dir}/b.png"
+        if save_png(test_picture(64u32, 64u32, 128u8, true), b) is .Err(_) { return "save b" }
+        let translucent: str = attachment_text(image_attachment(b, 1024, true))
+        "${jpeg} | ${png} | ${translucent}"
+    }) catch { _ => "no temp dir" } }
+    assert ok == "image/jpeg 150x100 | image/png 150x100 | image/png 64x64"
+}
+
+test "image.compare refuses inputs over a third of the pixel limit before decoding them" {
+    let got: str = provide { std.sys.Host } { std.r#test.with_temp_dir<str>("sumi-cmp", |dir: str| -> str {
+        // Only the header and an empty IDAT: inspecting reads no pixels.
+        let big: Vec<u8> = [137u8, 80u8, 78u8, 71u8, 13u8, 10u8, 26u8, 10u8, 0u8, 0u8, 0u8, 13u8, 73u8, 72u8, 68u8, 82u8, 0u8, 0u8, 19u8, 136u8, 0u8, 0u8, 19u8, 136u8, 8u8, 0u8, 0u8, 0u8, 0u8, 120u8, 243u8, 216u8, 23u8, 0u8, 0u8, 0u8, 0u8, 73u8, 68u8, 65u8, 84u8, 53u8, 175u8, 6u8, 30u8, 0u8, 0u8, 0u8, 0u8, 73u8, 69u8, 78u8, 68u8, 174u8, 66u8, 96u8, 130u8]
+        let fits: Vec<u8> = [137u8, 80u8, 78u8, 71u8, 13u8, 10u8, 26u8, 10u8, 0u8, 0u8, 0u8, 13u8, 73u8, 72u8, 68u8, 82u8, 0u8, 0u8, 15u8, 160u8, 0u8, 0u8, 15u8, 160u8, 8u8, 0u8, 0u8, 0u8, 0u8, 203u8, 20u8, 188u8, 222u8, 0u8, 0u8, 0u8, 0u8, 73u8, 68u8, 65u8, 84u8, 53u8, 175u8, 6u8, 30u8, 0u8, 0u8, 0u8, 0u8, 73u8, 69u8, 78u8, 68u8, 174u8, 66u8, 96u8, 130u8]
+        let a: str = "${dir}/big.png"
+        let b: str = "${dir}/fits.png"
+        std.sys.Fs.write(a, big) catch { std.sys.IoError { .. } => return "write big" }
+        std.sys.Fs.write(b, fits) catch { std.sys.IoError { .. } => return "write fits" }
+        let refused: str = match compare_fits(a) {
+            .Err(e) => {
+                let px: u64 = jget_u64(e.details, "pixels") ?? 0
+                let hinted: bool = e.fix_hint is .Some(_)
+                "${e.code} ${px} ${hinted}"
+            },
+            .Ok(()) => "allowed",
+        }
+        let allowed: str = match compare_fits(b) { .Ok(()) => "allowed", .Err(e) => e.code }
+        "${refused} | ${allowed}"
+    }) catch { _ => "no temp dir" } }
+    assert got == "RESOURCE_LIMIT 25000000 true | allowed"
+}

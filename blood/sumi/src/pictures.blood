@@ -1,0 +1,112 @@
+namespace sumi
+
+// Pictures of the history for watchers: drawn by the executor once the session is quiet, and the
+// agent's own larger previews made small apart from it.
+
+/// The change to draw a picture of, and the quiet (ms) that takes.
+pub fn Session.picture_due(s: Session) -> Option<(u64, u64)> {
+    if !s.has_doc || !s.watched { return .None }
+    let quiet: u64 = s.history.quiet_needed_ms(s.weight.document_bytes)
+    match s.history.due() { .Some(seq) => .Some((seq, quiet)), .None => .None }
+}
+
+/// The longest side a picture of the document may have. GIMP never enlarges by itself.
+pub fn Session.pixel_side(mut s: Session) -> u64 needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    if s.kind != .Some("inkscape") || !s.has_backend { return LONGEST_SIDE }
+    let i: std.json.Value = match s.bk.doc_info(mut s.guard) { .Ok(v) => v, .Err(_) => return LONGEST_SIDE }
+    let ex: std.json.Value = jat(i, "extra")
+    let w: f64 = jget_f64(ex, "width_px") ?? jget_f64(i, "width") ?? LONGEST_SIDE.to_f64()
+    let h: f64 = jget_f64(ex, "height_px") ?? jget_f64(i, "height") ?? LONGEST_SIDE.to_f64()
+    let side: f64 = if w > h { w } else { h }
+    std.num.max(std.num.min(side.ceil().to_u64(), LONGEST_SIDE), 1)
+}
+
+/// Before the session parks or closes: a watcher still owed a picture of the last change gets it
+/// now, without the quiet.
+pub fn Session.draw_owed(mut s: Session) needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
+    if s.picture_due() is .Some(d) { s.draw_picture(d.0) }
+}
+
+/// Draw the present state for whoever watches.
+pub fn Session.draw_picture(mut s: Session, seq: u64) needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
+    let short: bool = s.tight_memory() is .Some(_)
+    for d in s.written_dirs() { if disk_require(s.policy.disk_headroom(), d) is .Err(_) { short = true } }
+    if short || !s.has_backend {
+        s.history.give_up(seq)
+        return
+    }
+    // All that a request may have to wait for counts.
+    let started: u64 = std.sys.Clock.now()
+    // GIMP may die of it, as of a round.
+    if s.checkpoint_if_worth_it() is .Err(_) { return }
+    let side: u64 = s.pixel_side()
+    let drawn: Result<(str, PreviewOut), SumiError> = match s.history.picture_path() {
+        .Ok(path) => match s.bk.preview(mut s.guard, path, side, .None, .None, .None, true) {
+            .Ok(p) => .Ok((path, p)),
+            .Err(e) => .Err(e),
+        },
+        .Err(e) => .Err(e),
+    }
+    match drawn {
+        .Ok(d) => {
+            s.history.drawn(seq, d.0, d.1.width, d.1.height, std.sys.Clock.now() - started, s.weight.document_bytes)
+            s.log("watch picture ${seq}: ${s.history.quiet_terms(s.weight.document_bytes)}")
+        },
+        .Err(e) => {
+            s.history.give_up(seq)
+            s.log("drawing a picture failed: ${e.message}")
+            if e.code == "HOST_CRASHED" {
+                let _x: SumiError = s.handle_crash(e)
+                let _r: Result<(), SumiError> = s.sync_manifest()
+            }
+        },
+    }
+}
+
+pub struct Large {
+    pub seq: u64
+    pub file: str
+    pub side: u64
+}
+
+pub struct Shrunk {
+    pub seq: u64
+    pub file: str
+    pub width: u64
+    pub height: u64
+    pub from: str
+}
+
+/// Makes the agent's larger previews small, apart from the executor, until `jobs` closes.
+pub fn shrinker(jobs: std.sync.Channel<Large>, done: std.sync.Channel<Shrunk>, bell: std.sync.Channel<u64>, log: str) needs { std.sys.Fs, std.sys.Clock } {
+    loop {
+        let l: Large = std.sync.Channel.recv(jobs) catch { _ => return }
+        let small: str = "${strip_suffix(l.file, ".png") ?? l.file}.small.png"
+        match downscale_png(l.file, small, l.side) {
+            .Ok(wh) => {
+                let _s = done.try_send(Shrunk { seq: l.seq, file: small, width: wh.0, height: wh.1, from: l.file.clone() })
+                let _b = bell.try_send(2)
+            },
+            .Err(e) => {
+                log_line(log, "shrinking a preview: ${e.message}")
+                remove_quiet(small)
+                remove_quiet(l.file)
+            },
+        }
+    }
+}
+
+/// Hand the large previews to the shrinker, and keep what it made small.
+pub fn Session.pass_pictures(mut s: Session, jobs: std.sync.Channel<Large>, done: std.sync.Channel<Shrunk>) needs { std.sys.Fs, std.sys.Clock } {
+    for l in std.mem.replace(mut s.history.large, []) {
+        let _s = jobs.try_send(Large { seq: l.0, file: l.1.clone(), side: l.2 })
+    }
+    loop {
+        let got: Shrunk = match done.try_recv() { .Ok(x) => x, _ => return }
+        if s.history.add_frame(got.seq, got.file, got.width, got.height) is .Err(e) {
+            s.log("shrinking a preview: ${e.message}")
+            remove_quiet(got.file)
+        }
+        remove_quiet(got.from)
+    }
+}

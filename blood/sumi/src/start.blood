@@ -1,0 +1,172 @@
+namespace sumi
+
+// Starting a session daemon: one at a time per session, in its own memory scope when the
+// system has one (the scope bounds what a script can make the daemon grow to).
+
+/// The daemon's own ceiling: the largest heap a script may ask for (2 GiB), what turning a 64 MiB
+/// result into JSON takes beside it, and the daemon itself.
+pub const DAEMON_MEMORY_MAX: u64 = 2684354560
+
+/// The executable that runs `sumi daemon`: SUMI_DAEMON_EXE, else this one.
+pub fn daemon_exe() -> str needs { std.sys.Env, std.sys.Fs } {
+    match std.sys.Env.var("SUMI_DAEMON_EXE") {
+        .Some(p) if p.len() > 0 => p,
+        _ => std.sys.Fs.read_link("/proc/self/exe") catch { std.sys.IoError { .. } => "sumi" },
+    }
+}
+
+/// argv for starting the daemon of `session`: inside a scope when `scoped`.
+pub fn daemon_command(exe: str, l: Layout, session: str, scoped: bool, max: u64) -> (str, Vec<str>) needs { std.sys.Clock, std.os.Libc } {
+    let args: Vec<str> = ["daemon", "--session", session.clone(), "--runtime-dir", l.root.clone()]
+    if !scoped { return (exe.clone(), args) }
+    let unit: str = "sumi-daemon-${session}-${current_pid()}-${std.sys.Clock.now() % 1000000}.scope"
+    let w: Vec<str> = ["--user", "--scope", "-q", "--slice", "sumi.slice", "--unit", unit,
+        "-p", "MemorySwapMax=0", "-p", "OOMPolicy=kill", "-p", "MemoryMax=${max}", "--", exe.clone()]
+    for a in args { w.push(a.clone()) }
+    ("systemd-run", w)
+}
+
+priv fn try_lock_path(path: str) -> Option<std.os.Fd> needs { std.sys.Fs, std.os.Libc } {
+    let fd: std.os.Fd = std.sys.Fs.open(path, std.sys.OpenHow.ReadWriteCreate) catch { std.sys.IoError { .. } => return .None }
+    let got: bool = try { std.sys.Fs.lock(fd, std.os.FlockMode.ExclusiveNonBlocking)?; true } catch { std.sys.IoError { .. } => false }
+    if got { return .Some(fd) }
+    std.os.close_quiet(move fd)
+    .None
+}
+
+/// Whether nobody holds `path`'s lock now.
+pub fn lock_free(path: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    match try_lock_path(path) {
+        .Some(fd) => {
+            std.os.close_quiet(move fd)
+            true
+        },
+        .None => false,
+    }
+}
+
+/// A connected socket to `session`'s daemon, if one answers.
+pub fn connect_session(l: Layout, session: str) -> Option<i32> needs { std.sys.Fs, std.sys.Env, CSys, std.os.Libc, std.sys.ProcSys } {
+    connect_session_in(l, session, std.sys.Env.var("XDG_RUNTIME_DIR") ?? "")
+}
+
+/// The last `error: ...` line a daemon wrote to its log (its startup failure, if any).
+pub fn last_error_line(log: str) -> Option<str> needs { std.sys.Fs } {
+    let .Some(t) = read_text(log) else { return .None }
+    let lines: Vec<str> = std.text.split(t, "\n")
+    let i: u64 = lines.len()
+    let seen: u64 = 0
+    while i > 0 && seen < 50 {
+        i -= 1
+        seen += 1
+        if strip_prefix(lines[i], "error: ") is .Some(r) { return .Some(r) }
+        let after: Option<str> = try { .Some(std.text.split_once(lines[i], "] error: ")?.after) } catch { _ => .None }
+        if after is .Some(r) { return .Some(r) }
+    }
+    .None
+}
+
+/// What starting a daemon takes from the environment, read once so that tasks, which cannot read it, can start daemons.
+pub struct Starter {
+    pub exe: str
+    pub policy: MemoryPolicy
+    /// The daemon's environment.
+    pub env: Vec<str>
+    /// XDG_RUNTIME_DIR, for socket aliases.
+    pub xdg: str
+}
+
+pub fn Starter.read() -> Starter needs { std.sys.Env, std.sys.Fs, std.sys.Process, CSys, std.os.Libc, std.sys.ProcSys } {
+    Starter { exe: daemon_exe(), policy: policy_from_env(), env: env_with([], []), xdg: std.sys.Env.var("XDG_RUNTIME_DIR") ?? "" }
+}
+
+/// `connect_session` through Libc, with the environment read beforehand.
+pub fn connect_session_in(l: Layout, session: str, xdg: str) -> Option<i32> needs { std.sys.Fs, CSys, std.os.Libc, std.sys.ProcSys } {
+    let addr: str = match socket_address_in(l.socket_path(session), xdg) { .Ok(a) => a, .Err(_) => return .None }
+    let fd: std.os.Fd = std.os.unix_connect(addr) catch { std.os.Errno { .. } => return .None }
+    .Some(std.os.into_raw(move fd))
+}
+
+/// Start a daemon for `session` (one at a time: `spawn.lock` serializes concurrent clients) and
+/// connect to it; returns the connected socket.
+pub fn start_daemon(l: Layout, session: str, timeout_ms: u64) -> Result<i32, SumiError> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Clock, CSys, std.os.Libc } {
+    start_daemon_with(l, session, timeout_ms, Starter.read())
+}
+
+/// `start_daemon` with the environment read beforehand. Safe from several tasks of one process at once: each opens
+/// `spawn.lock` itself, so the lock decides between them as between processes, and the loser connects to the winner.
+pub fn start_daemon_with(l: Layout, session: str, timeout_ms: u64, st: Starter) -> Result<i32, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, CSys, std.os.Libc } {
+    validate_session_name(session)?
+    let dir: str = l.session_dir(session)
+    mkdirs(dir)?
+    let give_up: u64 = std.sys.Clock.now() + (timeout_ms + 5000) * 1000000
+    let lock: std.os.Fd = loop {
+        if try_lock_path("${dir}/spawn.lock") is .Some(fd) { break fd }
+        if connect_session_in(l, session, st.xdg) is .Some(c) { return .Ok(c) }
+        if std.sys.Clock.now() > give_up {
+            return .Err(e_host_unavailable("timed out waiting for another client to start session '${session}'"))
+        }
+        std.sys.Clock.sleep(std.time.millis(20))
+    }
+    let r: Result<i32, SumiError> = spawn_locked(l, session, timeout_ms, give_up, st)
+    std.os.close_quiet(move lock)
+    r
+}
+
+priv fn spawn_locked(l: Layout, session: str, timeout_ms: u64, give_up: u64, st: Starter) -> Result<i32, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, CSys, std.os.Libc } {
+    if connect_session_in(l, session, st.xdg) is .Some(c) { return .Ok(c) }
+    // A daemon that is shutting down holds daemon.lock until it exits; spawning now would start
+    // a daemon that refuses to run.
+    while !lock_free(l.lock_path(session)) {
+        if connect_session_in(l, session, st.xdg) is .Some(c) { return .Ok(c) }
+        if std.sys.Clock.now() > give_up {
+            return .Err(e_host_unavailable("session '${session}' has a daemon that neither answers nor exits").hint("Read ${l.log_path(session)}"))
+        }
+        std.sys.Clock.sleep(std.time.millis(20))
+    }
+    let exe: str = st.exe
+    let log: str = l.log_path(session)
+    let policy: MemoryPolicy = st.policy
+    let scoped: bool = policy.daemon_scope
+    let c: (str, Vec<str>) = daemon_command(exe, l, session, scoped, policy.daemon_max)
+    let p: Proc = match spawn_detached(c.0, c.1, st.env, log) {
+        .Ok(p) => p,
+        .Err(e) => {
+            // No systemd-run after all: a plain process, bounded by its script limits only.
+            if !scoped { return .Err(e_host_unavailable("cannot start ${exe}: ${io_kind_text(e.kind)}").hint("Check that the sumi executable exists and is runnable.")) }
+            let plain: (str, Vec<str>) = daemon_command(exe, l, session, false, policy.daemon_max)
+            match spawn_detached(plain.0, plain.1, st.env, log) {
+                .Ok(q) => q,
+                .Err(e2) => return .Err(e_host_unavailable("cannot start ${exe}: ${io_kind_text(e2.kind)}").hint("Check that the sumi executable exists and is runnable.")),
+            }
+        },
+    }
+    let deadline: u64 = std.sys.Clock.now() + timeout_ms * 1000000
+    let exited_at: Option<u64> = .None
+    loop {
+        if connect_session_in(l, session, st.xdg) is .Some(fd) { return .Ok(fd) }
+        if exited_at is .None {
+            if p.poll() is .Some(st) { exited_at = .Some(std.sys.Clock.now()) }
+        }
+        if exited_at is .Some(t) {
+            // A concurrent daemon may have won the lock; give its socket a moment.
+            if std.sys.Clock.now() - t > 2000000000 {
+                let cause: Option<str> = last_error_line(log)
+                let st: str = match p.status { .Some(s) => describe_status(s), .None => "exited" }
+                let tail: str = match cause { .Some(x) => ": ${x}", .None => "" }
+                let e: SumiError = e_host_unavailable("the daemon for '${session}' exited at startup (${st})${tail}").hint("Read ${log}")
+                return .Err(match cause { .Some(x) => e.detail("daemon_error", jstr(x)), .None => e })
+            }
+        }
+        if std.sys.Clock.now() > deadline {
+            p.kill_group_and_reap()
+            return .Err(e_host_unavailable("the daemon for '${session}' did not open its socket within ${timeout_ms / 1000}s").hint("Read ${log}"))
+        }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+}
+
+/// Scopes are used where systemd-run works and no private cgroup cap holds this process.
+pub fn scopes_ok_here() -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process, CSys, std.os.Libc, std.sys.ProcSys } {
+    policy_from_env().scoped()
+}

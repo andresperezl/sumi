@@ -1,0 +1,304 @@
+namespace sumi
+
+// What `sumi guide`, `describe`, `search` and `--help` print.
+
+priv const MAX_ENUM_SHOWN: u64 = 5
+priv const MAX_RESULT_KEYS: u64 = 6
+
+/// Where names live that are not sumi commands.
+pub const ELSEWHERE: str = "Filters and effects are in gimp.filter.list {query}, GIMP procedures in gimp.pdb.search {query}, Inkscape actions in inkscape.action.list {query}."
+
+/// Every spec in registration order: session, gimp, inkscape, local.
+pub fn ordered_specs(r: Registry) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    for n in REGISTRATION_ORDER.lines() {
+        if r.get(n) is .Some(s) { out.push(s) }
+    }
+    out
+}
+
+pub fn spec_category(s: std.json.Value) -> str { jget_str(s, "category") ?? "" }
+pub fn spec_summary(s: std.json.Value) -> str { jget_str(s, "summary") ?? "" }
+
+pub fn mcp_tool_name(s: std.json.Value) -> str { spec_name(s).replace(".", "_") }
+
+/// The spec whose MCP tool is called `tool`.
+pub fn Registry.get_by_mcp_name(r: Registry, tool: str) -> Option<std.json.Value> {
+    for s in r.specs {
+        if mcp_tool_name(s) == tool { return .Some(s.clone()) }
+    }
+    .None
+}
+
+pub fn param_names(s: std.json.Value) -> Vec<str> { jkeys(jat(jat(s, "params"), "properties")) }
+
+/// Catalogue lookups need no document; with no session named they go to their own.
+pub fn lookup_session(cmd: str) -> Option<str> {
+    let catalog: Vec<str> = ["gimp.filter.list", "gimp.filter.describe", "gimp.font.list", "gimp.brush.list", "gimp.pdb.search", "gimp.pdb.describe", "inkscape.action.list", "inkscape.font.list"]
+    if !catalog.contains(cmd) { return .None }
+    let parts: Vec<str> = cmd.split(".")
+    .Some("lookup-${parts[0]}")
+}
+
+pub fn is_catalog_command(cmd: str) -> bool { lookup_session(cmd) is .Some(_) }
+
+/// Signature line, summary, first example and where to read more.
+pub fn short_text(spec: std.json.Value) -> str {
+    let name: str = spec_name(spec)
+    let s: str = "${name} ${signature(spec)}\n${spec_summary(spec)}\n"
+    let ex: Vec<std.json.Value> = jitems(jat(spec, "examples"))
+    if ex.len() > 0 {
+        s.push("e.g. ${jat(ex[0], "params").encode()}  (${jget_str(ex[0], "note") ?? ""})\n")
+    }
+    s.push("More: sumi describe ${name} --full; sumi guide\n")
+    s
+}
+
+/// Required `name:type`, then optional `name?:type`, then defaulted `name=default`, then `-> {result keys}`.
+pub fn signature(spec: std.json.Value) -> str {
+    let params: std.json.Value = jat(spec, "params")
+    let required: Vec<str> = []
+    for r in jitems(jat(params, "required")) { if r.as_str() is .Some(n) { required.push(n) } }
+    let props: std.json.Value = jat(params, "properties")
+    let parts: Vec<str> = []
+    let opt: Vec<str> = []
+    let def: Vec<str> = []
+    for k in jkeys(props) {
+        let v: std.json.Value = jat(props, k)
+        if required.contains(k) {
+            parts.push("${k}:${short_schema(v)}")
+        } else if jget(v, "default") is .Some(d) {
+            def.push("${k}=${d.encode()}")
+        } else {
+            opt.push("${k}?:${short_schema(v)}")
+        }
+    }
+    for o in opt { parts.push(o.clone()) }
+    for d in def { parts.push(d.clone()) }
+    "${std.text.join(parts, " ")} -> ${result_keys(jat(spec, "result"))}"
+}
+
+priv fn result_keys(result: std.json.Value) -> str {
+    let props: std.json.Value = jat(result, "properties")
+    if !jis_obj(props) { return "any" }
+    let all: Vec<str> = jkeys(props)
+    let keys: Vec<str> = []
+    for k in all { if keys.len() < MAX_RESULT_KEYS { keys.push(k.clone()) } }
+    if all.len() > MAX_RESULT_KEYS { keys.push("...") }
+    "{${std.text.join(keys, ",")}}"
+}
+
+priv fn short_schema(v: std.json.Value) -> str {
+    if jget(v, "enum") is .Some(values) {
+        let items: Vec<std.json.Value> = jitems(values)
+        if values.is_array() && items.len() <= MAX_ENUM_SHOWN {
+            let shown: Vec<str> = []
+            for x in items { shown.push(x.as_str() ?? x.encode()) }
+            return std.text.join(shown, "|")
+        }
+    }
+    match jget(v, "type") {
+        .Some(t) => {
+            if t.as_str() is .Some(name) { return short_type(name, v) }
+            if t.is_array() {
+                let shown: Vec<str> = []
+                for x in jitems(t) { if x.as_str() is .Some(n) { shown.push(short_type(n, v)) } }
+                return std.text.join(shown, "|")
+            }
+            "any"
+        },
+        .None => "any",
+    }
+}
+
+priv fn short_type(t: str, v: std.json.Value) -> str {
+    match t {
+        "string" => "str",
+        "integer" => "int",
+        "number" => "num",
+        "boolean" => "bool",
+        "null" => "null",
+        "array" => match jget(v, "items") {
+            .Some(items) => "[${short_schema(items)}]",
+            .None => "[..]",
+        },
+        "object" => {
+            let props: std.json.Value = jat(v, "properties")
+            let names: Vec<str> = jkeys(props)
+            if jis_obj(props) && names.len() > 0 { "{${std.text.join(names, ",")}}" } else { "{..}" }
+        },
+        _ => "any",
+    }
+}
+
+/// Commands that need a session, grouped by category (sorted), one line each.
+pub fn category_index(r: Registry) -> str {
+    let s: str = "Commands by category (sumi describe <command> for parameters):\n"
+    let specs: Vec<std.json.Value> = ordered_specs(r)
+    let cats: Vec<str> = []
+    for x in specs {
+        let c: str = spec_category(x)
+        if !cats.contains(c) { cats.push(c) }
+    }
+    cats.sort()
+    for c in cats {
+        let lines: str = ""
+        for x in specs {
+            if spec_category(x) == c && spec_scope(x) != "local" {
+                lines.push("  ${spec_name(x)}  ${spec_summary(x)}\n")
+            }
+        }
+        if lines.len() > 0 { s.push("\n${c}\n${lines}") }
+    }
+    s
+}
+
+pub fn help_text(r: Registry) -> str {
+    let v: str = version_number()
+    "sumi ${v} - warm headless GIMP and Inkscape sessions for agents\n\nUsage: sumi [--session NAME] [--runtime-dir DIR] [--no-spawn] [--pretty] <command> [--key value ...] [--json '{...}']\nsumi script FILE|- [--root DIR] [--module_paths DIR:DIR] [--params JSON] [--timeout_ms N] [--rollback]   (script.run)\nsumi guide [topic] | describe <command> [--full] | describe --errors | search <words> | doctor\nsumi <command> --help     one command's parameters\n\nSession: --session, else $$SUMI_SESSION, else 'default'. Values parse as JSON when the schema type is\nnot a string (--width 640, --points '[[0,0],[5,5]]'); a bare --flag is true. Relative paths are sent\nabsolute. stdout is one JSON document (the result, or {\"ok\":false,\"error\":...}); exit 0 ok, 1 failure,\n2 usage, 3 not found, 4 permission, 5 state, 6 host.\n\n${category_index(r)}"
+}
+
+/// "0.5.0": the version without the program name.
+pub fn version_number() -> str { std.text.strip_prefix(build_id(), "sumi ") ?? build_id() }
+
+/// The guide's `## ` headings.
+pub fn guide_topics() -> Vec<str> {
+    let out: Vec<str> = []
+    for l in GUIDE_MD.lines() {
+        if strip_prefix(l, "## ") is .Some(h) { out.push(h) }
+    }
+    out
+}
+
+/// One `## ` section, heading included: an exact case-insensitive match wins, else the first heading starting with the name.
+pub fn guide_topic(name: str) -> Option<str> {
+    let want: str = ascii_lower(name.trim())
+    if want.len() == 0 { return .None }
+    if guide_section(want, true) is .Some(s) { return .Some(s) }
+    guide_section(want, false)
+}
+
+priv fn guide_section(want: str, exact: bool) -> Option<str> {
+    let out: Option<str> = .None
+    for line in GUIDE_MD.lines() {
+        if strip_prefix(line, "## ") is .Some(h) {
+            if out is .Some(_) { break }
+            let l: str = ascii_lower(h)
+            let hit: bool = if exact { l == want } else { l.starts_with(want) }
+            if hit { out = .Some("") }
+        }
+        if out is .Some(o) { out = .Some("${o}${line}\n") }
+    }
+    out
+}
+
+priv fn synonym(w: str) -> Option<str> {
+    let clean: Vec<str> = ["minify", "minified", "optimise", "optimize", "optimised", "optimized", "svgo", "tidy", "compact"]
+    let color: Vec<str> = ["colour", "colours", "colors"]
+    let animate: Vec<str> = ["animated", "animation", "animations"]
+    if clean.contains(w) { return .Some("clean") }
+    if color.contains(w) { return .Some("color") }
+    if animate.contains(w) { return .Some("animate") }
+    .None
+}
+
+priv struct Field {
+    weight: u64
+    text: str
+}
+
+priv fn search_fields(s: std.json.Value) -> Vec<Field> {
+    let out: Vec<Field> = [
+        Field { weight: 6, text: ascii_lower(spec_name(s)) },
+        Field { weight: 4, text: ascii_lower(spec_summary(s)) },
+        Field { weight: 3, text: ascii_lower(spec_category(s)) },
+        Field { weight: 2, text: ascii_lower(jget_str(s, "description") ?? "") },
+    ]
+    for ex in jitems(jat(s, "examples")) {
+        out.push(Field { weight: 2, text: ascii_lower(jget_str(ex, "note") ?? "") })
+        out.push(Field { weight: 1, text: ascii_lower(jat(ex, "params").encode()) })
+    }
+    let props: std.json.Value = jat(jat(s, "params"), "properties")
+    for name in jkeys(props) {
+        out.push(Field { weight: 3, text: ascii_lower(name) })
+        schema_text(jat(props, name), mut out)
+    }
+    out
+}
+
+priv fn schema_text(schema: std.json.Value, mut out: Vec<Field>) {
+    if jget_str(schema, "description") is .Some(d) { out.push(Field { weight: 1, text: ascii_lower(d) }) }
+    for v in jitems(jat(schema, "enum")) {
+        if v.as_str() is .Some(t) { out.push(Field { weight: 2, text: ascii_lower(t) }) }
+    }
+    let props: std.json.Value = jat(schema, "properties")
+    for name in jkeys(props) {
+        out.push(Field { weight: 2, text: ascii_lower(name) })
+        schema_text(jat(props, name), mut out)
+    }
+    if jget(schema, "items") is .Some(items) { schema_text(items, mut out) }
+}
+
+priv struct Hit {
+    matched: u64
+    score: u64
+    name: str
+    spec: std.json.Value
+}
+
+/// Commands ranked by how many query words they contain, weighted by where; at most 20.
+pub fn search(r: Registry, query: str) -> Vec<std.json.Value> {
+    let words: Vec<str> = []
+    for w in std.text.split_whitespace(query) { words.push(ascii_lower(w)) }
+    let out: Vec<std.json.Value> = []
+    if words.len() == 0 { return out }
+    let hits: Vec<Hit> = []
+    for s in ordered_specs(r) {
+        let fields: Vec<Field> = search_fields(s)
+        let matched: u64 = 0
+        let score: u64 = 0
+        for w in words {
+            let alias: Option<str> = synonym(w)
+            let best: u64 = 0
+            for f in fields {
+                let hit: bool = f.text.contains(w) || match alias { .Some(a) => f.text.contains(a), .None => false }
+                if hit && f.weight > best { best = f.weight }
+            }
+            if best > 0 {
+                matched += 1
+                score += best
+            }
+        }
+        if matched > 0 { hits.push(Hit { matched, score, name: spec_name(s), spec: s.clone() }) }
+    }
+    hits.sort_by { a, b => b.matched.cmp(a.matched).then(b.score.cmp(a.score)).then(a.name.cmp(b.name)) }
+    for h in hits { if out.len() < 20 { out.push(h.spec.clone()) } }
+    out
+}
+
+priv struct Near {
+    d: u64
+    name: str
+}
+
+/// Up to three registered names within four edits of `name`.
+pub fn nearest_names(r: Registry, name: str) -> Vec<str> {
+    let v: Vec<Near> = []
+    for s in ordered_specs(r) {
+        let n: str = spec_name(s)
+        v.push(Near { d: std.text.damerau_levenshtein(n, name, 5) ?? 5, name: n })
+    }
+    v.sort_by { a, b => a.d.cmp(b.d).then(a.name.cmp(b.name)) }
+    let out: Vec<str> = []
+    for x in v { if x.d <= 4 && out.len() < 3 { out.push(x.name.clone()) } }
+    out
+}
+
+pub fn unknown_command_error(r: Registry, name: str) -> SumiError {
+    if name.starts_with("fs.") || name.starts_with("svg.") {
+        return e_unknown_command(name).hint("That is a function scripts have, not a command: see `sumi guide Scripts` (fs) and `sumi guide Inkscape` (svg).")
+    }
+    let near: Vec<str> = nearest_names(r, name)
+    if near.len() == 0 { return e_unknown_command(name).hint("Run `sumi --help` or `sumi search <words>`.") }
+    e_unknown_command(name).hint("Did you mean: ${std.text.join(near, ", ")}? (`sumi search <words>` finds commands.)")
+}

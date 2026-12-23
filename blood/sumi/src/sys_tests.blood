@@ -1,0 +1,25 @@
+namespace sumi
+
+test "the machine can be read" {
+    provide { std.sys.Host, std.sys.ProcSys, CSys, std.os.Libc } {
+        let d: (u64, u64) = disk_space("/var/tmp") ?? (0, 0)
+        assert d.0 > 1000000000 && d.1 > 0 && d.1 <= d.0
+        assert fs_in_memory("/dev/shm") && !fs_in_memory("/var/tmp")
+        assert memory_backed("/dev/shm/not/there") && !memory_backed("/var/tmp/not/there")
+        let m: (u64, u64) = machine_memory()
+        assert m.0 > 1000000000 && m.1 < m.0
+        assert process_use(current_pid()) > 0
+        assert uid() > 0
+        assert pid_alive(current_pid())
+    }
+}
+
+test "std replacements keep their old answers" {
+    assert hex16(std.hash.fnv1a(std.bytes.of_str("").view_of())) == "cbf29ce484222325"
+    assert hex16(std.hash.fnv1a(std.bytes.of_str("a").view_of())) == "af63dc4c8601ec8c"
+    assert hex16(0x0102u64) == "0000000000000102"
+    assert parse_decimal("1.5") == .Some(1.5) && parse_decimal("12") == .Some(12.0)
+    assert parse_decimal("1.") == .Some(1.0) && parse_decimal(".5") == .Some(0.5)
+    assert parse_decimal("1.2.3") == .None && parse_decimal("") == .None
+    assert std.path.normalize("/a/./b/../c/") == "/a/c"
+}

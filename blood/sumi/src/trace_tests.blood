@@ -1,0 +1,102 @@
+namespace sumi
+
+priv fn tpl() -> Placement { Placement { kx: 1.0, ky: 1.0, x: 0.0, y: 0.0, decimals: 3 } }
+
+priv fn tpath(d: str, aff: [f64; 4], pl: Placement) -> str {
+    match convert_path(d, aff, pl) { .Ok(t) => t.d, .Err(e) => "ERROR ${e.message}" }
+}
+
+test "trace: fixed-point formatting" {
+    assert(fmt_fixed(0, 3) == "0")
+    assert(fmt_fixed(1500, 3) == "1.5")
+    assert(fmt_fixed(-1500, 3) == "-1.5")
+    assert(fmt_fixed(-5, 3) == "-.005")
+    assert(fmt_fixed(12000, 3) == "12")
+    assert(fmt_fixed(7, 0) == "7")
+}
+
+test "trace: potrace's path goes into the target box" {
+    let aff: [f64; 4] = [0.0, 10.0, 0.01, -0.01]
+    match convert_path("M100 900 c0 -100 100 -100 100 0 l0 100 -100 0z", aff, tpl()) {
+        .Ok(t) => {
+            assert(t.subpaths == 1)
+            assert(t.nodes == 3)
+            assert(t.d.starts_with("M1 1c"))
+            assert(t.d.ends_with("z"))
+        },
+        .Err(_) => assert(false),
+    }
+    let p = Placement { kx: 2.0, ky: 3.0, x: 5.0, y: 7.0, decimals: 3 }
+    assert(tpath("M0 1000 l1000 0", aff, p) == "M5 7l20 0")
+}
+
+test "trace: rounding does not drift" {
+    let aff: [f64; 4] = [0.0, 10.0, 0.0003, -0.0003]
+    let b = std.text.Builder.new()
+    b.push_str("M0 0")
+    for _i in 0..1000 { b.push_str(" l1 0") }
+    let d: str = tpath(b.finish(), aff, tpl())
+    assert(!d.starts_with("ERROR"))
+    // 1000 steps of 0.0003 px sum to 0.3, not 1000 * round(0.0003) = 0
+    let at: u64 = std.text.find(d, "l") catch { _ => 0 }
+    let sum: f64 = 0.0
+    let k: u64 = 0
+    for w in std.text.split_whitespace(std.text.replace(d[at + 1..d.len()].clone(), "-", " -")) {
+        if k % 2 == 0 { sum = sum + (std.num.parse_f64(w) catch { _ => 99.0 }) }
+        k += 1
+    }
+    assert(k == 2000)
+    assert((sum - 0.3).abs() < 0.0006)
+}
+
+test "trace: only known commands pass" {
+    let aff: [f64; 4] = [0.0, 10.0, 0.01, -0.01]
+    for bad in ["M0 0 A1 1 0 0 1 2 2", "M0 0 q1 1 2 2", "M0 0 l1 1 <script>", "M0 0 l1", "l1 1", "M0 0 l1 1 \" onload=\"x", "M1e999 0", "", "z"] {
+        assert(tpath(bad, aff, tpl()).starts_with("ERROR"))
+    }
+}
+
+test "trace: the transform parser is strict" {
+    match trace_transform("translate(0.000000,30.000000) scale(0.010000,-0.010000)") {
+        .Some(a) => assert(a[0] == 0.0 && a[1] == 30.0 && a[2] == 0.01 && a[3] == -0.01),
+        .None => assert(false),
+    }
+    assert(trace_transform("translate(0,1) scale(1,1) rotate(3)") is .None)
+    assert(trace_transform("matrix(1 0 0 1 0 0)") is .None)
+    assert(trace_transform("translate(0,1) scale(nan,1)") is .None)
+}
+
+test "trace: the bitmap is packed most significant bit first" {
+    let v: Vec<u8> = [0u8, 255u8, 0u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 0u8]
+    for _i in 0..10 { v.push(255u8) }
+    let ink = Ink { width: 10, height: 2, value: v }
+    let (b, n): (Vec<u8>, u64) = trace_bitmap(ink, 0.5, false)
+    assert(std.text.from_utf8_lossy(b.view_of()[0..8]) == "P4\n10 2\n")
+    assert(n == 3)
+    assert(b.len() == 12)
+    assert(b[8] == 0b1010_0000u8 && b[9] == 0b0100_0000u8 && b[10] == 0u8 && b[11] == 0u8)
+    let (_b2, n2): (Vec<u8>, u64) = trace_bitmap(ink, 0.5, true)
+    assert(n2 == 17)
+}
+
+test "trace: potrace's arguments are fixed" {
+    let o: TraceOpts = match trace_opts(std.json.Value.parse("{\"path\":\"/x.png\",\"turdsize\":4,\"alphamax\":0.8,\"opttolerance\":0.5,\"optimize_curves\":false}") catch { _ => std.json.Value.Null }) {
+        .Ok(o) => o,
+        .Err(_) => { assert(false); return },
+    }
+    assert(std.text.join(potrace_args(o), " ") == "-b svg --flat -u 100 -t 4 -a 0.8000 -O 0.5000 -n -o -")
+}
+
+test "trace: children go in before the parent's end tag, a self-closed parent is opened" {
+    for (src, want) in [
+        ("<svg xmlns=\"http://www.w3.org/2000/svg\">\n  <g id=\"p\"/>\n</svg>", "<svg xmlns=\"http://www.w3.org/2000/svg\">\n  <g id=\"p\">\n    <path id=\"t\"/>\n  </g>\n</svg>"),
+        ("<svg xmlns=\"http://www.w3.org/2000/svg\"><g id=\"p\"><rect/>\n</g></svg>", "<svg xmlns=\"http://www.w3.org/2000/svg\"><g id=\"p\"><rect/>\n  <path id=\"t\"/>\n</g></svg>"),
+        ("<s:svg xmlns:s=\"http://www.w3.org/2000/svg\"><s:g id=\"p\"></s:g></s:svg>", "<s:svg xmlns:s=\"http://www.w3.org/2000/svg\"><s:g id=\"p\">\n  <s:path id=\"t\"/></s:g></s:svg>"),
+    ] {
+        let d: svgdom.Dom = svgdom.dom_parse(src) catch { _ => { assert(false); return } }
+        let p: u64 = svgdom.NONE
+        for e in svgdom.elements(d) { if svgdom.attr(d, e, "id") == .Some("p") { p = e } }
+        let got: str = match insert_children(src, d, p, ["<path id=\"t\"/>"]) { .Ok(t) => t, .Err(e) => e.message }
+        assert(got == want)
+    }
+}

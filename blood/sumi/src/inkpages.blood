@@ -1,0 +1,263 @@
+namespace sumi
+
+// One `inkscape:page` on its own: its area for PNG and previews, a document of its own for the other
+// formats. Pages are numbered from 1 in document order, as in the PDF; a document without pages is
+// one page, its own width and height.
+
+/// Elements that take a `transform` attribute; anything else drawn at the top is wrapped.
+priv const MOVABLE: [str; 15] = ["g", "a", "switch", "use", "image", "text", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "flowRoot", "foreignObject"]
+priv const DRAWN: [str; 16] = ["g", "a", "switch", "svg", "use", "image", "text", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "flowRoot", "foreignObject"]
+
+priv fn in_list15(name: str, l: [str; 15]) -> bool {
+    for x in l { if x == name { return true } }
+    false
+}
+priv fn in_list16(name: str, l: [str; 16]) -> bool {
+    for x in l { if x == name { return true } }
+    false
+}
+
+priv fn is_page(d: svgdom.Dom, e: u64) -> bool {
+    let name: str = d.nodes[e].name.clone()
+    let parts: Vec<str> = std.text.split(name, ":")
+    parts.len() == 2 && parts[1] == "page" && svgdom.prefix_ns(d, e, parts[0]) == .Some(svgdom.INKSCAPE_NS)
+}
+
+priv fn page_number(d: svgdom.Dom, e: u64, k: str) -> Option<f64> {
+    let .Some(raw) = svgdom.attr(d, e, k) else { return .None }
+    let v: str = raw.trim().clone()
+    let n: str = if v.ends_with("px") { v[0..v.len() - 2].clone() } else { v }
+    let x: f64 = try { std.num.parse_f64(n)? } catch { std.Malformed { .. } => return .None }
+    if x.is_finite() { .Some(x) } else { .None }
+}
+
+/// The `page` option or param: None when absent.
+pub fn page_wanted(v: std.json.Value) -> Result<Option<u64>, SumiError> {
+    match jget(v, "page") {
+        .None => .Ok(.None),
+        .Some(p) => {
+            if p.is_null() { return .Ok(.None) }
+            match p.as_u64() {
+                .Some(n) if n >= 1 => .Ok(.Some(n)),
+                _ => .Err(e_validation("page must be a whole number from 1")),
+            }
+        },
+    }
+}
+
+/// Every page as x, y, width, height in user units from the document's top left corner, which is how
+/// Inkscape reads them (the viewBox origin is not subtracted).
+priv fn page_list(svg: str) -> Result<Vec<[f64; 4]>, SumiError> needs { Tick } {
+    let out: Vec<[f64; 4]> = []
+    if !svg.contains(":page") { return .Ok(out) }
+    let d: svgdom.Dom = parse_checked(svg)?
+    let i: u64 = 0
+    for e in svgdom.elements(d) {
+        if Tick.stopped() != 0 { return .Err(e_stopped(Tick.stopped())) }
+        if !is_page(d, e) { continue }
+        i += 1
+        match (page_number(d, e, "width"), page_number(d, e, "height")) {
+            (.Some(w), .Some(h)) if w > 0.0 && h > 0.0 => out.push([page_number(d, e, "x") ?? 0.0, page_number(d, e, "y") ?? 0.0, w, h]),
+            _ => return .Err(e_validation("page ${i} has no positive width and height")),
+        }
+    }
+    .Ok(out)
+}
+
+/// Page `n` in user units: x, y (the document's coordinates), width, height.
+pub fn page_user_box(m: svgdom.Meta, svg: str, n: u64) -> Result<[f64; 4], SumiError> needs { Tick } {
+    page_box_of(m, page_list(svg)?, n)
+}
+
+priv fn page_box_of(m: svgdom.Meta, pages: Vec<[f64; 4]>, n: u64) -> Result<[f64; 4], SumiError> {
+    let (ox, oy): (f64, f64) = m.user_origin()
+    let count: u64 = std.num.max(pages.len(), 1)
+    if n > count {
+        let has: str = if count == 1 { "1 page" } else { "${count} pages" }
+        return .Err(e_validation("page ${n} does not exist: the document has ${has}").detail("pages", ju(count))
+            .hint(if pages.len() == 0 { "Without inkscape:page elements the document's own area is page 1." } else { "Pages are numbered from 1 in document order, as in the PDF." }))
+    }
+    if n - 1 < pages.len() {
+        let p: [f64; 4] = pages[n - 1]
+        return .Ok([ox + p[0], oy + p[1], p[2], p[3]])
+    }
+    let (w, h): (f64, f64) = m.user_size()
+    .Ok([ox, oy, w, h])
+}
+
+/// Every page for doc.inspect, in user units; empty without `inkscape:page`.
+pub fn pages_described(m: svgdom.Meta, svg: str) -> Vec<std.json.Value> needs { Tick } {
+    let out: Vec<std.json.Value> = []
+    let pages: Vec<[f64; 4]> = match page_list(svg) { .Ok(p) => p, .Err(_) => [] }
+    for n in 1..pages.len() + 1 {
+        if page_box_of(m, pages, n) is .Ok(b) {
+            let o = std.json.object()
+            o.push("x", jf(b[0]))
+            o.push("y", jf(b[1]))
+            o.push("width", jf(b[2]))
+            o.push("height", jf(b[3]))
+            out.push(o.finish())
+        }
+    }
+    out
+}
+
+/// Page `n` as an export area: x0, y0, x1, y1 in CSS px from the document's corner.
+pub fn page_px_area(m: svgdom.Meta, svg: str, n: u64) -> Result<[f64; 4], SumiError> needs { Tick } {
+    px_area_of(m, page_user_box(m, svg, n)?)
+}
+
+priv fn px_area_of(m: svgdom.Meta, b: [f64; 4]) -> Result<[f64; 4], SumiError> {
+    let (ux, uy): (f64, f64) = m.units_per_px()
+    let (ox, oy): (f64, f64) = m.user_origin()
+    let x0: f64 = (b[0] - ox) / ux
+    let y0: f64 = (b[1] - oy) / uy
+    .Ok([x0, y0, x0 + b[2] / ux, y0 + b[3] / uy])
+}
+
+/// Every page's export area, in order; the document's own area when it has no valid pages.
+pub fn page_px_areas(m: svgdom.Meta, svg: str) -> Vec<[f64; 4]> needs { Tick } {
+    let pages: Vec<[f64; 4]> = match page_list(svg) { .Ok(p) => p, .Err(_) => [] }
+    let out: Vec<[f64; 4]> = []
+    for n in 1..pages.len() + 1 {
+        let area: Result<[f64; 4], SumiError> = match page_box_of(m, pages, n) { .Ok(b) => px_area_of(m, b), .Err(e) => .Err(e) }
+        match area {
+            .Ok(a) => out.push(a),
+            .Err(_) => return [[0.0, 0.0, m.width_px, m.height_px]],
+        }
+    }
+    if out.len() == 0 { return [[0.0, 0.0, m.width_px, m.height_px]] }
+    out
+}
+
+priv fn page_num(v: f64) -> str { svgdom.fmt_num((v * 1e6).round() / 1e6) }
+
+priv fn page_length(old: Option<str>, px: f64) -> str {
+    let unit: Option<str> = match old {
+        .Some(o) => match svgdom.parse_length(o) {
+            .Some((_, u)) if u.len() > 0 && u != "px" && svgdom.unit_to_px(u) is .Some(_) => .Some(u),
+            _ => .None,
+        },
+        .None => .None,
+    }
+    match unit {
+        .Some(u) => "${page_num(px / (svgdom.unit_to_px(u) ?? 1.0))}${u}",
+        .None => page_num(px),
+    }
+}
+
+priv fn referenced(svg: str, id: str) -> bool {
+    svg.contains("#${id}\"") || svg.contains("#${id}'") || svg.contains("#${id})")
+}
+
+priv fn off_page(svg: str, d: svgdom.Dom, e: u64, boxes: Map<str, [f64; 4]>, area: [f64; 4]) -> bool {
+    let .Some(id) = svgdom.attr(d, e, "id") else { return false }
+    if referenced(svg, id) { return false }
+    let .Some(b) = boxes.get_cloned(id) else { return false }
+    b[0] >= area[2] || b[1] >= area[3] || b[0] + b[2] <= area[0] || b[1] + b[3] <= area[1]
+}
+
+priv fn is_layer(d: svgdom.Dom, e: u64) -> bool {
+    svgdom.local_name(d, e) == "g" && svgdom.attr_ns(d, e, svgdom.INKSCAPE_NS, "groupmode") == .Some("layer")
+}
+
+priv fn drop_off_page(svg: str, d: svgdom.Dom, layer: u64, boxes: Map<str, [f64; 4]>, area: [f64; 4], mut edits: Vec<svgdom.Edit>) {
+    for c in d.nodes[layer].kids {
+        if d.nodes[c].kind != svgdom.ELEMENT || !in_list16(svgdom.local_name(d, c), DRAWN) { continue }
+        if off_page(svg, d, c, boxes, area) {
+            let (a, b): (u64, u64) = svgdom.elem_range(d, c)
+            edits.push(svgdom.Edit { start: a, end: b, with: "" })
+        } else if is_layer(d, c) {
+            drop_off_page(svg, d, c, boxes, area, mut edits)
+        }
+    }
+}
+
+priv fn span_of(svg: str, d: svgdom.Dom, e: u64, name: str) -> Option<svgdom.AttrSpan> {
+    for s in svgdom.attr_spans(svg, d, e) { if s.name == name { return .Some(s.clone()) } }
+    .None
+}
+
+/// The value range of a span: inside the quotes.
+priv fn value_range(svg: str, s: svgdom.AttrSpan) -> (u64, u64) {
+    let v: [u8] = svg
+    let i: u64 = s.start
+    while i < s.end && v[i] != '"' && v[i] != '\'' { i += 1 }
+    (i + 1, s.end - 1)
+}
+
+/// `svg` as a document of page `n` alone: its size, a viewBox from 0,0, the drawing moved onto it and
+/// no `inkscape:page`. What lies wholly off the page is left out, when it is not referenced; `boxes`
+/// are visual bounds in CSS px.
+pub fn page_document(svg: str, m: svgdom.Meta, n: u64, boxes: Map<str, [f64; 4]>) -> Result<str, SumiError> needs { Tick } {
+    let ub: [f64; 4] = page_user_box(m, svg, n)?
+    let area: [f64; 4] = page_px_area(m, svg, n)?
+    let d: svgdom.Dom = parse_checked(svg)?
+    let root: u64 = svgdom.NONE
+    for k in d.nodes[0].kids { if root == svgdom.NONE && d.nodes[k].kind == svgdom.ELEMENT { root = k } }
+    let edits: Vec<svgdom.Edit> = []
+    let (ux, uy): (f64, f64) = m.units_per_px()
+    let rt_end: u64 = d.nodes[root].tag_end - 1
+    let tag_end: u64 = if svg[0..rt_end].ends_with("/") { rt_end - 1 } else { rt_end }
+    let added: str = ""
+    let wanted: Vec<(str, str)> = [("width", page_length(svgdom.attr(d, root, "width"), ub[2] / ux)),
+        ("height", page_length(svgdom.attr(d, root, "height"), ub[3] / uy)), ("viewBox", "0 0 ${page_num(ub[2])} ${page_num(ub[3])}")]
+    for kv in wanted {
+        match span_of(svg, d, root, kv.0) {
+            .Some(s) => {
+                let (a, b): (u64, u64) = value_range(svg, s)
+                edits.push(svgdom.Edit { start: a, end: b, with: kv.1.clone() })
+            },
+            .None => added = "${added} ${kv.0}=\"${kv.1}\"",
+        }
+    }
+    if added.len() > 0 { edits.push(svgdom.Edit { start: tag_end, end: tag_end, with: added }) }
+    for e in svgdom.elements(d) {
+        if Tick.stopped() != 0 { return .Err(e_stopped(Tick.stopped())) }
+        if is_page(d, e) {
+            let (a, b): (u64, u64) = svgdom.elem_range(d, e)
+            edits.push(svgdom.Edit { start: a, end: b, with: "" })
+        }
+    }
+    let css_moves: bool = false
+    for e in svgdom.elements(d) {
+        if Tick.stopped() != 0 { return .Err(e_stopped(Tick.stopped())) }
+        if svgdom.local_name(d, e) == "style" {
+            for k in d.nodes[e].kids { if d.nodes[k].data.contains("transform") { css_moves = true } }
+        }
+    }
+    let shift: str = "translate(${page_num(0.0 - ub[0])} ${page_num(0.0 - ub[1])})"
+    let moved: bool = ub[0] != 0.0 || ub[1] != 0.0
+    for c in d.nodes[root].kids {
+        if d.nodes[c].kind != svgdom.ELEMENT { continue }
+        let name: str = svgdom.local_name(d, c)
+        if !in_list16(name, DRAWN) { continue }
+        let (cs, ce): (u64, u64) = svgdom.elem_range(d, c)
+        if off_page(svg, d, c, boxes, area) {
+            edits.push(svgdom.Edit { start: cs, end: ce, with: "" })
+            continue
+        }
+        if is_layer(d, c) { drop_off_page(svg, d, c, boxes, area, mut edits) }
+        if !moved { continue }
+        let styled: bool = (svgdom.attr(d, c, "style") ?? "").contains("transform")
+        let tag: str = d.nodes[c].name.clone()
+        if in_list15(name, MOVABLE) && !styled && !css_moves {
+            match span_of(svg, d, c, "transform") {
+                .Some(s) => {
+                    let (a, b): (u64, u64) = value_range(svg, s)
+                    edits.push(svgdom.Edit { start: a, end: b, with: svgdom.xml_escape("${shift} ${s.value}") })
+                },
+                .None => {
+                    let at: u64 = cs + 1 + tag.len()
+                    edits.push(svgdom.Edit { start: at, end: at, with: " transform=\"${shift}\"" })
+                },
+            }
+        } else {
+            let parts: Vec<str> = std.text.split(tag, ":")
+            let prefix: str = if parts.len() > 1 { "${parts[0]}:" } else { "" }
+            edits.push(svgdom.Edit { start: cs, end: cs, with: "<${prefix}g transform=\"${shift}\">" })
+            edits.push(svgdom.Edit { start: ce, end: ce, with: "</${prefix}g>" })
+        }
+    }
+    .Ok(svgdom.apply_edits(svg, edits))
+}

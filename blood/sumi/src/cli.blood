@@ -1,0 +1,317 @@
+namespace sumi
+
+// The command line: `sumi [globals] <command> [--key value ...]`.
+
+/// A reader that stops early, like `| head`, is not an error.
+pub fn put(text: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out(std.bytes.of_str(text)) catch { std.sys.IoError { .. } => {} }
+}
+
+/// One JSON line; whether somebody still reads.
+pub fn put_line(v: std.json.Value) -> bool needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out(std.bytes.of_str("${int_form(v).encode()}\n")) catch { std.sys.IoError { .. } => return false }
+    true
+}
+
+pub fn emit(v: std.json.Value, pretty: bool) needs { std.sys.Stdio } {
+    let w: std.json.Value = int_form(v)
+    let s: str = if pretty { std.json.encode_pretty(w) } else { w.encode() }
+    put("${s}\n")
+}
+
+/// The status an error exits with: its own code's, a script's failed host call included.
+pub fn exit_status(e: SumiError) -> i32 { e.exit_code() }
+
+priv fn hex_lower(n: u32) -> str {
+    let digits: str = "0123456789abcdef"
+    if n == 0 { return "0" }
+    let out: str = ""
+    let v: u32 = n
+    while v > 0 {
+        let d: u64 = (v & 15).to_u64()
+        out = "${std.text.from_utf8_lossy(std.bytes.of_str(digits).view_of()[d..d + 1])}${out}"
+        v = v >> 4
+    }
+    out
+}
+
+/// Names from documents and files end up in messages; none of them may steer the terminal.
+pub fn printable(s: str) -> str {
+    let out: str = ""
+    for c in s.chars() {
+        let control: bool = c < 0x20 || (c >= 0x7f && c < 0xa0)
+        if control && c != '\n' && c != '\t' {
+            if c == '\r' { out.push("\\r") } else { out.push("\\u{${hex_lower(c)}}") }
+        } else {
+            out.push_char(c)
+        }
+    }
+    out
+}
+
+pub fn fail_with(e: SumiError, pretty: bool) -> u8 needs { std.sys.Stdio } {
+    let o = std.json.object()
+    o.push("ok", jbool(false))
+    o.push("error", e.to_json())
+    emit(o.finish(), pretty)
+    std.sys.Stdio.eprintln("error: ${e.code}: ${printable(e.message)}")
+    if e.fix_hint is .Some(h) { std.sys.Stdio.eprintln("fix: ${printable(h)}") }
+    exit_status(e).to_u8()
+}
+
+pub struct Globals {
+    pub session: Option<str> = .None
+    pub runtime_dir: Option<str> = .None
+    pub no_spawn: bool = false
+    pub pretty: bool = false
+}
+
+/// The value of `--name VALUE` anywhere in `args`.
+pub fn flag_value(args: Vec<str>, name: str) -> Option<str> {
+    for i in 0..args.len() {
+        if args[i] == name && i + 1 < args.len() { return .Some(args[i + 1].clone()) }
+    }
+    .None
+}
+
+pub fn layout_for(dir: Option<str>) -> Layout needs { std.sys.Env } {
+    match dir { .Some(d) => Layout { root: d.clone() }, .None => layout_from_env() }
+}
+
+/// `sumi ARGS...`: its exit status.
+pub fn cli_main(args: Vec<str>) -> u8 needs { std.sys.Host, std.sys.ProcSys, CSys, std.os.Libc, std.sys.Unix, std.sys.Clock, std.tasks.Tasks } {
+    let reg: Registry = registry_load()
+    let g: Globals = Globals {}
+    // Global options come before the command.
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        let name: str = a.clone()
+        let inline: Option<str> = .None
+        if a.starts_with("--") {
+            if (try a.find("=")).ok() is .Some(at) {
+                name = std.text.from_utf8_lossy(std.bytes.of_str(a).view_of()[0..at])
+                inline = .Some(std.text.from_utf8_lossy(std.bytes.of_str(a).view_of()[at + 1..a.len()]))
+            }
+        }
+        if name == "--session" || name == "--runtime-dir" {
+            let v: Option<str> = match inline {
+                .Some(x) => .Some(x),
+                .None => {
+                    i += 1
+                    if i < args.len() { .Some(args[i].clone()) } else { .None }
+                },
+            }
+            let .Some(value) = v else { return fail_with(e_validation("${name} needs a value"), g.pretty) }
+            if name == "--session" { g.session = .Some(value) } else { g.runtime_dir = .Some(value) }
+        } else if name == "--no-spawn" {
+            g.no_spawn = true
+        } else if name == "--pretty" {
+            g.pretty = true
+        } else if name == "--version" || name == "-V" {
+            put("${build_id()}\n")
+            return 0
+        } else if name == "--help" || name == "-h" || name == "help" {
+            put(help_text(reg))
+            return 0
+        } else {
+            break
+        }
+        i += 1
+    }
+    if i >= args.len() {
+        put(help_text(reg))
+        return 0
+    }
+    let cmd: str = args[i].clone()
+    let rest: Vec<str> = args.slice(i + 1, args.len())
+    if cmd == "daemon" {
+        if rest.contains("--help") || rest.contains("-h") {
+            put("sumi daemon --session NAME [--runtime-dir DIR]\nServes one session. Started by sumi itself; you do not need to run it.\n")
+            return 0
+        }
+        return daemon_main(g.session, g.runtime_dir, rest)
+    }
+    if cmd == "mcp" {
+        let fwd: Vec<str> = [cmd.clone()]
+        if g.session is .Some(s) {
+            fwd.push("--session")
+            fwd.push(s)
+        }
+        if g.runtime_dir is .Some(d) {
+            fwd.push("--runtime-dir")
+            fwd.push(d)
+        }
+        for r in rest { fwd.push(r.clone()) }
+        let out: Result<(), SumiError> = mcp_cli(reg, fwd)
+        return match out {
+            .Ok(()) => 0,
+            .Err(e) => fail_with(e, g.pretty),
+        }
+    }
+    match run_command(reg, cmd, rest, mut g) {
+        .Ok(code) => code,
+        .Err(e) => fail_with(e, g.pretty),
+    }
+}
+
+priv fn mcp_cli(reg: Registry, args: Vec<str>) -> Result<(), SumiError> needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, std.sys.Unix, std.tasks.Tasks } {
+    let args_mcp: McpArgs = McpArgs {
+        runtime: layout_for(flag_value(args, "--runtime-dir")),
+        default_session: flag_value(args, "--session"),
+        no_output_schema: args.contains("--no-output-schema"),
+        no_card: args.contains("--no-card"),
+    }
+    run_mcp_stdio(reg, args_mcp)
+}
+
+priv fn read_stdin_all() -> Result<str, SumiError> needs { std.sys.Stdio } {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    let ok: bool = try {
+        while std.sys.Stdio.read_in(mut b)? > 0 {}
+        true
+    } catch { std.sys.IoError { kind, .. } => return .Err(e_io("reading script from stdin: ${io_kind_text(kind)}")) }
+    if !ok { return .Err(e_io("reading script from stdin")) }
+    .Ok(std.text.from_utf8_lossy(b.view_of()))
+}
+
+pub fn current_dir() -> Result<str, SumiError> needs { std.sys.Fs } {
+    let d: str = std.sys.Fs.read_link("/proc/self/cwd") catch { std.sys.IoError { kind, .. } => return .Err(e_io("current dir: ${io_kind_text(kind)}")) }
+    .Ok(d)
+}
+
+priv fn put_text(t: str) needs { std.sys.Stdio } {
+    put(t)
+    if !t.ends_with("\n") { put("\n") }
+}
+
+priv fn run_command(reg: Registry, cmd_in: str, rest: Vec<str>, mut g: Globals) -> Result<u8, SumiError> needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, std.sys.Unix } {
+    let cmd: str = if cmd_in == "script" { "script.run" } else { cmd_in.clone() }
+    let .Some(spec) = reg.get(cmd) else { return .Err(unknown_command_error(reg, cmd)) }
+    // `describe --errors` is a view of the command line, not a parameter.
+    if cmd == "describe" && rest.contains("--errors") {
+        put(ERRORS_TEXT)
+        return .Ok(0)
+    }
+    let parsed: Parsed = parse_args(.Some(spec.clone()), rest)?
+    g.pretty = g.pretty || parsed.pretty
+    g.no_spawn = g.no_spawn || parsed.no_spawn
+    if parsed.session is .Some(s) { g.session = .Some(s) }
+    if parsed.runtime_dir is .Some(d) { g.runtime_dir = .Some(d) }
+    if parsed.help {
+        put(short_text(spec))
+        return .Ok(0)
+    }
+    let p: std.json.Value = parsed.params
+    let pos: Vec<str> = parsed.positionals
+    let key: Option<(str, bool)> = match cmd {
+        "script.run" => .Some(("path", false)),
+        "guide" => .Some(("topic", true)),
+        "describe" => .Some(("command", false)),
+        "search" => .Some(("query", true)),
+        _ => .None,
+    }
+    match key {
+        .Some(k) => {
+            if pos.len() > 0 {
+                if !k.1 && pos.len() > 1 { return .Err(e_validation("unexpected argument '${pos[1]}'")) }
+                let value: str = std.text.join(pos, " ")
+                if cmd == "script.run" && value == "-" {
+                    p = jset(p, "code", jstr(read_stdin_all()?))
+                } else {
+                    p = jset(p, k.0, jstr(value))
+                }
+            }
+        },
+        .None => {
+            if pos.len() > 0 {
+                return .Err(e_validation("unexpected argument '${pos[0]}'; parameters are --key value").hint("Run `sumi describe ${cmd}`."))
+            }
+        },
+    }
+    if cmd == "describe" && !jhas(p, "command") {
+        put(category_index(reg))
+        return .Ok(0)
+    }
+    let cwd: str = current_dir()?
+    let params: std.json.Value = absolutize_paths(spec, p, cwd)
+    let local: bool = spec_scope(spec) == "local"
+    // The daemon checks the rest: it knows first whether the session is of the right kind.
+    if local { check_params(spec, params)? }
+    let rt: Layout = layout_for(g.runtime_dir)
+    let session: Option<str> = match g.session {
+        .Some(s) => .Some(s.clone()),
+        .None => match std.sys.Env.var("SUMI_SESSION") { .Some(s) if s.len() > 0 => .Some(s), _ => .None },
+    }
+    if local {
+        match cmd {
+            "guide" => put_text(guide_cmd(params)?),
+            "describe" => {
+                let name: str = jget_str(params, "command") ?? ""
+                let .Some(s) = reg.get(name) else { return .Err(unknown_command_error(reg, name)) }
+                if jget_bool(params, "full") ?? false { emit(s, g.pretty) } else { put_text(short_text(s)) }
+            },
+            "search" => put_text(search_text(reg, jget_str(params, "query") ?? "")),
+            "session.list" => {
+                let l: (Vec<std.json.Value>, u64) = visible_sessions(rt, ClientEnv.read(), jget_bool(params, "all") ?? false)
+                let o = std.json.object()
+                o.push("sessions", jlist(l.0))
+                o.push("hidden", ju(l.1))
+                emit(o.finish(), g.pretty)
+            },
+            "session.stop_all" => {
+                let o = std.json.object()
+                o.push("stopped", jstrs(stop_all(rt, ClientEnv.read())?))
+                emit(o.finish(), g.pretty)
+            },
+            "session.history" => emit(session_history(rt, session ?? "default", params)?, g.pretty),
+            "session.watch" => {
+                let all: bool = jget_bool(params, "all") == .Some(true)
+                if all && g.session is .Some(_) { return .Err(e_validation("pass --all or --session, not both")) }
+                let only: Option<str> = if all { .None } else { .Some(session ?? "default") }
+                watch_to_stdout(rt, only)?
+            },
+            "doctor" => {
+                let d: (std.json.Value, bool) = doctor(rt)
+                emit(d.0, g.pretty)
+                return .Ok(if d.1 { 0 } else { EXIT_HOST.to_u8() })
+            },
+            other => return .Err(e_internal("${other} is not implemented")),
+        }
+        return .Ok(0)
+    }
+    let target: str = session ?? (lookup_session(cmd) ?? "default")
+    let result: std.json.Value = client_run_reading(reg, rt, ClientEnv.read(), target, g.no_spawn, cmd, params, origin_from_env(), .None, true)?
+    emit(result, g.pretty)
+    // The round stands, so the status stays 0; a build script should still see it.
+    if jget(jat(result, "post"), "error") is .Some(e) {
+        std.sys.Stdio.eprintln("warning: the round was committed but post failed: ${jget_str(e, "code") ?? ""}: ${printable(jget_str(e, "message") ?? "")}")
+    }
+    .Ok(0)
+}
+
+pub fn guide_cmd(params: std.json.Value) -> Result<str, SumiError> {
+    let .Some(t) = jget_str(params, "topic") else { return .Ok(GUIDE_MD) }
+    match guide_topic(t) {
+        .Some(s) => .Ok(s),
+        .None => .Err(e_not_found("no guide topic '${t}'").hint("Topics: ${std.text.join(guide_topics(), ", ")}.")),
+    }
+}
+
+priv fn pad_right(s: str, n: u64) -> str {
+    let out: str = s.clone()
+    let k: u64 = char_count(s)
+    while k < n {
+        out.push(" ")
+        k += 1
+    }
+    out
+}
+
+pub fn search_text(reg: Registry, q: str) -> str {
+    let hits: Vec<std.json.Value> = search(reg, q)
+    if hits.len() == 0 { return "no commands match '${q}'; `sumi --help` lists them all. ${ELSEWHERE}\n" }
+    let s: str = ""
+    for h in hits { s.push("${pad_right(spec_name(h), 22)} ${spec_summary(h)}\n") }
+    s
+}

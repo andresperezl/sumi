@@ -1,0 +1,558 @@
+namespace sumi
+
+priv const MAX_LINE: u64 = 268_435_456
+pub const BRIDGE_PROTOCOL_VERSION: u64 = 1
+
+/// What runs between slices of a long wait: keepalives, new connections, the memory guard.
+pub shareable service Tick {
+    fn tick()
+    /// From now until `disarm`, the memory guard looks during ticks, for a script that runs.
+    fn arm(p: MemoryPolicy, g: GuardState)
+    fn disarm() -> Option<GuardState>
+    /// What the script's clock adds to the time: nothing, or enough to pass every deadline once
+    /// the guard wants the script to end. Also ticks now and then.
+    fn script_clock() -> u64
+    /// How long a wait may block before the next tick is due.
+    fn wait_ns() -> u64
+    /// The I/O loop: when the guard looks next, and the look itself.
+    fn look_in_ns() -> u64
+    fn io_look()
+    /// The I/O task tells the round to stop (STOP_CANCEL, STOP_GUARD, STOP_SHUTDOWN); the first
+    /// reason wins and the script's clock then passes every deadline.
+    fn stop(why: u8)
+    /// Clears the flag at a round's start and end; whether a stop had come.
+    fn take_cancel() -> bool
+    /// Why the running round was told to stop, or STOP_NONE; does not clear it.
+    fn stopped() -> u8
+    /// A PNG of `img`, encoded where a stop can leave it: the round stops waiting on a stop
+    /// (STOPPED) and the bytes made after that are thrown away.
+    fn encode_png(move img: image.Image) -> Result<Vec<u8>, SumiError>
+    /// What the I/O task needs to answer a round that it ends itself: the script's deadline
+    /// (monotonic ns, 0 for none), its timeout and what the memory guard's answer reads.
+    fn round_facts(deadline_ns: u64, timeout_ms: u64, ctx: MemoryCtx)
+    fn deadline_ns() -> u64
+    /// Test only (`SUMI_TEST_DEAF_SCRIPT`): the time the script's clock is held at, or 0.
+    fn script_held() -> u64
+    /// The answer for a round ended after the guard stopped its script, or past its deadline.
+    fn guard_answer() -> Option<SumiError>
+    fn timeout_answer() -> SumiError
+}
+
+/// A PNG to make apart from the executor (`encoder`), and what came of it.
+pub struct EncodeJob {
+    pub id: u64
+    pub img: image.Image
+}
+
+pub struct Encoded {
+    pub id: u64
+    pub bytes: Vec<u8> = []
+    pub failed: bool = false
+}
+
+/// The PNG encoder Blood's image library offers cannot be interrupted, so it runs here until `jobs` closes.
+pub fn encoder(jobs: std.sync.Channel<EncodeJob>, done: std.sync.Channel<Encoded>) {
+    loop {
+        let j: EncodeJob = std.sync.Channel.recv(jobs) catch { _ => return }
+        let r: Encoded = try { Encoded { id: j.id, bytes: image.png_encode(j.img)? } } catch { _ => Encoded { id: j.id, failed: true } }
+        let _s = done.send(r)
+    }
+}
+
+pub fn png_failed() -> SumiError { e_io("cannot encode PNG") }
+
+pub const STOP_NONE: u8 = 0
+/// session.cancel, session.close, session.stop_all, MCP notifications/cancelled.
+pub const STOP_CANCEL: u8 = 1
+pub const STOP_GUARD: u8 = 2
+/// SIGTERM.
+pub const STOP_SHUTDOWN: u8 = 3
+
+/// How often a running script lets the daemon serve its connections and look at memory.
+pub const SCRIPT_TICK_NS: u64 = 50_000_000
+pub const SCRIPT_STOP_JUMP_NS: u64 = 1u64 << 60u64
+
+pub layer Tick.Quiet: Tick {
+    fn tick() {}
+    fn arm(_p: MemoryPolicy, _g: GuardState) {}
+    fn disarm() -> Option<GuardState> { .None }
+    fn script_clock() -> u64 { 0 }
+    fn wait_ns() -> u64 { 100_000_000 }
+    fn look_in_ns() -> u64 { 250_000_000 }
+    fn io_look() {}
+    fn stop(_why: u8) {}
+    fn take_cancel() -> bool { false }
+    fn stopped() -> u8 { STOP_NONE }
+    fn encode_png(move img: image.Image) -> Result<Vec<u8>, SumiError> {
+        let bytes: Vec<u8> = image.png_encode(img) catch { _ => return .Err(png_failed()) }
+        .Ok(bytes)
+    }
+    fn round_facts(_deadline_ns: u64, _timeout_ms: u64, _ctx: MemoryCtx) {}
+    fn deadline_ns() -> u64 { 0 }
+    fn script_held() -> u64 { 0 }
+    fn guard_answer() -> Option<SumiError> { .None }
+    fn timeout_answer() -> SumiError { e_timeout("script exceeded its timeout") }
+}
+
+/// The error of work a stop ended: the round's CANCELLED, the reason in details.
+pub fn e_stopped(reason: u8) -> SumiError { e_cancelled(svgdom.stop_reason_text(reason)).detail("stop_reason", ju(reason.to_u64())) }
+
+/// svgdom's long work ends when the daemon's stop says so.
+pub layer TickStop: svgdom.Stop needs { Tick } {
+    fn reason() -> u8 { Tick.stopped() }
+}
+
+/// A process we started and manage by number, its exit status once known.
+pub struct Proc {
+    pub pid: u64
+    pub status: Option<i32> = .None
+    pub reaped: bool = false
+}
+
+/// Raw wait status as Rust prints it: "signal N" or "exit code N".
+pub fn describe_status(st: i32) -> str {
+    let sig: i32 = st & 0x7f
+    if sig != 0 && sig != 0x7f { return "signal ${sig}" }
+    "exit code ${(st >> 8) & 0xff}"
+}
+
+pub fn status_signal(st: i32) -> Option<i32> {
+    let sig: i32 = st & 0x7f
+    if sig != 0 && sig != 0x7f { .Some(sig) } else { .None }
+}
+
+/// The exit status, reaping it, once the process has ended.
+pub fn Proc.poll(mut p: Proc) -> Option<i32> needs { std.sys.ProcSys } {
+    if p.reaped { return p.status }
+    let s: std.sys.SpawnStatus = std.sys.SpawnStatus { value: 0 }
+    let r: i32 = std.sys.ProcSys.wait(p.pid.to_i32(), mut s, std.sys.WNOHANG) catch { std.os.Errno { .. } => {
+        p.reaped = true
+        return p.status
+    } }
+    if r == p.pid.to_i32() {
+        p.reaped = true
+        p.status = .Some(s.value)
+    }
+    p.status
+}
+
+/// SIGKILL the whole group and reap the leader.
+pub fn Proc.kill_group_and_reap(mut p: Proc) needs { std.sys.ProcSys, CSys, std.sys.Clock, std.os.Libc } {
+    if !p.reaped { kill_group(p.pid) }
+    let until: u64 = std.sys.Clock.now() + 2_000_000_000
+    while !p.reaped && std.sys.Clock.now() < until {
+        if p.poll() is .None { std.sys.Clock.sleep(std.time.millis(2)) }
+    }
+}
+
+/// Spawn `program` in a process group of its own, output to `log`, and let go of it.
+pub fn spawn_detached(program: str, args: Vec<str>, env: Vec<str>, log: str) -> Result<Proc, std.sys.IoError> needs { std.sys.Process } {
+    let cmd = std.sys.Command {
+        program: program.clone(), args: args.clone(), cwd: "/", env: .Some(env.clone()),
+        stdout: std.sys.Stream.File { path: log.clone(), append: true },
+        stderr: std.sys.Stream.File { path: log.clone(), append: true },
+        timeout_ns: 0,
+    }
+    let opts = std.sys.SpawnOptions {
+        stdin: std.sys.StdinMode.Null,
+        stdout: std.sys.Stream.File { path: log.clone(), append: true },
+        stderr: std.sys.Stream.File { path: log.clone(), append: true },
+        own_group: true, reset_sigpipe: true,
+    }
+    let child: std.sys.IoChild = std.sys.spawn_io(cmd, opts) catch { std.sys.IoError { kind, path } => return .Err(std.sys.IoError { kind, path }) }
+    match move std.sys.IoChild.detach(move child) {
+        .Ok(pid) => .Ok(Proc { pid: pid.to_u64() }),
+        .Err(d) => {
+            let std.sys.IoDetachError { child: c, error: e } = d
+            std.sys.IoChild.abort(move c)
+            .Err(e)
+        },
+    }
+}
+
+/// The environment of this process with `extra` set over it and `drop` removed.
+pub fn env_with(extra: Vec<str>, drop: Vec<str>) -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = []
+    for kv in std.sys.Env.vars() {
+        let clash: bool = false
+        for e in extra { if e.starts_with("${kv.0}=") { clash = true } }
+        for d in drop { if kv.0 == d { clash = true } }
+        if !clash { out.push("${kv.0}=${kv.1}") }
+    }
+    for e in extra { out.push(e.clone()) }
+    out
+}
+
+pub fn log_tail(path: str) -> str needs { std.sys.Fs } {
+    let b: Vec<u8> = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return "" }
+    let start: u64 = if b.len() > 2000 { b.len() - 2000 } else { 0 }
+    std.text.from_utf8_lossy(b.view_of()[start..b.len()])
+}
+
+/// One running gimp-console process and its bridge connection.
+pub struct Host {
+    pub proc: Proc
+    pub fd: i32 = -1
+    pub pending: std.bytes.Bytes
+    pub next_id: u64 = 1
+    pub dead: bool = false
+    pub ops: Vec<str> = []
+    pub gimp_version: str = ""
+    pub load_errors: Option<std.json.Value> = .None
+    pub log: str
+    pub log_seen: u64 = 0
+    pub unit: Option<str> = .None
+    pub oom_before: Option<u64> = .None
+}
+
+pub struct LaunchSpec {
+    pub reproducible: bool
+    pub binary: str
+    pub bridge_dir: str
+    pub profile: str
+    pub sock: str
+    pub log: str
+    pub startup_timeout_ms: u64
+    pub host_tmp: str
+    pub data_home: str
+    pub doc_limit: Option<u64> = .None
+    pub scoped: bool = false
+    pub session_limit: Option<u64> = .None
+}
+
+pub fn gimp_console_args(bridge_dir: str) -> Vec<str> {
+    let dir: str = std.text.replace(std.text.replace(bridge_dir, "\\", "\\\\"), "'", "\\'")
+    ["-i", "-n", "--no-splash", "-c", "--batch-interpreter=python-fu-eval", "-b",
+     "import sys; sys.path.insert(0, '${dir}'); import sumi_bridge.server as s; s.main()", "--quit"]
+}
+
+/// Maps an error object from the bridge to a SumiError; unknown codes become HOST_ERROR.
+pub fn map_bridge_error(e: std.json.Value) -> SumiError {
+    let code: str = jget_str(e, "code") ?? ""
+    let message: str = jget_str(e, "message") ?? "the GIMP bridge reported an error without a message"
+    let details: std.json.Value = jat(e, "details")
+    let known: bool = default_fix_hint(code) != default_fix_hint("") || code == "INTERNAL_ERROR"
+    if known {
+        let out: SumiError = err(code, message)
+        if jget_str(details, "fix") is .Some(fix) { out = out.hint(fix) }
+        if details.is_null() { return out }
+        return out.with_details(details)
+    }
+    let out: SumiError = e_host(message).detail("bridge_code", jstr(code))
+    for k in jkeys(details) { out = out.detail(k, jat(details, k)) }
+    out
+}
+
+priv fn launch_fail(mut h: Host, spec: LaunchSpec, reason: str, msg: str) -> SumiError needs { std.sys.ProcSys, CSys, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    h.kill_group()
+    std.os.unlink_quiet(spec.sock)
+    e_host_unavailable(msg).detail("reason", jstr(reason)).detail("gimp_log_tail", jstr(log_tail(spec.log)))
+}
+
+/// The address to bind for a socket meant to live at `path`: long paths go through an alias link.
+pub fn socket_address(path: str) -> Result<str, SumiError> needs { std.sys.Fs, std.sys.Env, CSys, std.os.Libc, std.sys.ProcSys } {
+    socket_address_in(path, std.sys.Env.var("XDG_RUNTIME_DIR") ?? "")
+}
+
+/// `socket_address` with XDG_RUNTIME_DIR read beforehand (`xdg`), for tasks that cannot read the environment.
+pub fn socket_address_in(path: str, xdg: str) -> Result<str, SumiError> needs { std.sys.Fs, CSys, std.os.Libc, std.sys.ProcSys } {
+    if path.len() <= MAX_SOCKET_PATH { return .Ok(path.clone()) }
+    let dir: str = parent_dir(path)
+    let file: str = file_name(path)
+    if dir.len() == 0 || file.len() == 0 { return .Err(e_validation("bad socket path ${path}")) }
+    let real: str = std.path.resolve(dir) ?? dir
+    let base: str = if xdg.len() > 0 && is_dir(xdg) { "${xdg}/sumi-sock" } else { "/tmp/sumi-sock-${uid()}" }
+    if !private_dir(base) { return .Err(e_io("socket alias directory ${base} is not private")) }
+    let link: str = "${base}/${hex16(std.hash.fnv1a(std.bytes.of_str(real)))}"
+    let current: str = std.sys.Fs.read_link(link) ?? ""
+    if current != real {
+        let tmp: str = "${base}/.${hex16(std.hash.fnv1a(std.bytes.of_str(real)))}.${current_pid()}"
+        remove_quiet(tmp)
+        let ok: bool = try { std.sys.Fs.symlink(real, tmp)?; std.sys.Fs.rename(tmp, link)?; true } catch { std.sys.IoError { .. } => false }
+        if !ok { return .Err(e_io("socket alias ${link}: cannot create")) }
+    }
+    .Ok("${link}/${file}")
+}
+
+/// How a host program is started: in a memory-capped scope of its own, or tied to the daemon's life.
+pub struct HostCommand {
+    pub program: str
+    pub args: Vec<str>
+    pub unit: Option<str> = .None
+}
+
+pub fn host_command(binary: str, args: Vec<str>, label: str, scoped: bool, session_limit: Option<u64>) -> HostCommand needs { std.sys.Fs, std.sys.Clock, std.os.Libc, CSys, std.sys.ProcSys } {
+    if is_file(binary) && scoped {
+        let name: str = "sumi-${label}-${current_pid()}-${std.sys.Clock.now() % 1000000}.scope"
+        let wrapped: Vec<str> = ["--user", "--scope", "-q", "--slice", "sumi.slice", "--unit", name.clone(), "-p", "MemorySwapMax=0", "-p", "OOMPolicy=kill"]
+        if session_limit is .Some(l) { wrapped.push("-p"); wrapped.push("MemoryMax=${l / 4 * 5}") }
+        wrapped.push("--")
+        wrapped.push(binary.clone())
+        for a in args { wrapped.push(a.clone()) }
+        return HostCommand { program: "systemd-run", args: wrapped, unit: .Some(name) }
+    }
+    if is_file(binary) && is_file("/usr/bin/setpriv") {
+        // The host dies with the daemon, however the daemon ends.
+        let wrapped: Vec<str> = ["--pdeathsig", "KILL", "--", binary.clone()]
+        for a in args { wrapped.push(a.clone()) }
+        return HostCommand { program: "/usr/bin/setpriv", args: wrapped }
+    }
+    HostCommand { program: binary.clone(), args: args.clone() }
+}
+
+/// Spawn gimp-console running the bridge, wait for it to connect and read its hello.
+pub fn host_launch(spec: LaunchSpec) -> Result<Host, SumiError> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Unix, std.sys.Net, std.os.Libc, CSys, Tick } {
+    let deadline: u64 = std.sys.Clock.now() + spec.startup_timeout_ms * 1000000
+    let addr: str = socket_address(spec.sock)?
+    std.sys.Fs.remove_tree(spec.host_tmp) catch { std.sys.IoError { .. } => {} }
+    mkdirs("${spec.host_tmp}/cache")?
+    mkdirs("${spec.host_tmp}/tmp")?
+    std.os.unlink_quiet(addr)
+    let listener: std.os.Fd = std.sys.Unix.listen(addr, 4) catch {
+        std.sys.IoError { kind, path } => return .Err(io_error(kind, path)),
+    }
+    std.sys.Net.set_nonblocking(listener, true) catch { std.sys.IoError { .. } => {} }
+    append_text(spec.log, "--- sumi: starting ${spec.binary}\n")
+    let log_seen: u64 = file_len(spec.log)
+    let env: Vec<str> = [
+        "GIMP3_DIRECTORY=${spec.profile}", "GIMP3_CACHEDIR=${spec.host_tmp}/cache", "GIMP3_TEMPDIR=${spec.host_tmp}/tmp",
+        "XDG_DATA_HOME=${spec.data_home}", "SUMI_BRIDGE_SOCK=${addr}",
+    ]
+    if std.sys.Env.var("BABL_LUT") is .None { env.push("BABL_LUT=0") }
+    if std.sys.Env.var("BABL_PATH_LENGTH") is .None { env.push("BABL_PATH_LENGTH=2") }
+    if spec.reproducible { env.push("BABL_TOLERANCE=-1") }
+    if spec.doc_limit is .Some(l) { env.push("SUMI_DOC_LIMIT_BYTES=${l}") }
+    let cmd: HostCommand = host_command(spec.binary, gimp_console_args(spec.bridge_dir), "gimp", spec.scoped, spec.session_limit)
+    let unit: Option<str> = cmd.unit.clone()
+    let program: str = cmd.program.clone()
+    let args: Vec<str> = cmd.args.clone()
+    append_text(spec.log, "--- sumi: ${match unit { .Some(u) => "in scope ${u}", .None => "in the daemon's cgroup" }}\n")
+    let oom_before: Option<u64> = own_oom_kills()
+    let spawned: Result<Proc, std.sys.IoError> = spawn_detached(program, args, env_with(env, []), spec.log)
+    let proc: Proc = match spawned {
+        .Ok(p) => p,
+        .Err(e) => {
+            std.os.close_quiet(move listener)
+            std.os.unlink_quiet(addr)
+            return .Err(e_host_unavailable("cannot start ${spec.binary}: ${io_kind_text(e.kind)}").detail("binary", jstr(spec.binary)))
+        },
+    }
+    let h: Host = Host { proc, pending: std.bytes.Bytes.new(), log: spec.log.clone(), log_seen, unit, oom_before }
+    loop {
+        let got: Option<std.os.Fd> = try { .Some(std.sys.Unix.accept(listener)?) } catch {
+            std.sys.IoError { kind, path } => {
+                if kind is std.sys.IoKind.WouldBlock { .None } else {
+                    std.os.close_quiet(move listener)
+                    return .Err(launch_fail(mut h, spec, "accept", "bridge accept failed: ${io_kind_text(kind)}"))
+                }
+            },
+        }
+        let took: bool = match move got {
+            .Some(conn) => {
+                std.sys.Net.set_nonblocking(conn, false) catch { std.sys.IoError { .. } => {} }
+                h.fd = std.os.into_raw(move conn)
+                true
+            },
+            .None => false,
+        }
+        if took { break }
+        if h.proc.poll() is .Some(st) {
+            std.os.close_quiet(move listener)
+            return .Err(launch_fail(mut h, spec, "exited", "GIMP exited (${describe_status(st)}) before the bridge connected"))
+        }
+        if std.sys.Clock.now() >= deadline {
+            std.os.close_quiet(move listener)
+            return .Err(launch_fail(mut h, spec, "startup_timeout", "GIMP did not start the bridge within ${spec.startup_timeout_ms / 1000} s"))
+        }
+        Tick.tick()
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    std.os.close_quiet(move listener)
+    std.os.unlink_quiet(addr)
+    let line: Option<str> = match h.read_line(deadline) { .Ok(l) => .Some(l), .Err(_) => .None }
+    let .Some(text) = line else { return .Err(launch_fail(mut h, spec, "no_hello", "the GIMP bridge connected but sent no hello")) }
+    let .Some(hello) = jparse(text) else { return .Err(launch_fail(mut h, spec, "bad_hello", "bad bridge hello: ${first_chars(text, 200)}")) }
+    let protocol: u64 = jget_u64(hello, "protocol") ?? 0
+    if protocol != BRIDGE_PROTOCOL_VERSION {
+        return .Err(launch_fail(mut h, spec, "protocol", "bridge speaks protocol ${protocol}, expected ${BRIDGE_PROTOCOL_VERSION}"))
+    }
+    h.gimp_version = jget_str(hello, "gimp_version") ?? ""
+    for o in jitems(jat(hello, "ops")) { if o.as_str() is .Some(s) { h.ops.push(s) } }
+    h.load_errors = match jget(hello, "load_errors") { .Some(v) if !v.is_null() => .Some(v), _ => .None }
+    .Ok(h)
+}
+
+pub enum ReadFail {
+    Timeout
+    Closed
+    Exited { status: i32 }
+    Io { message: str }
+}
+
+pub fn Host.pid(h: Host) -> u64 { h.proc.pid }
+
+/// SIGKILL the whole process group and reap the leader. Once.
+pub fn Host.kill_group(mut h: Host) needs { std.sys.ProcSys, CSys, std.sys.Clock, std.os.Libc } {
+    if h.dead { return }
+    h.dead = true
+    h.proc.kill_group_and_reap()
+    if h.fd >= 0 {
+        std.os.close_quiet(std.os.from_raw(h.fd))
+        h.fd = -1
+    }
+}
+
+/// Whether the leader still runs.
+pub fn Host.poll_alive(mut h: Host) -> bool needs { std.sys.ProcSys } {
+    !h.dead && h.proc.poll() is .None
+}
+
+priv fn find_nl(b: std.bytes.Bytes) -> Option<u64> {
+    let v = b.view_of()
+    for i in 0..v.len() {
+        if v[i] == '\n' { return .Some(i) }
+    }
+    .None
+}
+
+pub fn Host.read_line(mut h: Host, deadline: u64) -> Result<str, ReadFail> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, Tick } {
+    let scanned: u64 = 0
+    loop {
+        let v = h.pending.view_of()
+        let at: Option<u64> = .None
+        for i in scanned..v.len() {
+            if v[i] == '\n' {
+                at = .Some(i)
+                break
+            }
+        }
+        if at is .Some(i) {
+            let line: str = std.text.from_utf8_lossy(h.pending.view_of()[0..i])
+            h.pending.consume(i + 1)
+            return .Ok(line)
+        }
+        scanned = h.pending.len()
+        if h.pending.len() > MAX_LINE { return .Err(ReadFail.Io { message: "bridge response too large" }) }
+        let now: u64 = std.sys.Clock.now()
+        if now >= deadline { return .Err(ReadFail.Timeout) }
+        if h.fd < 0 { return .Err(ReadFail.Io { message: "the bridge is not connected" }) }
+        // Blocks only until the guard's next look: a host can fill its room in well under a second.
+        let slice: u64 = std.num.min(deadline - now, Tick.wait_ns())
+        let n: u64 = std.sys.read_fd_within(h.fd, "gimp bridge", mut h.pending, slice, false) catch {
+            std.sys.IoError { kind, .. } => {
+                if !(kind is std.sys.IoKind.TimedOut | std.sys.IoKind.WouldBlock) {
+                    return .Err(ReadFail.Io { message: io_kind_text(kind) })
+                }
+                0
+            },
+        }
+        if n == 0 {
+            if std.sys.Clock.now() < now + slice {
+                // A zero read before the slice ended: the other side closed.
+                return .Err(match h.proc.poll() { .Some(st) => ReadFail.Exited { status: st }, .None => ReadFail.Closed })
+            }
+            if h.proc.poll() is .Some(st) { return .Err(ReadFail.Exited { status: st }) }
+            Tick.tick()
+        }
+    }
+}
+
+/// `exit` is the leader's status when already known, `how` what the pipe reported.
+pub fn Host.crashed(mut h: Host, mut g: GuardState, op: str, exit: Option<i32>, how: str) -> SumiError needs { std.sys.ProcSys, CSys, std.sys.Clock, std.sys.Fs, std.sys.Process, std.os.Libc } {
+    let st: Option<i32> = exit
+    let until: u64 = std.sys.Clock.now() + 300_000_000
+    while st is .None && std.sys.Clock.now() < until {
+        st = h.proc.poll()
+        if st is .None { std.sys.Clock.sleep(std.time.millis(20)) }
+    }
+    let status: str = match st { .Some(s) => describe_status(s), .None => how.clone() }
+    h.kill_group()
+    let signal: Option<i32> = match st { .Some(s) => status_signal(s), .None => .None }
+    let e: SumiError = match memory_kill(mut g, h.unit, h.oom_before, signal, log_tail(h.log)) {
+        .Some(k) => e_host_crashed("GIMP was killed while running ${op}: ${k.message}").detail("reason", jstr("memory")).detail("memory", k.details),
+        .None => {
+            if signal == .Some(SIGKILL) {
+                e_host_crashed("GIMP died while running ${op} (signal 9: killed from outside, usually because the system ran out of memory)").detail("reason", jstr("killed"))
+            } else {
+                e_host_crashed("GIMP died while running ${op} (${status})").detail("reason", jstr("exited"))
+            }
+        },
+    }
+    e.detail("status", jstr(status)).detail("op", jstr(op))
+}
+
+/// Send one request and wait for its response. A dead or stuck host is killed and reported.
+pub fn Host.request(mut h: Host, mut g: GuardState, op: str, params: std.json.Value, timeout_ms: u64) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    if h.dead { return .Err(e_host_crashed("GIMP is not running")) }
+    let id: u64 = h.next_id
+    h.next_id += 1
+    let o = std.json.object()
+    o.push("id", ju(id))
+    o.push("op", jstr(op))
+    o.push("params", params.clone())
+    let line: str = "${o.finish().encode()}\n"
+    let deadline: u64 = std.sys.Clock.now() + timeout_ms * 1000000
+    if h.fd < 0 { return .Err(e_host_crashed("GIMP is not running")) }
+    let wrote: bool = try { std.os.write_raw_all(h.fd, std.bytes.of_str(line))?; true } catch { std.os.Errno { .. } => false }
+    if !wrote { return .Err(h.crashed(mut g, op, .None, "write failed: Broken pipe (os error 32)")) }
+    // Every wait on the host is watched, not only those of a script.
+    let watched: bool = g.policy is .Some(_)
+    if g.policy is .Some(p) { Tick.arm(p.clone(), g.clone()) }
+    let got: Result<str, ReadFail> = h.read_line(deadline)
+    if watched { if Tick.disarm() is .Some(g2) { g = g2 } }
+    let raw: str = match got {
+        .Ok(r) => r,
+        .Err(ReadFail.Timeout) => {
+            h.kill_group()
+            return .Err(e_host_crashed("GIMP did not answer ${op} within ${timeout_ms} ms and was killed")
+                .detail("reason", jstr("timeout")).detail("op", jstr(op)).detail("timeout_ms", ju(timeout_ms)))
+        },
+        .Err(ReadFail.Closed) => return .Err(h.crashed(mut g, op, .None, "connection closed")),
+        .Err(ReadFail.Exited { status }) => return .Err(h.crashed(mut g, op, .Some(status), "")),
+        .Err(ReadFail.Io { message }) => return .Err(h.crashed(mut g, op, .None, message)),
+    }
+    if h.lost_pixels() {
+        h.kill_group()
+        return .Err(e_host_crashed("GIMP could not write its swap file while running ${op}, so parts of the picture are lost: the disk is full")
+            .detail("reason", jstr("disk")).detail("op", jstr(op))
+            .hint("Free some space, point SUMI_SCRATCH_DIR at a larger disk, or work on a smaller canvas or fewer layers."))
+    }
+    let .Some(resp) = jparse(raw) else { return .Err(e_host("unparseable bridge response to ${op}")) }
+    if !jflag(resp, "ok", false) {
+        return .Err(match jget(resp, "error") {
+            .Some(e) => map_bridge_error(e),
+            .None => e_host("bridge answered ${op} with ok:false and no error"),
+        })
+    }
+    if jget_u64(resp, "id") != .Some(id) {
+        return .Err(e_internal("bridge response id ${jat(resp, "id").encode()} does not match request ${id} (${op})"))
+    }
+    .Ok(jget(resp, "result") ?? jempty())
+}
+
+/// GIMP goes on without the pixels when its swap file cannot take any more; it only warns.
+pub fn Host.lost_pixels(mut h: Host) -> bool needs { std.sys.Fs } {
+    let st: std.sys.Stat = std.sys.Fs.stat(h.log) catch { std.sys.IoError { .. } => return false }
+    if st.len <= h.log_seen { return false }
+    let fd: std.os.Fd = std.sys.Fs.open(h.log, std.sys.OpenHow.Read) catch { std.sys.IoError { .. } => return false }
+    let got: Vec<u8> = std.sys.Fs.read_exact_at(fd, h.log_seen, st.len - h.log_seen) catch { std.sys.IoError { .. } => [] }
+    std.sys.Fs.close_quiet(move fd)
+    h.log_seen = st.len
+    let text: str = std.text.from_utf8_lossy(got)
+    text.contains("unable to write tile data") || text.contains("no swap storage allocated for tile")
+        || text.contains("failed to resize swap file") || text.contains("could not open swap file")
+}
+
+/// Ask the bridge to quit, wait up to `grace_ms` for GIMP to exit, then kill the group.
+pub fn Host.shutdown(mut h: Host, mut g: GuardState, grace_ms: u64) needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    if !h.dead {
+        let _r: Result<std.json.Value, SumiError> = h.request(mut g, "_shutdown", jempty(), 3000)
+        let until: u64 = std.sys.Clock.now() + grace_ms * 1000000
+        while !h.dead && std.sys.Clock.now() < until {
+            if h.proc.poll() is .Some(_) { break }
+            Tick.tick()
+            std.sys.Clock.sleep(std.time.millis(25))
+        }
+    }
+    h.kill_group()
+}

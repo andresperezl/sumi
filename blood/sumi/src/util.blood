@@ -1,0 +1,306 @@
+namespace sumi
+
+// JSON helpers. Objects keep insertion order, as serde_json with preserve_order does.
+
+pub fn jstr(s: str) -> std.json.Value { std.json.Value.Str { value: s.clone() } }
+
+pub fn jbool(b: bool) -> std.json.Value { std.json.Value.Bool { value: b } }
+
+pub fn ju(n: u64) -> std.json.Value { std.json.Value.from_u64(n) }
+
+pub fn ji(n: i64) -> std.json.Value { std.json.Value.from_i64(n) }
+
+pub fn jnull() -> std.json.Value { std.json.Value.Null }
+
+/// A number as serde_json writes an f64: integral values keep `.0`.
+pub fn jf(x: f64) -> std.json.Value {
+    if x.is_finite() { std.json.Value.from_f64(x) } else { std.json.Value.Null }
+}
+
+/// A float that came from an integer-valued computation, written as JavaScript would (no `.0`).
+pub fn jnum(x: f64) -> std.json.Value {
+    if x.is_finite() && x.trunc() == x && x.abs() < 9007199254740992.0 {
+        return std.json.Value.from_i64(x.to_i64())
+    }
+    jf(x)
+}
+
+pub fn jempty() -> std.json.Value { std.json.object().finish() }
+
+pub fn jlist(items: Vec<std.json.Value>) -> std.json.Value {
+    let b: buf<std.json.Value> = std.buf.new<std.json.Value>()
+    for x in items { b.push(x.clone()) }
+    std.json.Value.List { items: b }
+}
+
+pub fn jstrs(items: Vec<str>) -> std.json.Value {
+    let b: buf<std.json.Value> = std.buf.new<std.json.Value>()
+    for x in items { b.push(jstr(x)) }
+    std.json.Value.List { items: b }
+}
+
+pub fn jopt_str(s: Option<str>) -> std.json.Value {
+    match s { .Some(x) => jstr(x), .None => jnull() }
+}
+
+pub fn jopt_u(n: Option<u64>) -> std.json.Value {
+    match n { .Some(x) => ju(x), .None => jnull() }
+}
+
+pub fn jget(v: std.json.Value, key: str) -> Option<std.json.Value> {
+    match v.get_view(key) { .Some(x) => .Some(x.to_owned()), .None => .None }
+}
+
+/// `v[key]` as serde_json reads it: Null when absent or `v` is no object.
+pub fn jat(v: std.json.Value, key: str) -> std.json.Value {
+    match v.get_view(key) { .Some(x) => x.to_owned(), .None => jnull() }
+}
+
+pub fn jget_str(v: std.json.Value, key: str) -> Option<str> {
+    match v.get_view(key) { .Some(x) => x.as_str(), .None => .None }
+}
+
+pub fn jget_u64(v: std.json.Value, key: str) -> Option<u64> {
+    match v.get_view(key) { .Some(x) => x.as_u64(), .None => .None }
+}
+
+pub fn jget_f64(v: std.json.Value, key: str) -> Option<f64> {
+    match v.get_view(key) { .Some(x) => x.as_f64(), .None => .None }
+}
+
+pub fn jget_bool(v: std.json.Value, key: str) -> Option<bool> {
+    match v.get_view(key) { .Some(x) => x.as_bool(), .None => .None }
+}
+
+pub fn jflag(v: std.json.Value, key: str, default: bool) -> bool { jget_bool(v, key) ?? default }
+
+pub fn jhas(v: std.json.Value, key: str) -> bool { v.get_view(key) is .Some(_) }
+
+pub fn jis_obj(v: std.json.Value) -> bool { v is std.json.Value.Object { .. } }
+
+pub fn jis_true(v: std.json.Value, key: str) -> bool { jget_bool(v, key) ?? false }
+
+/// `v[key] == s` for a string value.
+pub fn jeq(v: std.json.Value, key: str, s: str) -> bool {
+    match jget_str(v, key) { .Some(x) => x == s, .None => false }
+}
+
+/// The object's keys in order.
+pub fn jkeys(v: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if v is std.json.Value.Object { keys, values } {
+        for i in 0..std.buf.len(keys) { out.push(keys[i].clone()) }
+    }
+    out
+}
+
+/// The array's items (empty for anything else).
+pub fn jitems(v: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if v is std.json.Value.List { items } {
+        for i in 0..std.buf.len(items) { out.push(items[i].clone()) }
+    }
+    out
+}
+
+/// `v` with `key` set to `x`: replaced where it is, else appended. A non-object becomes one.
+pub fn jset(v: std.json.Value, key: str, x: std.json.Value) -> std.json.Value {
+    let o = std.json.object()
+    let found: bool = false
+    if v is std.json.Value.Object { keys, values } {
+        for i in 0..std.buf.len(keys) {
+            if keys[i] == key {
+                if !found { o.push(key, x.clone()) }
+                found = true
+            } else {
+                o.push(keys[i], values[i].clone())
+            }
+        }
+    }
+    if !found { o.push(key, x.clone()) }
+    o.finish()
+}
+
+/// `v` without `key`.
+pub fn jremove(v: std.json.Value, key: str) -> std.json.Value {
+    let o = std.json.object()
+    if v is std.json.Value.Object { keys, values } {
+        for i in 0..std.buf.len(keys) {
+            if keys[i] != key { o.push(keys[i], values[i].clone()) }
+        }
+    }
+    o.finish()
+}
+
+/// Every member of `extra` set on `v`.
+pub fn jmerge(v: std.json.Value, extra: std.json.Value) -> std.json.Value {
+    let out: std.json.Value = v.clone()
+    if extra is std.json.Value.Object { keys, values } {
+        for i in 0..std.buf.len(keys) { out = jset(out, keys[i], values[i].clone()) }
+    }
+    out
+}
+
+pub fn jparse(t: str) -> Option<std.json.Value> {
+    let v: std.json.Value = std.json.Value.parse(t) catch { std.json.Bad { .. } => return .None }
+    .Some(v)
+}
+
+/// Numbers compared by value, so `2` and `2.0` match.
+pub fn jsame(a: std.json.Value, b: std.json.Value) -> bool {
+    match (a.as_f64(), b.as_f64()) {
+        (.Some(x), .Some(y)) => x == y,
+        _ => a.encode() == b.encode(),
+    }
+}
+
+/// Text cut after `n` characters.
+pub fn first_chars(s: str, n: u64) -> str {
+    let out: str = ""
+    let k: u64 = 0
+    for c in s.chars() {
+        if k >= n { break }
+        out.push_char(c)
+        k += 1
+    }
+    out
+}
+
+pub fn char_count(s: str) -> u64 { std.text.char_count(s) }
+
+/// An f64 as Rust's `{}` prints it: shortest round trip, no `.0` on whole numbers.
+pub fn fmt_f64(x: f64) -> str {
+    if x.is_finite() && x.trunc() == x && x.abs() < 1e16 {
+        return "${x.to_i64()}"
+    }
+    let t: str = std.json.Value.from_f64(x).encode()
+    if t.contains("e+") { return t.replace("e+", "e") }
+    t
+}
+
+pub fn now_ms() -> u64 needs { std.sys.Clock } {
+    let ns: i64 = std.sys.Clock.wall().ns
+    if ns < 0 { 0 } else { ns.to_u64() / 1000000 }
+}
+
+pub fn now_ns() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() }
+
+pub fn ms_since(t: u64) -> u64 needs { std.sys.Clock } {
+    let n: u64 = std.sys.Clock.now()
+    if n > t { (n - t) / 1000000 } else { 0 }
+}
+
+pub fn sleep_ms(ms: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(ms.to_i64())) }
+
+/// Append one `[ms] line` to a log file.
+pub fn log_line(path: str, msg: str) needs { std.sys.Fs, std.sys.Clock } {
+    append_text(path, "[${now_ms()}] ${msg}\n")
+}
+
+pub fn append_text(path: str, text: str) needs { std.sys.Fs } {
+    if !exists(path) {
+        std.sys.Fs.write(path, std.bytes.of_str(text)) catch { std.sys.IoError { .. } => {} }
+        return
+    }
+    let fd: std.os.Fd = std.sys.Fs.open(path, std.sys.OpenHow.Append) catch { std.sys.IoError { .. } => return }
+    std.sys.Fs.write_all(fd, std.bytes.of_str(text).view_of()) catch { std.sys.IoError { .. } => {} }
+    std.sys.Fs.close_quiet(move fd)
+}
+
+pub fn read_text(path: str) -> Option<str> needs { std.sys.Fs } {
+    let t: str = std.sys.Fs.read_text(path) catch { std.sys.IoError { .. } => return .None, std.Malformed { .. } => return .None }
+    .Some(t)
+}
+
+/// What `path` is once symbolic links are followed, as Rust's `Path::is_file` sees it.
+priv fn kind_followed(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } {
+    let st: std.sys.Stat = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return .None }
+    if !(st.kind is std.sys.FileKind.Symlink) { return .Some(st.kind) }
+    let real: str = std.sys.Fs.resolve(path) catch { std.sys.IoError { .. } => return .None }
+    let st2: std.sys.Stat = std.sys.Fs.stat(real) catch { std.sys.IoError { .. } => return .None }
+    .Some(st2.kind)
+}
+
+pub fn is_file(path: str) -> bool needs { std.sys.Fs } {
+    match kind_followed(path) { .Some(k) => k is std.sys.FileKind.File, .None => false }
+}
+
+pub fn is_dir(path: str) -> bool needs { std.sys.Fs } {
+    match kind_followed(path) { .Some(k) => k is std.sys.FileKind.Dir, .None => false }
+}
+
+pub fn exists(path: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+}
+
+pub fn remove_quiet(path: str) needs { std.sys.Fs } {
+    std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => {} }
+}
+
+pub fn mkdirs(path: str) -> Result<(), SumiError> needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all(path) catch { std.sys.IoError { kind, path: p } => return .Err(io_error(kind, p)) }
+    .Ok(())
+}
+
+pub fn file_name(p: str) -> str { std.path.file_name(p) ?? "" }
+
+pub fn parent_dir(p: str) -> str {
+    std.path.parent(p) ?? ""
+}
+
+/// The extension after the last dot of the file name, lowercased; "" without one.
+pub fn extension(p: str) -> str {
+    let n: str = file_name(p)
+    let at: Option<u64> = .None
+    let i: u64 = 0
+    for c in n.chars() {
+        if c == '.' { at = .Some(i) }
+        i += 1
+    }
+    match at {
+        .Some(k) if k > 0 => ascii_lower(std.text.from_utf8_lossy(std.bytes.of_str(n).view_of()[k + 1..n.len()])),
+        _ => "",
+    }
+}
+
+pub fn strip_prefix(s: str, p: str) -> Option<str> {
+    if s.starts_with(p) { .Some(std.text.strip_prefix(s, p) ?? "") } else { .None }
+}
+
+pub fn strip_suffix(s: str, p: str) -> Option<str> {
+    if s.ends_with(p) { .Some(std.text.strip_suffix(s, p) ?? "") } else { .None }
+}
+
+pub fn ascii_lower(s: str) -> str { std.text.ascii_lower_str(s) }
+
+pub fn current_pid() -> u64 needs { std.os.Libc } { std.os.current_pid().to_u64() }
+
+pub fn pad4(n: u64) -> str {
+    let t: str = "${n}"
+    while t.len() < 4 { t = "0${t}" }
+    t
+}
+
+/// "1.5 GiB" style, as memory::human prints.
+pub fn human(bytes: u64) -> str {
+    let units: Vec<str> = ["B", "KiB", "MiB", "GiB", "TiB"]
+    let v: f64 = bytes.to_f64()
+    let i: u64 = 0
+    while v >= 1024.0 && i + 1 < units.len() {
+        v = v / 1024.0
+        i += 1
+    }
+    if i == 0 { return "${bytes} B" }
+    let tenths: i64 = (v * 10.0 + 0.5).to_i64()
+    "${tenths / 10}.${tenths % 10} ${units[i]}"
+}
+
+pub fn parse_u64_opt(s: str) -> Option<u64> {
+    let n: u64 = try { std.num.parse_u64(s)? } catch { std.Overflow { .. } => return .None, std.Malformed { .. } => return .None }
+    .Some(n)
+}
+
+pub fn file_len(path: str) -> u64 needs { std.sys.Fs } {
+    let st: std.sys.Stat = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return 0 }
+    st.len
+}

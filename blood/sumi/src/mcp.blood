@@ -1,0 +1,832 @@
+namespace sumi
+
+// The MCP server: newline-delimited JSON-RPC on stdin and stdout (DESIGN.md §8).
+
+priv const LATEST_PROTOCOL: str = "2025-06-18"
+pub const SESSION_DESC: str = "Session name (default: the server's --session)"
+priv const MAX_FULL_SIDE: u64 = 2000
+priv const MAX_FULL_BYTES: u64 = 3_700_000
+
+pub struct McpArgs {
+    pub runtime: Layout
+    /// Used when a tool call names no session; .None = calls must name one.
+    pub default_session: Option<str> = .None
+    /// Drop outputSchema from tools/list to save tokens.
+    pub no_output_schema: bool = false
+    /// Offer no card, even to clients that draw MCP Apps.
+    pub no_card: bool = false
+}
+
+/// What every task of the server reads and nobody changes.
+pub struct McpFixed {
+    pub args: McpArgs
+    pub reg: Registry
+    /// The name requests carry: one connection is one client of the sessions it uses.
+    pub client: str
+    pub ce: ClientEnv
+}
+
+/// What the reader keeps between messages.
+pub struct McpServer {
+    /// The client draws MCP Apps.
+    pub card: bool = false
+    tools_cache: Option<std.json.Value> = .None
+}
+
+/// A tools/call on its way to the daemon, so that notifications/cancelled can reach it.
+pub struct InFlight {
+    /// The JSON-RPC id, encoded.
+    pub rpc: str
+    pub session: str
+    /// The daemon request's id.
+    pub request: str
+    /// Cancelled by the client: its answer is not sent.
+    pub cancelled: bool = false
+}
+
+/// What the tasks share, each behind its lock.
+pub struct McpShared {
+    pub cards: std.sync.Mutex<CardState>
+    pub inflight: std.sync.Mutex<Vec<InFlight>>
+    /// False once writing an answer failed.
+    pub out_ok: std.sync.Mutex<bool>
+    /// Sessions with a call on a worker, and the calls waiting behind it in arrival order.
+    queues: std.sync.Mutex<Vec<SessionQueue>>
+}
+
+priv struct SessionQueue {
+    session: str
+    waiting: Vec<McpJob>
+}
+
+/// One tools/call for a worker.
+priv struct McpJob {
+    id: jsonrpc.Id
+    params: std.json.Value
+    card: bool
+    /// The session the call runs in, whose calls keep their order; .None for calls that need none.
+    session: Option<str> = .None
+}
+
+/// The answer to request `id`, as one line of JSON-RPC.
+pub fn rpc_answer(id: jsonrpc.Id, outcome: Result<std.json.Value, (i64, str)>) -> str {
+    let out = std.bytes.Bytes.new()
+    match outcome {
+        .Ok(r) => jsonrpc.encode_result_raw_into(id, int_form(r).encode(), mut out) catch {
+            jsonrpc.Error { .. } => jsonrpc.encode_error_into(id, jsonrpc.RpcError.new(jsonrpc.ERR_INTERNAL_ERROR, "the result is not JSON"), mut out),
+        },
+        .Err(e) => jsonrpc.encode_error_into(id, jsonrpc.RpcError.new(e.0.to_i32(), e.1.clone()), mut out),
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// An id as the JSON value it was sent as.
+pub fn id_value(id: jsonrpc.Id) -> std.json.Value {
+    let out = std.bytes.Bytes.new()
+    jsonrpc.encode_id_into(id, mut out)
+    jparse(std.text.from_utf8_lossy(out.view_of())) ?? jnull()
+}
+
+/// `v` without `key`, as serde_json's preserve_order `remove` does it: the last member takes its place.
+pub fn jswap_remove(v: std.json.Value, key: str) -> std.json.Value {
+    let keys: Vec<str> = jkeys(v)
+    let at: Option<u64> = .None
+    for i in 0..keys.len() { if keys[i] == key { at = .Some(i) } }
+    let .Some(i) = at else { return v.clone() }
+    let last: u64 = keys.len() - 1
+    let o = std.json.object()
+    for k in 0..last {
+        let name: str = if k == i { keys[last].clone() } else { keys[k].clone() }
+        o.push(name, jat(v, name))
+    }
+    o.finish()
+}
+
+pub fn mcp_instructions(default_session: Option<str>) -> str {
+    let model: str = match guide_topic("Model") {
+        .Some(t) => (strip_prefix(t, "## Model") ?? t).trim(),
+        .None => "",
+    }
+    let s: str = "sumi: warm headless GIMP and Inkscape sessions.\n${model}"
+    s.push("\nTools take an optional `session`; daemons start on demand. Use sumi_describe {query|command|topic} to find commands and sumi_exec {command, params} for commands without their own tool.")
+    if default_session is .Some(d) { s.push("\nDefault session: ${d}.") }
+    if s.len() > 2000 {
+        let end: u64 = s.floor_char_boundary(1997)
+        s = "${std.text.from_utf8_lossy(std.bytes.of_str(s).view_of()[0..end])}..."
+    }
+    s
+}
+
+/// `"type": [T, "null"]` as `anyOf` of single types: clients that map schemas onto single-type dialects reject the array form.
+pub fn portable(v: std.json.Value) -> std.json.Value {
+    if v.is_array() {
+        let items: Vec<std.json.Value> = []
+        for x in jitems(v) { items.push(portable(x)) }
+        return jlist(items)
+    }
+    if !jis_obj(v) { return v.clone() }
+    let m: std.json.Value = v.clone()
+    if jget(m, "type") is .Some(t) {
+        if t.is_array() {
+            m = jswap_remove(m, "type")
+            let branches: Vec<std.json.Value> = []
+            for x in jitems(t) {
+                let b = std.json.object()
+                b.push("type", x.clone())
+                branches.push(b.finish())
+            }
+            m = jset(m, "anyOf", jlist(branches))
+        }
+    }
+    let o = std.json.object()
+    for k in jkeys(m) { o.push(k, portable(jat(m, k))) }
+    o.finish()
+}
+
+priv fn tool_for(spec: std.json.Value, no_output_schema: bool) -> std.json.Value {
+    let input: std.json.Value = jat(spec, "params")
+    if spec_scope(spec) != "local" {
+        let s = std.json.object()
+        s.push("type", jstr("string"))
+        s.push("description", jstr(SESSION_DESC))
+        input = jset(input, "properties", jset(jat(input, "properties"), "session", s.finish()))
+    }
+    let desc: str = spec_summary(spec)
+    if jis_true(spec, "returns_image") || spec_name(spec) == "script.run" { desc.push(". Attaches a preview image") }
+    let o = std.json.object()
+    o.push("name", jstr(mcp_tool_name(spec)))
+    o.push("description", jstr(desc))
+    o.push("inputSchema", portable(input))
+    let result: std.json.Value = jat(spec, "result")
+    if !no_output_schema && jeq(result, "type", "object") { o.push("outputSchema", portable(result)) }
+    o.finish()
+}
+
+pub fn mcp_tools(reg: Registry, no_output_schema: bool) -> Vec<std.json.Value> {
+    let tools: Vec<std.json.Value> = []
+    for s in ordered_specs(reg) { if jis_true(s, "mcp_tool") { tools.push(tool_for(s, no_output_schema)) } }
+    tools.push(jparse(r#"{"name":"sumi_exec","description":"Run any sumi command that has no tool of its own (see sumi_describe). Params are validated by the daemon.","inputSchema":{"type":"object","properties":{"session":{"type":"string","description":"Session name (default: the server's --session)"},"command":{"type":"string","description":"Command name, e.g. gimp.layer.new"},"params":{"type":"object","description":"Command params"}},"required":["command"],"additionalProperties":false}}"#) ?? jnull())
+    tools.push(jparse(r#"{"name":"sumi_describe","description":"Look up commands: {command} short signature, {command, full:true} schemas and examples, {topic} guide section, {query} search. No arguments lists topics and commands.","inputSchema":{"type":"object","properties":{"command":{"type":"string"},"full":{"type":"boolean"},"topic":{"type":"string"},"query":{"type":"string"}},"additionalProperties":false}}"#) ?? jnull())
+    tools
+}
+
+priv fn McpServer.initialize(mut s: McpServer, f: McpFixed, params: std.json.Value) -> std.json.Value {
+    s.card = !f.args.no_card && card_declared(params)
+    s.tools_cache = .None
+    let supported: Vec<str> = ["2025-06-18", "2025-03-26", "2024-11-05"]
+    let version: str = match jget_str(params, "protocolVersion") {
+        .Some(v) if supported.contains(v) => v,
+        _ => LATEST_PROTOCOL,
+    }
+    let tools = std.json.object()
+    tools.push("listChanged", jbool(false))
+    let caps = std.json.object()
+    caps.push("tools", tools.finish())
+    if s.card {
+        caps.push("resources", jempty())
+        let ext = std.json.object()
+        ext.push(CARD_EXTENSION, jempty())
+        caps.push("extensions", ext.finish())
+    }
+    let info = std.json.object()
+    info.push("name", jstr("sumi"))
+    info.push("version", jstr(version_number()))
+    let o = std.json.object()
+    o.push("protocolVersion", jstr(version))
+    o.push("capabilities", caps.finish())
+    o.push("serverInfo", info.finish())
+    o.push("instructions", jstr(mcp_instructions(f.args.default_session)))
+    o.finish()
+}
+
+priv fn McpServer.tools(mut s: McpServer, f: McpFixed) -> std.json.Value {
+    if s.tools_cache is .Some(t) { return t.clone() }
+    let t: Vec<std.json.Value> = mcp_tools(f.reg, f.args.no_output_schema)
+    if s.card {
+        let out: Vec<std.json.Value> = []
+        for tool in t {
+            let n: str = jget_str(tool, "name") ?? ""
+            if n == "session_new" || n == "session_open" {
+                let ui = std.json.object()
+                ui.push("resourceUri", jstr(CARD_URI))
+                let meta = std.json.object()
+                meta.push("ui", ui.finish())
+                out.push(jset(tool, "_meta", meta.finish()))
+            } else {
+                out.push(tool.clone())
+            }
+        }
+        out.push(card_tool())
+        t = out
+    }
+    let v: std.json.Value = jlist(t)
+    s.tools_cache = .Some(v.clone())
+    v
+}
+
+/// One message's answer on the reader, if it gets one. A tools/call is answered here only inside a batch; on its
+/// own it goes to a worker.
+pub fn McpServer.item(mut s: McpServer, f: McpFixed, sh: McpShared, item: jsonrpc.IncomingItem, line: str) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, std.sys.Unix } {
+    match item {
+        jsonrpc.IncomingItem.Request { request } => {
+            let params: std.json.Value = match request.params { .Some(raw) => jparse(raw) ?? jempty(), .None => jempty() }
+            .Some(rpc_answer(request.id, s.dispatch(f, sh, request.method, params, id_value(request.id))))
+        },
+        jsonrpc.IncomingItem.Notification { notification } => {
+            if notification.method == "notifications/cancelled" {
+                let params: std.json.Value = match notification.params { .Some(raw) => jparse(raw) ?? jempty(), .None => jempty() }
+                if jget(params, "requestId") is .Some(r) { cancel_in_flight(f, sh, r) }
+            }
+            .None
+        },
+        jsonrpc.IncomingItem.Invalid { id, error } => {
+            // A response from the client (we send no requests) gets none.
+            if is_response(line) { return .None }
+            let why: str = if error.code == jsonrpc.ERR_INVALID_REQUEST {
+                "${error.message}: a request needs \"jsonrpc\": \"2.0\", a method, a string or integer id, and params that are an object or array"
+            } else { error.message.clone() }
+            .Some(rpc_answer(id, .Err((error.code.to_i64(), why))))
+        },
+    }
+}
+
+priv fn is_response(line: str) -> bool {
+    let v: std.json.Value = jparse(line) ?? jnull()
+    jis_obj(v) && !jhas(v, "method") && (jhas(v, "result") || jhas(v, "error"))
+}
+
+priv fn McpServer.dispatch(mut s: McpServer, f: McpFixed, sh: McpShared, method: str, params: std.json.Value, rid: std.json.Value) -> Result<std.json.Value, (i64, str)> needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, std.sys.Unix } {
+    match method {
+        "initialize" => .Ok(s.initialize(f, params)),
+        "ping" => .Ok(jempty()),
+        "tools/list" => {
+            let o = std.json.object()
+            o.push("tools", s.tools(f))
+            .Ok(o.finish())
+        },
+        "tools/call" => tools_call(f, sh, s.card, params, rid),
+        "resources/list" => {
+            let o = std.json.object()
+            o.push("resources", if s.card { jlist([card_resource()]) } else { jlist([]) })
+            .Ok(o.finish())
+        },
+        "resources/read" if s.card => {
+            match jget_str(params, "uri") {
+                .Some(u) if u == CARD_URI => .Ok(card_read()),
+                _ => .Err((-32002, "resource not found")),
+            }
+        },
+        "prompts/list" => {
+            let o = std.json.object()
+            o.push("prompts", jlist([]))
+            .Ok(o.finish())
+        },
+        other => .Err((-32601, "method not found: ${other}")),
+    }
+}
+
+/// The session's daemon is told to cancel the round of the call `rpc` names; that call's answer is not sent.
+priv fn cancel_in_flight(f: McpFixed, sh: McpShared, rpc: std.json.Value) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys } {
+    let key: str = rpc.encode()
+    let found: Option<(str, str)> = sh.inflight.with { mut l =>
+        let hit: Option<(str, str)> = .None
+        for i in 0..l.len() {
+            if l[i].rpc == key && !l[i].cancelled {
+                l[i].cancelled = true
+                hit = .Some((l[i].session.clone(), l[i].request.clone()))
+            }
+        }
+        hit
+    }
+    if found is .Some(x) { cancel_request(f.args.runtime, f.ce, x.0, x.1) }
+}
+
+priv fn tools_call(f: McpFixed, sh: McpShared, card: bool, params: std.json.Value, rid: std.json.Value) -> Result<std.json.Value, (i64, str)> needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys } {
+    let .Some(name) = jget_str(params, "name") else { return .Err((-32602, "tools/call needs a string `name`")) }
+    let args: std.json.Value = match jget(params, "arguments") {
+        .None => jempty(),
+        .Some(a) => {
+            if a.is_null() { jempty() } else if jis_obj(a) { a } else { return .Err((-32602, "`arguments` must be an object")) }
+        },
+    }
+    // What the client says about the caller, for those who watch.
+    let meta: std.json.Value = jat(params, "_meta")
+    let origin: Option<std.json.Value> = if jis_obj(meta) {
+        let pairs: Vec<(str, str)> = []
+        for k in jkeys(meta) { if jget_str(meta, k) is .Some(v) { pairs.push((k.clone(), v)) } }
+        labels(pairs)
+    } else { .None }
+    let session: Option<str> = match jget_str(args, "session") { .Some(x) => .Some(x), .None => f.args.default_session.clone() }
+    if card && name == CARD_TOOL {
+        let rt: Layout = f.args.runtime
+        return .Ok(sh.cards.with { mut c => match card_answer(mut c, rt, args) { .Ok(v) => v, .Err(e) => error_result(e) } })
+    }
+    let r: std.json.Value = call_tool(f, sh, name, args, origin, rid)?
+    if card && (name == "session_new" || name == "session_open") && jget_bool(r, "isError") != .Some(true) {
+        if session is .Some(sn) { r = jset(r, "_meta", sh.cards.with { mut c => card_identity(mut c, sn) }) }
+    }
+    .Ok(r)
+}
+
+pub fn error_result(e: SumiError) -> std.json.Value {
+    let text: str = "${e.code}: ${e.message}"
+    if e.fix_hint is .Some(h) { text.push("\nfix: ${h}") }
+    // No structuredContent: it would not match the tool's outputSchema. The full error is the second block.
+    let full = std.json.object()
+    full.push("error", e.to_json())
+    let o = std.json.object()
+    o.push("isError", jbool(true))
+    o.push("content", jlist([text_block(text), text_block(full.finish().encode())]))
+    o.finish()
+}
+
+priv fn text_block(t: str) -> std.json.Value {
+    let o = std.json.object()
+    o.push("type", jstr("text"))
+    o.push("text", jstr(t))
+    o.finish()
+}
+
+priv fn ok_result(result: std.json.Value, images: Vec<std.json.Value>, notes: Vec<str>) -> std.json.Value {
+    let content: Vec<std.json.Value> = [text_block(result.encode())]
+    for i in images { content.push(i.clone()) }
+    for n in notes { content.push(text_block(n)) }
+    // structuredContent must be an object.
+    let structured: std.json.Value = if jis_obj(result) { result.clone() } else {
+        let o = std.json.object()
+        o.push("result", result.clone())
+        o.finish()
+    }
+    let o = std.json.object()
+    o.push("content", jlist(content))
+    o.push("structuredContent", structured)
+    o.finish()
+}
+
+priv fn text_result(t: str) -> std.json.Value {
+    let o = std.json.object()
+    o.push("text", jstr(t))
+    ok_result(o.finish(), [], [])
+}
+
+priv fn call_tool(f: McpFixed, sh: McpShared, name: str, args: std.json.Value, origin: Option<std.json.Value>, rid: std.json.Value) -> Result<std.json.Value, (i64, str)> needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys } {
+    let outcome: Result<std.json.Value, SumiError> = if name == "sumi_describe" {
+        describe_tool(f.reg, args)
+    } else if name == "sumi_exec" {
+        exec_tool(f, sh, args, origin, rid)
+    } else {
+        match f.reg.get_by_mcp_name(name) {
+            .Some(spec) => run_tool(f, sh, spec, args, .None, origin, rid),
+            .None => return .Err((-32602, "unknown tool: ${name}")),
+        }
+    }
+    .Ok(match outcome { .Ok(v) => v, .Err(e) => error_result(e) })
+}
+
+priv fn describe_tool(reg: Registry, a: std.json.Value) -> Result<std.json.Value, SumiError> {
+    let known: Vec<str> = ["command", "full", "topic", "query"]
+    for k in jkeys(a) {
+        if !known.contains(k) { return .Err(e_validation("unknown property '${k}' (known: command, full, topic, query)")) }
+    }
+    if jget_str(a, "command") is .Some(cmd) {
+        let spec: std.json.Value = mcp_lookup(reg, cmd)?
+        if jget_bool(a, "full") ?? false { return .Ok(ok_result(spec, [], [])) }
+        return .Ok(text_result(short_text(spec)))
+    }
+    if jget_str(a, "topic") is .Some(topic) {
+        return match guide_topic(topic) {
+            .Some(t) => .Ok(text_result(t)),
+            .None => .Err(e_not_found("no guide topic '${topic}'").hint("Topics: ${std.text.join(guide_topics(), ", ")}")),
+        }
+    }
+    if jget_str(a, "query") is .Some(q) {
+        let hits: Vec<std.json.Value> = search(reg, q)
+        if hits.len() == 0 { return .Ok(text_result("No commands match '${q}'. ${ELSEWHERE}")) }
+        let lines: Vec<str> = []
+        for h in hits { if lines.len() < 15 { lines.push("${spec_name(h)} - ${spec_summary(h)}") } }
+        return .Ok(text_result(std.text.join(lines, "\n")))
+    }
+    .Ok(text_result(index_text(reg)))
+}
+
+priv fn index_text(reg: Registry) -> str {
+    let out: str = "Guide topics: ${std.text.join(guide_topics(), ", ")}\n"
+    let cats: Vec<str> = []
+    let names: Vec<Vec<str>> = []
+    for s in ordered_specs(reg) {
+        let c: str = spec_category(s)
+        let at: Option<u64> = .None
+        for i in 0..cats.len() { if cats[i] == c { at = .Some(i) } }
+        match at {
+            .Some(i) => names[i].push(spec_name(s)),
+            .None => {
+                cats.push(c)
+                names.push([spec_name(s)])
+            },
+        }
+    }
+    for i in 0..cats.len() { out.push("${cats[i]}: ${std.text.join(names[i], " ")}\n") }
+    out
+}
+
+/// A command by its name or its tool name.
+priv fn mcp_lookup(reg: Registry, cmd_in: str) -> Result<std.json.Value, SumiError> {
+    let dotted: str = cmd_in.replace("_", ".")
+    let cmd: str = if reg.get(dotted) is .Some(_) { dotted } else {
+        // Tool-style names whose real name has underscores (gimp.select.by_color).
+        match reg.get_by_mcp_name(dotted.replace(".", "_")) { .Some(s) => spec_name(s), .None => dotted }
+    }
+    match reg.get(cmd) {
+        .Some(s) => .Ok(s),
+        .None => {
+            let near: Vec<str> = nearest_names(reg, cmd)
+            let e: SumiError = e_unknown_command(cmd)
+            if near.len() > 0 { e = e.hint("Did you mean: ${std.text.join(near, ", ")}?") }
+            .Err(e)
+        },
+    }
+}
+
+priv fn exec_tool(f: McpFixed, sh: McpShared, a: std.json.Value, origin: Option<std.json.Value>, rid: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys } {
+    let .Some(cmd) = jget_str(a, "command") else { return .Err(e_validation("sumi_exec needs a string `command`")) }
+    let params: std.json.Value = match jget(a, "params") {
+        .None => jempty(),
+        .Some(p) => {
+            if p.is_null() { jempty() } else if jis_obj(p) { p } else { return .Err(e_validation("`params` must be an object")) }
+        },
+    }
+    let known: Vec<str> = ["session", "command", "params"]
+    for k in jkeys(a) {
+        if !known.contains(k) { return .Err(e_validation("unknown property '${k}' (known: session, command, params)")) }
+    }
+    let spec: std.json.Value = mcp_lookup(f.reg, cmd)?
+    run_tool(f, sh, spec, params, jget_str(a, "session"), origin, rid)
+}
+
+/// `session_override` comes from sumi_exec; for direct tools the session rides inside the arguments.
+priv fn run_tool(f: McpFixed, sh: McpShared, spec: std.json.Value, arguments: std.json.Value, session_override: Option<str>, origin: Option<std.json.Value>, rid: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys } {
+    let name: str = spec_name(spec)
+    let rt: Layout = f.args.runtime
+    if spec_scope(spec) == "local" {
+        if name == "session.list" {
+            let l: (Vec<std.json.Value>, u64) = visible_sessions(rt, f.ce, jget_bool(arguments, "all") ?? false)
+            let o = std.json.object()
+            o.push("sessions", jlist(l.0))
+            o.push("hidden", ju(l.1))
+            return .Ok(ok_result(o.finish(), [], []))
+        }
+        if name == "session.stop_all" {
+            let o = std.json.object()
+            o.push("stopped", jstrs(stop_all(rt, f.ce)?))
+            return .Ok(ok_result(o.finish(), [], []))
+        }
+        if name == "session.history" {
+            // The session may ride in the arguments, as it does for every other tool.
+            let named: Option<str> = match session_override { .Some(x) => .Some(x.clone()), .None => jget_str(arguments, "session") }
+            let rest: std.json.Value = if jhas(arguments, "session") { jswap_remove(arguments, "session") } else { arguments.clone() }
+            check_params(spec, rest)?
+            let session: str = match named {
+                .Some(x) => x,
+                .None => match f.args.default_session {
+                    .Some(d) => d.clone(),
+                    .None => return .Err(e_validation("missing `session`: name a session or start `sumi mcp --session NAME`").hint("Pass {\"session\": \"name\"} in the tool arguments.")),
+                },
+            }
+            return .Ok(ok_result(session_history(rt, session, rest)?, [], []))
+        }
+        return .Err(e_unsupported("${name} is not available over MCP").hint("Use sumi_describe for guide/describe/search, or the CLI for doctor and session.watch."))
+    }
+    if !jis_obj(arguments) { return .Err(e_validation("arguments must be an object")) }
+    let params: std.json.Value = arguments.clone()
+    let named: Option<str> = match session_override {
+        .Some(x) => .Some(x.clone()),
+        .None => {
+            let v: Option<std.json.Value> = jget(params, "session")
+            if v is .Some(_) { params = jswap_remove(params, "session") }
+            match v {
+                .None => .None,
+                .Some(x) => {
+                    if x.is_null() { .None } else {
+                        match x.as_str() { .Some(t) => .Some(t), .None => return .Err(e_validation("`session` must be a string")) }
+                    }
+                },
+            }
+        },
+    }
+    let session: str = match named {
+        .Some(x) => x,
+        .None => match f.args.default_session {
+            .Some(d) => d,
+            .None => match lookup_session(name) {
+                .Some(l) => l,
+                .None => return .Err(e_validation("missing `session`: name a session or start `sumi mcp --session NAME`").hint("Pass {\"session\": \"name\"} in the tool arguments.")),
+            },
+        },
+    }
+    let attach: str = "small"
+    if name == "render.preview" {
+        attach = attach_kind(jget(params, "attach"))
+        if jhas(params, "attach") { params = jswap_remove(params, "attach") }
+    } else if name == "script.run" {
+        let post: std.json.Value = jat(params, "post")
+        let preview: std.json.Value = jat(post, "preview")
+        if jis_obj(preview) {
+            attach = attach_kind(jget(preview, "attach"))
+            if jhas(preview, "attach") { params = jset(params, "post", jset(post, "preview", jswap_remove(preview, "attach"))) }
+        }
+    }
+    let cwd: str = current_dir()?
+    params = mcp_absolutize(spec, params, cwd)
+    let request: str = new_request_id()
+    let key: str = rid.encode()
+    sh.inflight.with { mut l => l.push(InFlight { rpc: key.clone(), session: session.clone(), request: request.clone() }) }
+    // The worker takes the entry off once it knows whether to answer.
+    let result: std.json.Value = client_run(f.reg, rt, f.ce, session, false, name, params, origin, .Some(f.client.clone()), false, .Some(request.clone()))?
+    let got: (Vec<std.json.Value>, Vec<str>) = collect_images(spec, result, attach)
+    .Ok(ok_result(result, got.0, got.1))
+}
+
+priv fn attach_kind(v: Option<std.json.Value>) -> str {
+    match v {
+        .Some(x) => match x.as_str() { .Some("none") => "none", .Some("full") => "full", _ => "small" },
+        .None => "small",
+    }
+}
+
+priv fn mcp_abs(s: str, cwd: str) -> str { if s.starts_with("/") { s.clone() } else { "${cwd}/${s}" } }
+
+priv fn abs_key(m: std.json.Value, key: str, cwd: str) -> std.json.Value {
+    match jget_str(m, key) { .Some(s) => jset(m, key, jstr(mcp_abs(s, cwd))), .None => m.clone() }
+}
+
+priv fn abs_items(m: std.json.Value, key: str, cwd: str) -> std.json.Value {
+    let v: std.json.Value = jat(m, key)
+    if !v.is_array() { return m.clone() }
+    let items: Vec<std.json.Value> = []
+    for it in jitems(v) { items.push(match it.as_str() { .Some(s) => jstr(mcp_abs(s, cwd)), .None => it.clone() }) }
+    jset(m, key, jlist(items))
+}
+
+priv fn mcp_absolutize(spec: std.json.Value, params: std.json.Value, cwd: str) -> std.json.Value {
+    let out: std.json.Value = params.clone()
+    let props: std.json.Value = jat(jat(spec, "params"), "properties")
+    for k in jkeys(props) {
+        if jget_str(jat(props, k), "x-sumi-path") is .Some(_) { out = abs_key(out, k, cwd) }
+    }
+    for k in jkeys(props) {
+        let v: std.json.Value = jat(props, k)
+        if jeq(v, "type", "array") && jhas(jat(v, "items"), "x-sumi-path") { out = abs_items(out, k, cwd) }
+    }
+    if spec_name(spec) == "script.run" {
+        out = abs_key(out, "root", cwd)
+        out = abs_key(out, "path", cwd)
+        out = abs_items(out, "module_paths", cwd)
+        let post: std.json.Value = jat(out, "post")
+        if jis_obj(post) {
+            for step in ["preview", "export"] {
+                let p: std.json.Value = jat(post, step)
+                if jis_obj(p) { post = jset(post, step, abs_key(abs_key(p, "path", cwd), "reference", cwd)) }
+            }
+            out = jset(out, "post", post)
+        }
+    }
+    out
+}
+
+priv fn collect_images(spec: std.json.Value, result: std.json.Value, attach: str) -> (Vec<std.json.Value>, Vec<str>) needs { std.sys.Fs } {
+    let images: Vec<std.json.Value> = []
+    let notes: Vec<str> = []
+    if attach == "none" { return (images, notes) }
+    let paths: Vec<str> = []
+    if spec_name(spec) == "script.run" {
+        let previews: Vec<std.json.Value> = jitems(jat(result, "previews"))
+        if previews.len() > 0 { if previews[previews.len() - 1].as_str() is .Some(p) { paths.push(p) } }
+        if attach == "full" { if jget_str(jat(jat(jat(result, "post"), "preview"), "reference"), "path") is .Some(c) { paths.push(c) } }
+    } else if jis_true(spec, "returns_image") {
+        if jget_str(result, "path") is .Some(p) { paths.push(p) }
+        if attach == "full" { if jget_str(jat(result, "reference"), "path") is .Some(c) { paths.push(c) } }
+    }
+    for p in paths {
+        match image_block(p, attach) {
+            .Ok(b) => images.push(b),
+            .Err(e) => notes.push("could not attach ${p}: ${e.message}"),
+        }
+    }
+    (images, notes)
+}
+
+priv fn image_block(path: str, attach: str) -> Result<std.json.Value, SumiError> needs { std.sys.Fs } {
+    let side: u64 = if attach == "full" { MAX_FULL_SIDE } else { 768 }
+    let lossy: bool = attach == "small"
+    let got: (Vec<u8>, str) = image_attachment(path, side, lossy)?
+    while got.0.len() > MAX_FULL_BYTES && side > 768 {
+        side = side * 3 / 4
+        got = image_attachment(path, side, lossy)?
+    }
+    let o = std.json.object()
+    o.push("type", jstr("image"))
+    o.push("mimeType", jstr(got.1))
+    o.push("data", jstr(std.enc.base64_str(got.0.view_of(), std.enc.Base64.Standard)))
+    .Ok(o.finish())
+}
+
+/// Serve newline-delimited JSON-RPC on stdin and stdout until stdin closes; each answer is one line. Calls run at
+/// once on workers and are answered as they finish (their JSON-RPC ids say which is which); calls to one session
+/// queue in its daemon.
+pub fn run_mcp_stdio(reg: Registry, args: McpArgs) -> Result<(), SumiError> needs { std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, std.sys.Unix } {
+    mcp_serve(McpFixed { args: args.clone(), reg: reg.clone(), client: "mcp-${current_pid()}-${now_ms()}", ce: ClientEnv.read_with_starter() })
+}
+
+/// Calls at once, beside the card's own worker (`scope` below holds both).
+priv const CALL_WORKERS: u64 = 8
+
+priv fn mcp_serve(f: McpFixed) -> Result<(), SumiError> needs { std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, std.sys.Unix } {
+    let sh = McpShared {
+        cards: std.sync.Mutex.new(CardState {}),
+        inflight: std.sync.Mutex.new(Vec.new<InFlight>()),
+        out_ok: std.sync.Mutex.new(true),
+        queues: std.sync.Mutex.new(Vec.new<SessionQueue>()),
+    }
+    let calls: std.sync.Channel<McpJob> = std.sync.Channel.new(0)
+    let card_calls: std.sync.Channel<McpJob> = std.sync.Channel.new(0)
+    let outcome: Result<(), SumiError> = .Ok(())
+    scope(max_concurrency = 9) {
+        let workers: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
+        for _ in 0..CALL_WORKERS { workers.push_linear(fork { mcp_work(f, sh, calls) }) }
+        // A card's poll never waits behind rounds.
+        workers.push_linear(fork { mcp_work(f, sh, card_calls) })
+        outcome = read_requests(f, sh, calls, card_calls)
+        // Calls still waiting behind their session's are handed on by the workers; close only after them.
+        loop {
+            let left: u64 = sh.queues.with { qs => qs.len() }
+            if left == 0 { break }
+            sleep_ms(10)
+        }
+        std.sync.Channel.close(calls)
+        std.sync.Channel.close(card_calls)
+        workers.drain_with { move t => std.tasks.Task.join_ok(move t) }
+    }
+    std.sync.Channel.release(move calls)
+    std.sync.Channel.release(move card_calls)
+    let McpShared { cards, inflight, out_ok, queues } = move sh
+    let _q: Vec<SessionQueue> = std.sync.Mutex.into_inner(move queues)
+    let st: CardState = std.sync.Mutex.into_inner(move cards)
+    card_watch_stop(mut st)
+    let _in: Vec<InFlight> = std.sync.Mutex.into_inner(move inflight)
+    let ok: bool = std.sync.Mutex.into_inner(move out_ok)
+    if outcome is .Ok(_) && !ok { return .Err(broken_pipe()) }
+    outcome
+}
+
+priv fn broken_pipe() -> SumiError { e_io("writing the answer: Broken pipe (os error 32)") }
+
+/// One answer, as one line, unless an earlier one could not be written.
+priv fn send_answer(sh: McpShared, line: str) needs { std.sys.Stdio } {
+    sh.out_ok.with { mut ok =>
+        if ok {
+            let wrote: bool = try { std.sys.Stdio.write_out(std.bytes.of_str("${line}\n").view_of())?; true } catch { std.sys.IoError { .. } => false }
+            if !wrote { ok = false }
+        }
+    }
+}
+
+/// A worker: the calls it is given, until the reader closes their channel.
+priv fn mcp_work(f: McpFixed, sh: McpShared, jobs: std.sync.Channel<McpJob>) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys } {
+    loop {
+        let job: McpJob = jobs.recv() catch { std.sync.ChannelClosed { .. } => break }
+        let rid: std.json.Value = id_value(job.id)
+        let reply: str = rpc_answer(job.id, tools_call(f, sh, job.card, job.params, rid))
+        let key: str = rid.encode()
+        // MCP: a cancelled request gets no answer.
+        let cancelled: bool = sh.inflight.with { mut l =>
+            let c: bool = false
+            let kept: Vec<InFlight> = []
+            for x in l { if x.rpc == key { c = c || x.cancelled } else { kept.push(x.clone()) } }
+            l = kept
+            c
+        }
+        if !cancelled { send_answer(sh, reply) }
+        // Answered: the session's next call may start.
+        if job.session is .Some(name) {
+            if next_of(sh, name) is .Some(n) {
+                if jobs.send(move n) is .Err(_) { break }
+            }
+        }
+    }
+}
+
+/// The session a call runs in, as the call itself resolves it; .None for lookups and listings, which need none.
+priv fn call_session(f: McpFixed, params: std.json.Value) -> Option<str> {
+    let name: str = jget_str(params, "name") ?? ""
+    let args: std.json.Value = jat(params, "arguments")
+    let spec: Option<std.json.Value> = if name == "sumi_describe" { .None } else if name == "sumi_exec" {
+        match mcp_lookup(f.reg, jget_str(args, "command") ?? "") { .Ok(s) => .Some(s), .Err(_) => .None }
+    } else { f.reg.get_by_mcp_name(name) }
+    let .Some(s) = spec else { return .None }
+    let cmd: str = spec_name(s)
+    if spec_scope(s) == "local" && cmd != "session.history" { return .None }
+    // The daemon answers these at once, also during a round; queued here they would wait it out.
+    if cmd == "session.cancel" || cmd == "session.ping" { return .None }
+    match jget_str(args, "session") {
+        .Some(x) => .Some(x),
+        .None => match f.args.default_session { .Some(d) => .Some(d.clone()), .None => lookup_session(cmd) },
+    }
+}
+
+/// Whether `job` may start now; if its session has a call on a worker, it waits behind it.
+priv fn may_start(sh: McpShared, job: McpJob) -> Option<McpJob> {
+    let .Some(name) = job.session else { return .Some(job.clone()) }
+    sh.queues.with { mut qs =>
+        let busy: bool = false
+        for i in 0..qs.len() {
+            if qs[i].session == name {
+                busy = true
+                qs[i].waiting.push(job.clone())
+            }
+        }
+        if busy { return .None }
+        qs.push(SessionQueue { session: name.clone(), waiting: [] })
+        .Some(job.clone())
+    }
+}
+
+/// The session's next waiting call, or .None when none waits (and the session is free again).
+priv fn next_of(sh: McpShared, name: str) -> Option<McpJob> {
+    sh.queues.with { mut qs =>
+        let out: Option<McpJob> = .None
+        let kept: Vec<SessionQueue> = []
+        for q in qs {
+            if q.session != name { kept.push(q.clone()); continue }
+            if q.waiting.len() == 0 { continue }
+            out = .Some(q.waiting[0].clone())
+            kept.push(SessionQueue { session: q.session.clone(), waiting: q.waiting.slice(1, q.waiting.len()) })
+        }
+        qs = kept
+        out
+    }
+}
+
+/// The reader: whole lines first; between messages, the cards' watchers get their turn.
+priv fn read_requests(f: McpFixed, sh: McpShared, calls: std.sync.Channel<McpJob>, card_calls: std.sync.Channel<McpJob>) -> Result<(), SumiError> needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, std.sys.Unix } {
+    let server: McpServer = McpServer {}
+    let pending: std.bytes.Bytes = std.bytes.Bytes.new()
+    let eof: bool = false
+    loop {
+        let writing: bool = sh.out_ok.with { ok => ok }
+        if !writing { return .Err(broken_pipe()) }
+        let at: Option<u64> = .None
+        let view: [u8] = pending.view_of()
+        for i in 0..view.len() {
+            if at is .None && view[i] == '\n' { at = .Some(i) }
+        }
+        if at is .None && eof {
+            if pending.len() == 0 { break }
+            at = .Some(pending.len())
+        }
+        match at {
+            .Some(n) => {
+                let line: str = std.text.from_utf8_lossy(pending.view_of()[0..n])
+                pending.consume(std.num.min(n + 1, pending.len()))
+                if line.trim().len() == 0 { continue }
+                let parsed: Result<jsonrpc.Incoming, jsonrpc.Error> = try jsonrpc.parse_incoming(line)
+                let reply: Option<str> = match parsed {
+                    .Err(e) => {
+                        // pkg/jsonrpc names the kind of error; std.json says where.
+                        let why: str = match parse_json_text(line) { .Err(m) => "${e.message}: ${m}", .Ok(_) => e.message.clone() }
+                        .Some(rpc_answer(jsonrpc.Id.Null, .Err((e.code.to_i64(), why))))
+                    },
+                    .Ok(jsonrpc.Incoming.Single { item }) => match item {
+                        jsonrpc.IncomingItem.Request { request } if request.method == "tools/call" => {
+                            let params: std.json.Value = match request.params { .Some(raw) => jparse(raw) ?? jempty(), .None => jempty() }
+                            let to_card: bool = server.card && jget_str(params, "name") == .Some(CARD_TOOL)
+                            let job = McpJob { id: request.id, params: params.clone(), card: server.card, session: if to_card { .None } else { call_session(f, params) } }
+                            if to_card {
+                                if card_calls.send(move job) is .Err(_) { return .Err(e_internal("the MCP workers stopped")) }
+                            } else if may_start(sh, job) is .Some(j) {
+                                if calls.send(move j) is .Err(_) { return .Err(e_internal("the MCP workers stopped")) }
+                            }
+                            .None
+                        },
+                        other => server.item(f, sh, other, line),
+                    },
+                    .Ok(jsonrpc.Incoming.Batch { items }) => {
+                        let replies: Vec<str> = []
+                        for it in items { if server.item(f, sh, it, line) is .Some(r) { replies.push(r) } }
+                        if replies.len() == 0 { .None } else { .Some("[${std.text.join(replies, ",")}]") }
+                    },
+                }
+                if reply is .Some(r) { send_answer(sh, r) }
+            },
+            .None => {
+                let n: u64 = std.sys.read_fd_within(0, "stdin", mut pending, 100_000_000, false) catch {
+                    std.sys.IoError { kind, .. } => {
+                        if kind is std.sys.IoKind.TimedOut | std.sys.IoKind.WouldBlock { 1 } else { return .Err(e_io("reading a request: ${io_kind_text(kind)}")) }
+                    },
+                }
+                if n == 0 { eof = true }
+                sh.cards.with { mut c => card_watch_turn(mut c) }
+            },
+        }
+    }
+    .Ok(())
+}

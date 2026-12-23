@@ -1,0 +1,856 @@
+namespace sumi
+
+// Commands, rendering and export on top of the warm Inkscape shell.
+
+/// Puts every export option the shell remembers back to a known state; Inkscape keeps them between
+/// `export-do` calls.
+priv const RESET: str = "export-id:; export-id-only:false; export-width:0; export-height:0; export-dpi:96; export-background-opacity:0; export-text-to-path:false; export-ignore-filters:false; export-plain-svg:false; export-png-compression:6; "
+
+/// Resolution of what has to be rasterised in a PDF, EPS or PS; Inkscape's default is 96.
+priv const VECTOR_DPI: f64 = 300.0
+
+priv const PNG_MAX_SIDE: f64 = 32767.0
+
+priv fn str_req(p: std.json.Value, key: str) -> Result<str, SumiError> {
+    match jget_str(p, key) { .Some(s) => .Ok(s), .None => .Err(e_validation("'${key}' is required")) }
+}
+
+pub fn str_list(p: std.json.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for v in jitems(jat(p, key)) { if v.as_str() is .Some(s) { out.push(s.clone()) } }
+    out
+}
+
+priv fn quoted_list(xs: Vec<str>) -> str {
+    let q: Vec<str> = []
+    for x in xs { q.push("'${x}'") }
+    std.text.join(q, ", ")
+}
+
+// ---- the document as Inkscape commands see it
+
+pub fn Inkscape.meta(b: Inkscape) -> Result<svgdom.Meta, SumiError> needs { Tick } {
+    if !b.has_doc { return .Err(e_state("no document is open")) }
+    .Ok(svgdom.dom_meta(parse_checked(b.text)?))
+}
+
+/// The document becomes `text`; `inkscape_has_it` when Inkscape's open document already equals it.
+pub fn Inkscape.commit_text(mut b: Inkscape, text: str, inkscape_has_it: bool) -> Result<u64, SumiError> needs { Tick } {
+    if !b.has_doc { return .Err(e_state("no document is open")) }
+    let _d: svgdom.Dom = parse_checked(text)?
+    if text == b.text { return .Ok(b.gen) }
+    b.text = text.clone()
+    b.gen += 1
+    if inkscape_has_it { b.loaded_gen = .Some(b.gen) }
+    .Ok(b.gen)
+}
+
+pub fn Inkscape.doc_dir(b: Inkscape) -> Option<str> {
+    match b.doc_path { .Some(p) => .Some(parent_dir(p)), .None => .None }
+}
+
+/// Inkscape names the document after the sync file; put the real name back (or drop it).
+pub fn fix_docname(text: str, name: Option<str>) -> str {
+    let d: svgdom.Dom = svgdom.dom_parse(text) catch { _ => return text.clone() }
+    let root: u64 = svgdom.NONE
+    for k in d.nodes[0].kids { if root == svgdom.NONE && d.nodes[k].kind == svgdom.ELEMENT { root = k } }
+    if root == svgdom.NONE { return text.clone() }
+    for s in svgdom.attr_spans(text, d, root) {
+        let parts: Vec<str> = std.text.split(s.name, ":")
+        if parts.len() != 2 || parts[1] != "docname" { continue }
+        let ns: str = svgdom.prefix_ns(d, root, parts[0]) ?? ""
+        if !ns.contains("sodipodi") { continue }
+        match name {
+            .Some(n) => {
+                let v: [u8] = text
+                let i: u64 = s.start
+                while i < s.end && v[i] != '"' && v[i] != '\'' { i += 1 }
+                return svgdom.apply_edits(text, [svgdom.Edit { start: i + 1, end: s.end - 1, with: svgdom.xml_escape(n) }])
+            },
+            .None => {
+                let v: [u8] = text
+                let start: u64 = s.start
+                while start > 0 && (v[start - 1] == ' ' || v[start - 1] == '\t' || v[start - 1] == '\n' || v[start - 1] == '\r') { start -= 1 }
+                return svgdom.apply_edits(text, [svgdom.Edit { start, end: s.end, with: "" }])
+            },
+        }
+    }
+    text.clone()
+}
+
+/// Text Inkscape wrote, mapped back to the document's frame of reference and checked once more.
+pub fn Inkscape.accept_output(b: Inkscape, produced: str) -> Result<str, SumiError> needs { std.sys.Fs } {
+    let back: str = match refs.from_inkscape(produced, b.scratch_dir()?, b.doc_dir(), b.allowed, b.originals) { .Ok(t) => t, .Err(o) => return .Err(refused(o)) }
+    let name: Option<str> = match b.doc_path { .Some(p) => .Some(file_name(p)), .None => .None }
+    .Ok(fix_docname(back, name))
+}
+
+/// SVG `text` with references that work from where `dest` is.
+pub fn Inkscape.relocated(b: Inkscape, text: str, dest: str, embed: bool) -> str needs { std.sys.Fs } {
+    let from: Option<str> = b.doc_dir()
+    let to: str = parent_dir(dest)
+    if embed { return refs.embed(text, from, to, b.allowed) }
+    match from { .Some(f) => if f != to { refs.rebase(text, f, to, b.allowed) } else { text.clone() }, .None => text.clone() }
+}
+
+priv fn host_errors(out: ShellOutput) -> Result<(), SumiError> {
+    let bad: Vec<str> = []
+    for l in out.err { if l.contains("could not find action") || l.contains("Invalid") { bad.push(l.clone()) } }
+    if bad.len() == 0 { return .Ok(()) }
+    .Err(e_host("Inkscape rejected the actions: ${std.text.join(bad, "; ")}").detail("host_message", jstrs(out.err)))
+}
+
+priv fn Inkscape.require_ids(b: Inkscape, ids: Vec<str>) -> Result<(), SumiError> needs { Tick } {
+    let have: Map<str, bool> = svgdom.all_ids(parse_checked(b.text)?)
+    let missing: Vec<str> = []
+    for i in ids { if !have.contains(i) { missing.push(i.clone()) } }
+    if missing.len() == 0 { return .Ok(()) }
+    .Err(e_not_found("no element with id ${quoted_list(missing)}").detail("missing", jstrs(missing)))
+}
+
+// ---- query
+
+pub struct PxBox {
+    pub id: str
+    pub b: [f64; 4]
+}
+
+priv fn num_opt(s: str) -> Option<f64> { try { .Some(std.num.parse_f64(s.trim())?) } catch { std.Malformed { .. } => .None } }
+
+pub fn parse_query_all(lines: Vec<str>) -> Vec<PxBox> {
+    let out: Vec<PxBox> = []
+    for l in lines {
+        let parts: Vec<str> = std.text.split(l, ",")
+        if parts.len() < 5 { continue }
+        let n: u64 = parts.len()
+        match (num_opt(parts[n - 4]), num_opt(parts[n - 3]), num_opt(parts[n - 2]), num_opt(parts[n - 1])) {
+            (.Some(x), .Some(y), .Some(w), .Some(h)) => {
+                let tail: u64 = parts[n - 4].len() + parts[n - 3].len() + parts[n - 2].len() + parts[n - 1].len() + 4
+                out.push(PxBox { id: l[0..l.len() - tail].clone(), b: [x, y, w, h] })
+            },
+            _ => {},
+        }
+    }
+    out
+}
+
+pub fn box_map(list: Vec<PxBox>) -> Map<str, [f64; 4]> {
+    let m: Map<str, [f64; 4]> = Map.new()
+    let first: bool = true
+    for p in list {
+        if first { first = false; continue }
+        if !m.contains(p.id) { m.insert(p.id.clone(), p.b) }
+    }
+    m
+}
+
+/// Visual bounding boxes of every object (CSS px, page origin), Inkscape's first entry being the
+/// whole drawing.
+pub fn Inkscape.query_px(mut b: Inkscape, deadline_ns: Option<u64>) -> Result<Vec<PxBox>, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    b.ensure_synced()?
+    let out: ShellOutput = b.run_line("query-all", deadline_ns)?
+    .Ok(parse_query_all(out.out))
+}
+
+priv fn round6(v: f64) -> f64 { (v * 1e6).round() / 1e6 }
+
+pub fn bbox_json(m: svgdom.Meta, p: [f64; 4]) -> std.json.Value {
+    let (ux, uy): (f64, f64) = m.units_per_px()
+    let (ox, oy): (f64, f64) = m.user_origin()
+    let o = std.json.object()
+    o.push("x", jf(round6(ox + p[0] * ux)))
+    o.push("y", jf(round6(oy + p[1] * uy)))
+    o.push("width", jf(round6(p[2] * ux)))
+    o.push("height", jf(round6(p[3] * uy)))
+    o.finish()
+}
+
+priv fn Inkscape.query(mut b: Inkscape, params: std.json.Value, deadline_ns: Option<u64>) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    let wanted: Vec<str> = str_list(params, "ids")
+    let selector: Option<str> = jget_str(params, "selector")
+    if selector is .Some(sel) {
+        let sels: Vec<svgdom.Selector> = svgdom.parse_selector(sel) catch { svgdom.DomError.Bad { message } => return .Err(e_validation("selector '${sel}': ${message}")), svgdom.DomError.Stopped { reason } => return .Err(e_stopped(reason)) }
+        let d: svgdom.Dom = parse_checked(b.text)?
+        let lacking: Vec<u64> = []
+        for e in svgdom.select(d, sels) { if svgdom.attr(d, e, "id") is .None { lacking.push(e) } }
+        if lacking.len() > 0 {
+            let named: str = svgdom.name_elements(b.text, d, lacking, "")
+            b.commit_text(named, false)?
+        }
+        let d2: svgdom.Dom = parse_checked(b.text)?
+        for e in svgdom.select(d2, sels) { if svgdom.attr(d2, e, "id") is .Some(id) { wanted.push(id) } }
+    }
+    let filtered: bool = jhas(params, "ids") || selector is .Some(_)
+    if filtered { b.require_ids(wanted)? }
+    let only: Option<Vec<str>> = if filtered { .Some(wanted.clone()) } else { .None }
+    let tf: TextFindings = if !filtered || b.has_flowed(wanted)? { b.text_findings(deadline_ns)? } else { TextFindings {} }
+    let overflow: Vec<str> = tf.overflow_ids(only)
+    let warnings: Vec<std.json.Value> = []
+    for w in tf.warnings(PURPOSE_RENDER, only) { if jeq(w, "code", "text_overflow") { warnings.push(w.clone()) } }
+    let m: svgdom.Meta = b.meta()?
+    let known: Map<str, bool> = svgdom.all_ids(parse_checked(b.text)?)
+    let boxes: Vec<PxBox> = b.query_px(deadline_ns)?
+    let items: Vec<std.json.Value> = []
+    for i in 1..boxes.len() {
+        let p: PxBox = boxes[i].clone()
+        if !known.contains(p.id) || (filtered && !wanted.contains(p.id)) { continue }
+        let o = std.json.object()
+        o.push("id", jstr(p.id))
+        items.push(jmerge(o.finish(), bbox_json(m, p.b)))
+    }
+    let out = std.json.object()
+    out.push("items", jlist(items))
+    if overflow.len() > 0 { out.push("overflow", jstrs(overflow)) }
+    if warnings.len() > 0 { out.push("warnings", jlist(warnings)) }
+    .Ok(out.finish())
+}
+
+// ---- geometry commands
+
+priv fn bad_id(i: str) -> bool {
+    if i.len() == 0 { return true }
+    for c in std.bytes.of_str(i) { if c == ',' || c == ';' || c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 12u8 || c == 11u8 { return true } }
+    false
+}
+
+priv fn Inkscape.geometry(mut b: Inkscape, params: std.json.Value, actions: str, deadline_ns: Option<u64>) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    let ids: Vec<str> = str_list(params, "ids")
+    if ids.len() == 0 { return .Err(e_validation("ids must list at least one element")) }
+    for i in ids {
+        if bad_id(i) {
+            return .Err(e_validation("ids must not be empty or contain ',' ';' or whitespace")
+                .hint("Give such an element another id first: svg.get(id).set({id: 'new-id'}) in a script."))
+        }
+    }
+    b.require_ids(ids)?
+    let outlines: bool = actions == "object-to-path" || actions == "object-stroke-to-path" || actions.starts_with("path-")
+    let warnings: Vec<std.json.Value> = if outlines { b.text_findings(deadline_ns)?.warnings(PURPOSE_OUTLINE, .Some(ids.clone())) } else { [] }
+    // Inkscape keeps `style` but drops presentation attributes (fill="...") on its results: fold
+    // them into style for the operation and put them back afterwards.
+    let original: str = b.text.clone()
+    let moved: Vec<svgdom.Moved> = []
+    let folded: Option<(str, Vec<svgdom.Moved>)> = svgdom.presentation_to_style(original, ids) catch { svgdom.DomError.Bad { message } => return .Err(e_validation(message)), svgdom.DomError.Stopped { reason } => return .Err(e_stopped(reason)) }
+    if folded is .Some(f) {
+        b.commit_text(f.0, false)?
+        moved = f.1.clone()
+    }
+    let result: Result<std.json.Value, SumiError> = b.geometry_inner(ids, actions, deadline_ns)
+    if result is .Err(_) && moved.len() > 0 {
+        // The command failed: leave the document exactly as it was.
+        b.commit_text(original, false)?
+    }
+    if result is .Ok(_) && moved.len() > 0 {
+        let back: Result<str, SumiError> = try { .Ok(svgdom.style_to_presentation(b.text, moved)?) } catch { svgdom.DomError.Bad { message } => .Err(e_validation(message)), svgdom.DomError.Stopped { reason } => .Err(e_stopped(reason)) }
+        match back {
+            .Ok(restored) => { if restored != b.text { if b.commit_text(restored, false) is .Err(e) { result = .Err(e) } } },
+            .Err(e) => result = .Err(e),
+        }
+    }
+    if result is .Ok(_) && actions == "object-stroke-to-path" {
+        let painted: Vec<str> = []
+        for m in moved { painted.push(m.id.clone()) }
+        let tidy: Result<str, SumiError> = try { .Ok(svgdom.tidy_outlines(b.text, ids, painted)?) } catch { svgdom.DomError.Bad { message } => .Err(e_validation(message)), svgdom.DomError.Stopped { reason } => .Err(e_stopped(reason)) }
+        match tidy {
+            .Ok(t) => { if b.commit_text(t, false) is .Err(e) { result = .Err(e) } },
+            .Err(e) => result = .Err(e),
+        }
+    }
+    // Inkscape's copy may have been edited; resync before the next use.
+    if result is .Err(_) { b.loaded_gen = .None }
+    match result {
+        .Ok(v) => .Ok(if warnings.len() > 0 { jset(v, "warnings", jlist(warnings)) } else { v }),
+        .Err(e) => .Err(e),
+    }
+}
+
+priv fn read_produced(f: str, out: ShellOutput) -> Result<str, SumiError> needs { std.sys.Fs } {
+    let t: Option<str> = read_text(f)
+    remove_quiet(f)
+    match t {
+        .Some(x) => .Ok(x),
+        .None => .Err(e_host("Inkscape produced no output document").detail("host_message", jstrs(out.err))),
+    }
+}
+
+priv fn Inkscape.geometry_inner(mut b: Inkscape, ids: Vec<str>, actions: str, deadline_ns: Option<u64>) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    b.ensure_synced()?
+    let out_file: str = b.scratch_file("svg")?
+    let line: str = "select-clear; select-by-id:${std.text.join(ids, ",")}; ${actions}; select-list; select-clear; ${RESET}export-filename:${out_file}; export-type:svg; export-overwrite; export-do"
+    let out: ShellOutput = b.run_line(line, deadline_ns)?
+    host_errors(out)?
+    let produced: str = read_produced(out_file, out)?
+    let new_text: str = b.accept_output(produced)?
+    let result_ids: Vec<str> = []
+    for l in out.out {
+        let ws: Vec<str> = std.text.split(std.text.replace(l.trim(), "\t", " "), " ")
+        if ws.len() > 0 && ws[0].len() > 0 { result_ids.push(ws[0].clone()) }
+    }
+    let have: Map<str, bool> = svgdom.all_ids(parse_checked(new_text)?)
+    let removed: Vec<str> = []
+    for i in ids { if !have.contains(i) { removed.push(i.clone()) } }
+    b.commit_text(new_text, true)?
+    let o = std.json.object()
+    o.push("ids", jstrs(result_ids))
+    o.push("removed", jstrs(removed))
+    .Ok(o.finish())
+}
+
+// ---- actions
+
+priv fn Inkscape.action_run(mut b: Inkscape, params: std.json.Value, deadline_ns: Option<u64>) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    let acts: Vec<str> = str_list(params, "actions")
+    if acts.len() == 0 { return .Err(e_validation("actions must list at least one action")) }
+    let denied: Vec<std.json.Value> = []
+    let names: Vec<str> = []
+    for a in acts {
+        let why: Option<str> = action_refusal(a)
+        let reason: Option<str> = match why {
+            .Some(w) => .Some(w),
+            .None => if b.actions.len() > 0 && !b.actions.contains(action_name(a) ?? "") { .Some("not in Inkscape's headless action list") } else { .None },
+        }
+        if reason is .Some(r) {
+            let o = std.json.object()
+            o.push("action", jstr(a))
+            o.push("reason", jstr(r))
+            denied.push(o.finish())
+            names.push(a.clone())
+        }
+    }
+    if denied.len() > 0 {
+        return .Err(e_permission("action(s) not allowed: ${std.text.join(names, ", ")}")
+            .hint("Run inkscape.action.list to see allowed actions.").detail("denied", jlist(denied)))
+    }
+    let mutating: bool = false
+    for a in acts { if !action_read_only(action_name(a) ?? "") { mutating = true } }
+    let r: Result<std.json.Value, SumiError> = b.action_run_inner(acts, mutating, deadline_ns)
+    if r is .Err(_) { b.loaded_gen = .None }
+    r
+}
+
+priv fn Inkscape.action_run_inner(mut b: Inkscape, acts: Vec<str>, mutating: bool, deadline_ns: Option<u64>) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    b.ensure_synced()?
+    let line: str = "select-clear; ${std.text.join(acts, "; ")}"
+    let f: str = ""
+    if mutating {
+        f = b.scratch_file("svg")?
+        line = "${line}; select-clear; ${RESET}export-filename:${f}; export-type:svg; export-overwrite; export-do"
+    }
+    let out: ShellOutput = b.run_line(line, deadline_ns)?
+    if mutating {
+        let produced: str = read_produced(f, out)?
+        let text: str = b.accept_output(produced)?
+        b.commit_text(text, true)?
+    }
+    let o = std.json.object()
+    o.push("output", jstrs(out.out))
+    o.push("warnings", jstrs(out.err))
+    .Ok(o.finish())
+}
+
+priv fn Inkscape.action_list(mut b: Inkscape, params: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    if b.actions.len() == 0 { b.ensure_shell()? }
+    let query: Option<str> = match jget_str(params, "query") { .Some(q) => .Some(ascii_lower(q)), .None => .None }
+    let allowed_only: bool = jflag(params, "allowed_only", true)
+    let list: Vec<std.json.Value> = []
+    for i in 0..b.actions.len() {
+        let n: str = b.actions[i].clone()
+        let d: str = b.action_help[i].clone()
+        let a: bool = action_allowed(n)
+        if !a && allowed_only { continue }
+        if query is .Some(q) { if !ascii_lower(n).contains(q) && !ascii_lower(d).contains(q) { continue } }
+        let o = std.json.object()
+        o.push("name", jstr(n))
+        o.push("description", jstr(d))
+        o.push("allowed", jbool(a))
+        list.push(o.finish())
+    }
+    let o = std.json.object()
+    o.push("actions", jlist(list))
+    .Ok(o.finish())
+}
+
+// ---- dispatch
+
+pub fn Inkscape.call(mut b: Inkscape, mut _g: GuardState, cmd: str, params: std.json.Value, deadline_ns: Option<u64>) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    if !cmd.starts_with("inkscape.") { return .Err(e_unsupported("${cmd} is not an Inkscape command")) }
+    if !b.has_doc && cmd != "inkscape.action.list" && cmd != "inkscape.font.list" { return .Err(e_state("no document is open")) }
+    match cmd {
+        "inkscape.action.list" => b.action_list(params),
+        "inkscape.font.list" => b.font_list(params),
+        "inkscape.query" => b.query(params, deadline_ns),
+        "inkscape.text.measure" => b.text_measure(params, deadline_ns),
+        "inkscape.path.boolean" => {
+            let op: str = str_req(params, "op")?
+            if !(op == "union" || op == "difference" || op == "intersection" || op == "exclusion" || op == "division" || op == "cut" || op == "combine") {
+                return .Err(e_validation("unknown boolean op '${op}'"))
+            }
+            b.geometry(params, "path-${op}", deadline_ns)
+        },
+        "inkscape.path.break_apart" => b.geometry(params, "path-break-apart", deadline_ns),
+        "inkscape.path.simplify" => b.geometry(params, "path-simplify", deadline_ns),
+        "inkscape.path.stroke_to_path" => b.geometry(params, "object-stroke-to-path", deadline_ns),
+        "inkscape.object.to_path" => b.geometry(params, "object-to-path", deadline_ns),
+        "inkscape.object.align" => {
+            let parts: Vec<str> = []
+            for k in ["h", "v"] { if jget_str(params, k) is .Some(v) { parts.push(v) } }
+            if parts.len() == 0 { return .Err(e_validation("give h and/or v")) }
+            parts.push(jget_str(params, "relative_to") ?? "selection")
+            if jget_bool(params, "as_group") == .Some(true) { parts.push("group") }
+            b.geometry(params, "object-align:${std.text.join(parts, " ")}", deadline_ns)
+        },
+        "inkscape.object.distribute" => {
+            let mode: str = str_req(params, "mode")?
+            b.geometry(params, "object-distribute:${mode}", deadline_ns)
+        },
+        "inkscape.action.run" => b.action_run(params, deadline_ns),
+        "inkscape.trace" => b.trace(params, deadline_ns),
+        _ => .Err(e_unsupported("${cmd} is not implemented by the Inkscape backend")),
+    }
+}
+
+// ---- rendering
+
+priv fn hex_digit_val(b: u8) -> Option<u8> {
+    if b >= '0' && b <= '9' { .Some(b - '0') } else if b >= 'a' && b <= 'f' { .Some(b - 'a' + 10) } else if b >= 'A' && b <= 'F' { .Some(b - 'A' + 10) } else { .None }
+}
+
+priv fn clamp(v: f64, lo: f64, hi: f64) -> f64 { if v < lo { lo } else if v > hi { hi } else { v } }
+
+/// A CSS colour as `#rrggbb` and an opacity.
+pub fn parse_color(s: str) -> Option<(str, f64)> {
+    let t: str = s.trim().clone()
+    let l: str = std.text.ascii_lower_str(t)
+    if l == "transparent" || l == "none" { return .Some(("#000000", 0.0)) }
+    let b: [u8] = t
+    let packed: u32 = if t.starts_with("#") { color.parse_hex(b)? } else if l.starts_with("rgb") { color.parse_rgb(b)? } else { color.lookup_named(b)? }
+    let rgb: Vec<u8> = [(packed >> 24).to_u8(), ((packed >> 16) & 255).to_u8(), ((packed >> 8) & 255).to_u8()]
+    .Some(("#${std.enc.hex_str(rgb.view_of())}", (packed & 255).to_f64() / 255.0))
+}
+
+priv fn bg_of(c: Option<str>) -> Result<Option<(str, f64)>, SumiError> {
+    match c {
+        .Some(x) => match parse_color(x) { .Some(v) => .Ok(.Some(v)), .None => .Err(e_validation("'${x}' is not a CSS colour")) },
+        .None => .Ok(.None),
+    }
+}
+
+priv struct Exp {
+    ty: str
+    out: str
+    area: Option<[f64; 4]> = .None
+    width: Option<u64> = .None
+    height: Option<u64> = .None
+    dpi: Option<f64> = .None
+    bg: Option<(str, f64)> = .None
+    ids: Vec<str> = []
+    id_only: bool = false
+    text_to_path: bool = false
+    plain: bool = false
+    compression: u64 = 6
+}
+
+priv fn export_line(e: Exp) -> str {
+    let l = std.text.Builder.new()
+    l.push_str(RESET)
+    if e.area is .Some(a) { l.push_str("export-area:${svgdom.fmt_num(a[0])}:${svgdom.fmt_num(a[1])}:${svgdom.fmt_num(a[2])}:${svgdom.fmt_num(a[3])}; ") }
+    l.push_str("export-filename:${e.out}; export-type:${e.ty}; export-overwrite; ")
+    if e.ty == "png" { l.push_str("export-png-compression:${e.compression}; ") }
+    if e.width is .Some(w) { l.push_str("export-width:${w}; ") }
+    if e.height is .Some(h) { l.push_str("export-height:${h}; ") }
+    if e.dpi is .Some(d) { l.push_str("export-dpi:${svgdom.fmt_num(d)}; ") }
+    if e.bg is .Some(c) { l.push_str("export-background:${c.0}; export-background-opacity:${svgdom.fmt_num(c.1)}; ") }
+    if e.id_only && e.ids.len() > 0 { l.push_str("export-id:${std.text.join(e.ids, ",")}; export-id-only; ") }
+    if e.text_to_path { l.push_str("export-text-to-path; ") }
+    if e.plain { l.push_str("export-plain-svg; ") }
+    l.push_str("export-do")
+    l.finish()
+}
+
+priv fn Inkscape.run_export(mut b: Inkscape, e: Exp, deadline_ns: Option<u64>) -> Result<ShellOutput, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    remove_quiet(e.out)
+    let out: ShellOutput = b.run_line(export_line(e), deadline_ns)?
+    if e.id_only || e.text_to_path || e.plain { b.loaded_gen = .None }
+    if !exists(e.out) {
+        let said: str = if out.err.len() == 0 { "" } else { ": ${std.text.join(out.err, "; ")}" }
+        return .Err(e_host("Inkscape did not write the ${e.ty} output${said}").detail("host_message", jstrs(out.err)))
+    }
+    .Ok(out)
+}
+
+/// The loaded document as plain SVG with its text converted to paths.
+pub fn Inkscape.export_outlines(mut b: Inkscape, out: str) -> Result<ShellOutput, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    b.run_export(Exp { ty: "svg", out: out.clone(), text_to_path: true, plain: true }, .None)
+}
+
+/// Width and height of a PNG file.
+pub fn png_size(path: str) -> Option<(u64, u64)> needs { std.sys.Fs } {
+    let data: Vec<u8> = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return .None }
+    let h: image.Header = image.probe(data.view_of(), image.Caps {})?
+    if h.format != image.Format.Png { return .None }
+    .Some((h.w.to_u64(), h.h.to_u64()))
+}
+
+/// Move a finished scratch file to where it was asked for; its size.
+priv fn place_file(from: str, to: str) -> Result<u64, SumiError> needs { std.sys.Fs } {
+    let n: u64 = file_len(from)
+    let moved: bool = try { std.sys.Fs.rename(from, to)?; true } catch { std.sys.IoError { .. } => false }
+    if !moved {
+        let _c: u64 = std.sys.Fs.copy_file(from, to) catch { std.sys.IoError { kind, path } => { remove_quiet(from); return .Err(io_error(kind, path)) } }
+        remove_quiet(from)
+    }
+    .Ok(n)
+}
+
+pub struct PreviewOut {
+    pub width: u64
+    pub height: u64
+    /// `{code, ids, message}`: content the image does not show as written.
+    pub warnings: Vec<std.json.Value> = []
+}
+
+pub fn Inkscape.preview(mut b: Inkscape, mut _g: GuardState, path: str, max_size: u64, area_in: Option<std.json.Value>, page: Option<u64>, background: Option<str>, apart: bool) -> Result<PreviewOut, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    let m: svgdom.Meta = b.meta()?
+    let (ux, uy): (f64, f64) = m.units_per_px()
+    let (ox, oy): (f64, f64) = m.user_origin()
+    let area: [f64; 4] = match (area_in, page) {
+        (.Some(_), .Some(_)) => return .Err(e_validation("page and region cannot be combined").hint("region is in the document's coordinates: give it alone.")),
+        (.None, .Some(n)) => page_px_area(m, b.text, n)?,
+        (.Some(r), .None) => {
+            let w: f64 = jget_f64(r, "width") ?? 0.0
+            let h: f64 = jget_f64(r, "height") ?? 0.0
+            if !(w > 0.0 && h > 0.0 && w.is_finite() && h.is_finite()) { return .Err(e_validation("region width and height must be positive")) }
+            let x0: f64 = ((jget_f64(r, "x") ?? 0.0) - ox) / ux
+            let y0: f64 = ((jget_f64(r, "y") ?? 0.0) - oy) / uy
+            [x0, y0, x0 + w / ux, y0 + h / uy]
+        },
+        (.None, .None) => [0.0, 0.0, m.width_px, m.height_px],
+    }
+    let size: u64 = std.num.min(std.num.max(max_size, 16), 4096)
+    let wide: bool = area[2] - area[0] >= area[3] - area[1]
+    let bg: Option<(str, f64)> = bg_of(background)?
+    // A watcher's picture shows no warnings: it does not look for them.
+    let warnings: Vec<std.json.Value> = if apart { [] } else { b.text_findings(.None)?.on_page(page).warnings(PURPOSE_RENDER, .None) }
+    b.ensure_synced()?
+    if !apart { for w in b.image_warnings_for([])? { warnings.push(w.clone()) } }
+    let out: str = b.scratch_file("png")?
+    let e = Exp { ty: "png", out: out.clone(), area: .Some(area), width: if wide { .Some(size) } else { .None }, height: if wide { .None } else { .Some(size) }, bg, compression: 1 }
+    match b.run_export(e, .None) {
+        .Ok(_) => {},
+        .Err(x) => { remove_quiet(out); return .Err(x) },
+    }
+    let .Some((w, h)) = png_size(out) else { remove_quiet(out); return .Err(e_host("Inkscape wrote an invalid PNG")) }
+    place_file(out, path)?
+    .Ok(PreviewOut { width: w, height: h, warnings })
+}
+
+priv fn Inkscape.image_warnings_for(b: Inkscape, only: Vec<str>) -> Result<Vec<std.json.Value>, SumiError> needs { std.sys.Fs , Tick} {
+    image_warnings(b.text, b.doc_dir(), decode_failures(b.load_errors), only)
+}
+
+// ---- export
+
+priv fn export_result(path: str, bytes: u64, w: Option<u64>, h: Option<u64>, warnings: Vec<std.json.Value>) -> std.json.Value {
+    let r = std.json.object()
+    r.push("path", jstr(path))
+    r.push("bytes", ju(bytes))
+    r.push("bytes_before", jnull())
+    r.push("width", jopt_u(w))
+    r.push("height", jopt_u(h))
+    if warnings.len() > 0 { r.push("warnings", jlist(warnings)) }
+    r.finish()
+}
+
+priv fn with_warnings(v: std.json.Value, extra: Vec<std.json.Value>) -> std.json.Value {
+    if extra.len() == 0 { return v.clone() }
+    let all: Vec<std.json.Value> = extra.clone()
+    for w in jitems(jat(v, "warnings")) { all.push(w.clone()) }
+    jset(v, "warnings", jlist(all))
+}
+
+pub fn Inkscape.export(mut b: Inkscape, mut _g: GuardState, path: str, format: str, options: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    if !b.has_doc { return .Err(e_state("no document is open")) }
+    match page_wanted(options)? {
+        .Some(n) => b.export_page(path, format, options, n),
+        .None => {
+            let r: std.json.Value = b.export_doc(path, format, options)?
+            if jget_bool(options, "clean") != .Some(true) { return .Ok(r) }
+            let only: Vec<str> = if jflag(options, "id_only", false) { str_list(options, "ids") } else { [] }
+            let extra: Vec<std.json.Value> = jitems(jat(r, "warnings"))
+            for w in b.redrawn_warnings(only)? { extra.push(w.clone()) }
+            .Ok(if extra.len() > 0 { jset(r, "warnings", jlist(extra)) } else { r })
+        },
+    }
+}
+
+priv fn Inkscape.export_page(mut b: Inkscape, path: str, format: str, o: std.json.Value, n: u64) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    if jhas(o, "ids") { return .Err(e_validation("page and ids cannot be combined").hint("ids already chooses the area; leave out page.")) }
+    if jget_str(o, "area") is .Some(a) { if a != "page" { return .Err(e_validation("page and area: drawing cannot be combined")) } }
+    let m: svgdom.Meta = b.meta()?
+    if format == "png" {
+        page_px_area(m, b.text, n)?
+        return b.export_doc(path, format, o)
+    }
+    page_user_box(m, b.text, n)?
+    let boxes: Map<str, [f64; 4]> = box_map(b.query_px(.None)?)
+    let single: str = page_document(b.text, m, n, boxes)?
+    let (text, gen): (str, u64) = (b.text.clone(), b.gen)
+    // The page alone stands in for the document; the generation comes back with it, so the DOM a
+    // running script holds stays valid.
+    b.text = single
+    b.gen += 1
+    let r: Result<std.json.Value, SumiError> = b.export_doc(path, format, jremove(o, "page"))
+    b.text = text
+    b.gen = gen
+    b.loaded_gen = .None
+    if b.findings_gen == .Some(gen + 1) { b.findings_gen = .None }
+    r
+}
+
+priv fn Inkscape.export_doc(mut b: Inkscape, path: str, fmt: str, o: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    if !(fmt == "png" || fmt == "pdf" || fmt == "svg" || fmt == "plain-svg" || fmt == "eps" || fmt == "ps") {
+        return .Err(e_validation("Inkscape cannot export '${fmt}' (png, pdf, svg, plain-svg, eps, ps)"))
+    }
+    let text: str = b.text.clone()
+    let ids: Vec<str> = str_list(o, "ids")
+    let text_to_path: bool = jflag(o, "text_to_path", false)
+    let svg_like: bool = fmt == "svg" || fmt == "plain-svg"
+    if fmt == "svg" && !text_to_path && ids.len() == 0 {
+        let warnings: Vec<std.json.Value> = b.image_warnings_for(ids)?
+        return .Ok(with_warnings(b.write_svg(path, o, text)?, warnings))
+    }
+    b.require_ids(ids)?
+    let purpose: u8 = if text_to_path { PURPOSE_OUTLINE } else if fmt == "png" { PURPOSE_RENDER } else if !svg_like { PURPOSE_VECTOR } else { PURPOSE_NONE }
+    let warnings: Vec<std.json.Value> = if purpose == PURPOSE_NONE { [] } else {
+        let only: Option<Vec<str>> = if ids.len() > 0 { .Some(ids.clone()) } else { .None }
+        b.text_findings(.None)?.on_page(page_wanted(o)?).warnings(purpose, only)
+    }
+    let m: svgdom.Meta = b.meta()?
+    b.ensure_synced()?
+    for w in b.image_warnings_for(ids)? { warnings.push(w.clone()) }
+    let ext: str = if svg_like { "svg" } else { fmt.clone() }
+    // Asks Inkscape about the document itself, so before anything else is loaded.
+    let area: Option<[f64; 4]> = if svg_like { .None } else { .Some(b.export_area(o, m, ids)?) }
+    let vector: bool = fmt == "pdf" || fmt == "eps" || fmt == "ps"
+    let source: str = text.clone()
+    if text_to_path {
+        let outlined: str = b.outline(text)?
+        if fmt == "svg" && ids.len() == 0 { return .Ok(with_warnings(b.write_svg(path, o, outlined)?, warnings)) }
+        if !vector {
+            b.loaded_gen = .None
+            b.load_scratch(outlined)?
+        }
+        source = outlined
+    }
+    let paged: bool = fmt == "pdf" && ids.len() == 0 && jget_str(o, "area") != .Some("drawing")
+    let max_dpi: Option<f64> = .None
+    if vector {
+        let named: Option<str> = name_rasterised(source)?
+        let frame: Option<VectorFrame> = .None
+        if named is .Some(t) {
+            if text_to_path || t != source {
+                b.loaded_gen = .None
+                b.load_scratch(t)?
+            }
+            let listed: ShellOutput = b.run_line("query-all", .None)?
+            let boxes: Map<str, [f64; 4]> = Map.new()
+            for p in parse_query_all(listed.out) { if !boxes.contains(p.id) { boxes.insert(p.id.clone(), p.b) } }
+            frame = .Some(VectorFrame { meta: m.clone(), boxes })
+            source = t.clone()
+        }
+        let fixed: VectorFixed = vector_fix(source, paged, ids, frame)?
+        for w in fixed.warnings { warnings.push(w.clone()) }
+        if fixed.mask_bytes > 0.0 {
+            let dpi: f64 = jget_f64(o, "dpi") ?? VECTOR_DPI
+            let need: f64 = fixed.mask_bytes * (dpi / 96.0) * (dpi / 96.0)
+            let room: f64 = b.policy.tightest().headroom().to_f64() * 0.8
+            if need > room {
+                let fits: f64 = std.num.max((dpi * (room / need).sqrt()).floor(), std.num.min(dpi, 72.0))
+                max_dpi = .Some(fits)
+                let w = std.json.object()
+                w.push("code", jstr("low_resolution_mask"))
+                w.push("ids", jstrs(fixed.masks))
+                w.push("message", jstr("masks and filters were rasterised at ${svgdom.fmt_num(fits)} instead of ${svgdom.fmt_num(dpi)} dpi: at ${svgdom.fmt_num(dpi)} the ${fixed.masks.len()} masked elements need about ${human_size(need.to_u64())} of memory and ${human_size(room.to_u64())} can be used now. Use clip-path or gradient stop-opacity instead of mask, mask smaller areas, or close sessions you do not need."))
+                warnings.push(w.finish())
+            }
+        }
+        let scratch: Option<str> = match fixed.text { .Some(t) => .Some(t.clone()), .None => if text_to_path { .Some(source.clone()) } else { .None } }
+        if scratch is .Some(t) {
+            b.loaded_gen = .None
+            b.load_scratch(t)?
+        }
+    }
+    let out: str = b.scratch_file(ext)?
+    let result: Result<std.json.Value, SumiError> = b.export_inner(path, fmt, o, m, area, paged, max_dpi, out)
+    if text_to_path { b.loaded_gen = .None }
+    remove_quiet(out)
+    match result {
+        .Ok(v) => .Ok(with_warnings(v, warnings)),
+        .Err(e) => .Err(e),
+    }
+}
+
+/// What to export, in page pixels.
+priv fn Inkscape.export_area(mut b: Inkscape, o: std.json.Value, m: svgdom.Meta, ids: Vec<str>) -> Result<[f64; 4], SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    if page_wanted(o)? is .Some(n) { return page_px_area(m, b.text, n) }
+    if ids.len() > 0 {
+        let boxes: Vec<PxBox> = b.query_px(.None)?
+        let any: bool = false
+        let (x0, y0, x1, y1): (f64, f64, f64, f64) = (0.0, 0.0, 0.0, 0.0)
+        for p in boxes {
+            if !ids.contains(p.id) { continue }
+            if !any {
+                x0 = p.b[0]; y0 = p.b[1]; x1 = p.b[0] + p.b[2]; y1 = p.b[1] + p.b[3]
+                any = true
+            } else {
+                if p.b[0] < x0 { x0 = p.b[0] }
+                if p.b[1] < y0 { y0 = p.b[1] }
+                if p.b[0] + p.b[2] > x1 { x1 = p.b[0] + p.b[2] }
+                if p.b[1] + p.b[3] > y1 { y1 = p.b[1] + p.b[3] }
+            }
+        }
+        if !any { return .Err(e_not_found("none of the ids has a visible bounding box")) }
+        return .Ok([x0, y0, x1, y1])
+    }
+    if jget_str(o, "area") == .Some("drawing") {
+        let boxes: Vec<PxBox> = b.query_px(.None)?
+        if boxes.len() > 0 && boxes[0].b[2] > 0.0 && boxes[0].b[3] > 0.0 {
+            let p: [f64; 4] = boxes[0].b
+            return .Ok([p[0], p[1], p[0] + p[2], p[1] + p[3]])
+        }
+    }
+    .Ok([0.0, 0.0, m.width_px, m.height_px])
+}
+
+priv fn svg_bytes(path: str, text: str) -> Vec<u8> {
+    if ascii_lower(path).ends_with(".svgz") { std.compress.gzip.compress(std.bytes.of_str(text).view_of()) } else { std.bytes.of_str(text) }
+}
+
+/// Write SVG `text` whose references are those of the document, for where it goes.
+priv fn Inkscape.write_svg(b: Inkscape, path: str, o: std.json.Value, text: str) -> Result<std.json.Value, SumiError> needs { std.sys.Fs , Tick} {
+    let t: str = b.relocated(text, path, jget_bool(o, "embed_images") == .Some(true))
+    if jget_bool(o, "clean") == .Some(true) {
+        let before: u64 = svg_bytes(path, t).len()
+        let opts = CleanOptions {
+            precision: std.num.min(jget_u64(o, "precision") ?? 3, 8),
+            keep_ids: jget_bool(o, "keep_ids") == .Some(true),
+            isolated: jget_bool(o, "id_only") == .Some(true) && str_list(o, "ids").len() > 0,
+        }
+        let cleaned: Vec<u8> = svg_bytes(path, clean_svg(t, opts)?)
+        let n: u64 = cleaned.len()
+        write_atomic(path, cleaned)?
+        return .Ok(jset(export_result(path, n, .None, .None, []), "bytes_before", ju(before)))
+    }
+    let data: Vec<u8> = svg_bytes(path, t)
+    let n: u64 = data.len()
+    write_atomic(path, data)?
+    .Ok(export_result(path, n, .None, .None, []))
+}
+
+/// cairo has no larger images: Inkscape aborts on an assertion.
+priv fn png_fits(area: Option<[f64; 4]>, width: Option<u64>, height: Option<u64>, dpi: Option<f64>) -> Result<(), SumiError> {
+    let (w, h): (f64, f64) = match area { .Some(a) => (a[2] - a[0], a[3] - a[1]), .None => (1.0, 1.0) }
+    let (sx, sy): (f64, f64) = match (width, height) {
+        (.Some(x), .Some(y)) => (x.to_f64(), y.to_f64()),
+        (.Some(x), .None) => (x.to_f64(), x.to_f64() * h / w),
+        (.None, .Some(y)) => (y.to_f64() * w / h, y.to_f64()),
+        (.None, .None) => (w * (dpi ?? 96.0) / 96.0, h * (dpi ?? 96.0) / 96.0),
+    }
+    let big: f64 = if sx > sy { sx } else { sy }
+    if big.round() <= PNG_MAX_SIDE { return .Ok(()) }
+    .Err(e_resource("a PNG of ${svgdom.fmt_num(sx.round())}x${svgdom.fmt_num(sy.round())} pixels: Inkscape can draw at most 32767 on a side")
+        .hint("Export smaller, export pdf or svg, or export parts (ids of frame rects) and join them."))
+}
+
+priv fn Inkscape.export_inner(mut b: Inkscape, path: str, fmt: str, o: std.json.Value, m: svgdom.Meta, area: Option<[f64; 4]>, paged: bool, max_dpi: Option<f64>, out: str) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    let svg_like: bool = fmt == "svg" || fmt == "plain-svg"
+    let vector: bool = fmt == "pdf" || fmt == "eps" || fmt == "ps"
+    let ids: Vec<str> = str_list(o, "ids")
+    let width: Option<u64> = jget_u64(o, "width")
+    let height: Option<u64> = jget_u64(o, "height")
+    let dpi: Option<f64> = jget_f64(o, "dpi")
+    let bg: Option<(str, f64)> = bg_of(jget_str(o, "background"))?
+    let boxes: Option<PdfBoxes> = pdf_box_options(o, m, b.text)?
+    let date: Option<str> = pdf_date(o)?
+    if boxes is .Some(_) && ids.len() > 0 { return .Err(e_validation("trim and bleed cannot be combined with ids")) }
+    if fmt == "png" { png_fits(area, width, height, dpi)? }
+    let e = Exp {
+        ty: if svg_like { "svg" } else { fmt.clone() }, out: out.clone(), area, width, height,
+        dpi: if vector { .Some(max_dpi ?? (dpi ?? VECTOR_DPI)) } else if width is .None && height is .None { dpi } else { .None },
+        bg, ids, id_only: jflag(o, "id_only", false), plain: fmt == "plain-svg",
+    }
+    b.run_export(e, .None)?
+    if svg_like {
+        let produced: str = match read_text(out) { .Some(t) => t, .None => return .Err(e_io("${out}: Inkscape's output could not be read")) }
+        let text: str = b.accept_output(produced)?
+        return b.write_svg(path, o, text)
+    }
+    let (w, h): (Option<u64>, Option<u64>) = if fmt == "png" { match png_size(out) { .Some((x, y)) => (.Some(x), .Some(y)), .None => (.None, .None) } } else { (.None, .None) }
+    let sizes: Vec<[f64; 2]> = if paged { pdf_page_sizes(m, b.text)? } else { [] }
+    if boxes is .Some(_) || date is .Some(_) || sizes.len() > 0 { pdf_apply(out, boxes, date, sizes)? }
+    if fmt == "eps" || fmt == "ps" { strip_creation_date(out)? }
+    let bytes: u64 = place_file(out, path)?
+    .Ok(export_result(path, bytes, w, h, []))
+}
+
+/// cairo stamps PostScript with the wall clock and ignores SOURCE_DATE_EPOCH; the DSC comment is
+/// optional, so it is dropped to keep exports reproducible.
+priv fn strip_creation_date(path: str) -> Result<(), SumiError> needs { std.sys.Fs } {
+    let data: Vec<u8> = std.sys.Fs.read(path) catch { std.sys.IoError { kind, path: p } => return .Err(io_error(kind, p)) }
+    let head: u64 = std.num.min(data.len(), 4096)
+    let needle: Vec<u8> = std.bytes.of_str("%%CreationDate: ")
+    let start: u64 = svgdom.NONE
+    let i: u64 = 0
+    while i + needle.len() <= head && start == svgdom.NONE {
+        let hit: bool = true
+        for k in 0..needle.len() { if data[i + k] != needle[k] { hit = false; break } }
+        if hit { start = i }
+        i += 1
+    }
+    if start == svgdom.NONE || (start > 0 && data[start - 1] != '\n') { return .Ok(()) }
+    let end: u64 = start
+    while end < data.len() && data[end] != '\n' { end += 1 }
+    if end < data.len() { end += 1 }
+    let kept: Vec<u8> = []
+    for k in 0..start { kept.push(data[k]) }
+    for k in end..data.len() { kept.push(data[k]) }
+    std.sys.Fs.write(path, kept) catch { std.sys.IoError { kind, path: p } => return .Err(io_error(kind, p)) }
+    .Ok(())
+}
+
+// ---- inspect
+
+pub fn Inkscape.inspect(mut b: Inkscape, mut _g: GuardState, params: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    let depth: u64 = jget_u64(params, "depth") ?? 8
+    let limit: u64 = jget_u64(params, "limit") ?? 500
+    let root: Option<str> = jget_str(params, "root")
+    let m: svgdom.Meta = b.meta()?
+    let unavailable: Option<std.json.Value> = .None
+    let boxes: Map<str, std.json.Value> = Map.new()
+    match b.query_px(.None) {
+        .Ok(list) => {
+            for i in 1..list.len() { boxes.insert(list[i].id.clone(), bbox_json(m, list[i].b)) }
+        },
+        .Err(e) => {
+            if e.code != "PERMISSION_DENIED" { return .Err(e) }
+            unavailable = jget(e.details, "references")
+        },
+    }
+    let d: svgdom.Dom = parse_checked(b.text)?
+    let t: svgdom.Tree = svgdom.tree(d, depth, limit, root, boxes) catch { svgdom.DomError.Bad { message } => return .Err(e_not_found(message)), svgdom.DomError.Stopped { reason } => return .Err(e_stopped(reason)) }
+    let (w, h): (f64, f64) = m.user_size()
+    let (ux, _uy): (f64, f64) = m.units_per_px()
+    let v = std.json.object()
+    v.push("width", jf(w))
+    v.push("height", jf(h))
+    v.push("viewBox", jlist([jf(m.view_box[0]), jf(m.view_box[1]), jf(m.view_box[2]), jf(m.view_box[3])]))
+    v.push("units_per_px", jf(ux))
+    v.push("elements", jlist(t.elements))
+    v.push("truncated", jbool(t.truncated))
+    if unavailable is .Some(u) { v.push("bbox_unavailable", u) }
+    let pages: Vec<std.json.Value> = pages_described(m, b.text)
+    if pages.len() > 0 { v.push("pages", jlist(pages)) }
+    let dups: Vec<str> = svgdom.duplicate_ids(d)
+    // url(#id) and href="#id" resolve to the first element in document order.
+    if dups.len() > 0 { v.push("duplicate_ids", jstrs(dups)) }
+    .Ok(v.finish())
+}

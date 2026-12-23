@@ -1,0 +1,513 @@
+namespace sumi
+
+// The Inkscape backend: the SVG text lives in the daemon, scripts edit it through svgdom, and the
+// Inkscape process is needed only for geometry, renders and exports.
+
+priv const MAX_SVG_BYTES: u64 = 268435456
+
+pub struct Inkscape {
+    pub env: BackendEnv
+    pub policy: MemoryPolicy = MemoryPolicy {}
+    pub has_doc: bool = false
+    pub text: str = ""
+    pub gen: u64 = 0
+    pub doc_path: Option<str> = .None
+    pub snapshots: Map<u64, str> = Map.new()
+    pub dom: svgdom.Session = svgdom.Session.new()
+    pub version: Option<str> = .None
+    pub pid: Option<u64> = .None
+    pub reproducible: bool = false
+    pub shell: Option<Shell> = .None
+    pub shell_spec: Option<ShellSpec> = .None
+    pub shell_env: Vec<str> = []
+    /// The generation Inkscape's open document equals, if any.
+    pub loaded_gen: Option<u64> = .None
+    pub opened_once: bool = false
+    /// Inkscape's actions as `action-list` names them, and what each does.
+    pub actions: Vec<str> = []
+    pub action_help: Vec<str> = []
+    pub scratch_n: u64 = 0
+    /// Lines Inkscape printed on stderr while loading the document last.
+    pub load_errors: Vec<str> = []
+    pub fc_list: str = "/usr/bin/fc-list"
+    pub fc_env: Vec<str> = []
+    /// What fc-list reported, once asked.
+    pub fonts: Option<Vec<Face>> = .None
+    /// fc-match answers for the session: stack to substitute, and stack, weight, style to order.
+    pub font_matches: Map<str, str> = Map.new()
+    pub font_orders: Map<str, Vec<str>> = Map.new()
+    /// Text check findings and the generation they are for.
+    pub findings: TextFindings = TextFindings {}
+    pub findings_gen: Option<u64> = .None
+    /// The round warnings reported last, encoded.
+    pub reported: str = "[]"
+    /// Directories references may reach besides the document's (`SUMI_SVG_ALLOWED_DIRS`).
+    pub allowed: Vec<str> = []
+    /// What the document said for the files the copy Inkscape opened names, for `refs.from_inkscape`.
+    pub originals: Map<str, str> = Map.new()
+}
+
+pub fn Inkscape.log(b: Inkscape, line: str) needs { std.sys.Fs } {
+    append_text("${b.env.session_dir}/daemon.log", "[sumi-inkscape] ${line}\n")
+}
+
+/// What parsing an SVG takes at its peak, besides the text: measured per byte, element and attribute.
+priv fn parse_cost(text: str) -> u64 {
+    let tags: u64 = 0
+    let attrs: u64 = 0
+    let v: [u8] = text
+    for b in v {
+        if b == '<' { tags += 1 }
+        if b == '=' { attrs += 1 }
+    }
+    text.len() * 6 / 5 + tags * 130 + attrs * 56
+}
+
+priv fn parse_checked(text: str) -> Result<svgdom.Dom, SumiError> needs { Tick } {
+    let d: svgdom.Dom = try { provide { TickStop } { svgdom.dom_parse_halted(text)? } } catch {
+        svgdom.DomError.Stopped { reason } => return .Err(e_stopped(reason)),
+        svgdom.DomError.Bad { message } => {
+            if message.starts_with(svgdom.TOO_DEEP) { return .Err(e_resource(message).hint("Remove groups that hold nothing but another group.")) }
+            return .Err(e_validation(message))
+        }
+    }
+    .Ok(d)
+}
+
+priv fn Inkscape.read_svg(b: Inkscape, path: str) -> Result<str, SumiError> needs { std.sys.Fs, std.os.Libc } {
+    let st: std.sys.Stat = std.sys.Fs.stat(path) catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is std.sys.IoKind.NotFound { return .Err(e_not_found("${path}: not found")) }
+            return .Err(io_error(kind, path))
+        }
+    }
+    if !(st.kind is std.sys.FileKind.File) { return .Err(e_validation("${path} is not a file")) }
+    if st.len > MAX_SVG_BYTES { return .Err(e_resource("${path} is larger than ${MAX_SVG_BYTES / 1048576} MiB")) }
+    let what: str = "opening ${path}"
+    b.policy.require(st.len * 2, what)?
+    let raw: Vec<u8> = std.sys.Fs.read(path) catch { std.sys.IoError { kind, .. } => return .Err(io_error(kind, path)) }
+    let bytes: Vec<u8> = if ascii_lower(path).ends_with(".svgz") {
+        try { std.compress.gzip.decompress(raw.view_of(), MAX_SVG_BYTES)? } catch { _ => return .Err(e_host("${path}: not a valid gzip file")) }
+    } else { raw }
+    let text: str = std.text.from_utf8(bytes) catch { std.Malformed { .. } => return .Err(e_host("${path} is not UTF-8 text")) }
+    b.policy.require(parse_cost(text), what)?
+    if text.starts_with("\u{feff}") { return .Ok(text[3..text.len()].clone()) }
+    .Ok(text)
+}
+
+priv fn write_atomic(path: str, data: Vec<u8>) -> Result<(), SumiError> needs { std.sys.Fs } {
+    let tmp: str = "${parent_dir(path)}/.${file_name(path)}.sumi-tmp"
+    std.sys.Fs.write(tmp, data) catch { std.sys.IoError { kind, .. } => { remove_quiet(tmp); return .Err(io_error(kind, path)) } }
+    std.sys.Fs.rename(tmp, path) catch { std.sys.IoError { kind, .. } => { remove_quiet(tmp); return .Err(io_error(kind, path)) } }
+    .Ok(())
+}
+
+priv fn Inkscape.set_doc(mut b: Inkscape, text: str, path: Option<str>) {
+    b.text = text.clone()
+    b.gen += 1
+    b.doc_path = path.clone()
+    b.has_doc = true
+    b.dom.drop()
+}
+
+pub fn Inkscape.info(b: Inkscape) -> Result<std.json.Value, SumiError> needs { Tick } {
+    if !b.has_doc { return .Err(e_state("no document is open")) }
+    let d: svgdom.Dom = parse_checked(b.text)?
+    let m: svgdom.Meta = svgdom.dom_meta(d)
+    let (w, h): (f64, f64) = m.user_size()
+    let fmt: Option<str> = match b.doc_path {
+        .Some(p) => if ascii_lower(p).ends_with(".svgz") { .Some("svgz") } else { format_of(.Some(p.clone())) },
+        .None => .None,
+    }
+    let o = std.json.object()
+    o.push("backend", jstr("inkscape"))
+    o.push("path", jopt_str(b.doc_path))
+    o.push("format", jopt_str(fmt))
+    o.push("width", whole(jf(w)))
+    o.push("height", whole(jf(h)))
+    o.push("units", jstr(svgdom.page_unit(m.width_attr, w)))
+    o.push("resolution", jnull())
+    o.push("items", ju(m.items))
+    let x = std.json.object()
+    x.push("physical_width", jopt_str(m.width_attr))
+    x.push("physical_height", jopt_str(m.height_attr))
+    x.push("width_px", jf(m.width_px))
+    x.push("height_px", jf(m.height_px))
+    x.push("view_box", jlist([jf(m.view_box[0]), jf(m.view_box[1]), jf(m.view_box[2]), jf(m.view_box[3])]))
+    o.push("extra", x.finish())
+    .Ok(o.finish())
+}
+
+// ---- the process
+
+/// The session's scratch directory, where documents for Inkscape and its output go.
+pub fn Inkscape.scratch_dir(b: Inkscape) -> Result<str, SumiError> needs { std.sys.Fs } {
+    let d: str = b.env.layout.scratch_dir(b.env.session)
+    mkdirs(d)?
+    if d.contains(";") || d.contains("\n") {
+        return .Err(e_host_unavailable("the session scratch path '${d}' contains ';', which Inkscape's shell cannot take")
+            .hint("Point SUMI_HOME (or the runtime directory) at a path without ';'."))
+    }
+    .Ok(d)
+}
+
+pub fn Inkscape.scratch_file(mut b: Inkscape, ext: str) -> Result<str, SumiError> needs { std.sys.Fs } {
+    b.scratch_n += 1
+    .Ok("${b.scratch_dir()?}/ink-${b.scratch_n}.${ext}")
+}
+
+pub fn Inkscape.is_alive(mut b: Inkscape) -> bool needs { std.sys.ProcSys } {
+    let taken: Option<Shell> = std.mem.replace(mut b.shell, .None)
+    match taken {
+        .Some(sh) => {
+            let alive: bool = sh.is_alive()
+            b.shell = .Some(sh)
+            alive
+        },
+        .None => false,
+    }
+}
+
+priv fn Inkscape.drop_shell(mut b: Inkscape) needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, CSys } {
+    let taken: Option<Shell> = std.mem.replace(mut b.shell, .None)
+    if taken is .Some(sh) { sh.kill() }
+    b.pid = .None
+    b.loaded_gen = .None
+    b.opened_once = false
+}
+
+priv fn parse_version(s: str) -> Option<str> {
+    for l in std.text.lines(s) {
+        if l.trim().starts_with("Inkscape") {
+            let words: Vec<str> = []
+            for w in std.text.split(l.trim(), " ") { if w.len() > 0 { words.push(w.clone()) } }
+            if words.len() > 1 { return .Some(words[1].clone()) }
+        }
+    }
+    .None
+}
+
+/// Inkscape killed by the memory guard, also when it went with a helper of its command.
+pub fn inkscape_killed(k: MemoryKill) -> SumiError {
+    e_host_crashed("Inkscape was killed: ${k.message}").detail("reason", jstr("memory")).detail("memory", k.details)
+}
+
+/// Inkscape's first `--version` after boot takes about 200 ms.
+priv const VERSION_TIMEOUT_MS: u64 = 1000
+
+priv fn inkscape_version(bin: str, env: Vec<str>) -> Option<str> needs { std.sys.Process, std.sys.ProcSys, std.sys.Clock, Tick } {
+    match run_helper(bin, ["--version"], env, VERSION_TIMEOUT_MS, 4096) {
+        .Done { stdout, .. } => parse_version(stdout),
+        _ => .None,
+    }
+}
+
+/// Where the shell runs from, worked out once per session start.
+priv fn Inkscape.prepare_shell(mut b: Inkscape, p: MemoryPolicy) -> Result<(), SumiError> needs { std.sys.Fs, std.sys.Env } {
+    b.scratch_dir()?
+    let profile: str = "${b.env.session_dir}/inkscape-profile"
+    mkdirs(profile)?
+    let spec = ShellSpec {
+        binary: b.env.inkscape_binary.clone(), profile, data_home: b.env.layout.host_data_home()?,
+        startup_timeout_ms: b.env.startup_timeout_ms, scoped: p.scoped(), session_limit: p.session_limit,
+    }
+    b.shell_env = shell_env(spec)
+    b.shell_spec = .Some(spec)
+    let (fc, fc_env): (str, Vec<str>) = fc_setup()
+    b.fc_list = fc
+    b.fc_env = fc_env
+    .Ok(())
+}
+
+priv fn Inkscape.spawn_shell(mut b: Inkscape) -> Result<(), SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    let .Some(spec) = b.shell_spec.clone() else { return .Err(e_host_unavailable("Inkscape has not been started for this session")) }
+    let sh: Shell = shell_spawn(spec, b.shell_env)?
+    if b.actions.len() == 0 {
+        let r: Result<ShellOutput, ShellFail> = sh.run("action-list", b.env.startup_timeout_ms)
+        if r is .Ok(o) {
+            for l in o.out {
+                let parts: Vec<str> = std.text.split(l, ":")
+                let name: str = parts[0].trim().clone()
+                if parts.len() > 1 && name.len() > 0 && !name.contains(" ") {
+                    b.actions.push(name)
+                    b.action_help.push(l[parts[0].len() + 1..l.len()].trim().clone())
+                }
+            }
+        }
+    }
+    b.pid = .Some(sh.pid())
+    b.shell = .Some(sh)
+    b.loaded_gen = .None
+    b.opened_once = false
+    .Ok(())
+}
+
+pub fn Inkscape.ensure_shell(mut b: Inkscape) -> Result<(), SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    if b.is_alive() { return .Ok(()) }
+    b.drop_shell()
+    b.spawn_shell()
+}
+
+/// One shell line. A dead or stuck Inkscape is torn down (the text is safe in sumi, so the next
+/// call starts it again) and reported as HOST_CRASHED; a script's spent budget as TIMEOUT.
+pub fn Inkscape.run_line(mut b: Inkscape, line: str, deadline_ns: Option<u64>) -> Result<ShellOutput, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    b.ensure_shell()?
+    let timeout: u64 = b.env.op_timeout_ms
+    let script_bound: bool = false
+    if deadline_ns is .Some(d) {
+        let now: u64 = std.sys.Clock.now()
+        let left: u64 = if d > now { (d - now) / 1_000_000 } else { 0 }
+        if left < timeout {
+            timeout = std.num.max(left, 50)
+            script_bound = true
+        }
+    }
+    let taken: Option<Shell> = std.mem.replace(mut b.shell, .None)
+    let .Some(sh) = taken else { return .Err(e_host_crashed("Inkscape is not running")) }
+    let r: Result<ShellOutput, ShellFail> = sh.run(line, timeout)
+    b.shell = .Some(sh)
+    match r {
+        .Ok(o) => .Ok(o),
+        .Err(ShellFail.Timeout) => {
+            b.drop_shell()
+            if script_bound {
+                .Err(e_timeout("the script's time budget ran out inside Inkscape").detail("reason", jstr("deadline")))
+            } else {
+                .Err(e_host_crashed("inkscape did not answer within ${timeout / 1000} s and was killed").detail("reason", jstr("timeout")))
+            }
+        },
+        .Err(ShellFail.Died { message, memory }) => {
+            b.drop_shell()
+            match memory {
+                .Some(k) => .Err(inkscape_killed(k)),
+                .None => .Err(e_host_crashed("inkscape died: ${message}").detail("reason", jstr("exited"))),
+            }
+        },
+    }
+}
+
+/// Make Inkscape's open document equal to the text.
+pub fn Inkscape.ensure_synced(mut b: Inkscape) -> Result<(), SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    if !b.has_doc { return .Err(e_state("no document is open")) }
+    b.ensure_shell()?
+    if b.loaded_gen == .Some(b.gen) { return .Ok(()) }
+    let text: str = b.text.clone()
+    b.load_errors = b.load_scratch(text)?
+    b.loaded_gen = .Some(b.gen)
+    .Ok(())
+}
+
+/// Open `text` in Inkscape (it need not be the document); what Inkscape said on stderr.
+pub fn Inkscape.load_scratch(mut b: Inkscape, text: str) -> Result<Vec<str>, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    b.ensure_shell()?
+    let shielded: str = svgdom.shield_ids(text) ?? text.clone()
+    let synced: refs.Synced = refs.for_inkscape(shielded, b.doc_dir(), b.allowed)
+    if synced.offences.len() > 0 { return .Err(refused(synced.offences)) }
+    b.originals = synced.originals.clone()
+    let file: str = "${b.scratch_dir()?}/sync.svg"
+    write_atomic(file, std.bytes.of_str(synced.text))?
+    let line: str = if b.opened_once { "file-close; file-open:${file}" } else { "file-open:${file}" }
+    b.loaded_gen = .None
+    let out: ShellOutput = b.run_line(line, .None)?
+    for e in out.err {
+        if e.contains("Failed to load") || e.contains("Cannot open") {
+            return .Err(e_host("Inkscape could not load the document: ${e}").detail("host_message", jstrs(out.err)))
+        }
+    }
+    b.opened_once = true
+    .Ok(out.err)
+}
+
+pub fn refused(offences: Vec<str>) -> SumiError {
+    let shown: Vec<str> = []
+    for o in offences { if shown.len() < 3 { shown.push(o.clone()) } }
+    e_permission("the document references files or URLs Inkscape must not load: ${std.text.join(shown, "; ")}")
+        .hint("Remove or embed them (data: URI), or keep images under the document's directory or a script.run root (absolute paths when the document is unsaved).")
+        .detail("references", jstrs(offences))
+}
+
+pub fn Inkscape.start(mut b: Inkscape, p: MemoryPolicy, mut _g: GuardState) -> Result<(), SumiError> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    b.policy = p.clone()
+    b.allowed = refs.allowed_from_env()
+    if b.is_alive() { return .Ok(()) }
+    b.drop_shell()
+    b.prepare_shell(p)?
+    if b.version is .None { b.version = inkscape_version(b.env.inkscape_binary, b.shell_env) }
+    if Tick.stopped() != STOP_NONE { return .Err(e_stopped(Tick.stopped())) }
+    b.spawn_shell()
+}
+
+pub fn Inkscape.shutdown(mut b: Inkscape, mut _g: GuardState) needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Process, CSys } {
+    let taken: Option<Shell> = std.mem.replace(mut b.shell, .None)
+    if taken is .Some(sh) { sh.quit(2000) }
+    b.pid = .None
+    b.loaded_gen = .None
+    b.opened_once = false
+    b.has_doc = false
+    b.text = ""
+    b.snapshots = Map.new()
+    b.dom.drop()
+}
+
+pub fn Inkscape.recover(mut b: Inkscape, p: MemoryPolicy, mut _g: GuardState, ckpt: Option<str>) -> Result<Option<std.json.Value>, SumiError> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    b.policy = p.clone()
+    b.drop_shell()
+    if !b.has_doc && ckpt is .Some(cp) && is_file(cp) {
+        let text: str = b.read_svg(cp)?
+        if svgdom.not_well_formed(text) is .Some(m) { return .Err(e_host("${cp}: ${m}")) }
+        let _d: svgdom.Dom = parse_checked(text)?
+        let doc_path: Option<str> = match read_text(meta_path(cp)) { .Some(t) => match jparse(t) { .Some(v) => jget_str(v, "doc_path"), .None => .None }, .None => .None }
+        b.set_doc(text, doc_path)
+    }
+    b.prepare_shell(p)?
+    b.spawn_shell()?
+    if b.has_doc { .Ok(.Some(b.info()?)) } else { .Ok(.None) }
+}
+
+pub fn Inkscape.new_document(mut b: Inkscape, mut _g: GuardState, req: NewDocument) -> Result<std.json.Value, SumiError> needs { Tick } {
+    let text: str = match svgdom.blank_document(req.width, req.height, req.units, req.background) {
+        .Ok(t) => t,
+        .Err(m) => return .Err(e_validation(m)),
+    }
+    b.snapshots = Map.new()
+    b.reported = "[]"
+    b.set_doc(text, .None)
+    b.info()
+}
+
+pub fn Inkscape.open(mut b: Inkscape, mut _g: GuardState, path: str, _strict: bool) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.os.Libc , Tick} {
+    let text: str = b.read_svg(path)?
+    let bad: Option<str> = try { provide { TickStop } { svgdom.not_well_formed_halted(text)? } } catch {
+        svgdom.DomError.Stopped { reason } => return .Err(e_stopped(reason)),
+        svgdom.DomError.Bad { message } => .Some(message),
+    }
+    if bad is .Some(m) {
+        return .Err(e_validation("${path}: ${m}").hint("Fix the file where the message says, then open it again; nothing was opened."))
+    }
+    let _d: svgdom.Dom = parse_checked(text)?
+    b.snapshots = Map.new()
+    b.reported = "[]"
+    b.set_doc(text, .Some(path.clone()))
+    b.info()
+}
+
+/// Lets references reach `dir` too: a script's root, or where a moved document's images stay.
+pub fn Inkscape.allow_reference_dir(mut b: Inkscape, dir: str) {
+    if !b.allowed.contains(dir) { b.allowed.push(dir.clone()) }
+}
+
+pub fn Inkscape.doc_info(b: Inkscape, mut _g: GuardState) -> Result<std.json.Value, SumiError> needs { Tick } { b.info() }
+
+/// Bytes written.
+pub fn Inkscape.save(mut b: Inkscape, mut _g: GuardState, path: str) -> Result<u64, SumiError> needs { std.sys.Fs } {
+    if !b.has_doc { return .Err(e_state("no document is open")) }
+    let from: Option<str> = match b.doc_path { .Some(p) => .Some(parent_dir(p)), .None => .None }
+    let to: str = parent_dir(path)
+    let text: str = match from { .Some(f) => if f != to { refs.rebase(b.text, f, to, b.allowed) } else { b.text.clone() }, .None => b.text.clone() }
+    if text != b.text {
+        // The images stay where they were, and this document may read them.
+        if from is .Some(f) { b.allow_reference_dir(f) }
+        b.text = text.clone()
+        b.gen += 1
+    }
+    let data: Vec<u8> = if ascii_lower(path).ends_with(".svgz") { std.compress.gzip.compress(std.bytes.of_str(text).view_of()) } else { std.bytes.of_str(text) }
+    let n: u64 = data.len()
+    write_atomic(path, data)?
+    b.doc_path = .Some(path.clone())
+    .Ok(n)
+}
+
+pub fn Inkscape.snapshot_take(mut b: Inkscape, mut _g: GuardState, id: u64) -> Result<(), SumiError> {
+    if !b.has_doc { return .Err(e_state("no document is open")) }
+    b.snapshots.insert(id, b.text.clone())
+    .Ok(())
+}
+
+pub fn Inkscape.snapshot_restore(mut b: Inkscape, mut _g: GuardState, id: u64) -> Result<std.json.Value, SumiError> needs { Tick } {
+    let .Some(t) = b.snapshots.get_cloned(id) else { return .Err(e_not_found("snapshot ${id}")) }
+    let path: Option<str> = b.doc_path.clone()
+    b.set_doc(t, path)
+    b.info()
+}
+
+pub fn Inkscape.snapshot_drop(mut b: Inkscape, mut _g: GuardState, id: u64) -> Result<(), SumiError> {
+    let _r: Option<str> = b.snapshots.remove(id)
+    .Ok(())
+}
+
+pub fn Inkscape.snapshot_write(mut b: Inkscape, mut _g: GuardState, id: u64, path: str) -> Result<(), SumiError> needs { std.sys.Fs } {
+    let .Some(t) = b.snapshots.get_cloned(id) else { return .Err(e_not_found("snapshot ${id}")) }
+    write_atomic(path, std.bytes.of_str(t))
+}
+
+pub fn Inkscape.snapshot_load(mut b: Inkscape, mut _g: GuardState, id: u64, path: str) -> Result<(), SumiError> needs { std.sys.Fs, std.os.Libc , Tick} {
+    let text: str = b.read_svg(path)?
+    let _d: svgdom.Dom = parse_checked(text)?
+    b.snapshots.insert(id, text)
+    .Ok(())
+}
+
+/// undo_bytes, document_bytes, width, height
+pub fn Inkscape.weight(mut b: Inkscape, mut _g: GuardState) -> Result<std.json.Value, SumiError> needs { Tick } {
+    let info: std.json.Value = b.info()?
+    let newest: u64 = 0
+    for k in b.snapshots.keys() { if k > newest { newest = k } }
+    let undo: u64 = match b.snapshots.get_view(newest) { .Some(t) => undo_cost(t, b.text), .None => 0 }
+    let o = std.json.object()
+    o.push("undo_bytes", ju(undo))
+    o.push("document_bytes", ju(b.text.len()))
+    o.push("width", jat(info, "width"))
+    o.push("height", jat(info, "height"))
+    .Ok(o.finish())
+}
+
+pub fn Inkscape.checkpoint_write(mut b: Inkscape, mut _g: GuardState, path: str) -> Result<(), SumiError> needs { std.sys.Fs } {
+    if !b.has_doc { return .Err(e_state("no document is open")) }
+    write_atomic(path, std.bytes.of_str(b.text))?
+    let m = std.json.object()
+    m.push("doc_path", jopt_str(b.doc_path))
+    write_atomic(meta_path(path), std.bytes.of_str(m.finish().encode()))
+}
+
+/// The text a script's edits serialized to, as the new document; refused when it would add
+/// references Inkscape may not load or give an id to a second element.
+pub fn Inkscape.replace_text(mut b: Inkscape, text: str) -> Result<u64, SumiError> needs { std.sys.Fs, std.os.Libc } {
+    b.policy.require(parse_cost(text), "a document of this size")?
+    if svgdom.not_well_formed(text) is .Some(m) {
+        return .Err(e_validation("the edits would leave a document Inkscape cannot read: ${m}")
+            .hint("Change what the message points at; a prefixed name (sodipodi:, inkscape:, xlink:) needs its xmlns: declaration on the root, e.g. svg.root.setAttribute('xmlns:sodipodi', 'http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd')."))
+    }
+    let offences: Vec<str> = refs.check(text, b.doc_dir(), b.allowed)
+    if offences.len() > 0 { return .Err(refused(offences)) }
+    let now: Vec<str> = b.dom.duplicates()
+    if now.len() > 0 {
+        let before: Vec<str> = match svgdom.dom_parse(b.text) ?? svgdom.dom_new() { d => svgdom.duplicate_ids(d) }
+        let added: Vec<str> = []
+        for id in now { if !before.contains(id) { added.push(id.clone()) } }
+        if added.len() > 0 {
+            let quoted: Vec<str> = []
+            for id in added { quoted.push("'${id}'") }
+            return .Err(e_validation("duplicate id${if added.len() > 1 { "s" } else { "" }} ${std.text.join(quoted, ", ")}: a second element took an id that is already in use, so url(#id) and href=\"#id\" references resolve to the wrong element")
+                .hint("Give each element its own id (svg.uid(prefix) returns a free one).")
+                .detail("duplicate_ids", jstrs(added)))
+        }
+    }
+    if text == b.text { return .Ok(b.gen) }
+    b.text = text.clone()
+    b.gen += 1
+    .Ok(b.gen)
+}
+
+/// One `__d_*` call of a running script.
+pub fn Inkscape.dom_call(mut b: Inkscape, name: str, args: Vec<ps.Value>) -> Result<ps.Return, SumiError> needs { std.sys.Fs, std.os.Libc, Tick } {
+    if !b.has_doc { return .Err(e_state("this session has no SVG document")) }
+    let text: str = if b.dom.current(b.gen) { "" } else { b.text.clone() }
+    match provide { TickStop } { b.dom.call(text, b.gen, name, args) } {
+        svgdom.Answer.Plain { ret } => .Ok(ret),
+        svgdom.Answer.Flush { text } => {
+            let g: u64 = b.replace_text(text)?
+            b.dom.committed(g)
+            .Ok(ps.Return.Value { value: ps.Value.Bool { value: true } })
+        },
+    }
+}

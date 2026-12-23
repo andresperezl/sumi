@@ -1,0 +1,11 @@
+namespace sumi
+
+test "import() calls become require.__dyn, and nothing in strings, comments or regexes does" {
+    assert rewrite_dynamic_import("const m = await import('./a.js')") == "const m = await require.__dyn('./a.js')"
+    assert rewrite_dynamic_import("import ( './a' )") == "require.__dyn ( './a' )"
+    assert rewrite_dynamic_import("x.import('a'); 'import(1)'; \"import(2)\"; // import(3)\n/* import(4) */") == "x.import('a'); 'import(1)'; \"import(2)\"; // import(3)\n/* import(4) */"
+    assert rewrite_dynamic_import("const r = /import(x)/g; f(import('b'))") == "const r = /import(x)/g; f(require.__dyn('b'))"
+    assert rewrite_dynamic_import(r#"`a ${import('c')} import(d) ${ {k: 1}.k }`"#) == r#"`a ${require.__dyn('c')} import(d) ${ {k: 1}.k }`"#
+    assert rewrite_dynamic_import("const q = a / b; import('e')") == "const q = a / b; require.__dyn('e')"
+    assert rewrite_dynamic_import("const meta = import.meta; importx(1)") == "const meta = import.meta; importx(1)"
+}

@@ -1,0 +1,194 @@
+namespace sumi
+
+/// Counts ticks in the guard it hands back, so a test can see how often a wait looked.
+priv layer Tick.Counting(): Tick {
+    let st: std.sync.Shared<std.sync.Mutex<GuardState>> = std.sync.Shared.new_mutex<GuardState>(GuardState {})
+    fn tick() { std.sync.Shared.with_mutex<GuardState, ()>(st, |mut g: GuardState| { g.cache += 1 }) }
+    fn arm(_p: MemoryPolicy, _g: GuardState) {}
+    fn disarm() -> Option<GuardState> { .Some(std.sync.Shared.with_mutex<GuardState, GuardState>(st, |mut g: GuardState| -> GuardState { g.clone() })) }
+    fn script_clock() -> u64 { 0 }
+    fn wait_ns() -> u64 { 100_000_000 }
+    fn look_in_ns() -> u64 { 250_000_000 }
+    fn io_look() {}
+    fn stop(_why: u8) {}
+    fn take_cancel() -> bool { false }
+    fn stopped() -> u8 { STOP_NONE }
+    fn encode_png(move img: image.Image) -> Result<Vec<u8>, SumiError> {
+        let bytes: Vec<u8> = image.png_encode(img) catch { _ => return .Err(png_failed()) }
+        .Ok(bytes)
+    }
+    fn round_facts(_deadline_ns: u64, _timeout_ms: u64, _ctx: MemoryCtx) {}
+    fn deadline_ns() -> u64 { 0 }
+    fn script_held() -> u64 { 0 }
+    fn guard_answer() -> Option<SumiError> { .None }
+    fn timeout_answer() -> SumiError { e_timeout("script exceeded its timeout") }
+}
+
+test "a host that says nothing is still looked at while it is waited on" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, CSys } {
+        let dir: str = scratch("rl")
+        mkdirs(dir) catch { _ => {} }
+        let addr: str = "${dir}/s.sock"
+        std.os.unlink_quiet(addr)
+        let l: i32 = std.os.into_raw(std.sys.Unix.listen(addr, 4) catch { _ => { std.r#test.fail_msg("listen"); return } })
+        let c: i32 = std.os.into_raw(std.sys.Unix.connect(addr) catch { _ => { std.r#test.fail_msg("connect"); return } })
+        let lf: std.os.Fd = std.os.from_raw(l)
+        let got: Option<std.os.Fd> = try { .Some(std.sys.Unix.accept(lf)?) } catch { _ => .None }
+        let _keep: i32 = std.os.into_raw(move lf)
+        let a: i32 = match move got { .Some(f) => std.os.into_raw(move f), .None => { std.r#test.fail_msg("accept"); return } }
+        let p: Proc = spawn_detached("/usr/bin/sleep", ["5"], [], "${dir}/log") catch { _ => { std.r#test.fail_msg("spawn"); return } }
+        let h: Host = Host { proc: p, fd: a, pending: std.bytes.Bytes.new(), log: "${dir}/log" }
+        let started: u64 = std.sys.Clock.now()
+        provide { Tick.Counting() } {
+            let r: Result<str, ReadFail> = h.read_line(started + 1_000_000_000)
+            assert r is .Err(ReadFail.Timeout)
+            let g: GuardState = Tick.disarm() ?? GuardState {}
+            if g.cache < 8 { std.r#test.fail_msg("only ${g.cache} ticks in 1 s") }
+        }
+        h.kill_group()
+        std.os.close_quiet(std.os.from_raw(c))
+        std.os.close_quiet(std.os.from_raw(l))
+        std.sys.Fs.remove_tree(dir) catch { _ => {} }
+    }
+}
+
+test "a host's pages count for the session and the limit above it is a room" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, CSys } {
+        let dir: str = scratch("tu")
+        mkdirs(dir) catch { _ => {} }
+        let p: Proc = spawn_detached("/usr/bin/python3", ["-I", "-c", "import time; x = bytearray(200 << 20); time.sleep(4)"], [], "${dir}/log") catch { _ => { std.r#test.fail_msg("spawn"); return } }
+        std.sys.Clock.sleep(std.time.millis(1500))
+        let kids: Vec<u64> = descendants(current_pid())
+        let found: bool = false
+        for k in kids { if k == p.pid { found = true } }
+        if !found { std.r#test.fail_msg("child ${p.pid} not among ${kids.len()} descendants") }
+        let used: u64 = tree_use(current_pid())
+        if used < 200 << 20 { std.r#test.fail_msg("tree uses only ${used}") }
+        let cs: Vec<Cap> = caps()
+        if cs.len() == 0 { std.r#test.fail_msg("no cap seen from ${own_cgroup() ?? "?"}") }
+        let pol: MemoryPolicy = policy_from_env()
+        let rooms: Vec<Room> = pol.rooms()
+        if rooms.len() < 2 { std.r#test.fail_msg("only ${rooms.len()} rooms") }
+        let h: Host = Host { proc: p, pending: std.bytes.Bytes.new(), log: "${dir}/log" }
+        h.kill_group()
+        std.sys.Fs.remove_tree(dir) catch { _ => {} }
+    }
+}
+
+/// A pretend GIMP bridge: "grow" holds about 1 GB and never answers; anything else answers ok.
+priv const FAKE_BRIDGE: str = r###"import json, socket, sys, time
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); f = s.makefile("rwb")
+held = []
+for line in f:
+    r = json.loads(line)
+    if r["op"] == "grow":
+        while len(held) < 50:
+            held.append(bytearray(20 << 20)); time.sleep(0.01)
+        time.sleep(60)
+    f.write((json.dumps({"id": r["id"], "ok": True, "result": {}}) + "\n").encode()); f.flush()
+"###
+
+priv fn fake_host(dir: str) -> Option<Host> needs { std.sys.Host, std.sys.ProcSys, std.os.Libc } {
+    mkdirs(dir) catch { _ => {} }
+    let script: str = "${dir}/fakebridge.py"
+    std.sys.Fs.write(script, std.bytes.of_str(FAKE_BRIDGE)) catch { std.sys.IoError { .. } => return .None }
+    let addr: str = "${dir}/b.sock"
+    std.os.unlink_quiet(addr)
+    let l: std.os.Fd = std.sys.Unix.listen(addr, 4) catch { _ => return .None }
+    let p: Proc = match spawn_detached("/usr/bin/python3", ["-I", script.clone(), addr], [], "${dir}/log") {
+        .Ok(p) => p,
+        .Err(_) => { std.os.close_quiet(move l); return .None },
+    }
+    let got: Option<std.os.Fd> = try { .Some(std.sys.Unix.accept(l)?) } catch { _ => .None }
+    std.os.close_quiet(move l)
+    let fd: i32 = match move got { .Some(f) => std.os.into_raw(move f), .None => return .None }
+    .Some(Host { proc: p, fd, pending: std.bytes.Bytes.new(), log: "${dir}/log" })
+}
+
+priv fn probe_note(text: str) { let _d = dbg(text.clone()) }
+
+/// A directory of this test run's own under TMPDIR.
+priv fn scratch(name: str) -> str needs { std.sys.Env, std.os.Libc } {
+    let base: str = std.sys.Env.var_non_empty("TMPDIR") ?? "/tmp"
+    "${base}/sumi-test-${name}-${current_pid()}"
+}
+
+test "the guard stops a host that grows while the daemon is blocked on its answer" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, CSys } {
+        let dir: str = scratch("gs")
+        let .Some(h) = fake_host(dir) else { std.r#test.fail_msg("no fake host"); return }
+        let ej: std.sync.Channel<EncodeJob> = std.sync.Channel.new(0)
+        let ed: std.sync.Channel<Encoded> = std.sync.Channel.new(0)
+        provide { Tick.Serve(false, ej, ed) } {
+            let p: MemoryPolicy = policy_from_env()
+            p.session_limit = .Some(300 << 20)
+            let g: GuardState = GuardState { on: true, policy: .Some(p.clone()) }
+            let t0: u64 = std.sys.Clock.now()
+            // The I/O loop's part: the guard's timer.
+            let done: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+            let r: Result<std.json.Value, SumiError> = provide { std.tasks.PoolTasks } {
+                scope(max_concurrency = 2) {
+                    let looker: std.tasks.Task<(), std.tasks.NoError> = fork {
+                        while !done.load(std.sync.Ordering.SeqCst) {
+                            Tick.io_look()
+                            std.sys.Clock.sleep(std.time.millis(std.num.max(1u64, Tick.look_in_ns() / 1000000).to_i64()))
+                        }
+                    }
+                    let got: Result<std.json.Value, SumiError> = h.request(mut g, "grow", jempty(), 30000)
+                    done.store(true, std.sync.Ordering.SeqCst)
+                    std.tasks.Task.join_ok(move looker)
+                    got
+                }
+            }
+            let ms: u64 = (std.sys.Clock.now() - t0) / 1000000
+            match r {
+                .Ok(_) => std.r#test.fail_msg("the request was answered"),
+                .Err(e) => {
+                    probe_note("stop: ${ms} ms, ${e.code}: ${e.message}")
+                    let cause: str = match jget(e.details, "memory") { .Some(m) => jget_str(m, "cause") ?? "-", .None => "-" }
+                    probe_note("cause ${cause}, last look used ${g.last.used >> 20} MiB")
+                    if e.code != "HOST_CRASHED" || cause != "session_limit" { std.r#test.fail_msg("${e.code} ${cause}") }
+                    if ms > 5000 { std.r#test.fail_msg("took ${ms} ms") }
+                },
+            }
+            h.kill_group()
+            std.sys.Fs.remove_tree(dir) catch { _ => {} }
+        }
+        std.sync.Channel.release(move ej)
+        std.sync.Channel.release(move ed)
+    }
+}
+
+test "a watched wait costs an ordinary host call nothing measurable" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, CSys } {
+        let dir: str = scratch("lt")
+        let .Some(h) = fake_host(dir) else { std.r#test.fail_msg("no fake host"); return }
+        let ej: std.sync.Channel<EncodeJob> = std.sync.Channel.new(0)
+        let ed: std.sync.Channel<Encoded> = std.sync.Channel.new(0)
+        provide { Tick.Serve(false, ej, ed) } {
+            let p: MemoryPolicy = policy_from_env()
+            let watched: GuardState = GuardState { on: true, policy: .Some(p.clone()) }
+            let bare: GuardState = GuardState {}
+            let failed: bool = false
+            for round in 0..2u64 {
+                for which in 0..2u64 {
+                    let t0: u64 = std.sys.Clock.now()
+                    for _i in 0..1000u64 {
+                        if failed { break }
+                        let r: Result<std.json.Value, SumiError> = if which == 0 { h.request(mut bare, "ping", jempty(), 5000) } else { h.request(mut watched, "ping", jempty(), 5000) }
+                        if r is .Err(e) {
+                            std.r#test.fail_msg(e.message)
+                            failed = true
+                        }
+                    }
+                    let us: u64 = (std.sys.Clock.now() - t0) / 1000
+                    probe_note("round ${round} ${if which == 0 { "unwatched" } else { "watched" }}: 1000 calls ${us / 1000} ms, ${us / 1000} us/call")
+                }
+            }
+            h.kill_group()
+            std.sys.Fs.remove_tree(dir) catch { _ => {} }
+        }
+        std.sync.Channel.release(move ej)
+        std.sync.Channel.release(move ed)
+    }
+}

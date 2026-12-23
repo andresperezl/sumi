@@ -1,0 +1,952 @@
+namespace sumi
+
+// Command dispatch and the session-scope handlers. The same `exec` serves top-level requests and
+// calls made from inside `script.run`.
+
+pub const DEADLINE: str = "script_timeout_ms"
+
+/// Per-invocation state: confinement, script flags and what the call changed.
+pub struct Cx {
+    pub confine: Confine = Confine {}
+    pub in_script: bool = false
+    /// `rollback:true` run: persistent commands are refused.
+    pub probe: bool = false
+    pub deadline_ns: Option<u64> = .None
+    pub mutated: bool = false
+    /// A session.save ran after the last mutation of this run.
+    pub saved_clean: bool = false
+    pub previews: Vec<str> = []
+    /// First HOST_CRASHED seen by a command in this run (even if the script caught it).
+    pub crash: Option<SumiError> = .None
+}
+
+pub const CATALOG: [str; 8] = ["gimp.filter.list", "gimp.filter.describe", "gimp.font.list", "gimp.brush.list", "gimp.pdb.search", "gimp.pdb.describe", "inkscape.action.list", "inkscape.font.list"]
+
+pub fn is_catalog(name: str) -> bool {
+    for c in CATALOG { if c == name { return true } }
+    false
+}
+
+pub fn edit_distance(a: str, b: str) -> u64 {
+    let bc: Vec<u8> = std.bytes.of_str(b)
+    let prev: Vec<u64> = []
+    for j in 0..(bc.len() + 1) { prev.push(j) }
+    let i: u64 = 0
+    for ca in std.bytes.of_str(a) {
+        let cur: Vec<u64> = [i + 1]
+        for j in 0..bc.len() {
+            let sub: u64 = prev[j] + if ca == bc[j] { 0 } else { 1 }
+            cur.push(std.num.min(std.num.min(sub, prev[j + 1] + 1), cur[j] + 1))
+        }
+        prev = cur
+        i += 1
+    }
+    prev[bc.len()]
+}
+
+pub fn nearest(r: Registry, name: str) -> Vec<str> {
+    let v: Vec<(u64, str)> = []
+    for n in r.names { v.push((edit_distance(n, name), n.clone())) }
+    v.sort_by { a, b => if a.0 != b.0 { a.0.cmp(b.0) } else { a.1.cmp(b.1) } }
+    let out: Vec<str> = []
+    for x in v { if x.0 <= 4 && out.len() < 3 { out.push(x.1.clone()) } }
+    out
+}
+
+pub fn unknown_command(r: Registry, name: str) -> SumiError {
+    let near: Vec<str> = nearest(r, name)
+    let e: SumiError = e_unknown_command(name).detail("did_you_mean", jstrs(near))
+    if near.len() > 0 { return e.hint("Did you mean ${std.text.join(near, ", ")}? `sumi search <words>` lists commands.") }
+    e
+}
+
+priv fn scope_kind(spec: std.json.Value) -> Option<str> {
+    match spec_scope(spec) { "gimp" => .Some("gimp"), "inkscape" => .Some("inkscape"), _ => .None }
+}
+
+priv fn needs_doc(spec: std.json.Value) -> bool {
+    let n: str = spec_name(spec)
+    match spec_scope(spec) {
+        "gimp" | "inkscape" => true,
+        "session" => n.starts_with("snapshot.") || n == "session.save" || n == "script.run" || n == "render.preview" || n == "doc.export" || n == "doc.inspect",
+        _ => false,
+    }
+}
+
+pub fn with_defaults(schema: std.json.Value, params: std.json.Value) -> std.json.Value {
+    let out: std.json.Value = if jis_obj(params) { params.clone() } else { jempty() }
+    let props: std.json.Value = jat(schema, "properties")
+    for k in jkeys(props) {
+        let d: std.json.Value = jat(jat(props, k), "default")
+        if jhas(jat(props, k), "default") && !jhas(out, k) { out = jset(out, k, d) }
+    }
+    out
+}
+
+priv fn valid_snapshot_name(name: str) -> Result<(), SumiError> {
+    let ok: bool = name.len() > 0 && name.len() <= 64
+    for c in std.bytes.of_str(name) {
+        let fine: bool = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.'
+        if !fine { ok = false }
+    }
+    if ok { .Ok(()) } else { .Err(e_validation("invalid snapshot name '${name}': use 1-64 characters from A-Z a-z 0-9 _ - .")) }
+}
+
+priv fn native_format_ok(kind: str, path: str) -> bool {
+    let n: str = ascii_lower(file_name(path))
+    if kind == "gimp" { n.ends_with(".xcf") || n.ends_with(".xcf.gz") } else { n.ends_with(".svg") }
+}
+
+priv fn export_format_from_ext(path: str) -> Result<str, SumiError> {
+    match ascii_lower(extension(file_name(path))) {
+        "png" => .Ok("png"), "jpg" | "jpeg" => .Ok("jpg"), "webp" => .Ok("webp"), "tif" | "tiff" => .Ok("tif"),
+        "bmp" => .Ok("bmp"), "gif" => .Ok("gif"), "pdf" => .Ok("pdf"), "svg" | "svgz" => .Ok("svg"), "eps" => .Ok("eps"), "ps" => .Ok("ps"),
+        _ => .Err(e_validation("cannot tell the export format from '${path}'")
+            .hint("Use a known extension (.png .jpg .webp .tif .bmp .gif .pdf .svg .svgz .eps .ps) or pass format.")),
+    }
+}
+
+pub fn export_option_applies(kind: str, format: str, key: str) -> bool {
+    let g: bool = kind == "gimp"
+    let ink: bool = kind == "inkscape"
+    match key {
+        "quality" => g && (format == "jpg" || format == "webp"),
+        "layer" | "crop_to_layer" => g,
+        "metadata" | "keep_location" | "copyright" | "creator" => g && (format == "jpg" || format == "png" || format == "webp" || format == "tif"),
+        "srgb" => g,
+        "animate" | "delay_ms" | "loop" => g && (format == "gif" || format == "webp"),
+        "lossless" => g && format == "webp",
+        "compression" => g && format == "png",
+        "colors" | "dither" => g && (format == "png" || format == "gif"),
+        "width" | "height" => g || (ink && format == "png"),
+        "background" => ink && format == "png",
+        "dpi" => ink && (format == "png" || format == "pdf" || format == "eps" || format == "ps"),
+        "area" | "ids" | "id_only" | "page" => ink,
+        "trim" | "bleed" | "date" => ink && format == "pdf",
+        "clean" | "precision" | "keep_ids" | "embed_images" => ink && (format == "svg" || format == "plain-svg"),
+        "text_to_path" => ink && (format == "pdf" || format == "eps" || format == "ps" || format == "svg" || format == "plain-svg"),
+        _ => false,
+    }
+}
+
+/// The operation in a crash report is sumi's own step; the caller knows the command it sent.
+pub fn name_the_command(e: SumiError, cmd: str, gone_before: bool) -> SumiError {
+    let .Some(op) = jget_str(e.details, "op") else { return e.clone() }
+    if e.code != "HOST_CRASHED" { return e.clone() }
+    let was: str = "while running ${op}"
+    if gone_before {
+        let m: str = std.text.replace(e.message, was, "before ${cmd} began, so ${cmd} did not run")
+        return SumiError { message: m, ..e.clone() }.detail("executed", jbool(false))
+    }
+    if op.starts_with("_") { return SumiError { message: std.text.replace(e.message, was, "while running ${cmd}"), ..e.clone() } }
+    e.clone()
+}
+
+/// What was lost earlier, told before anything else happens.
+pub fn not_run(n: SumiError, cmd: str) -> SumiError {
+    SumiError { message: "${cmd} did not run, because you need to know first: ${n.message}", retryable: false, ..n.clone() }
+        .detail("executed", jbool(false))
+        .hint("${n.fix_hint ?? ""} Look at what the document holds now, redo what is missing, then go on: this is said once.")
+}
+
+pub fn done_then_lost(n: SumiError, cmd: str) -> SumiError {
+    SumiError { message: "${cmd} was done, but then: ${n.message}", retryable: false, ..n.clone() }.detail("executed", jbool(true))
+}
+
+pub fn past_deadline(e: SumiError) -> SumiError {
+    let .Some(ms) = jget_u64(e.details, DEADLINE) else { return e.clone() }
+    // The host's figure is what was left of the script's time when the step began.
+    let left: std.json.Value = jat(e.details, "timeout_ms")
+    let share: str = match left.as_u64() { .Some(l) => ", which had the last ${l} ms of it", .None => "" }
+    let op: str = jget_str(e.details, "op") ?? "a command"
+    let d: std.json.Value = jset(e.details, "timeout_ms", ju(ms))
+    if !left.is_null() { d = jset(d, "left_for_step_ms", left) }
+    SumiError {
+        code: "TIMEOUT", message: "the script ran past its timeout_ms of ${ms} inside ${op}${share}, so the host had to be stopped",
+        details: d, fix_hint: .Some("Raise timeout_ms, or split the work. ${e.fix_hint ?? ""}"), ..e.clone()
+    }
+}
+
+pub fn sibling_png(path: str, tag: str) -> str {
+    let name: str = file_name(path)
+    let stem: str = match strip_suffix(name, ".png") { .Some(s) => s, .None => {
+        let e: str = extension(name)
+        if e.len() == 0 { if name.len() == 0 { "preview" } else { name.clone() } } else { strip_suffix(name, ".${e}") ?? name.clone() }
+    } }
+    let stem2: str = strip_suffix(stem, ".cmp") ?? stem.clone()
+    "${parent_dir(path)}/${stem2}.${tag}.png"
+}
+
+/// The caller knows the file it asked for, not the one beside it.
+pub fn name_target(e: SumiError, part: str, target: str) -> SumiError {
+    let d: std.json.Value = e.details.clone()
+    if jget_str(d, "host_message") is .Some(m) { d = jset(d, "host_message", jstr(std.text.replace(m, part, target))) }
+    SumiError {
+        message: std.text.replace(e.message, part, target),
+        fix_hint: match e.fix_hint { .Some(h) => .Some(std.text.replace(h, part, target)), .None => .None },
+        details: d, ..e.clone()
+    }
+}
+
+/// Asks the host itself: a killed process counts as running until its last thread has ended.
+priv fn Session.host_is_gone(mut s: Session) -> bool needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    if !s.has_backend { return false }
+    if !s.bk.is_alive() { return true }
+    match s.bk.doc_info(mut s.guard) { .Err(e) => e.code == "HOST_CRASHED", .Ok(_) => false }
+}
+
+/// Entry point for one top-level request. A host crash anywhere inside is turned into recovery
+/// from the last checkpoint.
+pub fn Session.handle(mut s: Session, req: Request) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
+    let cmd: str = req.cmd.clone()
+    let quiet: bool = cmd == "session.ping"
+    if !quiet {
+        s.request = "${req.id ?? ""}@${std.time.wall_ns()}"
+        s.files.start(s.request)
+        s.caller = req.client.clone()
+    }
+    // What a discarding command would throw away is looked at first.
+    if (cmd == "session.new" || cmd == "session.open" || cmd == "session.close") && s.has_doc && s.host_is_gone() {
+        let _x: SumiError = s.handle_crash(e_host_crashed("the host had stopped since the last command").detail("reason", jstr("host")))
+    }
+    let had_notice: bool = s.notice is .Some(_)
+    let asks: bool = cmd == "session.ping" || cmd == "session.info"
+    if !asks {
+        if s.notice is .Some(n) {
+            s.telling = true
+            return .Err(not_run(n, cmd))
+        }
+    }
+    if !asks && !quiet {
+        if s.owed_to_caller() is .Some(n) {
+            s.told_caller()
+            return .Err(not_run(n, cmd))
+        }
+    }
+    let rev_before: u64 = s.rev
+    let spec: Option<std.json.Value> = if quiet { .None } else { s.reg.get(cmd) }
+    s.running = match spec { .Some(sp) => [spec_name(sp)], .None => [] }
+    if !quiet { guard_begin_work(mut s.guard) }
+    let r: Result<std.json.Value, SumiError> = s.attempt(req)
+    if !quiet { guard_end_work(mut s.guard) }
+    if r is .Ok(_) && s.rev != rev_before && s.has_doc { s.record_round(s.rev) }
+    let unrecorded: Option<SumiError> = .None
+    if !quiet && !s.done {
+        if r is .Ok(_) { s.done_id = .Some(s.request.clone()) }
+        unrecorded = match s.sync_manifest() { .Err(e) => .Some(e), .Ok(()) => .None }
+        s.checkpoint_at_once()
+    }
+    if r is .Ok(_) { s.files.commit() } else { let _b: Vec<str> = s.files.restore() }
+    // What went missing while this was carried out is part of the answer.
+    s.telling = !had_notice && s.notice is .Some(_)
+    let r2: Result<std.json.Value, SumiError> = match r {
+        .Ok(v) => if s.telling { .Err(done_then_lost(s.notice ?? e_internal("notice"), cmd)) } else { .Ok(v) },
+        .Err(e) => .Err(e),
+    }
+    let .Ok(v0) = r2 else { return r2 }
+    let v: std.json.Value = v0.clone()
+    if jis_obj(v) {
+        if s.policy.problem is .Some(p) {
+            if cmd == "session.new" || cmd == "session.open" { v = jset(v, "settings_warning", jstr("${p}; the default is used instead")) }
+        }
+        if unrecorded is .Some(e) {
+            v = jset(v, "record_warning", jstr("this is done, but sumi could not write it down (${e.message}): should its daemon be killed now, the session comes back older than this without saying so. Free some space and session.save"))
+        }
+        let n: Option<SumiError> = match s.notice { .Some(x) => .Some(x.clone()), .None => s.owed_to_caller() }
+        if n is .Some(x) { v = jset(v, "notice", x.to_json()) }
+        if spec is .Some(sp) {
+            if spec_effect(sp) == "mutate" || spec_name(sp) == "script.run" { v = s.report_memory(v) }
+        }
+    }
+    .Ok(v)
+}
+
+priv fn Session.attempt(mut s: Session, req: Request) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
+    let gone_before: bool = s.has_doc && s.has_backend && !s.bk.is_alive()
+    let r0: Result<std.json.Value, SumiError> = match s.settle_unrestored(req.cmd) {
+        .Ok(()) => s.dispatch_top(req),
+        .Err(e) => .Err(e),
+    }
+    let r1: Result<std.json.Value, SumiError> = match r0 { .Err(e) => .Err(name_the_command(e, req.cmd, gone_before)), ok => ok }
+    let aside: Option<str> = std.mem.replace(mut s.set_aside, .None)
+    let r: Result<std.json.Value, SumiError> = match aside {
+        .Some(p) => match r1 { .Ok(v) => .Ok(jset(v, "unrestored", jstr(p))), .Err(e) => .Err(e.detail("unrestored", jstr(p))) },
+        .None => r1,
+    }
+    match r {
+        .Err(e0) => {
+            // The guard killed the session's processes, Inkscape with the helper that grew (potrace).
+            let host_killed: bool = e0.code != "HOST_CRASHED" && s.guard.stop is .Some(_) && !s.guard.script_stop && s.has_backend && (s.kind ?? "") == "inkscape"
+            let e: SumiError = if host_killed {
+                match std.mem.replace(mut s.guard.stop, .None) { .Some(k) => inkscape_killed(k), .None => e0 }
+            } else { e0 }
+            if e.code != "HOST_CRASHED" {
+                // The guard stopped a script, or a helper process, rather than the host.
+                let stop: Option<MemoryKill> = std.mem.replace(mut s.guard.stop, .None)
+                return .Err(match stop {
+                    .Some(k) => s.explain_memory(e_resource("${e.message}: ${k.message}").with_details(e.details)
+                        .detail("reason", jstr("memory")).detail("memory", k.details)),
+                    .None => s.explain_disk(e),
+                })
+            }
+            if s.has_backend { return .Err(past_deadline(s.handle_crash(e))) }
+            .Err(e)
+        },
+        ok => ok,
+    }
+}
+
+/// Rounds tell what the session holds, so that growth shows before it is a problem.
+priv fn Session.report_memory(s: Session, v: std.json.Value) -> std.json.Value needs { std.sys.Fs, std.os.Libc, CSys, std.sys.ProcSys } {
+    let out: std.json.Value = v.clone()
+    let w: Option<str> = match s.tight_memory() { .Some(x) => .Some(x), .None => s.named_note() }
+    if w is .Some(x) { if !jhas(out, "memory_warning") { out = jset(out, "memory_warning", jstr(x)) } }
+    if s.running.len() > 0 && s.running[0] == "script.run" {
+        let m = std.json.object()
+        m.push("session_bytes", ju(tree_use(current_pid())))
+        m.push("available_bytes", ju(s.policy.tightest().available))
+        m.push("document_bytes", ju(s.weight.document_bytes))
+        m.push("undo_bytes", ju(s.undo_bytes()))
+        m.push("snapshot_bytes", ju(s.named_bytes()))
+        out = jset(out, "memory", m.finish())
+    }
+    out
+}
+
+priv fn Session.dispatch_top(mut s: Session, req: Request) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
+    if req.protocol != PROTOCOL_VERSION { return .Err(err("PROTOCOL_MISMATCH", "this daemon speaks protocol ${PROTOCOL_VERSION}")) }
+    let .Some(spec) = s.reg.get(req.cmd) else { return .Err(unknown_command(s.reg, req.cmd)) }
+    let name: str = spec_name(spec)
+    if spec_scope(spec) == "local" {
+        return .Err(e_unsupported("${name} is answered by the sumi CLI or MCP process, not by a session daemon")
+            .hint("Run it with `sumi <command>`, or use the MCP sumi_describe tool."))
+    }
+    let cx: Cx = Cx {}
+    let params: std.json.Value = s.prepare(spec, req.params, cx)?
+    if name == "script.run" { return s.script_round(params) }
+    if name == "snapshot.restore" {
+        let n: str = jget_str(params, "name") ?? ""
+        if s.named_index(n) is .None { return .Err(s.missing_snapshot(n)) }
+        return s.round_cmd(spec, params)
+    }
+    if spec_effect(spec) == "mutate" { return s.round_cmd(spec, params) }
+    s.exec(spec, params, mut cx)
+}
+
+/// Validate, confine and check session state for one call.
+pub fn Session.prepare(s: Session, spec: std.json.Value, params: std.json.Value, cx: Cx) -> Result<std.json.Value, SumiError> needs { std.sys.Fs } {
+    // The wrong kind of session explains a call better than its missing parameters do.
+    s.check_state(spec)?
+    check_params(spec, params)?
+    confine_params(jat(spec, "params"), params, cx.confine)
+}
+
+priv fn Session.check_state(s: Session, spec: std.json.Value) -> Result<(), SumiError> {
+    if !needs_doc(spec) { return .Ok(()) }
+    let name: str = spec_name(spec)
+    if !s.has_doc {
+        if is_catalog(name) { return .Ok(()) }
+        return .Err(match scope_kind(spec) {
+            .Some(k) => e_state("${name} needs an open ${k} document and this session has none")
+                .hint("Run session.new --backend ${k} --width W --height H, or session.open --path FILE, in this session first."),
+            .None => e_state("no document is open").hint("Open or create one first with session.open or session.new."),
+        })
+    }
+    let .Some(want) = scope_kind(spec) else { return .Ok(()) }
+    if s.kind != .Some(want.clone()) {
+        let other: str = if want == "gimp" { "inkscape" } else { "gimp" }
+        return .Err(e_unsupported("${name} needs a ${want} session, this one is ${s.kind ?? other}"))
+    }
+    .Ok(())
+}
+
+pub fn Session.missing_snapshot(s: Session, name: str) -> SumiError {
+    let known: Vec<str> = []
+    for n in s.named { known.push(n.name.clone()) }
+    let hint: str = match s.history_note() {
+        .Some(h) => if s.named.len() == 0 { h } else { "Run snapshot.list to see the named snapshots." },
+        .None => "Run snapshot.list to see the named snapshots.",
+    }
+    e_not_found("no snapshot named '${name}'").detail("known", jstrs(known)).hint(hint)
+}
+
+/// One mutating backend command (or snapshot.restore) as its own round.
+priv fn Session.round_cmd(mut s: Session, spec: std.json.Value, params: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
+    let pre: Pre = s.begin_round()?
+    let cx: Cx = Cx {}
+    let restores: Option<str> = jget_str(params, "name")
+    match s.exec(spec, params, mut cx) {
+        .Ok(v) => {
+            s.commit_round(pre, cx.mutated, true)
+            if spec_name(spec) == "snapshot.restore" {
+                let of: Option<u64> = match restores { .Some(n) => match s.named_index(n) { .Some(i) => s.named[i].state, .None => .None }, .None => .None }
+                s.history.was_restore(of)
+                return .Ok(jset(v, "round", ju(s.round)))
+            }
+            .Ok(v)
+        },
+        .Err(e) => .Err(s.abort_round(pre, e)),
+    }
+}
+
+/// Run one already-prepared command. No round bookkeeping.
+pub fn Session.exec(mut s: Session, spec: std.json.Value, params: std.json.Value, mut cx: Cx) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
+    let depth: u64 = s.running.len()
+    let name: str = spec_name(spec)
+    let top: bool = depth > 0 && s.running[depth - 1] == name
+    if !top { s.running.push(name.clone()) }
+    let r: Result<std.json.Value, SumiError> = s.exec_command(spec, params, mut cx)
+    // A script may not look at what a command returns; its result says it again.
+    if cx.in_script {
+        if r is .Ok(v) {
+            for w in jitems(jat(v, "warnings")) { if s.script_warnings.len() < 20 { add_warning(mut s.script_warnings, w) } }
+        }
+    }
+    // Kept for the report when it killed the host.
+    let crashed: bool = match r { .Err(e) => e.code == "HOST_CRASHED", .Ok(_) => false }
+    if !crashed { while s.running.len() > depth { let _x: str = s.running.pop() ?? "" } }
+    r
+}
+
+pub fn add_warning(mut ws: Vec<std.json.Value>, w: std.json.Value) {
+    for x in ws { if jsame(x, w) { return } }
+    ws.push(w.clone())
+}
+
+priv fn Session.exec_command(mut s: Session, spec: std.json.Value, params: std.json.Value, mut cx: Cx) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
+    match spec_name(spec) {
+        "session.new" => s.session_new(params),
+        "session.open" => s.session_open(params),
+        "session.info" => s.session_info(),
+        "session.ping" => {
+            let o = std.json.object()
+            o.push("pong", jbool(true))
+            o.push("protocol", ju(PROTOCOL_VERSION))
+            o.push("build", jstr(build_id()))
+            .Ok(o.finish())
+        },
+        "session.save" => {
+            let r: std.json.Value = s.save_document(jget_str(params, "path"), params)?
+            cx.saved_clean = true
+            .Ok(r)
+        },
+        "session.close" => {
+            let saved: std.json.Value = jnull()
+            if jflag(params, "save", false) && s.has_doc {
+                let r: std.json.Value = s.save_document(.None, jempty())?
+                saved = jat(r, "path")
+            }
+            s.draw_owed()
+            s.close()
+            let o = std.json.object()
+            o.push("closed", jbool(true))
+            o.push("saved", saved)
+            .Ok(o.finish())
+        },
+        "script.run" => .Err(e_internal("script.run reached exec")),
+        "snapshot.save" => s.snapshot_save(params, cx.in_script),
+        "snapshot.restore" => s.snapshot_restore(params, mut cx),
+        "snapshot.list" => .Ok(s.snapshot_list()),
+        "snapshot.delete" => s.snapshot_delete(params),
+        "snapshot.undo" => s.snapshot_undo(params),
+        "render.preview" => s.render_preview(params, mut cx),
+        "doc.export" => s.doc_export(params),
+        "doc.inspect" => {
+            s.need_backend()?
+            s.bk.inspect(mut s.guard, with_defaults(jat(spec, "params"), params))
+        },
+        "image.stats" => s.image_stats_cmd(params),
+        "image.compare" => s.image_compare_cmd(params),
+        _ => s.backend_command(spec, params, mut cx),
+    }
+}
+
+priv fn Session.backend_command(mut s: Session, spec: std.json.Value, params: std.json.Value, mut cx: Cx) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
+    let name: str = spec_name(spec)
+    let scope: str = spec_scope(spec)
+    if scope != "gimp" && scope != "inkscape" { return .Err(e_internal("no handler for session command ${name}")) }
+    if !s.has_doc && is_catalog(name) {
+        if scope_kind(spec) is .Some(k) { s.ensure_backend(k)? }
+    }
+    s.need_backend()?
+    let gen_before: u64 = s.bk.ink.gen
+    // Inkscape and potrace are watched while they work, as GIMP's requests watch themselves.
+    let watch_ink: bool = s.bk.ink_kind
+    if watch_ink { Tick.arm(s.policy, s.guard.clone()) }
+    let r: Result<std.json.Value, SumiError> = s.bk.call(mut s.guard, name, params, cx.deadline_ns)
+    if watch_ink { if Tick.disarm() is .Some(g) { s.guard = g.clone() } }
+    // The bridge marks calls that only read, which then cost no undo step.
+    let read_only: bool = match r { .Ok(v) => jget_bool(v, "_mutated") == .Some(false), .Err(_) => false }
+    // An Inkscape command changed the document when its text moved to a new generation.
+    let ink_changed: bool = scope == "inkscape" && s.bk.ink_kind && s.bk.ink.gen != gen_before
+    if (spec_effect(spec) == "mutate" && scope == "gimp" && !read_only) || ink_changed {
+        cx.mutated = true
+        cx.saved_clean = false
+    }
+    match r { .Ok(v) => .Ok(if jhas(v, "_mutated") { jremove(v, "_mutated") } else { v }), .Err(e) => .Err(e) }
+}
+
+// ---- session.new / open / info / save
+
+priv fn Session.session_new(mut s: Session, p: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
+    let kind: str = jget_str(p, "backend") ?? ""
+    if kind != "gimp" && kind != "inkscape" { return .Err(e_validation("backend must be gimp or inkscape")) }
+    let req: NewDocument = NewDocument {
+        width: jget_f64(p, "width") ?? 0.0, height: jget_f64(p, "height") ?? 0.0, background: jget_str(p, "background"),
+        resolution: .Some(jget_f64(p, "resolution") ?? 72.0), mode: .Some(jget_str(p, "mode") ?? "rgb"), units: .Some(jget_str(p, "units") ?? "px"),
+    }
+    let released: bool = s.set_reproducible(p, kind)?
+    s.ensure_backend(kind)?
+    let info: std.json.Value = match s.bk.new_document(mut s.guard, req) {
+        .Ok(i) => i,
+        .Err(e) => {
+            if released && e.code != "HOST_CRASHED" { return .Err(s.reload_released(e)) }
+            return .Err(e)
+        },
+    }
+    s.adopt_document(info)
+    s.weigh()
+    s.origin = .Some(Origin.New { doc: req, rev: s.rev })
+    .Ok(info)
+}
+
+/// Apply the `reproducible` option; GIMP reads it when it starts. True when that put the open
+/// document aside.
+priv fn Session.set_reproducible(mut s: Session, p: std.json.Value, kind: str) -> Result<bool, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
+    let want: bool = jflag(p, "reproducible", false)
+    if want && kind != "gimp" {
+        return .Err(e_unsupported("reproducible is for GIMP").hint("Inkscape exports of the same document are identical anyway."))
+    }
+    let was: bool = s.reproducible
+    s.reproducible = want
+    s.bk.set_reproducible(want)
+    if was == want || kind != "gimp" || !s.has_backend { return .Ok(false) }
+    if s.release_large_document(true)? { return .Ok(true) }
+    let _r: Option<std.json.Value> = s.bk.recover(s.policy, mut s.guard, .None)?
+    .Ok(false)
+}
+
+priv fn Session.session_open(mut s: Session, p: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
+    let path: str = jget_str(p, "path") ?? ""
+    let kind: str = match jget_str(p, "backend") {
+        .Some(k) if k == "gimp" || k == "inkscape" => k,
+        _ => {
+            let k: str = backend_for_path(path)
+            if k.len() == 0 {
+                return .Err(e_validation("cannot tell which backend opens '${path}'")
+                    .hint("Use one of: gimp ${gimp_open_list()}; inkscape svg svgz; or pass backend."))
+            }
+            k
+        },
+    }
+    if !is_file(path) { return .Err(e_not_found("${path} is not a file")) }
+    let released: bool = s.set_reproducible(p, kind)? || (kind == "gimp" && s.release_large_document(false)?)
+    let strict: bool = jflag(p, "strict", false)
+    // Into the other program: the old document stays until the new one is loaded.
+    let info: std.json.Value = if s.has_doc && s.kind != .Some(kind.clone()) {
+        s.open_beside(kind, path, strict)?
+    } else {
+        s.ensure_backend(kind)?
+        match s.bk.open(mut s.guard, path, strict) {
+            .Ok(i) => i,
+            .Err(e) => {
+                if released && e.code != "HOST_CRASHED" { return .Err(s.reload_released(e)) }
+                return .Err(e)
+            },
+        }
+    }
+    s.adopt_document(info)
+    s.weigh()
+    s.origin = .Some(Origin.File { f: saved_file_new(path, 0, s.rev) })
+    .Ok(info)
+}
+
+priv fn Session.session_info(mut s: Session) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    let doc: std.json.Value = if s.has_doc {
+        s.need_backend()?
+        let d: std.json.Value = s.bk.doc_info(mut s.guard)?
+        s.doc_path = jget_str(d, "path")
+        s.last_doc = d.clone()
+        d
+    } else { jnull() }
+    .Ok(s.info_json(doc))
+}
+
+/// session.info with `doc` as given: the I/O loop answers with the last one during a round.
+pub fn Session.info_json(s: Session, doc: std.json.Value) -> std.json.Value needs { std.os.Libc, std.sys.Fs, CSys, std.sys.ProcSys } {
+    let o = std.json.object()
+    o.push("session", jstr(s.name))
+    o.push("daemon_pid", ju(current_pid()))
+    o.push("protocol", ju(PROTOCOL_VERSION))
+    o.push("build", jstr(build_id()))
+    o.push("backend", if s.has_doc { jopt_str(s.kind) } else { jnull() })
+    o.push("host", if s.has_backend {
+        let h = std.json.object()
+        h.push("binary", jstr(s.bk.binary()))
+        h.push("version", jopt_str(s.bk.version()))
+        h.push("pid", jopt_u(s.bk.pid()))
+        h.finish()
+    } else { jnull() })
+    o.push("doc", doc)
+    o.push("dirty", jbool(s.dirty))
+    o.push("reproducible", jbool(s.reproducible))
+    o.push("round", ju(s.round))
+    o.push("snapshots", ju(s.named.len()))
+    o.push("undo_depth", ju(s.undo.len()))
+    o.push("memory", s.memory_info())
+    o.push("idle_timeout_secs", ju(s.args.idle_timeout_ms / 1000))
+    o.push("session_dir", jstr(s.session_dir))
+    o.push("log_path", jstr(s.log_path))
+    if s.recovery is .Some(r) { o.push("recovery", r.clone()) }
+    o.finish()
+}
+
+priv fn Session.save_document(mut s: Session, path: Option<str>, p: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    let overwrite: bool = jflag(p, "overwrite", false)
+    let .Some(kind) = s.kind else { return .Err(e_state("no document is open")) }
+    s.need_backend()?
+    let current: Option<str> = jget_str(s.bk.doc_info(mut s.guard)?, "path")
+    let target: str = match path {
+        .Some(x) => x.clone(),
+        .None => match current {
+            .Some(c) => c.clone(),
+            .None => return .Err(e_validation("the document has no path yet").hint("Pass path, e.g. session.save {path:'/work/a.xcf'}.")),
+        },
+    }
+    if !native_format_ok(kind, target) {
+        return .Err(e_validation("${target} is not a native ${kind} file")
+            .hint(if kind == "gimp" { "Save as .xcf or .xcf.gz; use doc.export for PNG/JPEG." } else { "Save as .svg; use doc.export for PNG/PDF." }))
+    }
+    let same: bool = current == .Some(target.clone())
+    if exists(target) && !same && !overwrite { return .Err(e_exists("${target} already exists")) }
+    mkdirs(parent_dir(target))?
+    let out: Output = s.files.output(target)?
+    let part: str = out.part.clone()
+    let was: Option<str> = s.doc_path.clone()
+    let saved: Result<u64, SumiError> = s.bk.save(mut s.guard, part)
+    let bytes: u64 = match saved {
+        .Ok(b) => b,
+        .Err(e) => {
+            out.abandon()
+            s.bk.set_doc_path(was)
+            return .Err(disk_explain(name_target(e, part, target), [target.clone()]))
+        },
+    }
+    if out.finish() is .Err(e) {
+        s.bk.set_doc_path(was)
+        return .Err(e)
+    }
+    s.bk.set_doc_path(.Some(target.clone()))
+    s.doc_path = .Some(target.clone())
+    s.dirty = false
+    s.ckpt_pending = true
+    // The file will do.
+    if s.checkpoint is .None { s.unsaved_work_ns = 0 }
+    s.origin = .Some(Origin.File { f: saved_file_new(target, s.round, s.rev) })
+    let doc: std.json.Value = s.bk.doc_info(mut s.guard)?
+    let o = std.json.object()
+    o.push("path", jstr(target))
+    o.push("bytes", ju(bytes))
+    o.push("doc", doc)
+    .Ok(o.finish())
+}
+
+// ---- snapshots
+
+pub fn Session.snapshot_save(mut s: Session, p: std.json.Value, in_round: bool) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    let name: str = jget_str(p, "name") ?? ""
+    valid_snapshot_name(name)?
+    if s.named_index(name) is .Some(_) && !jflag(p, "overwrite", false) { return .Err(e_exists("snapshot '${name}' already exists")) }
+    s.name_snapshot(name, in_round)?
+    let o = std.json.object()
+    o.push("name", jstr(name))
+    o.push("round", ju(s.round))
+    if s.named_note() is .Some(w) { o.push("warning", jstr(w)) }
+    .Ok(o.finish())
+}
+
+priv fn Session.snapshot_restore(mut s: Session, p: std.json.Value, mut cx: Cx) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    let name: str = jget_str(p, "name") ?? ""
+    let .Some(i) = s.named_index(name) else { return .Err(s.missing_snapshot(name)) }
+    s.need_backend()?
+    let info: std.json.Value = s.bk.snapshot_restore(mut s.guard, s.named[i].id)?
+    s.doc_path = jget_str(info, "path")
+    cx.mutated = true
+    cx.saved_clean = false
+    let o = std.json.object()
+    o.push("name", jstr(name))
+    o.push("doc", info)
+    o.push("round", ju(s.round))
+    .Ok(o.finish())
+}
+
+priv fn Session.snapshot_list(s: Session) -> std.json.Value needs { std.sys.Fs, CSys, std.os.Libc, std.sys.ProcSys } {
+    let sizes: Vec<(u64, u64)> = s.sizes_of_named()
+    let snaps: Vec<NamedSnap> = s.named.clone()
+    snaps.sort_by { a, b => a.id.cmp(b.id) }
+    let items: Vec<std.json.Value> = []
+    for n in snaps {
+        let o = std.json.object()
+        o.push("name", jstr(n.name))
+        o.push("round", ju(n.round))
+        o.push("created_unix_ms", ju(n.created_unix_ms))
+        let b: u64 = 0
+        for x in sizes { if x.0 == n.id { b = x.1 } }
+        o.push("bytes", ju(b))
+        items.push(o.finish())
+    }
+    let out = std.json.object()
+    out.push("snapshots", jlist(items))
+    out.push("undo_depth", ju(s.undo.len()))
+    out.push("undo_bytes", ju(s.undo_bytes()))
+    let notes: Vec<str> = []
+    if s.undo_note() is .Some(x) { notes.push(x) }
+    if s.named_note() is .Some(x) { notes.push(x) }
+    if notes.len() > 0 { out.push("note", jstr(std.text.join(notes, "; "))) }
+    out.finish()
+}
+
+priv fn Session.snapshot_delete(mut s: Session, p: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    let name: str = jget_str(p, "name") ?? ""
+    let .Some(i) = s.named_index(name) else { return .Err(s.missing_snapshot(name)) }
+    let snap: NamedSnap = s.named.remove(i) ?? return .Err(s.missing_snapshot(name))
+    s.forget_named(snap)
+    let o = std.json.object()
+    o.push("deleted", jstr(name))
+    .Ok(o.finish())
+}
+
+priv fn Session.snapshot_undo(mut s: Session, p: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    let available: u64 = s.undo.len()
+    if available == 0 {
+        return .Err(e_state("nothing to undo").hint(s.history_note() ?? "History only holds committed rounds since the document was opened."))
+    }
+    let wanted: u64 = jget_u64(p, "steps") ?? 1
+    let steps: u64 = std.num.min(wanted, available)
+    let target: UndoStep = s.undo[available - steps].clone()
+    s.need_backend()?
+    let info: std.json.Value = s.bk.snapshot_restore(mut s.guard, target.id)?
+    let gone: Vec<UndoStep> = []
+    while s.undo.len() > available - steps { gone.insert(0, s.undo.pop() ?? target.clone()) catch { std.NotFound { .. } => {} } }
+    for step in gone { s.forget_undone(step) }
+    s.round = sat_sub(s.round, steps)
+    s.rev += 1
+    s.history.undo(s.rev, s.round, jget_f64(info, "width") ?? 0.0, jget_f64(info, "height") ?? 0.0, target.state)
+    s.dirty = true
+    s.ckpt_pending = true
+    s.unsaved_work_ns += 1000000
+    s.doc_path = jget_str(info, "path")
+    let o = std.json.object()
+    o.push("undone", ju(steps))
+    o.push("round", ju(s.round))
+    o.push("doc", info)
+    if steps < wanted { if s.undo_note() is .Some(n) { o.push("note", jstr(n)) } }
+    .Ok(o.finish())
+}
+
+// ---- previews, export, images
+
+priv fn Session.alloc_preview_path(mut s: Session) -> str needs { std.sys.Fs } {
+    loop {
+        let n: u64 = s.next_preview
+        s.next_preview += 1
+        let p: str = "${s.layout.previews_dir(s.name)}/${pad4(n)}.png"
+        if !exists(p) && !exists(sibling_png(p, "cmp")) { return p }
+    }
+}
+
+pub fn Session.render_preview(mut s: Session, p: std.json.Value, mut cx: Cx) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    let max_size: u64 = jget_u64(p, "max_size") ?? 1024
+    let area: Option<std.json.Value> = jget(p, "region")
+    if area is .Some(r) {
+        if !jis_obj(r) || jget_f64(r, "x") is .None || jget_f64(r, "y") is .None || jget_f64(r, "width") is .None || jget_f64(r, "height") is .None {
+            return .Err(e_validation("region: expected an object with x, y, width and height"))
+        }
+        if (jget_f64(r, "width") ?? 0.0) <= 0.0 || (jget_f64(r, "height") ?? 0.0) <= 0.0 { return .Err(e_validation("region must have a positive size")) }
+    }
+    let page: std.json.Value = jat(p, "page")
+    if !page.is_null() {
+        let ok: bool = match page.as_u64() { .Some(n) => n >= 1 && n <= 4294967295, .None => false }
+        if !ok { return .Err(e_validation("page must be a whole number from 1")) }
+        if s.kind == .Some("gimp") {
+            return .Err(e_validation("page is for Inkscape documents with inkscape:page elements").hint("Use region for a part of a GIMP image."))
+        }
+    }
+    let path: str = match jget_str(p, "path") {
+        .Some(x) => {
+            if exists(x) && !jflag(p, "overwrite", false) {
+                return .Err(e_exists("${x} already exists")
+                    .hint("Pass overwrite:true (--overwrite) to replace it, or omit path for a new file in the previews directory."))
+            }
+            x
+        },
+        .None => s.alloc_preview_path(),
+    }
+    mkdirs(parent_dir(path))?
+    let file: Output = s.files.output(path)?
+    let part: str = file.part.clone()
+    s.need_backend()?
+    let shown: PreviewOut = match s.bk.preview(mut s.guard, part, max_size, area, page.as_u64(), jget_str(p, "background"), false) {
+        .Ok(x) => x,
+        .Err(e) => {
+            file.abandon()
+            return .Err(name_target(e, part, path))
+        },
+    }
+    file.finish()?
+    let stats: std.json.Value = image_stats(path, .None)?
+    let out = std.json.object()
+    out.push("path", jstr(path))
+    out.push("width", ju(shown.width))
+    out.push("height", ju(shown.height))
+    out.push("stats", stats)
+    if shown.warnings.len() > 0 { out.push("warnings", jlist(shown.warnings)) }
+    let v: std.json.Value = out.finish()
+    if jget_str(p, "reference") is .Some(reference) {
+        s.room_for_images(path, .Some(reference.clone()))?
+        let cmp: std.json.Value = image_compare(path, reference, sibling_png(path, "diff"), sibling_png(path, "cmp"), 8)?
+        v = jset(v, "reference", cmp)
+    }
+    cx.previews.push(path.clone())
+    let whole: bool = area is .None && page.is_null() && !jhas(p, "background")
+    let side: u64 = std.num.max(shown.width, shown.height)
+    let size: f64 = if s.weight.width > s.weight.height { s.weight.width } else { s.weight.height }
+    if whole && !cx.in_script && (side >= 512 || (s.kind == .Some("gimp") && side.to_f64() >= size)) {
+        s.history.offer(path, shown.width, shown.height)
+    }
+    .Ok(v)
+}
+
+priv fn Session.doc_export(mut s: Session, p: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    let .Some(kind) = s.kind else { return .Err(e_state("no document is open")) }
+    let path: str = jget_str(p, "path") ?? ""
+    let overwrite: bool = jflag(p, "overwrite", false)
+    let format: str = match jget_str(p, "format") { .Some(f) => f, .None => export_format_from_ext(path)? }
+    let allowed: Vec<str> = if kind == "gimp" { ["png", "jpg", "webp", "tif", "bmp", "gif"] } else { ["png", "pdf", "svg", "plain-svg", "eps", "ps"] }
+    let fine: bool = false
+    for a in allowed { if a == format { fine = true } }
+    if !fine {
+        return .Err(e_validation("${kind} sessions cannot export '${format}'").hint("Formats for ${kind}: ${std.text.join(allowed, " ")}."))
+    }
+    let options: std.json.Value = jempty()
+    // Whatever the spec lets through is either used or refused, never dropped.
+    for key in jkeys(p) {
+        if key == "path" || key == "format" || key == "overwrite" { continue }
+        if !export_option_applies(kind, format, key) {
+            return .Err(e_validation("option '${key}' does not apply to ${kind} ${format} export")
+                .hint("Run `sumi describe doc.export` for which options go with which backend and format."))
+        }
+        options = jset(options, key, jat(p, key))
+    }
+    if jhas(options, "keep_location") && jget_bool(options, "metadata") != .Some(true) {
+        return .Err(e_validation("'keep_location' needs metadata: true").hint("Without metadata nothing about the place is written."))
+    }
+    for key in ["precision", "keep_ids"] {
+        if jhas(options, key) && jget_bool(options, "clean") != .Some(true) {
+            return .Err(e_validation("'${key}' needs clean: true").hint("Pass clean: true with it, or leave it out."))
+        }
+    }
+    if export_option_applies(kind, format, "quality") && !jhas(options, "quality") { options = jset(options, "quality", ju(90)) }
+    if export_option_applies(kind, format, "area") && !jhas(options, "area") { options = jset(options, "area", jstr("page")) }
+    if export_option_applies(kind, format, "text_to_path") && !jhas(options, "text_to_path") { options = jset(options, "text_to_path", jbool(false)) }
+    if jhas(options, "ids") && !jhas(options, "id_only") { options = jset(options, "id_only", jbool(false)) }
+    if exists(path) && !overwrite { return .Err(e_exists("${path} already exists")) }
+    let dir: str = parent_dir(path)
+    disk_require(s.policy.disk_headroom(), dir)?
+    mkdirs(dir)?
+    let file: Output = s.files.output(path)?
+    let part: str = file.part.clone()
+    s.need_backend()?
+    let r: std.json.Value = match s.bk.export(mut s.guard, part, format, options) {
+        .Ok(x) => x,
+        .Err(e) => {
+            file.abandon()
+            return .Err(disk_explain(name_target(e, part, path), [path.clone()]))
+        },
+    }
+    file.finish()?
+    let out = std.json.object()
+    out.push("path", jstr(path))
+    out.push("bytes", jat(r, "bytes"))
+    out.push("format", jstr(format))
+    if jget_u64(r, "bytes_before") is .Some(b) { out.push("bytes_before", ju(b)) }
+    if jget(r, "location") is .Some(l) { out.push("location", l) }
+    if jget_u64(r, "width") is .Some(w) { out.push("width", ju(w)) }
+    if jget_u64(r, "height") is .Some(h) { out.push("height", ju(h)) }
+    if jitems(jat(r, "warnings")).len() > 0 { out.push("warnings", jat(r, "warnings")) }
+    .Ok(out.finish())
+}
+
+priv fn Session.image_stats_cmd(mut s: Session, p: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.os.Libc, Tick } {
+    let path: str = jget_str(p, "path") ?? ""
+    s.room_for_images(path, .None)?
+    // The guard watches native work as it watches a script: the memory is the daemon's own.
+    Tick.arm(s.policy, s.guard.clone())
+    let r: Result<std.json.Value, SumiError> = image_stats(path, jget(p, "region"))
+    if Tick.disarm() is .Some(g) { s.guard = g.clone() }
+    r
+}
+
+/// Measuring an image, or comparing it, holds it, the other, the difference and all three.
+priv fn Session.room_for_images(s: Session, a: str, other: Option<str>) -> Result<(), SumiError> needs { std.sys.Fs, std.os.Libc } {
+    let sa: (u64, u64) = decoded_size(a)?
+    let need: u64 = sa.0 + sa.1
+    if other is .Some(b) {
+        let sb: (u64, u64) = decoded_size(b)?
+        need = sa.0 + sb.0 + sb.1 + 6 * sa.1
+    }
+    s.policy.require(need, "looking at ${a}")
+}
+
+priv fn Session.image_compare_cmd(mut s: Session, p: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.os.Libc, CSys, std.sys.ProcSys, Tick } {
+    let threshold: u64 = jget_u64(p, "threshold") ?? 8
+    if threshold > 255 { return .Err(e_validation("threshold must be 0-255")) }
+    let out: str = match jget_str(p, "out") {
+        .Some(x) => x,
+        .None => {
+            let n: u64 = s.next_preview
+            s.next_preview += 1
+            "${s.layout.previews_dir(s.name)}/${pad4(n)}.cmp.png"
+        },
+    }
+    mkdirs(parent_dir(out))?
+    let diff: str = sibling_png(out, "diff")
+    let f1: Output = s.files.output(diff)?
+    let f2: Output = match s.files.output(out) {
+        .Ok(f) => f,
+        .Err(e) => {
+            f1.abandon()
+            return .Err(e)
+        },
+    }
+    let a: str = jget_str(p, "a") ?? ""
+    let b: str = jget_str(p, "b") ?? ""
+    if compare_fits(a) is .Err(e) {
+        f1.abandon()
+        f2.abandon()
+        return .Err(e)
+    }
+    Tick.arm(s.policy, s.guard.clone())
+    let got: Result<std.json.Value, SumiError> = match s.room_for_images(a, .Some(b.clone())) {
+        .Ok(()) => image_compare(a, b, f1.part, f2.part, threshold),
+        .Err(e) => .Err(e),
+    }
+    if Tick.disarm() is .Some(g) { s.guard = g.clone() }
+    let r: std.json.Value = match got {
+        .Ok(v) => v,
+        .Err(e) => {
+            f1.abandon()
+            f2.abandon()
+            return .Err(e)
+        },
+    }
+    f1.finish()?
+    f2.finish()?
+    .Ok(jset(jset(r, "diff_path", jstr(diff)), "path", jstr(out)))
+}
+
+priv fn gimp_open_list() -> str {
+    let v: Vec<str> = []
+    for e in GIMP_OPEN_EXTENSIONS { v.push(e.clone()) }
+    std.text.join(v, " ")
+}

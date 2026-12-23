@@ -1,0 +1,506 @@
+namespace sumi
+
+// Number formatting and rewriting of `d`, `points`, `transform` and number lists.
+// Every rewriter returns None for input it does not fully understand, so it stays untouched.
+
+/// Rounding grid: `decimals` places.
+pub struct Grid {
+    pub decimals: u64
+}
+
+pub fn grid(decimals: u64) -> Grid { Grid { decimals: std.num.min(decimals, 12) } }
+
+priv fn Grid.scale(g: Grid) -> f64 {
+    let s: f64 = 1.0
+    for _i in 0..g.decimals { s = s * 10.0 }
+    s
+}
+
+/// Grid index of `v`; None when too large to be exact.
+priv fn Grid.index(g: Grid, v: f64) -> Option<i64> {
+    let k: f64 = (v * g.scale()).round()
+    if k.is_finite() && k.abs() < 9e15 { .Some(k.to_i64()) } else { .None }
+}
+
+/// `k` grid steps, without trailing zeros.
+priv fn Grid.print(g: Grid, k: i64) -> str {
+    let out: str = ""
+    out.push_f64_trimmed(k.to_f64() / g.scale(), g.decimals.to_u8())
+    if out == "-0" { "0" } else { out }
+}
+
+pub fn Grid.fmt(g: Grid, v: f64) -> Option<str> {
+    let k: i64 = g.index(v)?
+    .Some(g.print(k))
+}
+
+/// `v` as the shortest text that reads back as it.
+pub fn num_plain(v: f64) -> str {
+    let out: str = ""
+    out.push_f64_shortest_compact(v)
+    out
+}
+
+/// `1.500` -> `1.5`, `-0.0` -> `0`.
+pub fn trim_zeros(s: str) -> str {
+    let t: str = s.clone()
+    if s.contains(".") && !s.contains("e") && !s.contains("E") {
+        while t.ends_with("0") { t = t[0..t.len() - 1].clone() }
+        if t.ends_with(".") { t = t[0..t.len() - 1].clone() }
+    }
+    if t == "-0" { "0" } else { t }
+}
+
+/// `v` with `digits` significant digits, for factors whose error scales with what they multiply.
+pub fn sig(v: f64, digits: u64) -> Option<str> {
+    if !v.is_finite() { return .None }
+    // sin(pi) and friends
+    if v.abs() < 1e-12 { return .Some("0") }
+    let n: u64 = std.num.max(std.num.min(digits, 17), 1)
+    let r: f64 = (try std.num.parse_f64(std.text.fmt_f64_sci(v, n - 1))).ok()?
+    .Some(num_plain(r))
+}
+
+priv fn drop_leading_zero(s: str) -> str {
+    if s.starts_with("0.") { return s[1..s.len()].clone() }
+    if s.starts_with("-0.") { return "-${s[2..s.len()]}" }
+    s.clone()
+}
+
+/// Appends numbers with the fewest separators the grammar allows.
+priv struct NumOut {
+    s: std.text.Builder
+    /// The last thing written is a number; true inside when it has a '.'.
+    number: Option<bool>
+}
+
+priv fn num_out() -> NumOut { NumOut { s: std.text.Builder.new(), number: .None } }
+
+priv fn NumOut.command(mut o: NumOut, c: u8) {
+    o.s.push_byte(c)
+    o.number = .None
+}
+
+priv fn NumOut.raw(mut o: NumOut, t: str) {
+    o.s.push_str(t)
+    o.number = .None
+}
+
+priv fn NumOut.num(mut o: NumOut, n0: str) {
+    let n: str = drop_leading_zero(n0)
+    if o.number is .Some(dotted) {
+        if !(n.starts_with("-") || (dotted && n.starts_with("."))) { o.s.push_str(" ") }
+    }
+    o.number = .Some(n.contains("."))
+    o.s.push_str(n)
+}
+
+priv fn NumOut.done(mut o: NumOut) -> str {
+    let t: str = o.s.finish()
+    o.s = std.text.Builder.new()
+    t
+}
+
+priv struct Scan {
+    b: Vec<u8>
+    i: u64
+}
+
+priv fn scan(s: str) -> Scan { Scan { b: std.bytes.of_str(s), i: 0 } }
+
+priv fn Scan.peek(p: Scan) -> Option<u8> { if p.i < p.b.len() { .Some(p.b[p.i]) } else { .None } }
+
+priv fn Scan.at(p: Scan, c: u8) -> bool { p.i < p.b.len() && p.b[p.i] == c }
+
+priv fn Scan.ws(mut p: Scan) {
+    while p.i < p.b.len() && (p.b[p.i] == 32 || p.b[p.i] == 9 || p.b[p.i] == 10 || p.b[p.i] == 13 || p.b[p.i] == 12) { p.i += 1 }
+}
+
+/// Whitespace with at most one comma; true when there was a comma.
+priv fn Scan.sep(mut p: Scan) -> bool {
+    p.ws()
+    let comma: bool = p.at(',')
+    if comma {
+        p.i += 1
+        p.ws()
+    }
+    comma
+}
+
+priv fn Scan.digits(mut p: Scan) -> u64 {
+    let start: u64 = p.i
+    while p.i < p.b.len() && p.b[p.i] >= 48 && p.b[p.i] <= 57 { p.i += 1 }
+    p.i - start
+}
+
+priv fn Scan.number(mut p: Scan) -> Option<f64> {
+    let start: u64 = p.i
+    if p.at('+') || p.at('-') { p.i += 1 }
+    let n: u64 = p.digits()
+    if p.at('.') {
+        p.i += 1
+        n += p.digits()
+    }
+    if n == 0 {
+        p.i = start
+        return .None
+    }
+    if p.at('e') || p.at('E') {
+        let mark: u64 = p.i
+        p.i += 1
+        if p.at('+') || p.at('-') { p.i += 1 }
+        if p.digits() == 0 { p.i = mark }
+    }
+    let from: u64 = if p.b[start] == '+' { start + 1 } else { start }
+    let v: [u8] = p.b.view_of()
+    let t: str = (try std.bytes.to_str(v[from..p.i])).ok()?
+    let x: f64 = (try std.num.parse_f64(t)).ok()?
+    if x.is_finite() { .Some(x) } else { .None }
+}
+
+priv fn Scan.done(p: Scan) -> bool { p.i >= p.b.len() }
+
+/// A comma/space separated list of plain numbers.
+pub fn clean_numbers(s: str) -> Option<Vec<f64>> {
+    let p: Scan = scan(s)
+    let out: Vec<f64> = []
+    p.ws()
+    while !p.done() {
+        out.push(p.number()?)
+        if p.sep() && p.done() { return .None }
+    }
+    .Some(out)
+}
+
+priv struct Seg {
+    cmd: u8
+    args: Vec<f64>
+}
+
+priv fn lower(c: u8) -> u8 { if c >= 65 && c <= 90 { c + 32 } else { c } }
+
+priv fn arity_of(c: u8) -> Option<u64> {
+    let l: u8 = lower(c)
+    if l == 'm' || l == 'l' || l == 't' { return .Some(2) }
+    if l == 'h' || l == 'v' { return .Some(1) }
+    if l == 'c' { return .Some(6) }
+    if l == 's' || l == 'q' { return .Some(4) }
+    if l == 'a' { return .Some(7) }
+    if l == 'z' { return .Some(0) }
+    .None
+}
+
+priv fn parse_path(d: str) -> Option<Vec<Seg>> {
+    let p: Scan = scan(d)
+    let out: Vec<Seg> = []
+    p.ws()
+    while p.peek() is .Some(c) {
+        let arity: u64 = arity_of(c)?
+        if out.len() == 0 && lower(c) != 'm' { return .None }
+        p.i += 1
+        p.ws()
+        if arity == 0 {
+            out.push(Seg { cmd: c, args: [] })
+            continue
+        }
+        let cmd: u8 = c
+        loop {
+            let args: Vec<f64> = []
+            for i in 0..arity {
+                if i > 0 { p.sep() }
+                if arity == 7 && (i == 3 || i == 4) {
+                    let f: u8 = p.peek()?
+                    if f == '0' { args.push(0.0) } else if f == '1' { args.push(1.0) } else { return .None }
+                    p.i += 1
+                } else {
+                    let v: f64 = p.number()?
+                    if arity == 7 && i < 2 && v < 0.0 { return .None }
+                    args.push(v)
+                }
+            }
+            out.push(Seg { cmd, args })
+            // pairs after a moveto are linetos
+            if cmd == 'm' { cmd = 'l' } else if cmd == 'M' { cmd = 'L' }
+            let comma: bool = p.sep()
+            let more: bool = match p.peek() {
+                .Some(n) => (n >= 48 && n <= 57) || n == '+' || n == '-' || n == '.',
+                .None => false,
+            }
+            if !more {
+                if comma { return .None }
+                break
+            }
+        }
+    }
+    .Some(out)
+}
+
+priv fn to_radians(x: f64) -> f64 { x * 3.141592653589793 / 180.0 }
+
+/// How far an arc's chord is from fitting its ellipse: >= 1 means the radii get scaled up.
+priv fn arc_lambda(rx: f64, ry: f64, phi: f64, dx: f64, dy: f64) -> f64 {
+    let s: f64 = to_radians(phi).sin()
+    let c: f64 = to_radians(phi).cos()
+    let x: f64 = (c * dx + s * dy) / 2.0
+    let y: f64 = (-s * dx + c * dy) / 2.0
+    (x / rx) * (x / rx) + (y / ry) * (y / ry)
+}
+
+/// Distance from the chord to the centre, which decides where a near half turn bulges.
+priv fn arc_height(rx: f64, ry: f64, lambda: f64) -> f64 {
+    std.num.min(rx, ry) * std.num.max(1.0 - lambda, 0.0).sqrt()
+}
+
+/// Round path data, on a finer grid when an arc would not survive `g`.
+pub fn clean_path(d: str, g: Grid, digits: u64) -> Option<str> {
+    let segs: Vec<Seg> = parse_path(d)?
+    match write_path(segs, g, digits, true) {
+        .Some(s) => .Some(s),
+        .None => write_path(segs, grid(g.decimals + 3), digits, false),
+    }
+}
+
+/// Every point is rounded from its exact absolute position, and relative
+/// commands are written as differences of rounded points, so error never accumulates.
+priv fn write_path(segs: Vec<Seg>, g: Grid, digits: u64, strict: bool) -> Option<str> {
+    let out: NumOut = num_out()
+    // exact and rounded current point and subpath start
+    let cur: [f64; 2] = [0.0, 0.0]
+    let start: [f64; 2] = [0.0, 0.0]
+    let rcur: [i64; 2] = [0, 0]
+    let rstart: [i64; 2] = [0, 0]
+    let implied: u8 = 0
+    for seg in segs {
+        let cmd: u8 = seg.cmd
+        let low: u8 = lower(cmd)
+        let rel: bool = cmd == low
+        if low == 'z' {
+            out.command(cmd)
+            cur = start
+            rcur = rstart
+            implied = 0
+            continue
+        }
+        if cmd != implied { out.command(cmd) }
+        implied = if cmd == 'm' { 'l' } else if cmd == 'M' { 'L' } else { cmd }
+        let base: [f64; 2] = if rel { cur } else { [0.0, 0.0] }
+        let rbase: [i64; 2] = if rel { rcur } else { [0, 0] }
+        let a: Vec<f64> = seg.args.clone()
+        let end: [f64; 2] = cur
+        let rend: [i64; 2] = rcur
+        if low == 'h' || low == 'v' {
+            let axis: u64 = if low == 'v' { 1 } else { 0 }
+            end[axis] = base[axis] + a[0]
+            rend[axis] = g.index(end[axis])?
+            out.num(g.print(rend[axis] - rbase[axis]))
+        } else if low == 'a' {
+            end = [base[0] + a[5], base[1] + a[6]]
+            rend = [g.index(end[0])?, g.index(end[1])?]
+            // coinciding ends would delete the arc
+            if rend[0] == rcur[0] && rend[1] == rcur[1] && (end[0] != cur[0] || end[1] != cur[1]) { return .None }
+            let phi: str = sig(a[2], digits)?
+            let turn: f64 = (try std.num.parse_f64(phi)).ok()?
+            let chord: [f64; 2] = [end[0] - cur[0], end[1] - cur[1]]
+            // near a half turn the centre is very sensitive to the radii
+            let fine: Grid = grid(g.decimals + 3)
+            let rx: i64 = fine.index(a[0])?
+            let ry: i64 = fine.index(a[1])?
+            if (rx == 0 && a[0] != 0.0) || (ry == 0 && a[1] != 0.0) { return .None }
+            let unit: f64 = g.scale()
+            let dx: f64 = (rend[0] - rcur[0]).to_f64() / unit
+            let dy: f64 = (rend[1] - rcur[1]).to_f64() / unit
+            let u: f64 = fine.scale()
+            let exact: f64 = arc_lambda(a[0], a[1], turn, chord[0], chord[1])
+            let rounded: f64 = arc_lambda(rx.to_f64() / u, ry.to_f64() / u, turn, dx, dy)
+            if exact > 1.0 - 1e-6 {
+                // a half turn must stay one: radii short of the chord get scaled up
+                if rounded < 1.0 {
+                    rx = (rx.to_f64() * rounded.sqrt()).floor().to_i64()
+                    ry = (ry.to_f64() * rounded.sqrt()).floor().to_i64()
+                }
+            } else if strict {
+                let moved: f64 = arc_height(rx.to_f64() / u, ry.to_f64() / u, rounded) - arc_height(a[0], a[1], exact)
+                if moved.abs() > 0.25 / unit { return .None }
+            }
+            out.num(fine.print(rx))
+            out.num(fine.print(ry))
+            out.num(phi)
+            out.num(if a[3] == 0.0 { "0" } else { "1" })
+            out.num(if a[4] == 0.0 { "0" } else { "1" })
+            // a flag followed by a sign is legal but trips some parsers
+            out.raw(" ")
+            out.num(g.print(rend[0] - rbase[0]))
+            out.num(g.print(rend[1] - rbase[1]))
+        } else {
+            let k: u64 = 0
+            while k + 1 < a.len() {
+                end = [base[0] + a[k], base[1] + a[k + 1]]
+                rend = [g.index(end[0])?, g.index(end[1])?]
+                out.num(g.print(rend[0] - rbase[0]))
+                out.num(g.print(rend[1] - rbase[1]))
+                k += 2
+            }
+        }
+        cur = end
+        rcur = rend
+        if low == 'm' {
+            start = cur
+            rstart = rcur
+        }
+    }
+    .Some(out.done())
+}
+
+pub fn clean_points(s: str, g: Grid) -> Option<str> {
+    let v: Vec<f64> = clean_numbers(s)?
+    if v.len() % 2 != 0 { return .None }
+    let out: NumOut = num_out()
+    for n in v { out.num(g.fmt(n)?) }
+    .Some(out.done())
+}
+
+pub struct Func {
+    pub name: str
+    pub args: Vec<f64>
+}
+
+pub fn parse_transform(s: str) -> Option<Vec<Func>> {
+    let p: Scan = scan(s)
+    let out: Vec<Func> = []
+    p.ws()
+    while !p.done() {
+        let begin: u64 = p.i
+        while p.i < p.b.len() && ((p.b[p.i] >= 65 && p.b[p.i] <= 90) || (p.b[p.i] >= 97 && p.b[p.i] <= 122)) { p.i += 1 }
+        let name: str = s[begin..p.i].clone()
+        let ok: bool = name == "matrix" || name == "translate" || name == "scale" || name == "rotate" || name == "skewX" || name == "skewY"
+        if !ok { return .None }
+        p.ws()
+        if !p.at('(') { return .None }
+        p.i += 1
+        p.ws()
+        let args: Vec<f64> = []
+        while !p.at(')') {
+            args.push(p.number()?)
+            if p.sep() && p.at(')') { return .None }
+        }
+        p.i += 1
+        let n: u64 = args.len()
+        let fits: bool = if name == "matrix" { n == 6 } else if name == "translate" || name == "scale" { n == 1 || n == 2 } else if name == "rotate" { n == 1 || n == 3 } else { n == 1 }
+        if !fits { return .None }
+        out.push(Func { name, args })
+        p.sep()
+    }
+    .Some(out)
+}
+
+/// The list as one transform.
+pub fn func_transform(list: Vec<Func>) -> svg.Transform {
+    let m: svg.Transform = svg.tf_identity()
+    for f in list {
+        let a: Vec<f64> = f.args.clone()
+        let second: Option<f64> = if a.len() > 1 { .Some(a[1]) } else { .None }
+        let n: svg.Transform = if f.name == "matrix" { svg.Transform { a: a[0], b: a[1], c: a[2], d: a[3], e: a[4], f: a[5] } }
+            else if f.name == "translate" { svg.tf_translate(a[0], second ?? 0.0) }
+            else if f.name == "scale" { svg.tf_scale(a[0], second ?? a[0]) }
+            else if f.name == "skewX" { svg.tf_skew_x_deg(a[0]) }
+            else if f.name == "skewY" { svg.tf_skew_y_deg(a[0]) }
+            else if a.len() == 3 { svg.tf_mul(svg.tf_mul(svg.tf_translate(a[1], a[2]), svg.tf_rotate_deg(a[0])), svg.tf_translate(-a[1], -a[2])) }
+            else { svg.tf_rotate_deg(a[0]) }
+        m = svg.tf_mul(m, n)
+    }
+    m
+}
+
+/// The largest factor by which the list stretches a length.
+pub fn func_stretch(list: Vec<Func>) -> f64 {
+    let s: f64 = 1.0
+    for f in list {
+        let a: Vec<f64> = f.args.clone()
+        let m: [f64; 4] = if f.name == "matrix" { [a[0], a[1], a[2], a[3]] }
+            else if f.name == "scale" { [a[0], 0.0, 0.0, if a.len() > 1 { a[1] } else { a[0] }] }
+            else if f.name == "skewX" { [1.0, 0.0, to_radians(a[0]).tan(), 1.0] }
+            else if f.name == "skewY" { [1.0, to_radians(a[0]).tan(), 0.0, 1.0] }
+            else { continue }
+        // largest singular value of the 2x2 part
+        let q: f64 = m[0] * m[0] + m[1] * m[1] + m[2] * m[2] + m[3] * m[3]
+        let det: f64 = m[0] * m[3] - m[1] * m[2]
+        s = s * ((q + std.num.max(q * q - 4.0 * det * det, 0.0).sqrt()) / 2.0).sqrt()
+    }
+    s
+}
+
+/// Translations are positions (`g`); everything else keeps significant digits.
+pub fn clean_transform(list: Vec<Func>, g: Grid, digits: u64) -> Option<str> {
+    let out: NumOut = num_out()
+    for f in list {
+        out.raw(f.name)
+        out.command('(')
+        for i in 0..f.args.len() {
+            // `scale(1-1)` is legal but reads as a mistake and trips simple parsers
+            if i > 0 { out.raw(" ") }
+            let position: bool = f.name == "translate" || (f.name == "matrix" && i >= 4) || (f.name == "rotate" && i >= 1)
+            out.num(if position { g.fmt(f.args[i])? } else { sig(f.args[i], digits)? })
+        }
+        out.command(')')
+    }
+    .Some(out.done())
+}
+
+priv fn p3(d: str, decimals: u64) -> Option<str> { clean_path(d, grid(decimals), decimals + 4) }
+
+test "clean numbers are compact" {
+    let g: Grid = grid(3)
+    assert(g.fmt(1.5) == .Some("1.5"))
+    assert(g.fmt(-0.00001) == .Some("0"))
+    assert(g.fmt(2.0) == .Some("2"))
+    assert(g.fmt(100.0) == .Some("100"))
+    assert(grid(0).fmt(10.0) == .Some("10"))
+    assert(g.fmt(1.23456789) == .Some("1.235"))
+    assert(g.fmt(1e30) is .None)
+    assert(sig(0.56789012345, 7) == .Some("0.5678901"))
+    assert(sig(0.000012345678, 4) == .Some("1.235e-5"))
+    assert(sig(6e-17, 7) == .Some("0"))
+    assert(sig(1234567.891, 4) == .Some("1235000"))
+    assert(sig(9.9996, 3) == .Some("10"))
+    assert(trim_zeros("10.500") == "10.5")
+    assert(trim_zeros("100") == "100")
+    assert(trim_zeros("-0.0") == "0")
+    assert(num_plain(100.0) == "100")
+    assert(num_plain(-2.5) == "-2.5")
+}
+
+test "clean paths: separators, implicit commands, arcs" {
+    assert(p3("M 10.000000, 20 L 0.5 -0.5 L 0.25,0.75", 3) == .Some("M10 20 .5-.5.25.75"))
+    assert(p3("M0 0M1 1m1 1m2 2", 3) == .Some("M0 0M1 1m1 1m2 2"))
+    assert(p3("M0 0 1 1 2 2z", 3) == .Some("M0 0 1 1 2 2z"))
+    assert(p3("M1e1 1E-1 2.5.5", 3) == .Some("M10 .1 2.5.5"))
+    assert(p3("", 3) == .Some(""))
+    assert(p3("M0 0a1 1 0 01.5.5", 3) == .Some("M0 0a1 1 0 0 1 .5.5"))
+    assert(p3("M0 0A5,5,0,1,0,10,0 5 5 0 0010-10", 3) == .Some("M0 0A5 5 0 1 0 10 0 5 5 0 0 0 10-10"))
+    assert(p3("M0 0a1 1 0 2 1 1 1", 3) is .None)
+    assert(p3("M0 0A5.0004 5.0004 0 0 1 9.9996 0", 0) == .Some("M0 0A5 5 0 0 1 10 0"))
+    assert(p3("M0.4 0A5.6 5.6 0 0 1 11.6 0", 0) == .Some("M0 0A5.6 5.6 0 0 1 12 0"))
+    assert(p3("M0 0a10 10 0 1 1 -0.0001 0", 3) == .Some("M0 0a10 10 0 1 1 -.0001 0"))
+    assert(p3("M499.9996 130A40 40 0 1 1 420 130", 3) == .Some("M499.9996 130A40 40 0 1 1 420 130"))
+    for d in ["L1 1", "M1", "M1 1 L", "M1 1,", "M,1 1", "M1,,1", "M1 1 X2 2", "M1 1 2", "M0 0 z 1 1", "M0 0 a-1 1 0 0 1 2 2", "M0 0 C1 1 2 2", "M 1 . 2"] {
+        assert(p3(d, 3) is .None)
+    }
+    assert(p3("m1.0004 1l1 0zl1 1", 3) == .Some("m1 1 1 0zl1 1"))
+}
+
+test "clean transforms and points" {
+    let t1: Vec<Func> = parse_transform("matrix(0.000123456789, 0, -0.5, 1.0, 10.123456, -3)") ?? []
+    assert(clean_transform(t1, grid(3), 7) == .Some("matrix(.0001234568 0 -.5 1 10.123 -3)"))
+    let t2: Vec<Func> = parse_transform("translate(1.00000, 2) rotate(45.000000 3 4),scale(.5)") ?? []
+    assert(clean_transform(t2, grid(3), 7) == .Some("translate(1 2)rotate(45 3 4)scale(.5)"))
+    for bad in ["translate(1", "foo(1)", "scale(1,2,3)", "matrix(1 2 3)", "scale(1,)"] {
+        assert(parse_transform(bad) is .None)
+    }
+    assert((func_stretch(parse_transform("scale(0.5) scale(2 10)") ?? []) - 5.0).abs() < 1e-9)
+    assert((func_stretch(parse_transform("rotate(30) matrix(0 3 -3 0 0 0)") ?? []) - 3.0).abs() < 1e-9)
+    assert(clean_points("0,0 10.00000,-5 1.5 .25", grid(3)) == .Some("0 0 10-5 1.5.25"))
+    assert(clean_points("1 2 3", grid(3)) is .None)
+    let r: svg.Transform = func_transform(parse_transform("translate(10 0) rotate(90 1 1)") ?? [])
+    assert((r.a).abs() < 1e-12 && (r.b - 1.0).abs() < 1e-12 && (r.c + 1.0).abs() < 1e-12 && (r.e - 12.0).abs() < 1e-12 && (r.f).abs() < 1e-12)
+    assert(clean_points("1 2 3px 4", grid(3)) is .None)
+}

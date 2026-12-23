@@ -1,0 +1,25 @@
+namespace sumi
+
+// One number form in everything sumi prints: a whole number is written `16`, never `16.0`.
+
+/// `v` with every whole-valued float written as an integer.
+pub fn int_form(v: std.json.Value) -> std.json.Value {
+    if v.is_array() {
+        let items: Vec<std.json.Value> = []
+        for x in jitems(v) { items.push(int_form(x)) }
+        return jlist(items)
+    }
+    if jis_obj(v) {
+        let o = std.json.object()
+        for k in jkeys(v) { o.push(k, int_form(jat(v, k))) }
+        return o.finish()
+    }
+    if !v.is_number() || v.as_i64() is .Some(_) || v.as_u64() is .Some(_) { return v.clone() }
+    let .Some(x) = v.as_f64() else { return v.clone() }
+    // Beyond 2^53 a float no longer says which integer it is.
+    if x.trunc() == x && x.abs() <= 9007199254740992.0 {
+        if x < 0.0 { return std.json.Value.from_i64(x.to_i64()) }
+        return std.json.Value.from_u64(x.to_u64())
+    }
+    v.clone()
+}

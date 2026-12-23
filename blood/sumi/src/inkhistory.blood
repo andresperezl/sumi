@@ -1,0 +1,74 @@
+namespace sumi
+
+// What an undo step of an SVG document costs: the text cut into pieces where the content says so,
+// and the bytes of the older state in pieces the newer one does not have.
+
+/// Pieces average 1 << this many bytes.
+priv const CUT_BITS: u64 = 13
+priv const MAX_PIECE: u64 = 131072
+priv const FNV_START: u64 = 0xcbf29ce484222325
+
+priv struct Piece {
+    hash: u64
+    start: u64
+    end: u64
+}
+
+/// Cut after a byte when the hash of the last few dozen bytes ends in zeros: an edit moves the cuts
+/// near it and no others.
+priv fn pieces_of(text: str) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    let v: [u8] = text
+    let n: u64 = v.len()
+    let start: u64 = 0
+    let roll: u64 = 0
+    let hash: u64 = FNV_START
+    for i in 0..n {
+        let b: u64 = v[i].to_u64()
+        let mixed: u64 = (b + 1).wrapping_mul(0x9e3779b97f4a7c15)
+        roll = (roll << 1).wrapping_add(mixed)
+        hash = (hash ^ b).wrapping_mul(0x100000001b3)
+        let cut: bool = (roll >> (64 - CUT_BITS)) == 0 || i + 1 - start >= MAX_PIECE
+        let boundary: bool = i + 1 >= n || (v[i + 1] & 0xC0u8) != 0x80u8
+        if cut && boundary {
+            out.push(Piece { hash, start, end: i + 1 })
+            start = i + 1
+            hash = FNV_START
+        }
+    }
+    if start < n { out.push(Piece { hash, start, end: n }) }
+    out
+}
+
+/// Bytes of `old` in pieces that `new` does not share.
+pub fn undo_cost(old: str, new: str) -> u64 {
+    let have: Map<u64, Vec<u64>> = Map.new()
+    let np: Vec<Piece> = pieces_of(new)
+    for i in 0..np.len() {
+        let l: Vec<u64> = have.get_cloned(np[i].hash) ?? []
+        l.push(i)
+        have.insert(np[i].hash, l)
+    }
+    let cost: u64 = 0
+    for p in pieces_of(old) {
+        let shared: bool = false
+        for j in have.get_cloned(p.hash) ?? [] {
+            if !shared && np[j].end - np[j].start == p.end - p.start && new[np[j].start..np[j].end] == old[p.start..p.end] { shared = true }
+        }
+        if !shared { cost += p.end - p.start }
+    }
+    cost
+}
+
+test "an edit costs a few pieces" {
+    let b = std.text.Builder.new()
+    for i in 0..40000 { b.push_str("<path id='é${i}' d='M${i * 7919 % 1013} ${i * 104729 % 997}'/>\n") }
+    let a: str = b.finish()
+    let cut1: u64 = std.text.rfind(a[0..a.len() / 3], "\n") ?? 0
+    let cut2: u64 = std.text.rfind(a[0..a.len() / 2], "\n") ?? 0
+    let c: str = "${a[0..cut1]}<!-- inserted -->${a[cut1..cut2]}${a[cut2 + 40..a.len()]}"
+    let cost: u64 = undo_cost(a, c)
+    assert(cost > 0 && cost < a.len() / 5)
+    assert(undo_cost(a, a) == 0)
+    assert(undo_cost("", "x") == 0)
+}

@@ -1,0 +1,55 @@
+namespace sumi
+
+test "a JSON error says what was expected, what was found and where" {
+    assert parse_json_text("{") is .Err("expected a string, found the end of the text at line 1 column 2")
+    assert parse_json_text("[1,]") is .Err("expected a JSON value, found `]` at line 1 column 4")
+    assert parse_json_text("1 2") is .Err("expected the end of the input, found a number at line 1 column 3")
+    assert parse_json_text("{\"a\": [1, 2.5]}") is .Ok(_)
+}
+
+test "global options, positionals and schema flags are told apart" {
+    let reg: Registry = registry_load()
+    let p: Parsed = match parse_args(.None, ["--session", "s", "--pretty", "describe", "--no-spawn", "--runtime-dir=/r"]) { .Ok(x) => x, .Err(_) => Parsed {} }
+    assert p.session == .Some("s") && p.pretty && p.no_spawn && p.runtime_dir == .Some("/r")
+    assert p.positionals == ["describe"]
+    let spec: std.json.Value = reg.get("gimp.layer.new") ?? jnull()
+    let q: Parsed = match parse_args(.Some(spec), ["--name", "top", "--json", "{\"name\": \"base\", \"opacity\": 50}"]) { .Ok(x) => x, .Err(_) => Parsed {} }
+    assert jget_str(q.params, "name") == .Some("top")
+    assert jget_f64(q.params, "opacity") == .Some(50.0)
+}
+
+test "an unknown flag names the known ones and a bad --json says why" {
+    let reg: Registry = registry_load()
+    let spec: std.json.Value = reg.get("gimp.layer.new") ?? jnull()
+    let e: Option<SumiError> = match parse_args(.Some(spec.clone()), ["--nope", "1"]) { .Err(x) => .Some(x), .Ok(_) => .None }
+    assert e is .Some(_)
+    if e is .Some(x) {
+        assert x.code == "VALIDATION_ERROR"
+        assert x.message.starts_with("unknown parameter '--nope' for gimp.layer.new; known: ")
+        assert x.fix_hint == .Some("Run `sumi describe gimp.layer.new`.")
+    }
+    let j: Option<SumiError> = match parse_args(.Some(spec), ["--json", "{"]) { .Err(x) => .Some(x), .Ok(_) => .None }
+    if j is .Some(x) { assert x.message == "--json is not valid JSON: expected a string, found the end of the text at line 1 column 2" } else { assert false }
+    let g: Option<SumiError> = match parse_args(.None, ["--what"]) { .Err(x) => .Some(x), .Ok(_) => .None }
+    if g is .Some(x) { assert x.message == "unknown option '--what'" } else { assert false }
+}
+
+test "paths are made absolute with dots resolved" {
+    assert absolutize("a/../b", "/w") == "/w/b"
+    assert absolutize("/x/./y", "/w") == "/x/./y"
+    assert absolutize("../../../a", "/w") == "/a"
+    assert absolutize("./f.png", "/w/d") == "/w/d/f.png"
+}
+
+test "commands are found by name, tool name, words and near misses" {
+    let reg: Registry = registry_load()
+    assert version_number() == "0.5.0"
+    assert reg.get_by_mcp_name("script_run") is .Some(_)
+    assert mcp_tool_name(reg.get("gimp.layer.new") ?? jnull()) == "gimp_layer_new"
+    assert nearest_names(reg, "gimp.layer.nwe").contains("gimp.layer.new")
+    let hits: Vec<std.json.Value> = search(reg, "layer")
+    assert hits.len() > 0 && spec_name(hits[0]).contains("layer")
+    assert help_text(reg).contains("\nsumi <command> --help")
+    assert guide_topics().contains("Model")
+    assert lookup_session("session.list") is .None || is_catalog_command("session.list")
+}

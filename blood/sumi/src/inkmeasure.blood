@@ -1,0 +1,569 @@
+namespace sumi
+
+// `inkscape.text.measure`: lays text out in a scratch copy holding only the root tag, the stylesheets
+// and the ancestors of where the text is or will go. The document is not changed.
+
+priv const MEASURE_PREFIX: str = "sumimeasure"
+/// Where Noto Color Emoji draws, as parts of its advance above and below the baseline.
+priv const EMOJI_ASCENT: f64 = 0.71
+priv const EMOJI_DESCENT: f64 = 0.19
+priv const EMOJI_BEARING: f64 = 0.05
+
+// ---- grapheme-ish clusters and colour emoji
+
+/// The text's grapheme clusters (UAX #29), which keep emoji sequences, keycaps and flags whole.
+pub fn emoji_clusters(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < s.len() {
+        let next: u64 = std.text.next_grapheme(s, i)
+        out.push(s[i..next].clone())
+        i = next
+    }
+    out
+}
+
+pub struct Colour {
+    pub faces: Option<Vec<Face>> = .None
+    /// The document asks for a colour font by name, so even digits may come from it.
+    pub named: bool = false
+}
+
+priv fn Colour.covers(c: Colour, ch: u32) -> bool {
+    match c.faces {
+        .Some(fs) => {
+            for f in fs { if f.color && f.has(ch) { return true } }
+            false
+        },
+        .None => (ch >= 0x2300 && ch <= 0x2bff) || (ch >= 0x1f000 && ch <= 0x1faff),
+    }
+}
+
+priv fn is_space_char(c: u32) -> bool {
+    c == 32 || (c >= 9 && c <= 13) || c == 0x85 || c == 0xa0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200a) || c == 0x2028 || c == 0x2029 || c == 0x202f || c == 0x205f || c == 0x3000
+}
+
+/// Worth probing: only characters some colour font has, and plain ASCII or `©` only in an emoji
+/// sequence.
+pub fn Colour.suspect(c: Colour, cluster: str) -> bool {
+    let sequence: bool = cluster.contains("\u{fe0f}") || cluster.contains("\u{20e3}")
+    let i: u64 = 0
+    while i < cluster.len() {
+        let d: std.text.Decoded = std.text.decode_char(cluster, i)
+        let ch: u32 = d.c
+        i += d.len
+        if !is_space_char(ch) && c.covers(ch) && (sequence || c.named || ch >= 0x2000) { return true }
+    }
+    false
+}
+
+// ---- the scratch document
+
+priv fn valid_attr_name(k0: str) -> bool {
+    let k: str = strip_prefix(k0, "xml:") ?? k0.clone()
+    if k.len() == 0 || k == "xmlns" { return false }
+    let v: [u8] = k
+    if !((v[0] >= 'a' && v[0] <= 'z') || (v[0] >= 'A' && v[0] <= 'Z')) { return false }
+    for c in v { if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') { return false } }
+    true
+}
+
+priv fn measure_attrs(attrs: std.json.Value) -> Result<str, SumiError> {
+    let out = std.text.Builder.new()
+    if !jis_obj(attrs) { return .Ok("") }
+    for k in jkeys(attrs) {
+        if k == "id" || k == "x" || k == "y" { continue }
+        let v: std.json.Value = jat(attrs, k)
+        let value: str = match v {
+            std.json.Value.Str { value } => value.clone(),
+            std.json.Value.Number { .. } => v.encode(),
+            _ => return .Err(e_validation("attribute '${k}' must be a string or a number")),
+        }
+        if !valid_attr_name(k) { return .Err(e_validation("'${k}' is not an attribute name measure can use")) }
+        out.push_str(" ${k}=\"${svgdom.xml_escape(value)}\"")
+    }
+    .Ok(out.finish())
+}
+
+priv fn root_of(d: svgdom.Dom) -> u64 {
+    for k in d.nodes[0].kids { if d.nodes[k].kind == svgdom.ELEMENT { return k } }
+    svgdom.NONE
+}
+
+priv fn element_kids(d: svgdom.Dom, e: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for k in d.nodes[e].kids { if d.nodes[k].kind == svgdom.ELEMENT { out.push(k) } }
+    out
+}
+
+/// An element named by id, or by its element-child indexes from the root.
+priv fn locate(d: svgdom.Dom, what: std.json.Value, mut ids: Option<Map<str, u64>>) -> Result<u64, SumiError> {
+    let found: u64 = svgdom.NONE
+    match what {
+        std.json.Value.Str { value } => {
+            let id: str = strip_prefix(value, "#") ?? value.clone()
+            // built at the first lookup: one pass for every item, not one per item
+            if ids is .None {
+                let m: Map<str, u64> = Map.new()
+                for e in svgdom.elements(d) { if svgdom.attr(d, e, "id") is .Some(i) { if m.lookup(i) is .None { m.insert(i.clone(), e) } } }
+                ids = .Some(m)
+            }
+            found = match ids { .Some(m) => m.lookup(id) ?? svgdom.NONE, .None => svgdom.NONE }
+        },
+        std.json.Value.List { .. } => {
+            let n: u64 = root_of(d)
+            for i in jitems(what) {
+                if n == svgdom.NONE { break }
+                let kids: Vec<u64> = element_kids(d, n)
+                n = match i.as_u64() { .Some(k) if k < kids.len() => kids[k], _ => svgdom.NONE }
+            }
+            found = n
+        },
+        _ => {},
+    }
+    if found == svgdom.NONE { return .Err(e_not_found("no element ${what.encode()} to measure")) }
+    .Ok(found)
+}
+
+/// The elements from below the root down to `e` itself.
+priv fn chain(d: svgdom.Dom, e: u64) -> Vec<u64> {
+    let up: Vec<u64> = svgdom.ancestors(d, e)
+    let out: Vec<u64> = []
+    if up.len() < 2 { return out }
+    let i: u64 = up.len() - 1
+    while i > 0 {
+        i -= 1
+        out.push(up[i])
+    }
+    out
+}
+
+priv fn tag_name(d: svgdom.Dom, e: u64) -> str { d.nodes[e].name.clone() }
+
+priv fn kept_declarations(style: str, local: str, in_text: bool) -> str {
+    let kept: Vec<str> = []
+    for decl in std.text.split(style, ";") {
+        let k: str = std.text.split(decl, ":")[0].trim().clone()
+        if !dropped_name(k, local, in_text) { kept.push(decl.clone()) }
+    }
+    std.text.join(kept, ";")
+}
+
+priv fn dropped_name(name: str, local: str, in_text: bool) -> bool {
+    name == "transform" || name == "clip-path" || name == "mask" || name == "filter" || name == "display"
+        || (local == "svg" && (name == "x" || name == "y" || name == "width" || name == "height" || name == "viewBox"))
+        || (in_text && (name == "id" || name == "x" || name == "y" || name == "dx" || name == "dy" || name == "rotate"))
+}
+
+/// An ancestor's start and end tags without what moves or hides its content, so that boxes come out
+/// in the user units of the innermost one.
+priv fn wrapper(text: str, d: svgdom.Dom, e: u64, in_text: bool) -> (str, str) {
+    let tag: str = tag_name(d, e)
+    let local: str = svgdom.local_name(d, e)
+    if local == "defs" || local == "symbol" || local == "marker" || local == "pattern" || local == "clipPath" || local == "mask" {
+        tag = std.text.replace(tag, local, "g")
+    }
+    let open = std.text.Builder.new()
+    open.push_str("<${tag}")
+    for a in svgdom.attr_spans(text, d, e) {
+        if a.name == "style" {
+            open.push_str(" style=\"${svgdom.xml_escape(kept_declarations(a.value, local, in_text))}\"")
+        } else if !dropped_name(a.name, local, in_text) {
+            open.push_str(" ")
+            open.push_str(text[a.start..a.end])
+        }
+    }
+    open.push_str(">")
+    (open.finish(), "</${tag}>")
+}
+
+priv struct MLine {
+    content: str
+    attrs: str
+}
+
+/// What shares a scratch document: the same ancestors.
+priv struct MGroup {
+    ancestors: Vec<u64>
+    lines: Vec<MLine> = []
+    /// Element to copy, and the element to query inside it.
+    tops: Vec<u64> = []
+    targets: Vec<u64> = []
+}
+
+priv fn MGroup.line(mut g: MGroup, content: str, attrs: str) -> u64 {
+    for i in 0..g.lines.len() { if g.lines[i].content == content && g.lines[i].attrs == attrs { return i } }
+    g.lines.push(MLine { content: content.clone(), attrs: attrs.clone() })
+    g.lines.len() - 1
+}
+
+priv fn inside_el(d: svgdom.Dom, e: u64, top: u64) -> bool { svgdom.ancestors(d, e).contains(top) }
+
+/// The scratch document, and the ids of the queried elements.
+priv fn MGroup.scratch(g: MGroup, text: str, d: svgdom.Dom) -> Result<(str, Vec<str>), SumiError> {
+    let root: u64 = root_of(d)
+    let start: u64 = d.nodes[root].at
+    let head: str = text[start..d.nodes[root].tag_end - 1].clone()
+    while head.ends_with("/") { head = head[0..head.len() - 1].clone() }
+    let out = std.text.Builder.new()
+    out.push_str(head)
+    out.push_str(">")
+    for e in svgdom.elements(d) {
+        if svgdom.local_name(d, e) == "style" {
+            let (a, b): (u64, u64) = svgdom.elem_range(d, e)
+            out.push_str(text[a..b])
+        }
+    }
+    // Paths and shapes the copied elements are laid out along.
+    let defs = std.text.Builder.new()
+    for top in g.tops {
+        for e in svgdom.subtree_elements(d, top) {
+            let k: u64 = d.nodes[e].anames.len()
+            for ai in 0..k {
+                let an: str = svgdom.local_part(d.nodes[e].anames[ai])
+                if !(an == "href" || an == "shape-inside" || an == "style") { continue }
+                let v: str = d.nodes[e].avals[ai].clone()
+                let parts: Vec<str> = std.text.split(v, "#")
+                for pi in 1..parts.len() {
+                    let id: str = parts[pi].clone()
+                    let cut: u64 = id.len()
+                    let vb: [u8] = id
+                    for j in 0..vb.len() { if cut == id.len() && (vb[j] == ')' || vb[j] == '"' || vb[j] == '\'' || vb[j] == ';') { cut = j } }
+                    let want: str = id[0..cut].clone()
+                    for r in svgdom.elements(d) {
+                        if svgdom.attr(d, r, "id") == .Some(want.clone()) && !inside_el(d, r, top) {
+                            let (a, b): (u64, u64) = svgdom.elem_range(d, r)
+                            defs.push_str(text[a..b])
+                            break
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let defs_text: str = defs.finish()
+    if defs_text.len() > 0 { out.push_str("<defs xmlns=\"http://www.w3.org/2000/svg\">${defs_text}</defs>") }
+    let split: u64 = g.ancestors.len()
+    for i in 0..g.ancestors.len() { if split == g.ancestors.len() && svgdom.local_name(d, g.ancestors[i]) == "text" { split = i } }
+    let outer: Vec<(str, str)> = []
+    let inner: Vec<(str, str)> = []
+    for i in 0..g.ancestors.len() {
+        if i < split { outer.push(wrapper(text, d, g.ancestors[i], false)) } else { inner.push(wrapper(text, d, g.ancestors[i], true)) }
+    }
+    for w in outer { out.push_str(w.0) }
+    for i in 0..g.lines.len() {
+        let id: str = "${MEASURE_PREFIX}${i}"
+        let content: str = svgdom.xml_escape(g.lines[i].content)
+        if inner.len() == 0 {
+            out.push_str("<text xmlns=\"http://www.w3.org/2000/svg\" id=\"${id}\" x=\"0\" y=\"0\"${g.lines[i].attrs}>${content}</text>")
+        } else {
+            for w in inner { out.push_str(w.0) }
+            out.push_str("<tspan xmlns=\"http://www.w3.org/2000/svg\" id=\"${id}\"${g.lines[i].attrs}>${content}</tspan>")
+            let k: u64 = inner.len()
+            while k > 0 {
+                k -= 1
+                out.push_str(inner[k].1)
+            }
+        }
+    }
+    let ids: Vec<str> = []
+    let copied: Vec<u64> = []
+    for n in 0..g.tops.len() {
+        let top: u64 = g.tops[n]
+        ids.push(svgdom.attr(d, g.targets[n], "id") ?? "${MEASURE_PREFIX}e${n}")
+        if copied.contains(top) { continue }
+        copied.push(top)
+        // Targets sharing this copy get their ids written into it.
+        let (ts, te): (u64, u64) = svgdom.elem_range(d, top)
+        let edits: Vec<svgdom.Edit> = []
+        for m in 0..g.tops.len() {
+            if g.tops[m] != top || svgdom.attr(d, g.targets[m], "id") is .Some(_) { continue }
+            let at: u64 = d.nodes[g.targets[m]].at + 1 + tag_name(d, g.targets[m]).len() - ts
+            edits.push(svgdom.Edit { start: at, end: at, with: " id=\"${MEASURE_PREFIX}e${m}\"" })
+        }
+        let piece: str = text[ts..te].clone()
+        out.push_str(svgdom.apply_edits(piece, edits))
+    }
+    let k: u64 = outer.len()
+    while k > 0 {
+        k -= 1
+        out.push_str(outer[k].1)
+    }
+    out.push_str("</${tag_name(d, root)}>")
+    .Ok((out.finish(), ids))
+}
+
+priv fn style_sets(d: svgdom.Dom, e: u64, property: str) -> bool {
+    if svgdom.attr(d, e, property) is .Some(_) { return true }
+    if svgdom.attr(d, e, "style") is .Some(s) {
+        for decl in std.text.split(s, ";") {
+            let k: str = std.text.split(decl, ":")[0].trim().clone()
+            if k == property || k == "font" { return true }
+        }
+    }
+    false
+}
+
+/// Text measured for the root while groups set the font: it will not be drawn that size there.
+priv fn unstyled(d: svgdom.Dom, attrs: std.json.Value) -> bool {
+    let root: u64 = root_of(d)
+    for p in ["font-family", "font-size"] {
+        let given: bool = jis_obj(attrs) && (jhas(attrs, p) || jhas(attrs, "class") || jhas(attrs, "font")
+            || match jget_str(attrs, "style") { .Some(s) => s.contains(p) || s.contains("font:"), .None => false })
+        if given { continue }
+        for e in svgdom.elements(d) {
+            let l: str = svgdom.local_name(d, e)
+            if (l == "g" || l == "a" || l == "svg") && e != root && style_sets(d, e, p) { return true }
+        }
+    }
+    false
+}
+
+priv fn right_to_left(t: str) -> bool {
+    let i: u64 = 0
+    while i < t.len() {
+        let dc: std.text.Decoded = std.text.decode_char(t, i)
+        let c: u32 = dc.c
+        i += dc.len
+        if std.text.is_alphabetic(dc.c) { return (c >= 0x590 && c <= 0x8ff) || (c >= 0xfb1d && c <= 0xfdff) || (c >= 0xfe70 && c <= 0xfefc) }
+    }
+    false
+}
+
+priv fn mwarning(code: str, ids: Vec<str>, message: str) -> std.json.Value {
+    let o = std.json.object()
+    o.push("code", jstr(code))
+    o.push("ids", jstrs(ids))
+    o.push("message", jstr(message))
+    o.finish()
+}
+
+priv struct Ask {
+    group: u64
+    /// A line of the group, or an element when `element`.
+    index: u64
+    element: bool
+}
+
+priv struct EmojiAsk {
+    item: u64
+    /// cluster, its line alone, its line between two H
+    clusters: Vec<str>
+    alone: Vec<u64>
+    framed: Vec<u64>
+    /// The string between two H; "HH", "HHH" and "H".
+    whole: u64
+    frame: [u64; 3]
+}
+
+priv struct GBoxes {
+    lines: Vec<Option<[f64; 4]>>
+    elements: Vec<Option<[f64; 4]>>
+}
+
+priv fn text_descendants(d: svgdom.Dom, e: u64, mut out: Vec<str>) {
+    for k in d.nodes[e].kids {
+        let kind: u8 = d.nodes[k].kind
+        if kind == svgdom.TEXT || kind == svgdom.CDATA { out.push(d.nodes[k].data.clone()) } else if kind == svgdom.ELEMENT { text_descendants(d, k, mut out) }
+    }
+}
+
+priv fn width_of(b: Option<[f64; 4]>) -> f64 { match b { .Some(x) => x[2], .None => 0.0 } }
+
+pub fn Inkscape.text_measure(mut b: Inkscape, params: std.json.Value, deadline_ns: Option<u64>) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    let items_v: std.json.Value = jat(params, "items")
+    if !(items_v is std.json.Value.List { .. }) { return .Err(e_validation("'items' is required")) }
+    let items: Vec<std.json.Value> = jitems(items_v)
+    if items.len() == 0 {
+        let o = std.json.object()
+        o.push("items", jlist([]))
+        return .Ok(o.finish())
+    }
+    let text: str = b.text.clone()
+    let d: svgdom.Dom = parse_checked(text)?
+    let m: svgdom.Meta = b.meta()?
+    let faces: Option<Vec<Face>> = match b.installed_fonts() { .Ok(f) => .Some(f), .Err(_) => .None }
+    let lower: str = "${std.text.lower(text)}${std.text.lower(params.encode())}"
+    let named: bool = false
+    if faces is .Some(fs) {
+        for f in fs { if f.color { for n in f.families { if lower.contains(std.text.lower(n)) { named = true } } } }
+    }
+    let colour = Colour { faces, named }
+
+    let groups: Vec<MGroup> = []
+    let asks: Vec<Ask> = []
+    let emoji: Vec<EmojiAsk> = []
+    let warnings: Vec<std.json.Value> = []
+    let without_parent: bool = false
+    let root: u64 = root_of(d)
+    let ids: Option<Map<str, u64>> = .None
+    for index in 0..items.len() {
+        let item: std.json.Value = items[index].clone()
+        let element: Option<std.json.Value> = match jget(item, "element") { .Some(v) if !v.is_null() => .Some(v), _ => .None }
+        let ancestors: Vec<u64> = []
+        let top: u64 = svgdom.NONE
+        let target: u64 = svgdom.NONE
+        match element {
+            .Some(e) => {
+                target = locate(d, e, mut ids)?
+                if target == root { return .Err(e_validation("measure an element inside the root")) }
+                top = target
+                for a in svgdom.ancestors(d, target) { if top == target && svgdom.local_name(d, a) == "text" { top = a } }
+                ancestors = chain(d, top)
+                let _p: u64 = ancestors.pop() catch { NotFound => 0 }
+            },
+            .None => match jget(item, "parent") {
+                .Some(p) if !p.is_null() => ancestors = chain(d, locate(d, p, mut ids)?),
+                _ => {},
+            },
+        }
+        let at: u64 = groups.len()
+        for gi in 0..groups.len() { if at == groups.len() && groups[gi].ancestors == ancestors { at = gi } }
+        if at == groups.len() { groups.push(MGroup { ancestors }) }
+        if target != svgdom.NONE {
+            let strings: Vec<str> = []
+            text_descendants(d, target, mut strings)
+            for s in strings { for c in emoji_clusters(s) { if colour.suspect(c) { let _l: u64 = groups[at].line(c, "") } } }
+            groups[at].tops.push(top)
+            groups[at].targets.push(target)
+            asks.push(Ask { group: at, index: groups[at].tops.len() - 1, element: true })
+            continue
+        }
+        let .Some(content) = jget_str(item, "text") else { return .Err(e_validation("each item needs 'text' or 'element'")) }
+        if !jhas(item, "parent") && unstyled(d, jat(item, "attrs")) { without_parent = true }
+        let attrs: str = measure_attrs(jat(item, "attrs"))?
+        let line: u64 = groups[at].line(content, attrs)
+        let trimmed: str = content.trim().clone()
+        let suspects: Vec<str> = []
+        for c in emoji_clusters(trimmed) { if colour.suspect(c) { suspects.push(c.clone()) } }
+        if suspects.len() > 0 {
+            let alone: Vec<u64> = []
+            let framed: Vec<u64> = []
+            for c in suspects {
+                alone.push(groups[at].line(c, attrs))
+                framed.push(groups[at].line("H${c}H", attrs))
+            }
+            let whole: u64 = groups[at].line("H${trimmed}H", attrs)
+            let frame: [u64; 3] = [groups[at].line("HH", attrs), groups[at].line("HHH", attrs), groups[at].line("H", attrs)]
+            emoji.push(EmojiAsk { item: index, clusters: suspects, alone, framed, whole, frame })
+        }
+        asks.push(Ask { group: at, index: line, element: false })
+    }
+
+    // Page px back to user units (around the anchor at (0, 0) for strings).
+    let boxes: Vec<GBoxes> = []
+    for g in groups {
+        let (scratch, ids): (str, Vec<str>) = g.scratch(text, d)?
+        for w in b.missing_font_warnings(scratch, false)? { warnings.push(w.clone()) }
+        b.load_scratch(scratch)?
+        b.loaded_gen = .None
+        let found: Map<str, [f64; 4]> = Map.new()
+        for p in parse_query_all(b.run_line("query-all", deadline_ns)?.out) { if !found.contains(p.id) { found.insert(p.id.clone(), p.b) } }
+        let lines: Vec<Option<[f64; 4]>> = []
+        for i in 0..g.lines.len() { lines.push(user_box(m, found, "${MEASURE_PREFIX}${i}")) }
+        let els: Vec<Option<[f64; 4]>> = []
+        for id in ids { els.push(user_box(m, found, id)) }
+        boxes.push(GBoxes { lines, elements: els })
+    }
+
+    let measured: Vec<std.json.Value> = []
+    for index in 0..asks.len() {
+        let ask: Ask = asks[index].clone()
+        let g: MGroup = groups[ask.group].clone()
+        let gb: GBoxes = boxes[ask.group].clone()
+        let found: Option<[f64; 4]> = .None
+        if ask.element {
+            found = gb.elements[ask.index]
+            let target: u64 = g.targets[ask.index]
+            let ids: Vec<str> = match svgdom.attr(d, target, "id") { .Some(i) => [i.clone()], .None => [] }
+            let strings: Vec<str> = []
+            text_descendants(d, target, mut strings)
+            let lost: bool = false
+            for li in 0..g.lines.len() {
+                if gb.lines[li] is .None { for s in strings { if s.contains(g.lines[li].content) { lost = true } } }
+            }
+            if lost { warnings.push(mwarning("emoji_not_measured", ids.clone(), "colour emoji in the element are not counted in its box; measure its strings instead")) }
+            if found is .None { warnings.push(mwarning("not_measured", ids, "the element drew nothing (empty, hidden by a stylesheet, or no font has its characters); its box is all zeros")) }
+        } else {
+            found = gb.lines[ask.index]
+            let colour_found: bool = false
+            for e in emoji {
+                if e.item != index { continue }
+                let hh: u64 = e.frame[0]
+                let hhh: u64 = e.frame[1]
+                let h: u64 = e.frame[2]
+                let drawn: Vec<u64> = []
+                for ci in 0..e.clusters.len() { if gb.lines[e.alone[ci]] is .None { drawn.push(ci) } }
+                let advance: f64 = width_of(gb.lines[e.whole]) - width_of(gb.lines[hh])
+                let step: f64 = width_of(gb.lines[hhh]) - width_of(gb.lines[hh])
+                let .Some(mark) = gb.lines[h] else { continue }
+                if drawn.len() == 0 || step <= 0.0 { continue }
+                colour_found = true
+                // Where the anchor cuts the advance: 0, half or all of it.
+                let k: f64 = ((0.5 - (mark[0] + mark[2] / 2.0) / step) * 2.0).round() / 2.0
+                let from: f64 = 0.0 - clamp(k, 0.0, 1.0) * advance
+                let one: f64 = 0.0
+                for ci in drawn {
+                    let w: f64 = width_of(gb.lines[e.framed[ci]]) - width_of(gb.lines[hh])
+                    if w > one { one = w }
+                }
+                let t: str = g.lines[ask.index].content.trim().clone()
+                let first: bool = false
+                let last: bool = false
+                for ci in drawn {
+                    if t.starts_with(e.clusters[ci]) { first = true }
+                    if t.ends_with(e.clusters[ci]) { last = true }
+                }
+                let (left, right): (bool, bool) = if right_to_left(t) { (last, first) } else { (first, last) }
+                let inset: f64 = EMOJI_BEARING * one
+                let (x0, y0, x1, y1): (f64, f64, f64, f64) = match found {
+                    .Some(f) => (f[0], f[1], f[0] + f[2], f[1] + f[3]),
+                    .None => (from + inset, 0.0, from + advance - inset, 0.0),
+                }
+                if left && from + inset < x0 { x0 = from + inset }
+                if right && from + advance - inset > x1 { x1 = from + advance - inset }
+                if 0.0 - EMOJI_ASCENT * one < y0 { y0 = 0.0 - EMOJI_ASCENT * one }
+                if EMOJI_DESCENT * one > y1 { y1 = EMOJI_DESCENT * one }
+                found = .Some([x0, y0, x1 - x0, y1 - y0])
+            }
+            if found is .None && !colour_found && g.lines[ask.index].content.trim().len() > 0 {
+                warnings.push(mwarning("not_measured", [], "some text drew nothing (hidden by a stylesheet, or no font has its characters); its box is all zeros"))
+            }
+        }
+        let f: [f64; 4] = found ?? [0.0, 0.0, 0.0, 0.0]
+        let o = std.json.object()
+        o.push("x", jf(round6(f[0])))
+        o.push("y", jf(round6(f[1])))
+        o.push("width", jf(round6(f[2])))
+        o.push("height", jf(round6(f[3])))
+        measured.push(o.finish())
+    }
+    if without_parent {
+        warnings.push(mwarning("measured_without_parent", [], "groups in this document set fonts, and text was measured outside them with the font not given: pass the parent it will go in (svg.measure(text, attrs, parent), svg.wrap and svg.fit(text, width, attrs, parent)) or the font attributes"))
+    }
+    let kept: Vec<std.json.Value> = []
+    for w in warnings { if kept.len() == 0 || !jsame(kept[kept.len() - 1], w) { kept.push(w.clone()) } }
+    let out = std.json.object()
+    out.push("items", jlist(measured))
+    if kept.len() > 0 { out.push("warnings", jlist(kept)) }
+    .Ok(out.finish())
+}
+
+priv fn user_box(m: svgdom.Meta, found: Map<str, [f64; 4]>, id: str) -> Option<[f64; 4]> {
+    let .Some(p) = found.get_cloned(id) else { return .None }
+    if !(p[2] > 0.0 && p[3] > 0.0) { return .None }
+    let (ux, uy): (f64, f64) = m.units_per_px()
+    let (ox, oy): (f64, f64) = m.user_origin()
+    .Some([round6(ox + p[0] * ux), round6(oy + p[1] * uy), round6(p[2] * ux), round6(p[3] * uy)])
+}
+
+test "clusters keep emoji sequences together" {
+    assert(emoji_clusters("a7️⃣❤️👨‍👩‍👧") == ["a", "7️⃣", "❤️", "👨‍👩‍👧"])
+    assert(emoji_clusters("🇨🇴🇺🇸👍🏽") == ["🇨🇴", "🇺🇸", "👍🏽"])
+}
+
+test "plain digits and symbols are not suspects" {
+    let c = Colour {}
+    for plain in ["7", "©", "a", "#", "é"] { assert(!c.suspect(plain)) }
+    assert(c.suspect("🌙") && c.suspect("✨"))
+}

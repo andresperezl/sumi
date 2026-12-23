@@ -1,0 +1,36 @@
+namespace sumi
+
+// `sumi daemon`: the session daemon's entry.
+
+/// Serve one session; `session` and `runtime_dir` come from the global flags when given there.
+pub fn daemon_main(session: Option<str>, runtime_dir: Option<str>, rest: Vec<str>) -> u8 needs { std.sys.Host, std.sys.ProcSys, CSys, std.os.Libc, std.tasks.Tasks } {
+    let l: Layout = match runtime_dir { .Some(d) => Layout { root: d.clone() }, .None => match daemon_flag(rest, "--runtime-dir") { .Some(d) => Layout { root: d }, .None => layout_from_env() } }
+    drop_inherited_files()
+    let name: str = session.clone() ?? daemon_flag(rest, "--session") ?? "default"
+    let undo: u64 = match std.sys.Env.var("SUMI_UNDO_DEPTH") { .Some(v) => parse_u64_opt(v) ?? 20, .None => 20 }
+    let idle: u64 = match std.sys.Env.var("SUMI_IDLE_TIMEOUT_SECS") { .Some(v) => parse_u64_opt(v) ?? 600, .None => 600 }
+    let r: Result<(), SumiError> = run_daemon(DaemonArgs { layout: l, session: name, idle_timeout_ms: idle * 1000, undo_depth: undo })
+    match r {
+        .Ok(()) => 0,
+        .Err(e) => {
+            std.os.eprint("error: ${e.message}\n") catch { std.os.Errno { .. } => {} }
+            fail_with(e, false)
+        },
+    }
+}
+
+priv fn daemon_flag(args: Vec<str>, name: str) -> Option<str> {
+    for i in 0..args.len() { if args[i] == name && i + 1 < args.len() { return .Some(args[i + 1].clone()) } }
+    .None
+}
+
+/// Files and pipes the starter left open (a lock it holds, a terminal's pipe) are not the daemon's.
+priv fn drop_inherited_files() needs { std.sys.Fs, std.os.Libc } {
+    let es: Vec<std.sys.DirEntry> = std.sys.Fs.list("/proc/self/fd") catch { std.sys.IoError { .. } => return }
+    for e in es {
+        let n: u64 = parse_u64_opt(e.name) ?? 0
+        if n < 3 { continue }
+        let target: str = std.sys.Fs.read_link("/proc/self/fd/${e.name}") catch { std.sys.IoError { .. } => continue }
+        if target.starts_with("/") || target.starts_with("pipe:") { std.os.close_quiet(move std.os.from_raw(n.to_i32())) }
+    }
+}

@@ -1,0 +1,322 @@
+namespace sumi
+
+// Files written for the user: complete or not at all, and put back when the round that wrote them
+// did not commit, also when the daemon died in between.
+
+priv const PART: str = ".sumi-part-"
+priv const KEPT: str = ".sumi-undo-"
+
+/// Names that scripts do not get to see.
+pub fn is_internal(name: str) -> bool { name.starts_with(PART) || name.starts_with(KEPT) }
+
+/// The end of a name, which holds the extensions, short enough to get a prefix.
+priv fn name_tail(path: str) -> str {
+    let b: Vec<u8> = std.bytes.of_str(file_name(path))
+    let from: u64 = if b.len() > 180 { b.len() - 180 } else { 0 }
+    while from < b.len() && b[from] >= 0x80u8 && b[from] < 0xC0u8 { from += 1 }
+    let out: str = ""
+    for i in from..b.len() { out.push_byte(b[i]) }
+    out
+}
+
+/// A file being written beside its target; `abandon` leaves the target as it was.
+pub struct Output {
+    pub target: str
+    pub part: str
+    pub mode: Option<u32> = .None
+}
+
+pub fn Output.finish(o: Output) -> Result<(), SumiError> needs { std.sys.Fs, CSys, std.os.Libc, std.sys.ProcSys } {
+    if o.part == o.target { return .Ok(()) }
+    if o.mode is .Some(m) {
+        if !set_mode(o.part, m) {
+            remove_quiet(o.part)
+            return .Err(e_permission("cannot set the mode of ${o.part}"))
+        }
+    }
+    std.sys.Fs.rename(o.part, o.target) catch { std.sys.IoError { kind, path } => {
+        remove_quiet(o.part)
+        return .Err(io_error(kind, path))
+    } }
+    .Ok(())
+}
+
+pub fn Output.abandon(o: Output) needs { std.sys.Fs } {
+    if o.part != o.target { remove_quiet(o.part) }
+}
+
+/// request, part, new, old, dir_new, dir_gone
+pub struct FileEntry {
+    pub kind: str
+    pub path: str
+    pub kept: str = ""
+    pub mode: u32 = 0
+}
+
+pub fn FileEntry.to_json(e: FileEntry) -> std.json.Value {
+    let o = std.json.object()
+    match e.kind {
+        "old" => {
+            let x = std.json.object()
+            x.push("path", jstr(e.path))
+            x.push("kept", jstr(e.kept))
+            o.push("old", x.finish())
+        },
+        "dir_gone" => { o.push("dir_gone", jlist([jstr(e.path), ju(e.mode.to_u64())])) },
+        k => { o.push(k, jstr(e.path)) },
+    }
+    o.finish()
+}
+
+pub fn entry_from(v: std.json.Value) -> Option<FileEntry> {
+    let ks: Vec<str> = jkeys(v)
+    if ks.len() != 1 { return .None }
+    let k: str = ks[0].clone()
+    let x: std.json.Value = jat(v, k)
+    match k {
+        "old" => {
+            let .Some(p) = jget_str(x, "path") else { return .None }
+            let .Some(kept) = jget_str(x, "kept") else { return .None }
+            .Some(FileEntry { kind: k, path: p, kept })
+        },
+        "dir_gone" => {
+            let it: Vec<std.json.Value> = jitems(x)
+            if it.len() != 2 { return .None }
+            let .Some(p) = it[0].as_str() else { return .None }
+            let .Some(m) = it[1].as_u64() else { return .None }
+            .Some(FileEntry { kind: k, path: p, mode: m.to_u32() })
+        },
+        "request" | "part" | "new" | "dir_new" => {
+            let .Some(p) = x.as_str() else { return .None }
+            .Some(FileEntry { kind: k, path: p })
+        },
+        _ => .None,
+    }
+}
+
+/// What the running round did to files, kept on disk as well.
+pub struct Journal {
+    pub path: Option<str> = .None
+    pub request: str = ""
+    /// What has to be free where scripts write.
+    pub headroom: u64 = 0
+    pub entries: Vec<FileEntry> = []
+    pub logging: bool = false
+    pub serial: u64 = 0
+}
+
+priv fn journal_path(session_dir: str) -> str { "${session_dir}/files.journal" }
+priv fn done_path(journal: str) -> str { "${journal}-done" }
+
+pub fn journal_new(session_dir: str, headroom: u64) -> Journal {
+    Journal { path: .Some(journal_path(session_dir)), headroom }
+}
+
+/// A command begins; `request` names it and no other.
+pub fn Journal.start(mut j: Journal, request: str) { j.request = request.clone() }
+
+/// Whether a session keeps it: then it also decides when a round is final.
+pub fn Journal.durable(j: Journal) -> bool { j.path is .Some(_) }
+
+/// Refuse to write `target` on a disk that is nearly full.
+pub fn Journal.room_for(j: Journal, target: str) -> Result<(), SumiError> needs { std.sys.Fs, CSys, std.os.Libc, std.sys.ProcSys } {
+    disk_require(j.headroom, target)
+}
+
+priv fn Journal.unique(mut j: Journal) -> str needs { std.os.Libc } {
+    j.serial += 1
+    "${current_pid()}-${j.serial}"
+}
+
+priv fn Journal.add(mut j: Journal, e: FileEntry) -> Result<(), SumiError> needs { std.sys.Fs } {
+    if j.path is .Some(p) {
+        // Rewritten whole and renamed into place: a killed daemon leaves the old one or the new.
+        let text: str = "${FileEntry { kind: "request", path: j.request.clone() }.to_json().encode()}\n"
+        for x in j.entries { text = "${text}${x.to_json().encode()}\n" }
+        text = "${text}${e.to_json().encode()}\n"
+        std.sys.Fs.write_atomic(p, std.bytes.of_str(text).view_of()) catch {
+            std.sys.IoError { .. } => return .Err(e_io("cannot write the file journal ${p}"))
+        }
+        j.logging = true
+    }
+    j.entries.push(e.clone())
+    .Ok(())
+}
+
+/// Write `target` through a part file beside it.
+pub fn Journal.output(mut j: Journal, target0: str) -> Result<Output, SumiError> needs { std.sys.Fs, std.os.Libc, CSys, std.sys.ProcSys } {
+    // Through a symlink to the file itself, as writing in place would.
+    let target: str = std.sys.Fs.resolve(target0) catch { std.sys.IoError { .. } => target0.clone() }
+    let old: Option<std.sys.Stat> = try { .Some(std.sys.Fs.stat(target)?) } catch { std.sys.IoError { .. } => .None }
+    let direct: bool = match old { .Some(st) => !(st.kind is std.sys.FileKind.File), .None => false }
+    if old is .Some(_) && !direct && !writable(target) { return .Err(e_permission("${target} is not writable")) }
+    let part: str = if direct { target.clone() } else { "${parent_dir(target)}/${PART}${j.unique()}-${name_tail(target)}" }
+    if !direct { j.add(FileEntry { kind: "part", path: part.clone() })? }
+    .Ok(Output { part, target, mode: match old { .Some(st) => .Some(st.mode.to_u32() & 0o7777), .None => .None } })
+}
+
+pub fn Journal.write(mut j: Journal, target: str, data: Vec<u8>) -> Result<(), SumiError> needs { std.sys.Fs, std.os.Libc, CSys, std.sys.ProcSys } {
+    let out: Output = j.output(target)?
+    std.sys.Fs.write(out.part, data) catch { std.sys.IoError { kind, path } => {
+        out.abandon()
+        return .Err(io_error(kind, path))
+    } }
+    out.finish()
+}
+
+/// `path` is about to be replaced or removed: keep it until the round commits. `home` is a
+/// directory of the same run that stays.
+pub fn Journal.keep(mut j: Journal, path: str, home: Option<str>) -> Result<(), SumiError> needs { std.sys.Fs, std.os.Libc, CSys, std.sys.ProcSys } {
+    let st: std.sys.Stat = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { kind, path: p } => {
+            if kind is std.sys.IoKind.NotFound { return j.add(FileEntry { kind: "new", path: path.clone() }) }
+            return .Err(io_error(kind, p))
+        }
+    }
+    if !(st.kind is std.sys.FileKind.File) { return .Err(e_io("${path} is not a file")) }
+    let dirs: Vec<str> = []
+    if home is .Some(h) { dirs.push(h.clone()) }
+    dirs.push(parent_dir(path))
+    let last: SumiError = e_io("no place to keep ${path}")
+    for d0 in dirs {
+        let dir: str = "${d0}/${KEPT}${current_pid()}"
+        if mkdirs(dir) is .Err(e) {
+            last = e
+            continue
+        }
+        let kept: str = "${dir}/${j.unique()}"
+        // Recorded first: a stray record is harmless, a stray file would stay for good.
+        j.add(FileEntry { kind: "old", path: path.clone(), kept: kept.clone() })?
+        // Everything here replaces files by renaming, so a second name is as good as a copy.
+        if hard_link(path, kept) { return .Ok(()) }
+        let copied: bool = try { let _n: u64 = std.sys.Fs.copy_file(path, kept)?; true } catch { std.sys.IoError { .. } => false }
+        if copied { return .Ok(()) }
+        last = e_io("cannot keep a copy of ${path} in ${dir}")
+        remove_quiet(kept)
+        let _r: bool = remove_dir(dir)
+    }
+    .Err(last)
+}
+
+pub fn Journal.dir_created(mut j: Journal, dir: str) -> Result<(), SumiError> needs { std.sys.Fs } {
+    j.add(FileEntry { kind: "dir_new", path: dir.clone() })
+}
+
+pub fn Journal.dir_removed(mut j: Journal, dir: str, mode: u32) -> Result<(), SumiError> needs { std.sys.Fs } {
+    j.add(FileEntry { kind: "dir_gone", path: dir.clone(), mode })
+}
+
+/// Put everything back; returns the files concerned.
+pub fn Journal.restore(mut j: Journal) -> Vec<str> needs { std.sys.Fs, CSys, std.os.Libc, std.sys.ProcSys } {
+    let entries: Vec<FileEntry> = std.mem.replace(mut j.entries, [])
+    j.logging = false
+    let back: Vec<str> = undo_entries(entries)
+    if j.path is .Some(p) { remove_quiet(p) }
+    back
+}
+
+/// The round is final.
+pub fn Journal.commit(mut j: Journal) needs { std.sys.Fs, CSys, std.os.Libc, std.sys.ProcSys } {
+    let entries: Vec<FileEntry> = std.mem.replace(mut j.entries, [])
+    j.logging = false
+    if entries.len() == 0 { return }
+    match j.path {
+        .Some(p) => settle(p, entries),
+        .None => discard(entries),
+    }
+}
+
+/// A journal a dead daemon left in `session_dir`.
+pub fn journal_pending(session_dir: str) -> bool needs { std.sys.Fs } {
+    let p: str = journal_path(session_dir)
+    is_file(p) || is_file(done_path(p))
+}
+
+/// After the death of the daemon that kept the journal in `session_dir`: finish what it began.
+/// `done` is the last request it recorded as carried out. Returns the files that were put back.
+pub fn journal_recover(session_dir: str, done: Option<str>) -> Vec<str> needs { std.sys.Fs, CSys, std.os.Libc, std.sys.ProcSys } {
+    let path: str = journal_path(session_dir)
+    if read_entries(done_path(path)) is .Some(left) {
+        discard(left)
+        remove_quiet(done_path(path))
+    }
+    let .Some(entries) = read_entries(path) else { return [] }
+    let finished: bool = false
+    for e in entries { if e.kind == "request" && done == .Some(e.path.clone()) { finished = true } }
+    if finished {
+        settle(path, entries)
+        return []
+    }
+    let back: Vec<str> = undo_entries(entries)
+    remove_quiet(path)
+    back
+}
+
+priv fn read_entries(p: str) -> Option<Vec<FileEntry>> needs { std.sys.Fs } {
+    let .Some(t) = read_text(p) else { return .None }
+    // The last line may be cut off; what it announced had not begun.
+    let out: Vec<FileEntry> = []
+    for l in std.text.split(t, "\n") {
+        if jparse(l) is .Some(v) { if entry_from(v) is .Some(e) { out.push(e) } }
+    }
+    .Some(out)
+}
+
+/// From here on nothing is put back any more, whatever happens.
+priv fn settle(journal: str, entries: Vec<FileEntry>) needs { std.sys.Fs, CSys, std.os.Libc, std.sys.ProcSys } {
+    let done: str = done_path(journal)
+    std.sys.Fs.rename(journal, done) catch { std.sys.IoError { .. } => {} }
+    discard(entries)
+    remove_quiet(done)
+}
+
+priv fn discard(entries: Vec<FileEntry>) needs { std.sys.Fs, CSys, std.os.Libc, std.sys.ProcSys } {
+    for e in entries {
+        if e.kind == "part" { remove_quiet(e.path) }
+        if e.kind == "old" { remove_quiet(e.kept) }
+    }
+    drop_homes(entries)
+}
+
+priv fn drop_homes(entries: Vec<FileEntry>) needs { CSys, std.os.Libc, std.sys.ProcSys } {
+    for e in entries { if e.kind == "old" { let _r: bool = remove_dir(parent_dir(e.kept)) } }
+}
+
+priv fn undo_entries(entries: Vec<FileEntry>) -> Vec<str> needs { std.sys.Fs, CSys, std.os.Libc, std.sys.ProcSys } {
+    let restored: Vec<str> = []
+    let i: u64 = entries.len()
+    while i > 0 {
+        i -= 1
+        let e: FileEntry = entries[i].clone()
+        let file: Option<str> = match e.kind {
+            "new" => if try { std.sys.Fs.remove(e.path)?; true } catch { std.sys.IoError { .. } => false } { .Some(e.path.clone()) } else { .None },
+            "old" => if try { std.sys.Fs.rename(e.kept, e.path)?; true } catch { std.sys.IoError { .. } => false } {
+                // Renaming one name of a file onto another of the same file does nothing.
+                remove_quiet(e.kept)
+                .Some(e.path.clone())
+            } else { .None },
+            "part" => {
+                remove_quiet(e.path)
+                .None
+            },
+            "dir_new" => {
+                let _r: bool = remove_dir(e.path)
+                .None
+            },
+            "dir_gone" => {
+                let made: bool = try { std.sys.Fs.create_dir(e.path)?; true } catch { std.sys.IoError { .. } => false }
+                if made { let _r: bool = set_mode(e.path, e.mode) }
+                .None
+            },
+            _ => .None,
+        }
+        if file is .Some(p) {
+            let seen: bool = false
+            for q in restored { if q == p { seen = true } }
+            if !seen { restored.push(p) }
+        }
+    }
+    drop_homes(entries)
+    restored.reverse()
+    restored
+}

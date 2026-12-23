@@ -1,0 +1,261 @@
+namespace sumi
+
+/// The module `<sumi-core>`: it takes the host functions and data out of the global object, puts
+/// sumi's globals in, and returns the function that runs the user's code and hands back its result.
+pub const CORE_JS: str = r###"'use strict';
+const G = globalThis;
+const H = {
+  call: G.__sumi_call, part: G.__sumi_part, partBytes: G.__sumi_part_bytes, log: G.__sumi_log, fs: G.__sumi_fs,
+  resolve: G.__sumi_resolve, done: G.__sumi_done, failed: G.__sumi_failed, now: G.__sumi_now,
+};
+const M = G.__ps_module;
+const PARAMS = G.__sumi_params, CMDS = G.__sumi_cmds, BACKEND = G.__sumi_backend, FILENAME = G.__sumi_filename;
+const ACCESS = G.__sumi_access;
+for (const k of ['__sumi_call', '__sumi_part', '__sumi_part_bytes', '__sumi_log', '__sumi_fs', '__sumi_resolve', '__sumi_done',
+  '__sumi_failed', '__sumi_now', '__sumi_params', '__sumi_cmds', '__sumi_backend', '__sumi_filename', '__ps_module', 'require', '__sumi_access']) {
+  let gone = false;
+  try { gone = delete G[k]; } catch (e) { gone = false; }
+  if (!gone || k in G) G[k] = undefined;
+}
+const JP = JSON.parse;
+const JS = JSON.stringify;
+const define = Object.defineProperty;
+
+class SumiError extends Error {
+  constructor(message) {
+    super(message);
+    define(this, 'name', { value: 'SumiError', writable: true, configurable: true });
+  }
+}
+
+function fromHost(text) {
+  const e = JP(text);
+  const x = new SumiError(e.message);
+  const cause = { code: e.code, message: e.message, retryable: !!e.retryable };
+  x.code = e.code;
+  x.retryable = !!e.retryable;
+  if (e.fix_hint !== undefined) { x.fix_hint = e.fix_hint; cause.fix_hint = e.fix_hint; }
+  if (e.details !== undefined) { x.details = e.details; cause.details = e.details; }
+  define(x, 'sumi', { value: cause });
+  return x;
+}
+
+function host(r) {
+  if (r !== null && typeof r === 'object' && typeof r.__sumi_err === 'string') throw fromHost(r.__sumi_err);
+  return r;
+}
+
+// What crosses to the host at once is bounded, so long text goes in parts.
+const CH = 2000000;
+function send(s) {
+  if (s.length <= CH) return s;
+  let i = 0;
+  while (s.length - i > CH) {
+    let j = i + CH;
+    const c = s.charCodeAt(j - 1);
+    if (c >= 0xd800 && c <= 0xdbff) j--;
+    H.part(s.slice(i, j));
+    i = j;
+  }
+  H.part(s.slice(i));
+  return null;
+}
+const CB = 4194304;
+function sendBytes(b) {
+  if (b.length <= CB) return b;
+  for (let i = 0; i < b.length; i += CB) H.partBytes(b.subarray(i, Math.min(b.length, i + CB)));
+  return null;
+}
+
+function mkCmd(name) {
+  return function (params) {
+    let s;
+    if (params === undefined || params === null) s = '{}';
+    else {
+      s = JS(params);
+      if (s === undefined) throw new TypeError(name + ': params must be JSON-serializable');
+    }
+    if (INK === null) return JP(host(H.call(name, send(s))));
+    INK.hooks.before(name);
+    let r;
+    try { r = host(H.call(name, send(s))); } catch (e) { INK.hooks.after(name, true); throw e; }
+    INK.hooks.after(name, false);
+    return JP(r);
+  };
+}
+
+const sumi = {};
+for (const name of JP(CMDS)) {
+  const parts = name.split('.');
+  let o = sumi;
+  for (let i = 0; i < parts.length - 1; i++) {
+    if (o[parts[i]] === undefined) o[parts[i]] = {};
+    o = o[parts[i]];
+  }
+  o[parts[parts.length - 1]] = mkCmd(name);
+}
+(function freeze(o) {
+  for (const k of Object.keys(o)) if (typeof o[k] === 'object') freeze(o[k]);
+  Object.freeze(o);
+})(sumi);
+for (const C of [globalThis.TextEncoder, globalThis.TextDecoder]) {
+  if (typeof C === 'function') { Object.freeze(C.prototype); Object.freeze(C); }
+}
+
+function fmt(v) {
+  if (typeof v === 'string') return v;
+  if (v instanceof Error) return v.stack ? String(v.stack) : String(v);
+  if (typeof v === 'object' && v !== null) {
+    try { const s = JS(v); if (s !== undefined) return s; } catch (e) { /* fall through */ }
+  }
+  return String(v);
+}
+const logger = (level) => (...args) => { H.log(level, send(args.map(fmt).join(' '))); };
+const console = Object.freeze({
+  log: logger('log'), info: logger('info'), warn: logger('warn'), error: logger('error'),
+  debug: logger('log'), trace: logger('log'),
+});
+
+function path(p) {
+  if (typeof p !== 'string') throw new TypeError('path must be a string');
+  return p;
+}
+function nonNeg(v, what) {
+  if (v === undefined || v === null) return -1;
+  if (typeof v !== 'number' || !(v >= 0) || !isFinite(v)) throw new TypeError(what + ' must be a non-negative number');
+  return Math.floor(v);
+}
+function readBytes(p, off, len) { return host(H.fs('read_bytes', path(p), off, len)); }
+const fs = Object.freeze({
+  read: (p) => host(H.fs('read', path(p))),
+  read_bytes: (p, o) => {
+    const opts = o || {};
+    const off = nonNeg(opts.offset, 'offset');
+    return readBytes(p, off < 0 ? 0 : off, nonNeg(opts.length, 'length'));
+  },
+  data_uri: (p) => {
+    const b = readBytes(p, 0, -1);
+    const is = (s, at) => [...s].every((c, i) => b[(at || 0) + i] === c.charCodeAt(0));
+    const type = is('\x89PNG') ? 'png' : is('\xff\xd8\xff') ? 'jpeg' : is('GIF8') ? 'gif'
+      : is('RIFF') && is('WEBP', 8) ? 'webp' : /\.svg$/i.test(p) ? 'svg+xml' : null;
+    if (!type) {
+      throw fromHost(JS({ code: 'VALIDATION_ERROR', message: p + ' is not a PNG, JPEG, GIF, WebP or SVG image', retryable: false }));
+    }
+    let s = '';
+    for (let i = 0; i < b.length; i += 8190) s += btoa(String.fromCharCode.apply(null, b.subarray(i, i + 8190)));
+    return 'data:image/' + type + ';base64,' + s;
+  },
+  write: (p, s) => {
+    if (typeof s !== 'string') throw new TypeError('fs.write takes a string; use fs.write_bytes for binary data');
+    const q = path(p);
+    host(H.fs('write', q, send(s)));
+  },
+  write_bytes: (p, data) => {
+    let b;
+    if (data instanceof ArrayBuffer) b = new Uint8Array(data);
+    else if (ArrayBuffer.isView(data)) b = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    else throw new TypeError('fs.write_bytes takes a Uint8Array or ArrayBuffer');
+    const q = path(p);
+    host(H.fs('write_bytes', q, sendBytes(b)));
+  },
+  list: (p) => JP(host(H.fs('list', path(p)))),
+  exists: (p) => host(H.fs('exists', path(p))),
+  stat: (p) => JP(host(H.fs('stat', path(p)))),
+  mkdir: (p) => { host(H.fs('mkdir', path(p))); },
+  remove: (p) => { host(H.fs('remove', path(p))); },
+});
+
+// An Inkscape document: `doc`, `svg`, `inkscape` and `DOMParser`, and hooks around commands and at the end.
+const INK = BACKEND === 'inkscape'
+  ? M('<sumi-svgdom>')({ host, SumiError, access: JP(ACCESS) })
+  : null;
+
+function setData(k, v) {
+  define(G, k, { value: v, writable: true, configurable: true, enumerable: false });
+}
+// The user's code may replace these; sumi's own waits keep the originals.
+const THEN = Promise.prototype.then;
+const PROMISE = Promise;
+const RESOLVED = Promise.resolve();
+setData('sumi', sumi);
+setData('params', JP(PARAMS));
+setData('console', console);
+setData('fs', fs);
+if (BACKEND === 'gimp') setData('gimp', sumi.gimp);
+const INKV = INK === null ? null : INK.values(sumi.inkscape);
+if (INKV !== null) for (const k of INK.names) setData(k, INKV[k]);
+setData('queueMicrotask', function queueMicrotask(f) {
+  if (typeof f !== 'function') throw new TypeError('queueMicrotask takes a function');
+  THEN.call(RESOLVED, () => f());
+});
+setData('performance', Object.freeze({ now: () => H.now() }));
+define(Number.prototype, 'toLocaleString', {
+  value: function toLocaleString() { return Number.prototype.toString.call(this); },
+  writable: true, configurable: true, enumerable: false,
+});
+
+// Psychoscript resolves names against the globals it started with, so these reach the user's code
+// and its modules as parameters of the function around them.
+const SCOPE = [sumi, JP(PARAMS), console, fs, G.queueMicrotask, G.performance];
+if (BACKEND === 'gimp') SCOPE.push(sumi.gimp);
+if (INKV !== null) for (const k of INK.names) SCOPE.push(INKV[k]);
+
+const cache = new Map();
+function makeRequire(base) {
+  const require = function require(spec) {
+    if (typeof spec !== 'string') throw new TypeError('require takes a string');
+    const p = host(H.resolve(spec, base));
+    if (cache.has(p)) return cache.get(p);
+    const f = M(p);
+    const ex = {};
+    cache.set(p, ex);
+    const out = f(ex, makeRequire(p), ...SCOPE);
+    if (out !== ex) cache.set(p, out);
+    return cache.get(p);
+  };
+  // What `import(spec)` in this file became.
+  define(require, '__dyn', {
+    value: (spec) => new PROMISE((ok, no) => {
+      try {
+        const m = require(spec);
+        if (m !== null && typeof m === 'object' && Object.prototype.propertyIsEnumerable.call(m, '__esModule')) define(m, '__esModule', { value: true, enumerable: false });
+        ok(m);
+      } catch (e) { no(e); }
+    }),
+    writable: false, configurable: false, enumerable: false,
+  });
+  return require;
+}
+
+function report(e, result) {
+  let info;
+  let stack;
+  try { stack = e !== null && typeof e === 'object' ? e.stack : undefined; } catch (x) { stack = undefined; }
+  if (typeof stack === 'string') {
+    let name = 'Error', message = '', cause;
+    try { if (typeof e.name === 'string') name = e.name; } catch (x) { /* keep */ }
+    try { if (typeof e.message === 'string') message = e.message; } catch (x) { /* keep */ }
+    try { if (e.sumi !== null && typeof e.sumi === 'object') cause = JS(e.sumi); } catch (x) { cause = undefined; }
+    info = { error: true, name, message, stack, cause, result: result === true };
+  } else {
+    let shown;
+    try { shown = JS(e); } catch (x) { shown = undefined; }
+    info = { error: false, shown: shown === undefined ? 'undefined' : shown };
+  }
+  H.failed(send(JS(info)));
+}
+
+return function run(body) {
+  return THEN.call(body(makeRequire(FILENAME), ...SCOPE), (v) => {
+    let s;
+    try {
+      if (INK !== null) INK.hooks.finish(0);
+      s = JS(v);
+    } catch (e) { report(e, true); return; }
+    H.done(s === undefined ? undefined : send(s));
+  }, (e) => {
+    if (INK !== null) INK.hooks.finish(2);
+    report(e);
+  });
+};
+"###

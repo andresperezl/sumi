@@ -1,0 +1,310 @@
+namespace sumi
+
+// Installed fonts as fontconfig's `fc-list` reports them. The command line is fixed: nothing from the
+// agent or the document reaches it, filtering happens here.
+
+priv const FC_FORMAT: str = "%{family}\t%{familylang}\t%{weight}\t%{slant}\t%{width}\t%{color}\t%{outline}\t%{charset}\n"
+/// About three times a full font-cache rebuild of 1000 fonts.
+priv const FC_TIMEOUT_MS: u64 = 3000
+priv const FC_MAX_OUT: u64 = 67108864
+/// Without these fontconfig would not see the fonts Inkscape sees.
+priv const FC_ENV: [str; 8] = ["HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_DATA_DIRS", "XDG_CACHE_HOME", "FONTCONFIG_FILE", "FONTCONFIG_PATH", "FONTCONFIG_SYSROOT"]
+
+pub struct Face {
+    /// English family name first, then any other names.
+    pub families: Vec<str>
+    /// CSS weight range (lo == hi for a static face).
+    pub weight_lo: u64
+    pub weight_hi: u64
+    pub style: str
+    pub stretch: str
+    pub color: bool
+    pub outline: bool
+    /// Sorted, inclusive code point ranges.
+    pub ranges_lo: Vec<u32>
+    pub ranges_hi: Vec<u32>
+}
+
+pub fn Face.has(f: Face, c: u32) -> bool {
+    let lo: u64 = 0
+    let hi: u64 = f.ranges_hi.len()
+    while lo < hi {
+        let mid: u64 = (lo + hi) / 2
+        if f.ranges_hi[mid] < c { lo = mid + 1 } else { hi = mid }
+    }
+    lo < f.ranges_lo.len() && f.ranges_lo[lo] <= c
+}
+
+/// fontconfig's weight scale mapped to CSS (FcWeightToOpenType).
+priv fn css_weight(w: f64) -> u64 {
+    let fc: [f64; 12] = [0.0, 40.0, 50.0, 55.0, 75.0, 80.0, 100.0, 180.0, 200.0, 205.0, 210.0, 215.0]
+    let css: [f64; 12] = [100.0, 200.0, 300.0, 350.0, 380.0, 400.0, 500.0, 600.0, 700.0, 800.0, 900.0, 1000.0]
+    let i: u64 = 0
+    while i < 12 && fc[i] < w { i += 1 }
+    let v: f64 = if i == 0 { css[0] } else if i == 12 { css[11] } else { css[i - 1] + (w - fc[i - 1]) * (css[i] - css[i - 1]) / (fc[i] - fc[i - 1]) }
+    v.round().to_u64()
+}
+
+/// CSS weight back to fontconfig's scale.
+pub fn fc_weight(css: u64) -> u64 {
+    let c: [u64; 9] = [100, 200, 300, 400, 500, 600, 700, 800, 900]
+    let f: [u64; 9] = [0, 40, 50, 80, 100, 180, 200, 205, 210]
+    let best: u64 = 0
+    let far: u64 = 1 << 62
+    for i in 0..9 {
+        let d: u64 = if c[i] > css { c[i] - css } else { css - c[i] }
+        if d < far { far = d; best = f[i] }
+    }
+    best
+}
+
+/// The face of `family` closest to a weight and style.
+pub fn pick_face(faces: Vec<Face>, family: str, weight: u64, style: str) -> Option<u64> {
+    let want: str = ascii_lower(family)
+    let best: Option<u64> = .None
+    let best_key: (bool, u64) = (true, 0)
+    for i in 0..faces.len() {
+        let named: bool = false
+        for n in faces[i].families { if ascii_lower(n) == want { named = true } }
+        if !named { continue }
+        let f: Face = faces[i].clone()
+        let above: u64 = if weight > f.weight_hi { weight - f.weight_hi } else { 0 }
+        let below: u64 = if f.weight_lo > weight { f.weight_lo - weight } else { 0 }
+        let key: (bool, u64) = (f.style != style, std.num.max(above, below))
+        let better: bool = match best { .None => true, .Some(_) => (!key.0 && best_key.0) || (key.0 == best_key.0 && key.1 < best_key.1) }
+        if better { best = .Some(i); best_key = key }
+    }
+    best
+}
+
+/// `200` or `[0 210]`.
+priv fn fc_range(s: str) -> Option<(f64, f64)> {
+    let t: str = std.text.replace(std.text.replace(s, "[", ""), "]", "")
+    let parts: Vec<str> = []
+    for p in std.text.split(t, " ") { if p.len() > 0 { parts.push(p.clone()) } }
+    if parts.len() == 0 { return .None }
+    let a: f64 = num_opt(parts[0])?
+    let b: f64 = if parts.len() > 1 { num_opt(parts[1]) ?? a } else { a }
+    .Some((a, b))
+}
+
+priv fn stretch_name(w: f64) -> str {
+    let r: f64 = w.round()
+    if r <= 56.0 { "ultra-condensed" } else if r <= 69.0 { "extra-condensed" } else if r <= 81.0 { "condensed" } else if r <= 93.0 { "semi-condensed" }
+    else if r <= 106.0 { "normal" } else if r <= 118.0 { "semi-expanded" } else if r <= 137.0 { "expanded" } else if r <= 175.0 { "extra-expanded" } else { "ultra-expanded" }
+}
+
+priv fn hex_u32(s: str) -> Option<u32> {
+    if s.len() == 0 || s.len() > 8 { return .None }
+    let v: u32 = 0
+    for c in std.bytes.of_str(s) {
+        let d: u8 = hex_digit_val(c)?
+        v = v * 16 + d.to_u32()
+    }
+    .Some(v)
+}
+
+pub fn parse_face(line: str) -> Option<Face> {
+    let f: Vec<str> = std.text.split(line, "\t")
+    if f.len() != 8 { return .None }
+    let families: Vec<str> = []
+    for s in std.text.split(f[0], ",") { if s.len() > 0 { families.push(s.clone()) } }
+    let langs: Vec<str> = std.text.split(f[1], ",")
+    let en: Option<u64> = .None
+    for i in 0..langs.len() { if en is .None && langs[i] == "en" { en = .Some(i) } }
+    if en is .Some(i) {
+        if i < families.len() && i > 0 {
+            let t: str = families[0].clone()
+            families[0] = families[i].clone()
+            families[i] = t
+        }
+    }
+    if families.len() == 0 { return .None }
+    let (lo, hi): (f64, f64) = fc_range(f[2]) ?? (80.0, 80.0)
+    let pairs: Vec<(u32, u32)> = []
+    for r in std.text.split(f[7], " ") {
+        if r.len() == 0 { continue }
+        let ab: Vec<str> = std.text.split(r, "-")
+        let a: Option<u32> = hex_u32(ab[0])
+        let b: Option<u32> = if ab.len() > 1 { hex_u32(ab[1]) } else { hex_u32(ab[0]) }
+        match (a, b) { (.Some(x), .Some(y)) => pairs.push((x, y)), _ => {} }
+    }
+    pairs.sort_by({ p, q => if p.0 < q.0 { std.Ordering.Less } else if p.0 > q.0 { std.Ordering.Greater } else if p.1 < q.1 { std.Ordering.Less } else if p.1 > q.1 { std.Ordering.Greater } else { std.Ordering.Equal } })
+    let rl: Vec<u32> = []
+    let rh: Vec<u32> = []
+    for p in pairs { rl.push(p.0); rh.push(p.1) }
+    let slant: i64 = match fc_range(f[3]) { .Some(r) => r.0.to_i64(), .None => 0 }
+    .Some(Face {
+        families, weight_lo: css_weight(lo), weight_hi: css_weight(hi),
+        style: if slant == 100 { "italic" } else if slant == 110 { "oblique" } else { "normal" },
+        stretch: stretch_name(match fc_range(f[4]) { .Some(r) => r.0, .None => 100.0 }),
+        color: f[5] == "True", outline: f[6] != "False", ranges_lo: rl, ranges_hi: rh,
+    })
+}
+
+priv fn fc_unavailable(binary: str, why: str) -> SumiError {
+    e_host_unavailable("fontconfig's fc-list is not usable: ${why}")
+        .hint("Install fontconfig or point SUMI_FC_LIST_BINARY at its fc-list; `sumi doctor` reports the state.")
+        .detail("binary", jstr(binary))
+}
+
+/// fc-list's path and the environment it runs with, taken when the shell is prepared.
+pub fn fc_setup() -> (str, Vec<str>) needs { std.sys.Env } {
+    let env: Vec<str> = ["LC_ALL=C.UTF-8"]
+    for k in FC_ENV { if std.sys.Env.var(k) is .Some(v) { env.push("${k}=${v}") } }
+    (default_binary("SUMI_FC_LIST_BINARY"), env)
+}
+
+priv fn fc_run(binary: str, env: Vec<str>) -> Result<str, SumiError> needs { std.sys.Process, std.sys.ProcSys, std.sys.Clock, Tick } {
+    if !binary.starts_with("/") { return .Err(fc_unavailable(binary, "${binary} is not an absolute path")) }
+    match run_helper(binary, ["--format", FC_FORMAT], env, FC_TIMEOUT_MS, FC_MAX_OUT) {
+        .Done { ok, stdout, cut } => {
+            if cut { return .Err(fc_unavailable(binary, "it printed too much")) }
+            if !ok { return .Err(fc_unavailable(binary, "it failed")) }
+            .Ok(stdout)
+        },
+        .TimedOut => .Err(fc_unavailable(binary, "it did not answer within ${FC_TIMEOUT_MS / 1000} s and was stopped")),
+        .Stopped { reason } => .Err(e_stopped(reason)),
+        .NotRun { why } => .Err(fc_unavailable(binary, "${binary}: it could not be run (${why})")),
+    }
+}
+
+pub fn Inkscape.installed_fonts(mut b: Inkscape) -> Result<Vec<Face>, SumiError> needs { std.sys.Process, Tick, std.sys.Clock, std.sys.ProcSys } {
+    if b.fonts is .Some(f) { return .Ok(f.clone()) }
+    let faces: Vec<Face> = []
+    for l in std.text.lines(fc_run(b.fc_list, b.fc_env)?) { if parse_face(l) is .Some(f) { faces.push(f) } }
+    if faces.len() == 0 { return .Err(fc_unavailable(b.fc_list, "it listed no fonts")) }
+    b.fonts = .Some(faces.clone())
+    .Ok(faces)
+}
+
+/// Characters a font need not have for text to render.
+pub fn font_ignorable(c: u32) -> bool {
+    c == 32 || (c >= 9 && c <= 13) || c == 0x85 || c == 0xa0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200a) || c == 0x2028 || c == 0x2029
+        || c == 0x202f || c == 0x205f || c == 0x3000 || c < 32 || (c >= 0x7f && c <= 0x9f)
+        || (c >= 0x200b && c <= 0x200f) || (c >= 0xfe00 && c <= 0xfe0f) || (c >= 0xe0000 && c <= 0xe007f)
+}
+
+priv fn covers(f: Face, t: str) -> bool {
+    let i: u64 = 0
+    while i < t.len() {
+        let d: std.text.Decoded = std.text.decode_char(t, i)
+        let c: u32 = d.c
+        i += d.len
+        if !font_ignorable(c) && !f.has(c) { return false }
+    }
+    true
+}
+
+priv fn pad4w(n: u64) -> str {
+    let t: str = "${n}"
+    while t.len() < 4 { t = "0${t}" }
+    t
+}
+
+/// Families (by first name) matching `query`, with every face; `text` keeps the families that have
+/// one face with all its characters.
+pub fn font_families(faces: Vec<Face>, query: Option<str>, text: Option<str>) -> Vec<std.json.Value> {
+    let by_name: Map<str, Vec<u64>> = Map.new()
+    let names: Vec<str> = []
+    for i in 0..faces.len() {
+        let n: str = faces[i].families[0].clone()
+        if !by_name.contains(n) { names.push(n.clone()) }
+        let l: Vec<u64> = by_name.get_cloned(n) ?? []
+        l.push(i)
+        by_name.insert(n, l)
+    }
+    names.sort()
+    let q: Option<str> = match query { .Some(x) => .Some(std.text.lower(x)), .None => .None }
+    let out: Vec<std.json.Value> = []
+    for name in names {
+        let idx: Vec<u64> = by_name.get_cloned(name) ?? []
+        if q is .Some(qq) {
+            let hit: bool = false
+            for i in idx { for n in faces[i].families { if std.text.lower(n).contains(qq) { hit = true } } }
+            if !hit { continue }
+        }
+        if text is .Some(t) {
+            let any: bool = false
+            for i in idx { if covers(faces[i], t) { any = true } }
+            if !any { continue }
+        }
+        let keys: Vec<str> = []
+        for i in idx {
+            let f: Face = faces[i].clone()
+            if f.weight_lo == f.weight_hi { keys.push("${pad4w(f.weight_lo)}|${f.style}|${f.stretch}") }
+        }
+        keys.sort()
+        let styles: Vec<std.json.Value> = []
+        let last: str = ""
+        for k in keys {
+            if k == last { continue }
+            last = k.clone()
+            let p: Vec<str> = std.text.split(k, "|")
+            let o = std.json.object()
+            o.push("weight", ju(parse_u64_opt(p[0]) ?? 400))
+            o.push("style", jstr(p[1]))
+            if p[2] != "normal" { o.push("stretch", jstr(p[2])) }
+            styles.push(o.finish())
+        }
+        let v = std.json.object()
+        v.push("family", jstr(name))
+        v.push("styles", jlist(styles))
+        let vlo: Option<u64> = .None
+        let vhi: Option<u64> = .None
+        let all_bitmap: bool = true
+        for i in idx {
+            let f: Face = faces[i].clone()
+            if f.weight_lo != f.weight_hi {
+                vlo = .Some(match vlo { .Some(x) => std.num.min(x, f.weight_lo), .None => f.weight_lo })
+                vhi = .Some(match vhi { .Some(x) => std.num.max(x, f.weight_hi), .None => f.weight_hi })
+            }
+            if !(f.color && !f.outline) { all_bitmap = false }
+        }
+        if vlo is .Some(lo) { v.push("variable_weight", jlist([ju(lo), ju(vhi ?? lo)])) }
+        if all_bitmap { v.push("color_bitmap", jbool(true)) }
+        out.push(v.finish())
+    }
+    out
+}
+
+priv fn nonempty_str(p: std.json.Value, k: str) -> Option<str> { match jget_str(p, k) { .Some(s) if s.len() > 0 => .Some(s), _ => .None } }
+
+pub fn Inkscape.font_list(mut b: Inkscape, params: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.sys.Process, Tick, std.sys.Clock, std.sys.ProcSys } {
+    let limit: u64 = jget_u64(params, "limit") ?? 40
+    let faces: Vec<Face> = b.installed_fonts()?
+    let fonts: Vec<std.json.Value> = font_families(faces, nonempty_str(params, "query"), nonempty_str(params, "text"))
+    let total: u64 = fonts.len()
+    let shown: Vec<std.json.Value> = []
+    for f in fonts { if shown.len() < limit { shown.push(f.clone()) } }
+    let o = std.json.object()
+    o.push("fonts", jlist(shown))
+    o.push("total", ju(total))
+    o.push("truncated", jbool(total > limit))
+    .Ok(o.finish())
+}
+
+test "fc-list lines parse to faces" {
+    let .Some(f) = parse_face("Noto Serif,Noto Serif Black\ten,en\t210\t0\t100\tFalse\tTrue\t20-7e a9") else { assert(false); return }
+    assert(f.families[0] == "Noto Serif" && f.weight_lo == 900 && f.weight_hi == 900 && f.style == "normal" && f.stretch == "normal")
+    assert(f.has(97) && f.has(0xa9) && !f.has(0xe9))
+    let .Some(v) = parse_face("Cantarell\ten\t[0 205]\t100\t75\tTrue\tFalse\t1f319") else { assert(false); return }
+    assert(v.weight_lo == 100 && v.weight_hi == 800 && v.style == "italic" && v.stretch == "condensed")
+    assert(v.color && !v.outline && v.has(0x1f319))
+    assert(css_weight(200.0) == 700 && css_weight(80.0) == 400)
+}
+
+test "families are filtered by name and coverage" {
+    let faces: Vec<Face> = []
+    for l in ["B Mono\ten\t80\t0\t100\tFalse\tTrue\t20-7e", "A Serif,A Serif Black\ten,en\t210\t0\t100\tFalse\tTrue\t20-7e e9",
+        "A Serif\ten\t80\t100\t100\tFalse\tTrue\t20-7e", "A Serif\ten\t[0 210]\t0\t100\tFalse\tTrue\t20-7e", "Emoji\ten\t80\t0\t100\tTrue\tFalse\t1f319"] {
+        if parse_face(l) is .Some(f) { faces.push(f) }
+    }
+    let all: Vec<std.json.Value> = font_families(faces, .None, .None)
+    assert(all[0].encode() == "{\"family\":\"A Serif\",\"styles\":[{\"weight\":400,\"style\":\"italic\"},{\"weight\":900,\"style\":\"normal\"}],\"variable_weight\":[100,900]}")
+    assert(all[2].encode().contains("\"color_bitmap\":true"))
+    assert(font_families(faces, .Some("BLACK"), .None).len() == 1)
+    assert(font_families(faces, .None, .Some("é a\n")).len() == 1)
+    assert(font_families(faces, .None, .Some("🌙\u{fe0f}"))[0].encode().contains("Emoji"))
+    assert(font_families(faces, .Some("mono"), .Some("é")).len() == 0)
+}

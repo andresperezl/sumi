@@ -1,0 +1,3992 @@
+namespace sumi
+
+/// The GIMP bridge files, in 0.4.1's order, written from bridge/ by gen_bridge.py.
+priv const BRIDGE_0: str = r####""""sumi GIMP bridge package. See server.py."""
+"####
+priv const BRIDGE_1: str = r####""""Bridge main loop. Runs inside gimp-console's python-fu-eval.
+
+Connects to $SUMI_BRIDGE_SOCK (a Unix socket path, or on Windows the name of a pipe, which has no
+AF_UNIX in GIMP's Python), sends a hello line, then answers one JSON request per line with
+one JSON response line. Never evaluates code from the socket: ops are looked up in util.OPS.
+"""
+
+import json
+import os
+import socket
+import sys
+import io
+import traceback
+
+from . import util
+
+OP_MODULES = (
+    "ops_doc", "ops_image", "ops_layer", "ops_text", "ops_select", "ops_path",
+    "ops_draw", "ops_filter", "ops_color", "ops_pixels", "ops_pdb",
+)
+
+
+def _load_ops():
+    import importlib
+    failed = {}
+    for name in OP_MODULES:
+        try:
+            importlib.import_module(f"{__package__}.{name}")
+        except Exception:
+            failed[name] = traceback.format_exc()
+    return failed
+
+
+def _reply(f, rid, ok, result=None, error=None):
+    msg = {"id": rid, "ok": ok}
+    if ok:
+        msg["result"] = result if result is not None else {}
+    else:
+        msg["error"] = error
+    f.write((json.dumps(msg, default=util.json_default) + "\n").encode())
+    f.flush()
+
+
+# Ops that act "within the selection", which GIMP widens to the whole layer when it is empty.
+SELECTION_SCOPED = frozenset((
+    "gimp.draw.fill", "gimp.draw.clear", "gimp.draw.gradient", "gimp.draw.paint", "gimp.draw.clone", "gimp.path.stroke",
+    "gimp.filter.apply", "gimp.color.adjust", "gimp.color.levels", "gimp.color.curves",
+    "gimp.color.desaturate", "gimp.color.invert", "gimp.pixels.histogram",
+))
+# Ops that set the selection by geometry or content; an empty result arms the guard.
+SELECTING = frozenset((
+    "gimp.select.rect", "gimp.select.ellipse", "gimp.select.polygon", "gimp.select.by_color",
+    "gimp.select.fuzzy", "gimp.select.alpha", "gimp.select.modify", "gimp.select.from_path",
+))
+# Explicit whole-selection choices disarm it, through the command or the PDB.
+EXPLICIT_PDB = frozenset(("gimp-selection-none", "gimp-selection-all", "gimp-selection-invert"))
+
+
+def _pdb_name(params):
+    return str(params.get("procedure") or "").replace("_", "-")
+
+
+def _selection_scoped(op, params):
+    if op in SELECTION_SCOPED:
+        return True
+    if op == "gimp.layer.mask":
+        return params.get("action") == "add" and params.get("init") == "selection"
+    if op == "gimp.pdb.run":
+        name = _pdb_name(params)
+        return not (name.startswith("gimp-selection-") or name.startswith("gimp-image-select-"))
+    return False
+
+
+def _selection_empty():
+    img = util.STATE.image
+    return img is None or not img.is_valid() or not util.Gimp.Selection.bounds(img)[1]
+
+
+def _guard_selection(op, params):
+    if util.STATE.empty_by_select and _selection_scoped(op, params) and _selection_empty():
+        raise util.OpError(
+            "INVALID_STATE",
+            f"{op} refused: the last selection command selected nothing, and GIMP would apply this to the "
+            "whole layer",
+            {"fix": "check the 'empty' result of gimp.select.*; select something, or call "
+                    "gimp.select.set {action: 'none'} first if you mean the whole layer"})
+
+
+def _track_selection(op, params):
+    if op in SELECTING:
+        util.STATE.empty_by_select = _selection_empty()
+    elif op == "gimp.select.set":
+        util.STATE.empty_by_select = False
+    elif op == "gimp.pdb.run":
+        name = _pdb_name(params)
+        if name in EXPLICIT_PDB:
+            util.STATE.empty_by_select = False
+        elif name.startswith("gimp-selection-") or name.startswith("gimp-image-select-"):
+            util.STATE.empty_by_select = _selection_empty()
+
+
+# Mutating ops that leave existing pixels alone: an older snapshot goes on sharing them.
+_KEEPS_PIXELS = ("gimp.select.", "gimp.path.", "gimp.layer.new", "gimp.layer.from_file", "gimp.layer.set",
+                 "gimp.layer.duplicate", "gimp.layer.move", "gimp.text.new")
+
+
+def _track_change(op, params):
+    """Estimate what the op makes the newest snapshot hold alone (the snapshot keeps the old tiles)."""
+    img = util.STATE.image
+    if img is None or not img.is_valid() or not op.startswith("gimp.") or op.startswith(_KEEPS_PIXELS):
+        return
+    if op.startswith("gimp.image."):
+        util.note_change_all()
+        return
+    if op == "gimp.pdb.run":
+        name, args = _pdb_name(params), params.get("args")
+        if util.reads_only(name):
+            return
+        args = args if isinstance(args, dict) else {}
+        wanted = {str(v) for a in args.values() for v in (a if isinstance(a, list) else [a])}
+        if name.startswith("gimp-image-") and not name.startswith("gimp-image-select-"):
+            util.note_change_all()
+            return
+    else:
+        wanted = {params.get("layer")}
+    for layer in (img.get_layer_by_name(n) for n in wanted if isinstance(n, str)):
+        if layer is not None:
+            size = util.layer_bytes(layer)
+            # A merge also replaces the layer below.
+            util.note_change(layer, _touched(op, params, layer, size) * (2 if op == "gimp.layer.merge_down" else 1))
+
+
+def _touched(op, params, layer, size):
+    px = max(1, layer.get_width() * layer.get_height())
+    area = px
+    if op in ("gimp.draw.paint", "gimp.draw.clone"):
+        strokes = [s for s in params.get("strokes") or [params] if isinstance(s, dict)]
+        total = 0
+        for s in strokes:
+            pts = [q for q in s.get("points") or [] if isinstance(q, (list, tuple)) and len(q) == 2]
+            if pts:
+                # Tiles are 128 px wide: a stroke touches whole ones.
+                pad = 2 * float(s.get("size") or params.get("size") or 10) + 256
+                w = max(q[0] for q in pts) - min(q[0] for q in pts) + pad
+                h = max(q[1] for q in pts) - min(q[1] for q in pts) + pad
+                total += w * h
+        area = total or px
+    elif op in SELECTION_SCOPED:
+        sel = util.Gimp.Selection.bounds(util.STATE.image)
+        if sel[1]:
+            area = (sel[4] - sel[2] + 256) * (sel[5] - sel[3] + 256)
+    return size * min(1.0, area / px)
+
+
+def handle(req):
+    """Run one request dict; returns (ok, result_or_error). Exposed for tests."""
+    op = req.get("op")
+    params = req.get("params") or {}
+    entry = util.OPS.get(op)
+    if entry is None:
+        return False, {"code": "UNKNOWN_COMMAND", "message": f"bridge has no op '{op}'"}
+    fn, _mutating = entry
+    util.Gimp.context_push()
+    try:
+        _guard_selection(op, params)
+        if _mutating:
+            _track_change(op, params)
+        try:
+            result = fn(params)
+        finally:
+            # also after a failure, which may have got halfway
+            if _mutating and not util.keeps_sizes(op):
+                util.forget_sizes()
+        _track_selection(op, params)
+        return True, result
+    except util.OpError as e:
+        return False, {"code": e.code, "message": e.message, "details": e.details}
+    except Exception as e:
+        return False, {
+            "code": "HOST_ERROR",
+            "message": f"{type(e).__name__}: {e}",
+            "details": {"host_message": str(e), "traceback": traceback.format_exc()[-4000:]},
+        }
+    finally:
+        util.Gimp.context_pop()
+
+
+class _Pipe:
+    """The named pipe of Windows, as the file object a socket gives elsewhere."""
+
+    def __init__(self, name):
+        self._raw = open(name, "r+b", buffering=0)
+        self._in = io.BufferedReader(self._raw)
+        self._out = io.BufferedWriter(self._raw)
+
+    def readline(self):
+        return self._in.readline()
+
+    def write(self, data):
+        return self._out.write(data)
+
+    def flush(self):
+        self._out.flush()
+
+    def close(self):
+        try:
+            self._out.flush()
+        finally:
+            self._raw.close()
+
+
+def _connect():
+    """(file object of the connection, closer)."""
+    address = os.environ["SUMI_BRIDGE_SOCK"]
+    if os.name == "nt":
+        pipe = _Pipe(address)
+        return pipe, pipe.close
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.connect(address)
+    return sock.makefile("rwb"), sock.close
+
+
+def main():
+    failed = _load_ops()
+    f, close = _connect()
+    hello = {
+        "bridge": "sumi-gimp",
+        "protocol": util.BRIDGE_PROTOCOL_VERSION,
+        "gimp_version": util.Gimp.version(),
+        "python_version": sys.version.split()[0],
+        "ops": sorted(util.OPS),
+    }
+    if failed:
+        hello["load_errors"] = failed
+    f.write((json.dumps(hello) + "\n").encode())
+    f.flush()
+    while True:
+        line = f.readline()
+        if not line:
+            break
+        try:
+            req = json.loads(line)
+            rid = req["id"]
+        except Exception as e:
+            _reply(f, None, False, error={"code": "PARSE_ERROR", "message": str(e)})
+            continue
+        if req.get("op") == "_shutdown":
+            _reply(f, rid, True, {})
+            break
+        ok, out = handle(req)
+        if ok:
+            _reply(f, rid, True, result=out)
+        else:
+            _reply(f, rid, False, error=out)
+    try:
+        close()
+    except Exception:
+        pass
+"####
+priv const BRIDGE_2: str = r####""""Shared bridge helpers. Op modules import from here and must not
+redefine these. Add private helpers inside your own ops_*.py module instead.
+
+Conventions for op handlers:
+  @op("gimp.layer.new", mutating=True)
+  def layer_new(p): ...           # p is the validated params dict; return a JSON-able dict
+  raise OpError("NOT_FOUND", "layer 'x' does not exist", {"layers": [...]}) for expected errors.
+Handlers apply schema defaults themselves (p.get("opacity", 100)). The bridge pushes and pops
+the GIMP context around every op, so handlers may change foreground colour, brush, etc. freely.
+"""
+
+import colorsys
+import mmap
+import os
+import re
+
+import gi
+
+gi.require_version("Gimp", "3.0")
+gi.require_version("Gegl", "0.4")
+from gi.repository import Gegl, Gimp, Gio, GLib  # noqa: E402,F401
+
+BRIDGE_PROTOCOL_VERSION = 1
+
+# op name -> (handler, mutating)
+OPS = {}
+
+
+def op(name, mutating):
+    def deco(fn):
+        if name in OPS:
+            raise RuntimeError(f"op {name} registered twice")
+        OPS[name] = (fn, mutating)
+        return fn
+    return deco
+
+
+_READS = re.compile(
+    r"^gimp-(?:[a-z0-9]+-)+?(?:get|is|has)(?:-|$)|^gimp-(?:selection-(?:bounds|value)|drawable-(?:histogram|type|mask-bounds|mask-intersect)"
+    r"|drawable-type-with-alpha|image-(?:pick-color|pick-correlate-layer|find-next-guide|find-next-sample-point|floating-sel-attached-to))$")
+
+
+def reads_only(procedure):
+    """Whether a PDB procedure only reads. Anything not clearly a getter counts as a change."""
+    return bool(_READS.match(procedure))
+
+
+class OpError(Exception):
+    def __init__(self, code, message, details=None):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.details = details
+
+
+class _State:
+    def __init__(self):
+        self.image = None          # the session document (Gimp.Image) or None
+        self.path = None           # str path the document came from / was saved to
+        self.snapshots = {}        # int id -> Gimp.Image (hidden duplicates)
+        self.snapshot_canvas = {}  # int id -> (w, h) of snapshots kept on a 1x1 canvas
+        self.snapshot_kept = {}    # int id -> bytes of snapshots that kept their canvas
+        # Pixels changed since the newest snapshot: layer id -> bytes, or "all" -> bytes.
+        self.changed = {}
+        # The last selection command left the selection empty. GIMP treats an empty selection as
+        # "everything", so selection-scoped ops refuse to run until the script selects something
+        # or clears the selection explicitly (gimp.select.set none/all/invert).
+        self.empty_by_select = False
+
+
+STATE = _State()
+
+
+def json_default(o):
+    if isinstance(o, Gimp.Item):
+        return o.get_name()
+    if isinstance(o, Gegl.Color):
+        return color_hex(o)
+    return str(o)
+
+
+def require_image():
+    if STATE.image is None or not STATE.image.is_valid():
+        raise OpError("INVALID_STATE", "no document is open")
+    return STATE.image
+
+
+def require_layers(img):
+    if not img.get_layers():
+        raise OpError("INVALID_STATE", "the document has no layers",
+                      {"fix": "add one with gimp.layer.new or gimp.layer.from_file"})
+
+
+def set_image(img, path=None, keep_path=False):
+    """Make img the document, deleting the previous one unless it is a snapshot."""
+    old = STATE.image
+    STATE.image = img
+    # sumi keeps its own history; GIMP's would hold a second copy of every change.
+    img.undo_disable()
+    STATE.empty_by_select = False
+    STATE.changed = {}
+    forget_sizes()
+    if not keep_path:
+        STATE.path = path
+    if old is not None and old is not img and old.is_valid() and not any(old is s for s in STATE.snapshots.values()):
+        old.delete()
+
+
+def all_layers(img=None):
+    """Every layer in the tree, depth-first, top first."""
+    img = img or require_image()
+    out = []
+
+    def walk(items):
+        for it in items:
+            out.append(it)
+            if is_group(it):
+                walk(it.get_children())
+
+    walk(img.get_layers())
+    return out
+
+
+# ---- memory accounting (DESIGN.md 10.2)
+
+_limit = int(os.environ.get("SUMI_DOC_LIMIT_BYTES") or 0)
+
+
+# Every PDB call is a round trip, so a walk over the tree asks each layer only once: whether it is a group
+# (which never changes) and what its pixels weigh (until an op that could change that, see keeps_sizes).
+_groups = {}   # layer id -> bool
+_sizes = {}    # layer id -> bytes
+
+# Ops after which every layer that had alpha weighs what it did. A layer without alpha can gain it from
+# any of them (GIMP adds it when another layer goes beneath), so those are never remembered.
+_KEEPS_SIZES = ("gimp.layer.new", "gimp.layer.from_file", "gimp.layer.set", "gimp.layer.delete",
+                "gimp.layer.duplicate", "gimp.layer.move", "gimp.layer.offset", "gimp.text.new", "gimp.draw.",
+                "gimp.color.", "gimp.select.", "gimp.path.", "gimp.pixels.")
+
+
+def keeps_sizes(op):
+    return op.startswith(_KEEPS_SIZES)
+
+
+def forget_sizes():
+    _sizes.clear()
+
+
+def is_group(layer):
+    key = layer.get_id()
+    group = _groups.get(key)
+    if group is None:
+        group = _groups[key] = bool(layer.is_group())
+    return group
+
+
+def layer_bytes(layer):
+    if is_group(layer):
+        return sum(layer_bytes(c) for c in layer.get_children())
+    key = layer.get_id()
+    size = _sizes.get(key)
+    if size is None:
+        px = layer.get_width() * layer.get_height()
+        size = px * (layer.get_bpp() + (1 if layer.get_mask() else 0))
+        if layer.has_alpha():
+            _sizes[key] = size
+    return size
+
+
+def document_bytes(img=None):
+    return sum(layer_bytes(l) for l in (img or require_image()).get_layers())
+
+
+def _size(n):
+    return f"{n / (1 << 30):.1f} GiB" if n >= 1 << 30 else f"{max(1, n >> 20)} MiB"
+
+
+def require_room(width, height, what, total=None, limit=None):
+    """Refuse a document that cannot exist on this machine, in memory and swap file together, before
+    GIMP fills both trying. `total` is the size of the whole document afterwards (default: what is
+    open plus one width x height layer)."""
+    limit = _limit if limit is None else limit
+    if not limit:
+        return
+    if total is None:
+        img = STATE.image
+        total = int(width) * int(height) * 4 + (document_bytes(img) if img is not None and img.is_valid() else 0)
+    if total > limit:
+        raise OpError("RESOURCE_LIMIT",
+                      f"{what}: the document would hold {_size(total)} of pixels ({int(width)}x{int(height)} is "
+                      f"{_size(int(width) * int(height) * 4)} per layer), and this machine has room for {_size(limit)} "
+                      "in memory and GIMP's swap file together",
+                      {"needed_bytes": total, "limit_bytes": limit,
+                       "fix": "use a smaller canvas or fewer full-size layers, free disk space, or point "
+                              "SUMI_SCRATCH_DIR at a larger disk"})
+
+
+def note_change(layer, n):
+    key = layer.get_id()
+    STATE.changed[key] = min(layer_bytes(layer), STATE.changed.get(key, 0) + int(n))
+
+
+def note_change_all():
+    STATE.changed["all"] = document_bytes()
+
+
+def changed_bytes():
+    return STATE.changed.get("all") or sum(v for k, v in STATE.changed.items() if k != "all")
+
+
+# What all snapshots together may hold in kept canvases, also those no round is charged for.
+KEPT_LIMIT = min(256 << 20, _limit // 8) if _limit else 256 << 20
+
+
+def canvas_cost(img):
+    """What an idle snapshot's rendered canvas takes: measured 1.7 canvases of RGBA at 8 bits, 1.2 in float."""
+    precision = img.get_precision().value_nick
+    channel = 1 if precision.startswith("u8") else 2 if precision.startswith(("u16", "half")) else (
+        8 if precision.startswith("double") else 4)
+    return img.get_width() * img.get_height() * 4 * channel * 2
+
+
+def keep_canvas(img):
+    """Whether snapshots of `img` keep its canvas: shrinking 1000 layers takes 2 s, worth about 16 MiB."""
+    layers = len(all_layers(img))
+    return canvas_cost(img) <= min(16 * layers * layers, 64 << 20)
+
+
+def group_bytes(img):
+    """What every snapshot costs on its own: GIMP keeps a rendered buffer per group (measured: about
+    half of its area)."""
+    return sum(2 * l.get_width() * l.get_height() for l in all_layers(img) if is_group(l))
+
+
+def find_layer(name, required=True):
+    if name is None:
+        if required:
+            raise OpError("VALIDATION_ERROR", "a layer name is required")
+        return None
+    # GIMP keeps layer names unique across the whole tree.
+    layer = require_image().get_layer_by_name(name)
+    if layer is not None:
+        return layer
+    raise OpError("NOT_FOUND", f"layer '{name}' does not exist",
+                  {"layers": [l.get_name() for l in all_layers()][:100]})
+
+
+def settle_empty_groups(img):
+    """An empty group keeps its old pixel format when the image's changes, and GIMP then dies on the
+    next copy of the image. Holding a layer for a moment makes it take the new one."""
+    chosen = None
+    for group in [l for l in all_layers(img) if l.is_group() and not l.get_children()]:
+        chosen = img.get_selected_layers() if chosen is None else chosen
+        kind = {Gimp.ImageBaseType.RGB: Gimp.ImageType.RGBA_IMAGE, Gimp.ImageBaseType.GRAY: Gimp.ImageType.GRAYA_IMAGE,
+                Gimp.ImageBaseType.INDEXED: Gimp.ImageType.INDEXEDA_IMAGE}[img.get_base_type()]
+        layer = Gimp.Layer.new(img, "settle", 1, 1, kind, 100, Gimp.LayerMode.NORMAL)
+        img.insert_layer(layer, group, 0)
+        img.remove_layer(layer)
+    if chosen is not None:
+        img.set_selected_layers(chosen)
+
+
+def target_of(layer, p):
+    """The drawable a draw or filter op works on: the layer's pixels, or its mask."""
+    if (p.get("target") or "layer") != "mask":
+        # GIMP reports success on a group and changes nothing (or, merging a filter, only breaks its bounds).
+        if layer.is_group():
+            raise OpError("VALIDATION_ERROR", f"'{layer.get_name()}' is a layer group, which has no pixels of its own to change",
+                          {"fix": "target a layer inside it, or merge the group into one layer first: gimp.pdb.run "
+                                  "{procedure: 'gimp-group-layer-merge', args: {group_layer: <name>}}"})
+        return layer
+    mask = layer.get_mask()
+    if mask is None:
+        raise OpError("INVALID_STATE", f"layer '{layer.get_name()}' has no mask",
+                      {"fix": "add one with gimp.layer.mask {action: 'add'}"})
+    return mask
+
+
+def find_parent(name):
+    if name is None:
+        return None
+    layer = find_layer(name)
+    if not layer.is_group():
+        raise OpError("VALIDATION_ERROR", f"layer '{name}' is not a group")
+    return layer
+
+
+def find_path(name):
+    img = require_image()
+    for p in img.get_paths():
+        if p.get_name() == name:
+            return p
+    raise OpError("NOT_FOUND", f"path '{name}' does not exist", {"paths": [p.get_name() for p in img.get_paths()]})
+
+
+def _gegl_color(css):
+    """Unvalidated Gegl.Color.new (it never fails: unparseable text gives a sentinel)."""
+    if css is None:
+        raise OpError("VALIDATION_ERROR", "a colour is required")
+    if css.strip().lower() in ("transparent", "none"):
+        css = "rgba(0,0,0,0)"
+    c = Gegl.Color.new(css)
+    if c is None:
+        raise OpError("VALIDATION_ERROR", f"cannot parse colour '{css}'")
+    return c
+
+
+_HEX = re.compile(r"^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$")
+_FUNC = re.compile(r"^(rgba?|hsla?)\(\s*([^)]*?)\s*\)$")
+_PARSE_FAILED = (0.0, 1.0, 1.0, 0.67)   # what Gegl.Color.new returns for text it cannot parse
+
+
+def _component(text, scale):
+    t = text.strip()
+    try:
+        if t.endswith("%"):
+            return max(0.0, min(1.0, float(t[:-1]) / 100.0)) * scale
+        return max(0.0, min(scale, float(t)))
+    except ValueError:
+        raise OpError("VALIDATION_ERROR", f"bad colour component '{text}'")
+
+
+def color(css):
+    """CSS colour string -> Gegl.Color, or VALIDATION_ERROR. Validates first: Gegl.Color.new never
+    fails (unparseable text gives a sentinel) and reads rgb(255,0,0) as floats."""
+    if not isinstance(css, str):
+        raise OpError("VALIDATION_ERROR", "a colour is required (CSS string such as '#ff8800')")
+    t = css.strip().lower()
+    if t in ("transparent", "none"):
+        return _gegl_color(t)
+    if t.startswith("#"):
+        if not _HEX.match(t):
+            raise OpError("VALIDATION_ERROR", f"cannot parse colour '{css}'", {"forms": "#rgb #rrggbb #rrggbbaa rgb() rgba() hsl() name"})
+        return _gegl_color(t)
+    m = _FUNC.match(t)
+    if m:
+        kind, body = m.groups()
+        parts = [x for x in re.split(r"[\s,/]+", body) if x]
+        if len(parts) not in (3, 4):
+            raise OpError("VALIDATION_ERROR", f"cannot parse colour '{css}'")
+        alpha = _component(parts[3], 1.0) if len(parts) == 4 else 1.0
+        if kind.startswith("rgb"):
+            r, g, b = (_component(x, 255.0) for x in parts[:3])
+        else:
+            h = float(parts[0].rstrip("deg")) % 360.0 / 360.0 if re.match(r"^-?[\d.]+(deg)?$", parts[0]) else None
+            if h is None:
+                raise OpError("VALIDATION_ERROR", f"cannot parse colour '{css}'")
+            s, l = _component(parts[1], 1.0), _component(parts[2], 1.0)
+            r, g, b = (v * 255.0 for v in colorsys.hls_to_rgb(h, l, s))
+        return _gegl_color("#%02x%02x%02x%02x" % (round(r), round(g), round(b), round(alpha * 255)))
+    if not re.match(r"^[a-z]+$", t):
+        raise OpError("VALIDATION_ERROR", f"cannot parse colour '{css}'")
+    c = _gegl_color(t)
+    if tuple(round(v, 2) for v in c.get_rgba()) == _PARSE_FAILED:
+        raise OpError("VALIDATION_ERROR", f"unknown colour name '{css}'")
+    return c
+
+def alpha_of(c):
+    """Alpha (0-1) of a Gegl.Color."""
+    return float(c.get_rgba()[3])
+
+
+def inking(css, what):
+    """A colour to paint with: a fully transparent one would paint nothing and still report success."""
+    c = color(css)
+    if alpha_of(c) == 0:
+        raise OpError("VALIDATION_ERROR", f"{what} '{css}' is fully transparent, so painting with it changes nothing",
+                      {"fix": "to make pixels transparent use gimp.draw.clear (or gimp.draw.fill {fill: 'transparent'}, or the eraser tool in gimp.draw.paint)"})
+    return c
+
+
+def opaque(css, what):
+    """Parse a colour that GIMP cannot apply with transparency; refuse alpha < 1 instead of dropping it."""
+    c = color(css)
+    if alpha_of(c) < 0.999:
+        raise OpError("VALIDATION_ERROR", f"{what} cannot be translucent ('{css}' has alpha {alpha_of(c):.2f})",
+                      {"fix": "use an opaque colour and set transparency with gimp.layer.set {opacity}"})
+    return c
+
+
+def color_hex(c):
+    r, g, b, a = c.get_rgba_with_space(None) if hasattr(c, "get_rgba_with_space") else c.get_rgba()
+    return "#%02x%02x%02x%02x" % tuple(max(0, min(255, round(v * 255))) for v in (r, g, b, a))
+
+
+def enum_value(enum_cls, name, what):
+    """'darken_only' -> enum_cls.DARKEN_ONLY, or VALIDATION_ERROR."""
+    try:
+        return getattr(enum_cls, name.upper())
+    except AttributeError:
+        raise OpError("VALIDATION_ERROR", f"unknown {what} '{name}'")
+
+
+def layer_mode(name):
+    return enum_value(Gimp.LayerMode, name or "normal", "layer mode")
+
+
+def interpolation(name):
+    return enum_value(Gimp.InterpolationType, name or "cubic", "interpolation")
+
+
+def channel_op(name):
+    return enum_value(Gimp.ChannelOps, name or "replace", "selection op")
+
+
+def insert_layer(layer, parent_name=None, position=0):
+    img = require_image()
+    img.insert_layer(layer, find_parent(parent_name), position or 0)
+    return layer
+
+
+def layer_out(layer):
+    return {"layer": layer.get_name()}
+
+
+def selection_out():
+    img = require_image()
+    res = Gimp.Selection.bounds(img)
+    non_empty = res[1]
+    return {"empty": not non_empty, "bounds": list(res[2:6]) if non_empty else None}
+
+
+def doc_info():
+    img = require_image()
+    path = STATE.path
+    fmt = None
+    if path:
+        low = path.lower()
+        fmt = "xcf.gz" if low.endswith(".xcf.gz") else low.rsplit(".", 1)[-1]
+    res = img.get_resolution()
+    return {
+        "backend": "gimp",
+        "path": path,
+        "format": fmt,
+        "width": float(img.get_width()),
+        "height": float(img.get_height()),
+        "units": "px",
+        "resolution": float(res[1]),
+        "items": len(all_layers(img)),
+        "extra": {
+            "base_type": img.get_base_type().value_nick,
+            "precision": img.get_precision().value_nick,
+        },
+    }
+
+
+_MAGIC = (
+    (b"\xff\xd8\xff", "JPEG", (".jpg", ".jpeg")),
+    (b"\x89PNG\r\n\x1a\n", "PNG", (".png",)),
+    (b"GIF8", "GIF", (".gif",)),
+    (b"BM", "BMP", (".bmp",)),
+    (b"8BPS", "PSD", (".psd",)),
+    (b"gimp xcf", "XCF", (".xcf",)),
+)
+
+
+def check_image_file(path):
+    """Look at an image file before GIMP loads it. Raises for files that cannot be the image their name
+    says; returns warnings for damage GIMP loads without a word (it fills the missing part grey)."""
+    name = os.path.basename(path)
+    with open(path, "rb") as f:
+        data = f.read(16)
+        if not data:
+            raise OpError("VALIDATION_ERROR", f"'{name}' is empty (0 bytes)", {"fix": "get the file again"})
+        ext = os.path.splitext(path)[1].lower()
+        real = next((kind for magic, kind, _e in _MAGIC if data.startswith(magic)), None)
+        if real is None and any(ext in exts for _m, _k, exts in _MAGIC):
+            raise OpError("VALIDATION_ERROR",
+                          f"'{name}' is not an image of the type its extension says (it starts with {data[:8]!r})",
+                          {"fix": "check the file: it may be text, an error page or cut off at the start"})
+        complete = {"JPEG": _jpeg_complete, "PNG": _png_complete, "GIF": _gif_complete, "BMP": _bmp_complete}.get(real)
+        if not complete:
+            return []
+        # Mapped, not read: a copy in this process would count against the session's memory.
+        with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as whole:
+            ok = complete(whole)
+    if not ok:
+        return [{"code": "truncated_file", "ids": [],
+                 "message": f"'{name}' is truncated: the file ends in the middle of the image data, so the missing part "
+                            "is blank. Get the file again."}]
+    return []
+
+
+def _jpeg_complete(d):
+    i = 2
+    while i + 4 <= len(d):
+        if d[i] != 0xFF:
+            return True   # not what we expect: no claim
+        m = d[i + 1]
+        if m == 0xFF:
+            i += 1
+        elif m == 0xDA:
+            # In the scan data FF D9 can only be the end marker.
+            return d.find(b"\xff\xd9", i) >= 0
+        elif m == 0x01 or 0xD0 <= m <= 0xD8:
+            i += 2
+        else:
+            i += 2 + int.from_bytes(d[i + 2:i + 4], "big")
+    return False
+
+
+def _png_complete(d):
+    i = 8
+    while i + 12 <= len(d):
+        if d[i + 4:i + 8] == b"IEND":
+            return True
+        i += 12 + int.from_bytes(d[i:i + 4], "big")
+    return False
+
+
+def _gif_complete(d):
+    def skip_blocks(i):
+        while i < len(d) and d[i]:
+            i += 1 + d[i]
+        return i + 1 if i < len(d) else None
+
+    def table(flags):
+        return 3 << ((flags & 7) + 1) if flags & 0x80 else 0
+
+    if len(d) < 13:
+        return False
+    i, frames = 13 + table(d[10]), 0
+    while i is not None and i < len(d):
+        if d[i] == 0x2C and i + 10 <= len(d):
+            i = skip_blocks(i + 11 + table(d[i + 9]))
+            frames += i is not None
+        elif d[i] == 0x21:
+            i = skip_blocks(i + 2)
+        else:
+            return d[i] != 0x2C   # the trailer, or something we do not know: no claim
+    return i is not None and i == len(d) and frames > 0   # many writers leave out the trailer
+
+
+def _bmp_complete(d):
+    if len(d) < 26:
+        return False
+    start, header = (int.from_bytes(d[a:a + 4], "little") for a in (10, 14))
+    if header == 12:
+        w, h, bpp, packing = (int.from_bytes(d[a:a + 2], "little") for a in (18, 20, 24, 0))
+        packing = 0
+    else:
+        w, h = (int.from_bytes(d[a:a + 4], "little", signed=True) for a in (18, 22))
+        bpp, packing = int.from_bytes(d[28:30], "little"), int.from_bytes(d[30:34], "little")
+    if packing not in (0, 3):   # run-length data has no computable size
+        return True
+    return len(d) >= start + (abs(w) * bpp + 31) // 32 * 4 * abs(h)
+
+
+def upright(img, path):
+    """Rotate or mirror a freshly loaded file as its Exif orientation asks (GIMP does that only in its
+    GUI) and return the warning saying so. XCF is skipped: it holds a document as it already looked."""
+    if ".xcf" in os.path.basename(path).lower():
+        return []
+    md = img.get_metadata()
+    if md is None or not md.has_tag("Exif.Image.Orientation"):
+        # GIMP sometimes loads a file without its metadata; the file itself still says.
+        try:
+            md = Gimp.Metadata.load_from_file(gfile(path))
+        except GLib.Error:
+            md = None
+        if md is None or not md.has_tag("Exif.Image.Orientation"):
+            return []
+        img.set_metadata(md)
+    value = md.get_tag_long("Exif.Image.Orientation")
+    if not 2 <= value <= 8:
+        return []
+    img.undo_disable()   # or the unrotated pixels stay in memory as an undo step
+    if not img.policy_rotate(False):   # also sets the tag to 1
+        raise OpError("HOST_ERROR", f"GIMP could not apply the Exif orientation of '{os.path.basename(path)}'")
+    return [{"code": "rotated", "ids": [],
+             "message": f"'{os.path.basename(path)}' was turned upright (Exif orientation {value}): "
+                        f"it is {img.get_width()}x{img.get_height()} here"}]
+
+
+def gfile(path):
+    return Gio.File.new_for_path(path)
+"####
+priv const BRIDGE_3: str = r####""""Internal document ops: _ping, _doc.* and _snapshot.*."""
+
+import hashlib
+
+from .util import (KEPT_LIMIT, STATE, Gegl, Gimp, OpError, all_layers, canvas_cost, changed_bytes, check_image_file, color,
+                   doc_info, document_bytes, enum_value, gfile, group_bytes, keep_canvas, op, require_image,
+                   require_layers, require_room, set_image, upright)
+
+
+@op("_ping", mutating=False)
+def ping(p):
+    return {"gimp_version": Gimp.version()}
+
+
+@op("_doc.new", mutating=True)
+def doc_new(p):
+    w, h = int(p["width"]), int(p["height"])
+    mode = p.get("mode") or "rgb"
+    base = enum_value(Gimp.ImageBaseType, mode, "mode")
+    require_room(w, h, "session.new", total=w * h * 4)
+    img = Gimp.Image.new(w, h, base)
+    res = float(p.get("resolution") or 72)
+    img.set_resolution(res, res)
+    bg = p.get("background") or "white"
+    transparent = bg.strip().lower() in ("transparent", "none")
+    if base == Gimp.ImageBaseType.GRAY:
+        itype = Gimp.ImageType.GRAYA_IMAGE if transparent else Gimp.ImageType.GRAY_IMAGE
+    else:
+        itype = Gimp.ImageType.RGBA_IMAGE if transparent else Gimp.ImageType.RGB_IMAGE
+    layer = Gimp.Layer.new(img, "Background", w, h, itype, 100, Gimp.LayerMode.NORMAL)
+    img.insert_layer(layer, None, 0)
+    if transparent:
+        layer.edit_fill(Gimp.FillType.TRANSPARENT)
+    else:
+        Gimp.context_set_foreground(color(bg))
+        layer.edit_fill(Gimp.FillType.FOREGROUND)
+    img.clean_all()
+    set_image(img, None)
+    return doc_info()
+
+
+@op("_doc.info", mutating=False)
+def doc_info_op(p):
+    return doc_info()
+
+
+@op("_snapshot.take", mutating=False)
+def snapshot_take(p):
+    img = require_image()
+    sid = int(p["id"])
+    snapshot_drop(p)
+    _shelve(sid, img.duplicate(), img)
+    STATE.changed = {}
+    return {}
+
+
+def _shelve(sid, snap, img):
+    snap.undo_disable()
+    STATE.snapshots[sid] = snap
+    # When idle GIMP renders every image it holds, a full canvas of pixels per snapshot. On a 1x1
+    # canvas there is nothing to render; layers are not cropped. Selection, channels and guides
+    # would be, so a document that has any keeps its canvas. Shrinking takes time that grows with the
+    # square of the layer count, so where that costs more than the canvas the canvas is kept, and weighed.
+    if keep_canvas(img) and sum(STATE.snapshot_kept.values()) + canvas_cost(img) <= KEPT_LIMIT:
+        STATE.snapshot_kept[sid] = canvas_cost(img)
+    elif (Gimp.Selection.is_empty(img) and not img.get_channels() and not img.find_next_guide(0)
+            and not img.find_next_sample_point(0)):
+        STATE.snapshot_canvas[sid] = (img.get_width(), img.get_height())
+        snap.resize(1, 1, 0, 0)
+
+
+@op("_doc.weight", mutating=False)
+def doc_weight(p):
+    img = require_image()
+    kept = canvas_cost(img) if keep_canvas(img) else 0
+    return {"undo_bytes": changed_bytes() + group_bytes(img) + kept, "document_bytes": document_bytes(),
+            "width": img.get_width(), "height": img.get_height(), "layers": len(all_layers(img))}
+
+
+@op("_snapshot.restore", mutating=True)
+def snapshot_restore(p):
+    set_image(_unshelved(int(p["id"])), keep_path=True)
+    return doc_info()
+
+
+def _unshelved(sid):
+    snap = STATE.snapshots.get(sid)
+    if snap is None or not snap.is_valid():
+        raise OpError("NOT_FOUND", f"snapshot {sid} does not exist")
+    img = snap.duplicate()
+    if sid in STATE.snapshot_canvas:
+        img.undo_disable()
+        img.resize(*STATE.snapshot_canvas[sid], 0, 0)
+    return img
+
+
+@op("_snapshot.write", mutating=False)
+def snapshot_write(p):
+    img = _unshelved(int(p["id"]))
+    try:
+        if not Gimp.file_save(Gimp.RunMode.NONINTERACTIVE, img, gfile(p["path"]), None):
+            raise OpError("HOST_ERROR", f"GIMP could not write '{p['path']}'")
+    finally:
+        img.delete()
+    return {}
+
+
+@op("_snapshot.load", mutating=False)
+def snapshot_load(p):
+    img = Gimp.file_load(Gimp.RunMode.NONINTERACTIVE, gfile(p["path"]))
+    if img is None:
+        raise OpError("HOST_ERROR", f"GIMP could not open '{p['path']}'")
+    snapshot_drop(p)
+    _shelve(int(p["id"]), img, img)
+    return {}
+
+
+@op("_snapshot.drop", mutating=False)
+def snapshot_drop(p):
+    sid = int(p["id"])
+    snap = STATE.snapshots.pop(sid, None)
+    STATE.snapshot_canvas.pop(sid, None)
+    STATE.snapshot_kept.pop(sid, None)
+    if snap is not None and snap.is_valid():
+        snap.delete()
+    return {}
+
+
+# ---- Debug ops: let tests observe state without the ops of other modules.
+
+def _guides(img):
+    out, g = [], img.find_next_guide(0)
+    while g:
+        out.append((img.get_guide_orientation(g) == Gimp.OrientationType.HORIZONTAL, img.get_guide_position(g)))
+        g = img.find_next_guide(g)
+    return out
+
+
+def _sample_points(img):
+    out, s = [], img.find_next_sample_point(0)
+    while s:
+        res = img.get_sample_point_position(s)
+        out.append((res[0], res[1]) if len(res) == 2 else (res[1], res[2]))
+        s = img.find_next_sample_point(s)
+    return out
+
+
+@op("_debug.state", mutating=False)
+def debug_state(p):
+    """Everything a restored snapshot must bring back, pixels as digests."""
+    img = require_image()
+
+    def digest(d, fmt="R'G'B'A float"):   # float, so 16-bit differences show
+        rect = Gegl.Rectangle.new(0, 0, d.get_width(), d.get_height())
+        return hashlib.md5(bytes(d.get_buffer().get(rect, 1.0, fmt, Gegl.AbyssPolicy.NONE))).hexdigest()
+
+    layers = []
+    for l in all_layers(img):
+        parent, mask = l.get_parent(), l.get_mask()
+        layers.append([l.get_name(), parent and parent.get_name(), l.get_offsets()[1:], l.get_width(), l.get_height(),
+                       l.get_visible(), l.get_opacity(), int(l.get_mode()), l.get_lock_position(),
+                       l.get_lock_visibility(), l.is_text_layer(), digest(l),
+                       mask and [digest(mask, "Y float"), l.get_apply_mask(), l.get_show_mask(), l.get_edit_mask()],
+                       [f.get_name() for f in l.get_filters()]])
+    dup = img.duplicate()
+    try:
+        flat = dup.merge_visible_layers(Gimp.MergeType.CLIP_TO_IMAGE)
+        composite = digest(flat)
+    finally:
+        dup.delete()
+    return {"size": [img.get_width(), img.get_height()], "layers": layers, "composite": composite,
+            "selection": digest(img.get_selection(), "Y float"),
+            "channels": [[c.get_name(), c.get_opacity(), c.get_visible(), digest(c, "Y float")] for c in img.get_channels()],
+            "guides": _guides(img), "points": _sample_points(img),
+            "selected": [l.get_name() for l in img.get_selected_layers()]}
+
+
+@op("_debug.decorate", mutating=True)
+def debug_decorate(p):
+    """What no command makes but an opened file can hold: a saved channel and live filters."""
+    img = require_image()
+    Gimp.Selection.save(img)
+    for name in p["filtered"]:
+        layer = next(l for l in all_layers(img) if l.get_name() == name)
+        layer.append_filter(Gimp.DrawableFilter.new(layer, "gegl:gaussian-blur", "soft"))
+    return {}
+
+
+@op("_debug.layers", mutating=False)
+def debug_layers(p):
+    from .util import all_layers
+    require_image()
+    out = []
+    for l in all_layers():
+        ok, x, y = l.get_offsets()
+        parent = l.get_parent()
+        out.append({
+            "name": l.get_name(),
+            "kind": "group" if l.is_group() else ("text" if isinstance(l, Gimp.TextLayer) else "layer"),
+            "parent": parent.get_name() if parent else None,
+            "x": x, "y": y, "width": l.get_width(), "height": l.get_height(),
+            "opacity": l.get_opacity(), "mode": l.get_mode().value_nick.replace("-", "_"),
+            "visible": l.get_visible(), "has_alpha": l.has_alpha(), "has_mask": l.get_mask() is not None,
+        })
+    return {"layers": out, "paths": [x.get_name() for x in STATE.image.get_paths()]}
+
+
+@op("_debug.pixel", mutating=False)
+def debug_pixel(p):
+    """{x, y, layer?} -> {rgba: [r,g,b,a]} 0-255; layer omitted = visible composite."""
+    from .util import find_layer
+    img = require_image()
+    x, y = int(p["x"]), int(p["y"])
+    if p.get("layer"):
+        d = find_layer(p["layer"])
+        ok, ox, oy = d.get_offsets()
+        x, y = x - ox, y - oy
+        buf = d.get_buffer()
+    else:
+        dup = img.duplicate()
+        d = dup.merge_visible_layers(Gimp.MergeType.CLIP_TO_IMAGE)
+        ok, ox, oy = d.get_offsets()
+        x, y = x - ox, y - oy
+        buf = d.get_buffer()
+    px = buf.get(Gegl.Rectangle.new(x, y, 1, 1), 1.0, "R'G'B'A u8", Gegl.AbyssPolicy.NONE)
+    if not p.get("layer"):
+        dup.delete()
+    return {"rgba": list(px)}
+
+
+@op("_debug.sleep", mutating=False)
+def debug_sleep(p):
+    import time
+    time.sleep(float(p.get("ms", 0)) / 1000.0)
+    return {}
+
+
+# ---- open / save / export / preview / inspect
+
+import os
+import re
+import struct
+import zlib
+
+
+def _ext_format(path):
+    low = path.lower()
+    if low.endswith(".xcf.gz"):
+        return "xcf.gz"
+    return low.rsplit(".", 1)[-1] if "." in os.path.basename(low) else ""
+
+
+def _file_size(path):
+    try:
+        return os.path.getsize(path)
+    except OSError:
+        return 0
+
+
+@op("_doc.open", mutating=True)
+def doc_open(p):
+    path = p["path"]
+    if not os.path.exists(path):
+        raise OpError("NOT_FOUND", f"file '{path}' does not exist")
+    if os.path.isdir(path):
+        raise OpError("HOST_ERROR", f"'{path}' is a directory, not an image")
+    warnings = check_image_file(path)
+    if p.get("strict") and warnings:
+        raise OpError("VALIDATION_ERROR", warnings[0]["message"],
+                      {"warning": warnings[0]["code"], "fix": "get the file again, or open without strict"})
+    try:
+        img = Gimp.file_load(Gimp.RunMode.NONINTERACTIVE, gfile(path))
+    except Exception as e:
+        raise OpError("HOST_ERROR", f"GIMP could not open '{path}': {e}", {"host_message": str(e)})
+    if img is None:
+        why = Gimp.get_pdb().get_last_error() or "GIMP gave no reason"
+        raise OpError("HOST_ERROR", f"GIMP could not open '{path}': {why}", {"host_message": why})
+    try:
+        require_room(img.get_width(), img.get_height(), os.path.basename(path), total=document_bytes(img))
+        warnings += upright(img, path)
+    except OpError:
+        img.delete()
+        raise
+    img.clean_all()
+    set_image(img, path)
+    return dict(doc_info(), warnings=warnings)
+
+
+@op("_doc.save", mutating=False)
+def doc_save(p):
+    img = require_image()
+    path = p["path"]
+    fmt = _ext_format(path)
+    if fmt not in ("xcf", "xcf.gz"):
+        raise OpError("VALIDATION_ERROR",
+                      f"session.save writes .xcf or .xcf.gz only, not '.{fmt}'; use doc.export for other formats")
+    try:
+        ok = Gimp.file_save(Gimp.RunMode.NONINTERACTIVE, img, gfile(path), None)
+    except Exception as e:
+        raise OpError("HOST_ERROR", f"GIMP could not save '{path}': {e}", {"host_message": str(e)})
+    if not ok:
+        raise OpError("HOST_ERROR", f"GIMP could not save '{path}'")
+    img.clean_all()
+    STATE.path = path
+    return {"path": path, "bytes": _file_size(path)}
+
+
+_EXPORT_PROCS = {
+    "png": "file-png-export", "jpg": "file-jpeg-export", "webp": "file-webp-export",
+    "tif": "file-tiff-export", "bmp": "file-bmp-export", "gif": "file-gif-export",
+}
+_EXT_FORMATS = {"jpeg": "jpg", "tiff": "tif"}
+
+
+def _named(img, name):
+    layer = next((l for l in all_layers(img) if l.get_name() == name), None)
+    if layer is None:
+        raise OpError("NOT_FOUND", f"layer '{name}' does not exist", {"layers": [l.get_name() for l in all_layers(img)][:100]})
+    return layer
+
+
+def _isolate(img, name):
+    """Leave only layer `name` in img, as it looks on its own: visible, blend mode normal."""
+    layer = _named(img, name)
+    img.reorder_item(layer, None, 0)
+    for other in list(img.get_layers())[1:]:
+        img.remove_layer(other)
+    layer.set_visible(True)
+    layer.set_mode(Gimp.LayerMode.NORMAL)
+
+
+def _is_frame(layer, w, h):
+    """Whether merging the layer onto an empty canvas would give the layer back."""
+    return (not layer.is_group() and layer.has_alpha() and layer.get_mask() is None and not layer.get_filters()
+            and layer.get_mode() == Gimp.LayerMode.NORMAL and layer.get_opacity() == 100.0
+            and layer.get_offsets()[1:] == (0, 0) and (layer.get_width(), layer.get_height()) == (w, h))
+
+
+def _bounds_on_canvas(img, layer):
+    """x, y, width, height of the layer where it shows on the canvas."""
+    _ok, lx, ly = layer.get_offsets()
+    x0, y0 = max(0, lx), max(0, ly)
+    x1, y1 = min(img.get_width(), lx + layer.get_width()), min(img.get_height(), ly + layer.get_height())
+    if x1 <= x0 or y1 <= y0:
+        raise OpError("VALIDATION_ERROR", f"layer '{layer.get_name()}' lies outside the canvas, so there is nothing to export",
+                      {"fix": "move it onto the canvas with gimp.layer.set {x, y}"})
+    return x0, y0, x1 - x0, y1 - y0
+
+
+def _target_size(opts, current):
+    """(width, height) to scale the export to, or None. One of them keeps the aspect ratio."""
+    w, h = opts.get("width"), opts.get("height")
+    if w is None and h is None:
+        return None
+    for name, v in (("width", w), ("height", h)):
+        if v is not None and (not isinstance(v, (int, float)) or isinstance(v, bool) or v < 1 or v != int(v)):
+            raise OpError("VALIDATION_ERROR", f"{name} must be a whole number of pixels, at least 1")
+    cw, ch = current
+    w = int(w) if w is not None else max(1, round(cw * int(h) / ch))
+    h = int(h) if h is not None else max(1, round(ch * w / cw))
+    return (w, h) if (w, h) != (cw, ch) else None
+
+
+def _animation_copy(img, gif):
+    """Duplicate of img with each visible top-level layer composited into its own canvas-sized frame."""
+    w, h = img.get_width(), img.get_height()
+    frames = sum(1 for l in img.get_layers() if l.get_visible())
+    if not frames:
+        raise OpError("INVALID_STATE", "there is no visible layer to make a frame of",
+                      {"fix": "show the frame layers with gimp.layer.set {visible: true}"})
+    require_room(w, h, "doc.export animate", total=document_bytes(img) + frames * w * h * 4)
+    dup = img.duplicate()
+    dup.undo_disable()
+    try:
+        for layer in list(dup.get_layers()):
+            if not layer.get_visible():
+                dup.remove_layer(layer)
+        gray = dup.get_base_type() == Gimp.ImageBaseType.GRAY
+        for pos, layer in enumerate(list(dup.get_layers())):
+            # A merge converts every pixel to linear light and back: seconds per export when reproducible.
+            # GIF only: a merge also drops colour hidden under transparent pixels, which WebP would store.
+            if gif and dup.get_base_type() != Gimp.ImageBaseType.INDEXED and _is_frame(layer, w, h):
+                continue
+            if layer.is_group():
+                layer = layer.merge()
+            if dup.get_base_type() == Gimp.ImageBaseType.INDEXED:
+                dup.convert_rgb()
+                layer = dup.get_layers()[pos]
+            base = Gimp.Layer.new(dup, "frame", w, h, Gimp.ImageType.GRAYA_IMAGE if gray else Gimp.ImageType.RGBA_IMAGE,
+                                  100, Gimp.LayerMode.NORMAL)
+            dup.insert_layer(base, None, pos + 1)
+            dup.merge_down(layer, Gimp.MergeType.CLIP_TO_IMAGE)
+    except Exception:
+        dup.delete()
+        raise
+    return dup
+
+
+def _animation_settings(fmt, delay_ms, loop):
+    if fmt == "gif":
+        # "replace": a transparent area must not show the frame before.
+        return {"as-animation": True, "loop": loop, "default-delay": delay_ms, "force-delay": True,
+                "default-dispose": "replace", "force-dispose": True}
+    return {"animation": True, "animation-loop": loop, "default-delay": delay_ms, "force-delay": True}
+
+
+def _wants_profile(img):
+    profile = img.get_color_profile()
+    if profile is None:
+        return False
+    return not profile.is_equal(_srgb_like(img))
+
+
+# Tags that describe the source file's pixels, not the exported ones. Orientation goes because the
+# pixels were turned upright on load, so what was previewed is what is written.
+_STALE_TAGS = re.compile(
+    r"^(Exif\.Thumbnail\.|Exif\.Image\.(ImageWidth|ImageLength|BitsPerSample|Orientation|Compression|PhotometricInterpretation"
+    r"|StripOffsets|StripByteCounts|RowsPerStrip|SamplesPerPixel|PlanarConfiguration|InterColorProfile|XMLPacket|IPTCNAA)$"
+    r"|Exif\.Photo\.Pixel[XY]Dimension$|Xmp\.tiff\.(Orientation|ImageWidth|ImageLength)$|Xmp\.exif\.Pixel[XY]Dimension$)")
+
+
+# Where a picture was taken, as coordinates or as words.
+_LOCATION_TAGS = re.compile(
+    r"GPS|^Iptc\.Application2\.(City|SubLocation|ProvinceState|CountryCode|CountryName|LocationCode|LocationName)$"
+    r"|^Xmp\.photoshop\.(City|State|Country)$|^Xmp\.iptc\.(Location|CountryCode)$|^Xmp\.iptcExt\.Location", re.I)
+_CREDIT_TAGS = {"copyright": ("Exif.Image.Copyright", "Xmp.dc.rights", "Iptc.Application2.Copyright"),
+                "creator": ("Exif.Image.Artist", "Xmp.dc.creator", "Iptc.Application2.Byline")}
+
+
+def _metadata_tags(md):
+    return list(md.get_exif_tags()) + list(md.get_xmp_tags()) + list(md.get_iptc_tags())
+
+
+def _write_metadata(img, path, opts):
+    """Add the document's own tags, or only the credit given in opts, to an exported file. GIMP's
+    include-exif/xmp options are not used: they stamp the current time and random ids, so the same
+    document would export differently."""
+    source = img.get_metadata() if opts.get("metadata") else None
+    md = Gimp.Metadata.deserialize(source.serialize()) if source is not None else Gimp.Metadata.new()
+    tags = _metadata_tags(md)
+    # One structured entry (edit history, derived-from) makes exiv2 refuse all of the XMP.
+    nested = {re.split(r"[\[/]", t)[0] for t in tags if t.startswith("Xmp.") and re.search(r"[\[/]", t)}
+    location = []
+    for tag in tags:
+        if tag.startswith("Xmp.") and re.split(r"[\[/]", tag)[0] in nested or _STALE_TAGS.match(tag):
+            md.clear_tag(tag)
+        elif _LOCATION_TAGS.search(tag) and not opts.get("keep_location"):
+            md.clear_tag(tag)
+            location.append(tag)
+    for key, names in _CREDIT_TAGS.items():
+        if opts.get(key):
+            for name in names:
+                md.clear_tag(name)
+                md.set_tag_string(name, opts[key])
+    wanted = set(_metadata_tags(md))
+    md.save_file(path)
+    out = {"location": "removed" if location else "kept" if any(map(_LOCATION_TAGS.search, wanted)) else "none"}
+    if path.lower().endswith(".webp"):
+        wanted = {t for t in wanted if not t.startswith("Iptc.")}
+    written = set(_metadata_tags(Gimp.Metadata.load_from_file(gfile(path))))
+    # Camera makers' own blocks are copied whole and may be read back under other names.
+    lost = sorted(t for t in wanted - written if re.match(r"(Xmp|Iptc|Exif\.(Image|Photo|GPSInfo))\.", t))
+    if lost:
+        out["warnings"] = [{"code": "metadata_lost", "ids": lost[:20],
+                            "message": f"{len(lost)} metadata field(s) could not be written to this file"}]
+    return out
+
+
+def _srgb_like(img):
+    return (Gimp.ColorProfile.new_d65_gray_srgb_trc() if img.get_base_type() == Gimp.ImageBaseType.GRAY
+            else Gimp.ColorProfile.new_rgb_srgb())
+
+
+def to_srgb(img):
+    """Convert the pixels to sRGB (grey: its tone curve). An image without a profile already is."""
+    if not _wants_profile(img):
+        return
+    if img.get_base_type() == Gimp.ImageBaseType.INDEXED:   # GIMP would drop the profile and leave the palette
+        img.convert_rgb()
+    if not img.convert_color_profile(
+            _srgb_like(img), Gimp.ColorRenderingIntent.RELATIVE_COLORIMETRIC, True):
+        raise OpError("HOST_ERROR", "GIMP could not convert the image from its colour profile to sRGB")
+
+
+def _drop_needless_alpha(img):
+    """Merging adds an alpha channel; a file of an opaque picture should have none."""
+    layer = img.get_layers()[0]
+    _ok, x, y = layer.get_offsets()
+    if not layer.has_alpha() or (x, y, layer.get_width(), layer.get_height()) != (0, 0, img.get_width(), img.get_height()):
+        return
+    Gimp.Selection.none(img)
+    _ok, _mean, _std, _median, _pixels, count, _percentile = layer.histogram(Gimp.HistogramChannel.ALPHA, 0.0, 0.998)
+    if count == 0:
+        img.flatten()
+
+
+def _flat_copy(img, background=None, keep_alpha=True, only=None):
+    """Duplicate of img merged to a single layer; with keep_alpha False composited on background."""
+    dup = img.duplicate()
+    dup.undo_disable()
+    if only is not None:
+        _isolate(dup, only)
+    if keep_alpha and background is None:
+        dup.merge_visible_layers(Gimp.MergeType.CLIP_TO_IMAGE)
+    else:
+        Gimp.context_set_background(color(background or "white"))
+        dup.flatten()
+    return dup
+
+
+def _blends_linear(layers):
+    """Whether translucent pixels of these layers were shown blended in linear light, GIMP's default."""
+    return any(l.get_composite_space() != Gimp.LayerColorSpace.RGB_PERCEPTUAL
+               and l.get_mode() != Gimp.LayerMode.NORMAL_LEGACY for l in layers)
+
+
+def _tag_linear(path):
+    """Note in a PNG how its alpha has to be blended to look as in GIMP; inkscape.trace reads it."""
+    with open(path, "rb") as f:
+        data = f.read()
+    body = b"tEXtsumi:alpha\0linear"
+    chunk = struct.pack(">I", len(body) - 4) + body + struct.pack(">I", zlib.crc32(body))
+    with open(path, "wb") as f:
+        f.write(data[:33] + chunk + data[33:])
+
+
+@op("_doc.export", mutating=False)
+def doc_export(p):
+    img = require_image()
+    path = p["path"]
+    fmt = p.get("format") or _ext_format(path)
+    fmt = _EXT_FORMATS.get(fmt, fmt)
+    if fmt not in _EXPORT_PROCS:
+        raise OpError("VALIDATION_ERROR",
+                      f"gimp cannot export '{fmt}'; use one of: {', '.join(_EXPORT_PROCS)}")
+    require_layers(img)
+    opts = p.get("options") or {}
+    quality = opts.get("quality", p.get("quality"))
+    keep_alpha = fmt in ("png", "webp", "tif")
+    colors = opts.get("colors")
+    dither = Gimp.ConvertDitherType.FS if opts.get("dither") else Gimp.ConvertDitherType.NONE
+    animate = bool(opts.get("animate"))
+    if not animate and (opts.get("delay_ms") is not None or opts.get("loop") is not None):
+        raise OpError("VALIDATION_ERROR", "delay_ms and loop need animate: true")
+    if animate and opts.get("layer") is not None:
+        raise OpError("VALIDATION_ERROR", "animate makes frames of all visible layers; it takes no 'layer'")
+    crop = None
+    if opts.get("crop_to_layer"):
+        if opts.get("layer") is None:
+            raise OpError("VALIDATION_ERROR", "crop_to_layer needs layer: the layer or group to cut out",
+                          {"fix": "pass layer, or leave crop_to_layer out to export the whole canvas"})
+        crop = _bounds_on_canvas(img, _named(img, opts["layer"]))
+    size = _target_size(opts, crop[2:] if crop else (img.get_width(), img.get_height()))
+    profile = _wants_profile(img) and not opts.get("srgb")
+    meta = {}
+    dup = _animation_copy(img, fmt == "gif") if animate else _flat_copy(img, None, keep_alpha, opts.get("layer"))
+    try:
+        if crop:
+            dup.crop(crop[2], crop[3], crop[0], crop[1])
+        if size:
+            require_room(size[0], size[1], "doc.export", total=document_bytes(dup) + size[0] * size[1] * 8)
+            Gimp.context_set_interpolation(Gimp.InterpolationType.CUBIC)
+            dup.scale(*size)
+        if opts.get("srgb"):
+            to_srgb(dup)
+        if keep_alpha and not animate:
+            _drop_needless_alpha(dup)
+        linear = fmt == "png" and any(l.has_alpha() for l in dup.get_layers()) and _blends_linear(
+            [_named(img, opts["layer"])] if opts.get("layer") is not None else [l for l in all_layers(img) if l.get_visible()])
+        if fmt == "gif" or colors is not None:
+            if dup.get_base_type() != Gimp.ImageBaseType.RGB:
+                dup.convert_rgb()
+            dup.convert_indexed(dither, Gimp.ConvertPaletteType.GENERATE,
+                                int(colors if colors is not None else 255), fmt == "gif", False, "")
+        proc = Gimp.get_pdb().lookup_procedure(_EXPORT_PROCS[fmt])
+        cfg = proc.create_config()
+        cfg.set_property("image", dup)
+        cfg.set_property("file", gfile(path))
+        names = {pp.get_name() for pp in cfg.list_properties()}
+        for name in ("include-thumbnail", "include-exif", "include-xmp", "include-iptc", "include-comment"):
+            if name in names:
+                cfg.set_property(name, False)
+        if "include-color-profile" in names:
+            cfg.set_property("include-color-profile", profile)
+        if animate:
+            delay = int(opts.get("delay_ms") or 100)
+            for name, value in _animation_settings(fmt, delay, bool(opts.get("loop", True))).items():
+                cfg.set_property(name, value)
+        # Reproducible output: no timestamp chunk.
+        if fmt == "png":
+            cfg.set_property("time", False)
+            if opts.get("compression") is not None:
+                cfg.set_property("compression", int(opts["compression"]))
+        if quality is not None and "quality" in names:
+            q, spec = float(quality), cfg.find_property("quality")
+            # JPEG counts 0-1, WebP 0-100.
+            q = q / 100.0 if spec.maximum <= 1.0 else q
+            cfg.set_property("quality", q if spec.value_type.name == "gdouble" else int(q))
+        if opts.get("lossless"):
+            cfg.set_property("lossless", True)
+        if "run-mode" in names:
+            cfg.set_property("run-mode", Gimp.RunMode.NONINTERACTIVE)
+        res = proc.run(cfg)
+        status = res.index(0)
+        if status != Gimp.PDBStatusType.SUCCESS:
+            raise OpError("HOST_ERROR", f"GIMP export to '{path}' failed: {status.value_nick}")
+        w, h = dup.get_width(), dup.get_height()
+        if any(opts.get(k) for k in ("metadata", "copyright", "creator")):
+            meta = _write_metadata(img, path, opts)
+        if linear:
+            _tag_linear(path)
+    except OpError:
+        raise
+    except Exception as e:
+        raise OpError("HOST_ERROR", f"GIMP could not export '{path}': {e}", {"host_message": str(e)})
+    finally:
+        dup.delete()
+    return {"path": path, "bytes": _file_size(path), "width": w, "height": h, **meta}
+
+
+def _write_pixbuf(pb, path):
+    ok, data = pb.save_to_bufferv("png", [], [])
+    if not ok:
+        raise OpError("HOST_ERROR", "could not encode preview PNG")
+    with open(path, "wb") as f:
+        f.write(bytes(data))
+
+
+def _fit(w, h, max_size):
+    s = min(1.0, max_size / max(w, h))
+    return max(1, round(w * s)), max(1, round(h * s))
+
+
+@op("_doc.preview", mutating=False)
+def doc_preview(p):
+    img = require_image()
+    path = p["path"]
+    max_size = int(p.get("max_size") or 1024)
+    region = p.get("region")
+    bg = p.get("background")
+    iw, ih = img.get_width(), img.get_height()
+    managed = _wants_profile(img)
+    # GIMP draws the thumbnail of an RGB or grey image in sRGB, of an indexed one in its palette's colours.
+    indexed = img.get_base_type() == Gimp.ImageBaseType.INDEXED
+    if not region and not bg and max_size <= 1024 and not (managed and indexed):
+        tw, th = _fit(iw, ih, max_size)
+        # Once drawn, an image keeps its composite up to date, which slows every later edit.
+        dup = img.duplicate() if p.get("apart") else None
+        try:
+            pb = (dup or img).get_thumbnail(tw, th, Gimp.PixbufTransparency.KEEP_ALPHA)
+        finally:
+            if dup:
+                dup.delete()
+        if pb is not None:
+            _write_pixbuf(pb, path)
+            return {"path": path, "width": pb.get_width(), "height": pb.get_height()}
+    dup = img.duplicate()
+    try:
+        if region:
+            x0 = max(0, int(round(region["x"])))
+            y0 = max(0, int(round(region["y"])))
+            x1 = min(iw, int(round(region["x"] + region["width"])))
+            y1 = min(ih, int(round(region["y"] + region["height"])))
+            if x1 <= x0 or y1 <= y0:
+                raise OpError("VALIDATION_ERROR", f"region is outside the {iw}x{ih} canvas")
+            dup.crop(x1 - x0, y1 - y0, x0, y0)
+        if bg:
+            Gimp.context_set_background(color(bg))
+            dup.flatten()
+        else:
+            dup.merge_visible_layers(Gimp.MergeType.CLIP_TO_IMAGE)
+        w, h = _fit(dup.get_width(), dup.get_height(), max_size)
+        if (w, h) != (dup.get_width(), dup.get_height()):
+            Gimp.context_set_interpolation(Gimp.InterpolationType.CUBIC)
+            dup.scale(w, h)
+        if managed:
+            to_srgb(dup)
+        ok = Gimp.file_save(Gimp.RunMode.NONINTERACTIVE, dup, gfile(path), None)
+        if not ok:
+            raise OpError("HOST_ERROR", f"could not write preview '{path}'")
+        return {"path": path, "width": dup.get_width(), "height": dup.get_height()}
+    finally:
+        dup.delete()
+
+
+def _layer_node(layer, depth):
+    ok, x, y = layer.get_offsets()
+    is_group = layer.is_group()
+    n = {
+        "name": layer.get_name(),
+        "kind": "group" if is_group else ("text" if isinstance(layer, Gimp.TextLayer) else "layer"),
+        "visible": layer.get_visible(),
+        "opacity": layer.get_opacity(),
+        "mode": layer.get_mode().value_nick.replace("-", "_"),
+        "x": x, "y": y, "width": layer.get_width(), "height": layer.get_height(),
+        "has_mask": layer.get_mask() is not None,
+        "has_alpha": layer.has_alpha(),
+    }
+    if n["kind"] == "text":
+        n["text"] = layer.get_text()
+    if is_group:
+        kids = layer.get_children()
+        if depth > 1:
+            n["children"] = [_layer_node(c, depth - 1) for c in kids]
+        else:
+            n["child_count"] = len(kids)
+    return n
+
+
+@op("_doc.inspect", mutating=False)
+def doc_inspect(p):
+    img = require_image()
+    depth = int(p.get("depth") if p.get("depth") is not None else 8)
+    root = p.get("root")
+    if root:
+        from .util import find_layer
+        g = find_layer(root)
+        if not g.is_group():
+            raise OpError("VALIDATION_ERROR", f"layer '{root}' is not a group")
+        top = g.get_children()
+    else:
+        top = img.get_layers()
+    res = img.get_resolution()
+    sel = Gimp.Selection.bounds(img)
+    non_empty = sel[1]
+    return {
+        "width": img.get_width(), "height": img.get_height(),
+        "base_type": img.get_base_type().value_nick,
+        "precision": img.get_precision().value_nick,
+        "resolution": float(res[1]),
+        "layers": [_layer_node(l, max(depth, 1)) for l in top] if depth >= 1 else [],
+        "selection": {"empty": not non_empty, "bounds": list(sel[2:6]) if non_empty else None},
+        "paths": [x.get_name() for x in img.get_paths()],
+        "channels": [c.get_name() for c in img.get_channels()],
+    }
+
+
+_CALLS = {}
+_COUNTED = ("is_group", "get_width", "get_height", "get_bpp", "get_mask", "has_alpha", "get_name", "get_offsets",
+            "get_visible", "resize")
+
+
+@op("_debug.calls", mutating=False)
+def debug_calls(p):
+    """Round trips about single items (and image resizes) since the last call, for scaling tests."""
+    if not _CALLS:
+        for cls in (Gimp.Item, Gimp.Drawable, Gimp.Layer, Gimp.GroupLayer, Gimp.TextLayer, Gimp.Image):
+            for name in _COUNTED:
+                if getattr(cls, name, None) is None:
+                    continue
+                owner = next(c for c in cls.__mro__ if name in vars(c))
+                if (owner, name) not in _CALLS:
+                    _CALLS[owner, name] = 0
+
+                    def counted(*a, _f=vars(owner)[name], _key=(owner, name)):
+                        _CALLS[_key] += 1
+                        return _f(*a)
+                    setattr(owner, name, counted)
+    out = {"calls": sum(_CALLS.values()), "resizes": sum(n for (_, name), n in _CALLS.items() if name == "resize")}
+    for key in _CALLS:
+        _CALLS[key] = 0
+    return out
+"####
+priv const BRIDGE_4: str = r####""""gimp.image.* ops. Register handlers with @op from .util; names and params are
+fixed by the registry (blood/sumi/src/spec_data.blood)."""
+
+from .ops_doc import to_srgb
+from .util import (Gimp, OpError, all_layers, doc_info, document_bytes, interpolation, op, opaque,
+                   require_image, require_layers, require_room, settle_empty_groups)
+
+_ROTATIONS = {90: Gimp.RotationType.DEGREES90, 180: Gimp.RotationType.DEGREES180,
+              270: Gimp.RotationType.DEGREES270}
+
+
+def _need_int(p, key):
+    v = p.get(key)
+    if v is None:
+        raise OpError("VALIDATION_ERROR", f"'{key}' is required")
+    return int(v)
+
+
+@op("gimp.image.resize_canvas", mutating=True)
+def resize_canvas(p):
+    img = require_image()
+    w, h = int(p["width"]), int(p["height"])
+    if w < 1 or h < 1:
+        raise OpError("VALIDATION_ERROR", "width and height must be at least 1")
+    which = p.get("layers") or "image_sized"
+    ow, oh = img.get_width(), img.get_height()
+    targets = []
+    for l in all_layers(img):
+        if l.is_group():
+            continue
+        ok, x, y = l.get_offsets()
+        if which == "all" or (which == "image_sized" and (x, y, l.get_width(), l.get_height()) == (0, 0, ow, oh)):
+            targets.append(l)
+    grown = sum(w * h * l.get_bpp() - l.get_width() * l.get_height() * l.get_bpp() for l in targets)
+    require_room(w, h, "gimp.image.resize_canvas", total=document_bytes(img) + grown)
+    img.resize(w, h, int(p.get("offset_x") or 0), int(p.get("offset_y") or 0))
+    for l in targets:
+        l.resize_to_image_size()
+    return doc_info()
+
+
+@op("gimp.image.scale", mutating=True)
+def scale(p):
+    img = require_image()
+    w, h = p.get("width"), p.get("height")
+    if w is None and h is None:
+        raise OpError("VALIDATION_ERROR", "give width, height or both")
+    ow, oh = img.get_width(), img.get_height()
+    if w is None:
+        w = max(1, round(ow * int(h) / oh))
+    elif h is None:
+        h = max(1, round(oh * int(w) / ow))
+    w, h = int(w), int(h)
+    if w < 1 or h < 1:
+        raise OpError("VALIDATION_ERROR", "width and height must be at least 1")
+    require_room(w, h, "gimp.image.scale", total=int(document_bytes(img) * (w / ow) * (h / oh)))
+    Gimp.context_set_interpolation(interpolation(p.get("interpolation")))
+    img.scale(w, h)
+    return doc_info()
+
+
+@op("gimp.image.crop", mutating=True)
+def crop(p):
+    img = require_image()
+    x, y, w, h = (int(p[k]) for k in ("x", "y", "width", "height"))
+    if w < 1 or h < 1 or x < 0 or y < 0 or x + w > img.get_width() or y + h > img.get_height():
+        raise OpError("VALIDATION_ERROR",
+                      f"crop rectangle {x},{y} {w}x{h} must lie inside the {img.get_width()}x{img.get_height()} image")
+    img.crop(w, h, x, y)
+    return doc_info()
+
+
+@op("gimp.image.flip", mutating=True)
+def flip(p):
+    img = require_image()
+    axis = p["axis"]
+    if axis not in ("horizontal", "vertical"):
+        raise OpError("VALIDATION_ERROR", "axis must be horizontal or vertical")
+    img.flip(Gimp.OrientationType.HORIZONTAL if axis == "horizontal" else Gimp.OrientationType.VERTICAL)
+    return doc_info()
+
+
+@op("gimp.image.rotate", mutating=True)
+def rotate(p):
+    img = require_image()
+    a = int(p["angle"])
+    if a not in _ROTATIONS:
+        raise OpError("VALIDATION_ERROR", "angle must be 90, 180 or 270")
+    img.rotate(_ROTATIONS[a])
+    return doc_info()
+
+
+@op("gimp.image.flatten", mutating=True)
+def flatten(p):
+    img = require_image()
+    require_layers(img)
+    if not any(l.get_visible() for l in img.get_layers()):
+        raise OpError("INVALID_STATE", "no visible layer to merge", {"fix": "show one with gimp.layer.set {visible: true}"})
+    if p.get("keep_alpha"):
+        if p.get("background") is not None:
+            raise OpError("VALIDATION_ERROR", "keep_alpha keeps transparency, so it takes no background")
+        # Merge what is visible into one layer, keep its transparency, drop hidden layers (as
+        # flatten does).
+        for layer in list(img.get_layers()):
+            if not layer.get_visible():
+                img.remove_layer(layer)
+        layer = img.merge_visible_layers(Gimp.MergeType.CLIP_TO_IMAGE)
+        if not layer.has_alpha():
+            layer.add_alpha()
+        return {"layer": layer.get_name()}
+    Gimp.context_set_background(opaque(p.get("background") or "white", "flatten background"))
+    layer = img.flatten()
+    return {"layer": layer.get_name()}
+
+
+_DITHER = {"none": "NONE", "fs": "FS", "fs_lowbleed": "FSLOWBLEED", "fixed": "FIXED"}
+
+
+@op("gimp.image.convert", mutating=True)
+def convert(p):
+    img = require_image()
+    mode, profile = p.get("mode"), p.get("profile")
+    if mode is None and profile is None:
+        raise OpError("VALIDATION_ERROR", "give mode, profile or both")
+    if profile is not None:
+        to_srgb(img)
+    if mode is None:
+        pass
+    elif mode == "rgb":
+        img.convert_rgb()
+    elif mode == "gray":
+        img.convert_grayscale()
+    elif mode == "indexed":
+        d = p.get("dither") or "none"
+        if d not in _DITHER:
+            raise OpError("VALIDATION_ERROR", f"unknown dither '{d}'")
+        n = int(p.get("colors") or 256)
+        img.convert_indexed(getattr(Gimp.ConvertDitherType, _DITHER[d]),
+                            Gimp.ConvertPaletteType.GENERATE, n, True, False, "")
+    else:
+        raise OpError("VALIDATION_ERROR", "mode must be rgb, gray or indexed")
+    settle_empty_groups(img)
+    return doc_info()
+"####
+priv const BRIDGE_5: str = r####""""gimp.layer.* ops. Register handlers with @op from .util; names and params are
+fixed by the registry (blood/sumi/src/spec_data.blood)."""
+
+import os
+
+from .util import (Gegl, Gimp, OpError, all_layers, check_image_file, color, document_bytes, find_layer, find_parent, gfile,
+                   insert_layer, interpolation, layer_mode, layer_out, op, require_image, require_room,
+                   upright)
+
+_NO_PARENT = object()
+
+
+def _mode_note(layer, out):
+    """A blend mode inside an isolated group blends only with what the group holds, not with what lies below it."""
+    if layer.get_mode() in (Gimp.LayerMode.NORMAL, Gimp.LayerMode.PASS_THROUGH):
+        return out
+    group = layer.get_parent()
+    while group is not None and group.get_mode() == Gimp.LayerMode.PASS_THROUGH:
+        group = group.get_parent()
+    if group is not None:
+        out["warnings"] = [{"code": "mode_in_isolated_group", "layer": layer.get_name(), "group": group.get_name(),
+                            "message": f"'{layer.get_name()}' has blend mode {layer.get_mode().value_nick} but sits in group "
+                                       f"'{group.get_name()}', which is isolated: the mode blends only with layers inside that group, "
+                                       "not with what lies below it",
+                            "fix": f"gimp.layer.set {{layer: '{group.get_name()}', mode: 'pass_through'}} if the group only organises"}]
+    return out
+
+
+def _image_type(img, alpha=True):
+    base = img.get_base_type()
+    if base == Gimp.ImageBaseType.GRAY:
+        return Gimp.ImageType.GRAYA_IMAGE if alpha else Gimp.ImageType.GRAY_IMAGE
+    if base == Gimp.ImageBaseType.INDEXED:
+        return Gimp.ImageType.INDEXEDA_IMAGE if alpha else Gimp.ImageType.INDEXED_IMAGE
+    return Gimp.ImageType.RGBA_IMAGE if alpha else Gimp.ImageType.RGB_IMAGE
+
+
+def _siblings(layer):
+    parent = layer.get_parent()
+    return list(parent.get_children() if parent else require_image().get_layers())
+
+
+def _fill_buffer(layer, c):
+    # Gegl buffer fill ignores the active selection, unlike edit_fill.
+    buf = layer.get_buffer()
+    buf.set_color(Gegl.Rectangle.new(0, 0, layer.get_width(), layer.get_height()), c)
+    buf.flush()
+    layer.update(0, 0, layer.get_width(), layer.get_height())
+
+
+@op("gimp.layer.new", mutating=True)
+def layer_new(p):
+    img = require_image()
+    w = int(p.get("width") or img.get_width())
+    h = int(p.get("height") or img.get_height())
+    if w < 1 or h < 1:
+        raise OpError("VALIDATION_ERROR", "width and height must be positive")
+    require_room(w, h, "gimp.layer.new")
+    parent = find_parent(p.get("parent"))
+    fill = p.get("fill", "transparent")
+    c = color(fill)
+    layer = Gimp.Layer.new(img, p["name"], w, h, _image_type(img), float(p.get("opacity", 100)),
+                           layer_mode(p.get("mode")))
+    img.insert_layer(layer, parent, int(p.get("position", 0)))
+    layer.set_offsets(int(p.get("x", 0)), int(p.get("y", 0)))
+    _fill_buffer(layer, c)
+    return _mode_note(layer, layer_out(layer))
+
+
+@op("gimp.layer.new_group", mutating=True)
+def layer_new_group(p):
+    img = require_image()
+    parent = find_parent(p.get("parent"))
+    group = Gimp.GroupLayer.new(img, p["name"])
+    img.insert_layer(group, parent, int(p.get("position", 0)))
+    group.set_mode(layer_mode(p.get("mode")))
+    group.set_opacity(float(p.get("opacity", 100)))
+    return _mode_note(group, layer_out(group))
+
+
+@op("gimp.layer.from_file", mutating=True)
+def layer_from_file(p):
+    img = require_image()
+    path = p["path"]
+    if not os.path.isfile(path):
+        raise OpError("NOT_FOUND", f"file '{path}' does not exist")
+    warnings = check_image_file(path)
+    fit = p.get("fit") or "none"
+    if fit not in ("none", "contain", "cover"):
+        raise OpError("VALIDATION_ERROR", f"unknown fit '{fit}'")
+    parent = find_parent(p.get("parent"))
+    src = Gimp.file_load(Gimp.RunMode.NONINTERACTIVE, gfile(path))
+    if src is None:
+        raise OpError("HOST_ERROR", f"cannot load '{path}'")
+    try:
+        require_room(src.get_width(), src.get_height(), os.path.basename(path),
+                     total=document_bytes(img) + document_bytes(src))
+        warnings += upright(src, path)
+        srcs = list(src.get_layers())
+        dx, dy = int(p.get("x", 0)), int(p.get("y", 0))
+        k = 1.0
+        if fit != "none":
+            pick = min if fit == "contain" else max
+            k = pick(img.get_width() / src.get_width(), img.get_height() / src.get_height())
+            dx += round((img.get_width() - src.get_width() * k) / 2)
+            dy += round((img.get_height() - src.get_height() * k) / 2)
+            Gimp.context_set_interpolation(Gimp.InterpolationType.CUBIC)
+        single = len(srcs) == 1 and not srcs[0].is_group()
+        names, groups = [], []
+
+        def copy(items, into, pos):
+            # Groups are rebuilt rather than copied: new_from_drawable would flatten them.
+            for i, sl in enumerate(items):
+                if sl.is_group():
+                    g = Gimp.GroupLayer.new(img, sl.get_name())
+                    img.insert_layer(g, into, pos + i)
+                    g.set_opacity(sl.get_opacity())
+                    g.set_mode(sl.get_mode())
+                    g.set_visible(sl.get_visible())
+                    groups.append(g.get_name())
+                    copy(list(sl.get_children()), g, 0)
+                    continue
+                nl = Gimp.Layer.new_from_drawable(sl, img)
+                nl.set_name(p["name"] if single and p.get("name") else sl.get_name())
+                img.insert_layer(nl, into, pos + i)
+                ox, oy = 0, 0
+                if not single:
+                    _, ox, oy = sl.get_offsets()
+                if fit != "none":
+                    nl.scale(max(1, round(nl.get_width() * k)), max(1, round(nl.get_height() * k)), False)
+                nl.set_offsets(round(ox * k) + dx, round(oy * k) + dy)
+                names.append(nl.get_name())
+
+        copy(srcs, parent, int(p.get("position", 0)))
+    finally:
+        src.delete()
+    out = {"layers": names, "groups": groups}
+    if warnings:
+        out["warnings"] = warnings
+    return out
+
+
+@op("gimp.layer.set", mutating=True)
+def layer_set(p):
+    layer = find_layer(p["layer"])
+    if p.get("add_alpha") and not layer.has_alpha():
+        layer.add_alpha()
+    if p.get("name") is not None:
+        layer.set_name(p["name"])
+    if p.get("opacity") is not None:
+        layer.set_opacity(float(p["opacity"]))
+    if p.get("mode") is not None:
+        layer.set_mode(layer_mode(p["mode"]))
+    if p.get("visible") is not None:
+        layer.set_visible(bool(p["visible"]))
+    if p.get("lock_alpha") is not None:
+        layer.set_lock_alpha(bool(p["lock_alpha"]))
+    if p.get("x") is not None or p.get("y") is not None:
+        _, ox, oy = layer.get_offsets()
+        x = ox if p.get("x") is None else round(p["x"])
+        y = oy if p.get("y") is None else round(p["y"])
+        layer.set_offsets(x, y)
+    return _mode_note(layer, layer_out(layer)) if p.get("mode") is not None else layer_out(layer)
+
+
+@op("gimp.layer.duplicate", mutating=True)
+def layer_duplicate(p):
+    img = require_image()
+    layer = find_layer(p["layer"])
+    require_room(layer.get_width(), layer.get_height(), "gimp.layer.duplicate")
+    new = layer.copy()
+    if p.get("name"):
+        new.set_name(p["name"])
+    parent = layer.get_parent()
+    pos = [s.get_id() for s in _siblings(layer)].index(layer.get_id())
+    img.insert_layer(new, parent, pos)
+    return layer_out(new)
+
+
+@op("gimp.layer.delete", mutating=True)
+def layer_delete(p):
+    img = require_image()
+    layer = find_layer(p["layer"])
+    name = layer.get_name()
+    img.remove_layer(layer)
+    return {"deleted": name}
+
+
+@op("gimp.layer.move", mutating=True)
+def layer_move(p):
+    img = require_image()
+    layer = find_layer(p["layer"])
+    if "parent" in p:
+        parent = find_parent(p["parent"])
+        if parent is not None:
+            if parent.get_id() == layer.get_id() or (
+                    layer.is_group() and any(c.get_id() == parent.get_id()
+                                             for c in all_layers(img) if _is_descendant(c, layer))):
+                raise OpError("VALIDATION_ERROR", "cannot move a group into itself")
+    else:
+        parent = layer.get_parent()
+    img.reorder_item(layer, parent, max(0, int(p["position"])))
+    return _mode_note(layer, layer_out(layer))
+
+
+def _is_descendant(item, ancestor):
+    cur = item.get_parent()
+    while cur is not None:
+        if cur.get_id() == ancestor.get_id():
+            return True
+        cur = cur.get_parent()
+    return False
+
+
+_MERGE = {
+    "expand": Gimp.MergeType.EXPAND_AS_NECESSARY,
+    "clip_to_image": Gimp.MergeType.CLIP_TO_IMAGE,
+    "clip_to_bottom": Gimp.MergeType.CLIP_TO_BOTTOM_LAYER,
+}
+
+
+@op("gimp.layer.merge_down", mutating=True)
+def layer_merge_down(p):
+    img = require_image()
+    layer = find_layer(p["layer"])
+    sibs = _siblings(layer)
+    idx = [s.get_id() for s in sibs].index(layer.get_id())
+    if idx + 1 >= len(sibs):
+        raise OpError("VALIDATION_ERROR", f"layer '{layer.get_name()}' has no layer below it")
+    mode = p.get("mode", "expand")
+    if mode not in _MERGE:
+        raise OpError("VALIDATION_ERROR", f"unknown merge mode '{mode}'")
+    merged = img.merge_down(layer, _MERGE[mode])
+    return layer_out(merged)
+
+
+@op("gimp.layer.scale", mutating=True)
+def layer_scale(p):
+    layer = find_layer(p["layer"])
+    w, h = p.get("width"), p.get("height")
+    if w is None and h is None:
+        raise OpError("VALIDATION_ERROR", "give width, height or both")
+    ow, oh = layer.get_width(), layer.get_height()
+    if w is None:
+        w = max(1, round(ow * int(h) / oh))
+    elif h is None:
+        h = max(1, round(oh * int(w) / ow))
+    w, h = int(w), int(h)
+    if w < 1 or h < 1:
+        raise OpError("VALIDATION_ERROR", "width and height must be positive")
+    require_room(w, h, "gimp.layer.scale")
+    Gimp.context_set_interpolation(interpolation(p.get("interpolation")))
+    layer.scale(w, h, bool(p.get("local_origin", True)))
+    _ok, x, y = layer.get_offsets()
+    return dict(layer_out(layer), x=x, y=y, width=layer.get_width(), height=layer.get_height())
+
+
+@op("gimp.layer.resize", mutating=True)
+def layer_resize(p):
+    layer = find_layer(p["layer"])
+    w, h = p.get("width"), p.get("height")
+    if w is None and h is None:
+        raise OpError("VALIDATION_ERROR", "give width, height or both")
+    ow, oh = layer.get_width(), layer.get_height()
+    if w is None:
+        w = max(1, round(ow * int(h) / oh))
+    elif h is None:
+        h = max(1, round(oh * int(w) / ow))
+    w, h = int(w), int(h)
+    if w < 1 or h < 1:
+        raise OpError("VALIDATION_ERROR", "width and height must be positive")
+    require_room(w, h, "gimp.layer.resize")
+    # Gimp.TextLayer.resize is another method (the text box); this one keeps the pixels.
+    Gimp.Layer.resize(layer, w, h, int(p.get("offset_x", 0)), int(p.get("offset_y", 0)))
+    return layer_out(layer)
+
+
+@op("gimp.layer.offset", mutating=True)
+def layer_offset(p):
+    layer = find_layer(p["layer"])
+    if layer.is_group():
+        raise OpError("VALIDATION_ERROR", f"'{layer.get_name()}' is a group; offset its layers")
+    edge = p.get("edge", "wrap")
+    if edge == "transparent" and not layer.has_alpha():
+        layer.add_alpha()
+    fill = {"wrap": Gimp.OffsetType.WRAP_AROUND, "transparent": Gimp.OffsetType.TRANSPARENT,
+            "color": Gimp.OffsetType.COLOR}.get(edge)
+    if fill is None:
+        raise OpError("VALIDATION_ERROR", f"unknown edge '{edge}'", {"edges": ["wrap", "transparent", "color"]})
+    if (edge == "color") != (p.get("color") is not None):
+        raise OpError("VALIDATION_ERROR", "edge:color needs a 'color', and 'color' needs edge:color")
+    layer.offset(edge == "wrap", fill, color(p.get("color") or "#000000"), int(p["x"]), int(p["y"]))
+    return layer_out(layer)
+
+
+@op("gimp.layer.transform", mutating=True)
+def layer_transform(p):
+    layer = find_layer(p["layer"])
+    given = [k for k in ("rotate", "flip", "matrix") if p.get(k) is not None]
+    if len(given) != 1:
+        raise OpError("VALIDATION_ERROR", "give exactly one of rotate, flip, matrix",
+                      {"given": given})
+    Gimp.context_set_interpolation(interpolation(p.get("interpolation")))
+    clip = p.get("clip", "adjust")
+    if clip not in ("adjust", "clip"):
+        raise OpError("VALIDATION_ERROR", f"unknown clip '{clip}'")
+    Gimp.context_set_transform_resize(
+        Gimp.TransformResize.ADJUST if clip == "adjust" else Gimp.TransformResize.CLIP)
+    img = require_image()
+    saved = Gimp.Selection.save(img) if not Gimp.Selection.is_empty(img) else None
+    try:
+        if saved is not None:
+            Gimp.Selection.none(img)
+        res = _do_transform(layer, p)
+    finally:
+        if saved is not None:
+            img.select_item(Gimp.ChannelOps.REPLACE, saved)
+            img.remove_channel(saved)
+    return layer_out(res if res is not None else layer)
+
+
+def _do_transform(layer, p):
+    import math
+    center = p.get("center")
+    if p.get("rotate") is not None:
+        angle = math.radians(float(p["rotate"]))
+        if center:
+            res = layer.transform_rotate(angle, False, float(center[0]), float(center[1]))
+        else:
+            res = layer.transform_rotate(angle, True, 0.0, 0.0)
+    elif p.get("flip") is not None:
+        orient = {"horizontal": Gimp.OrientationType.HORIZONTAL,
+                  "vertical": Gimp.OrientationType.VERTICAL}.get(p["flip"])
+        if orient is None:
+            raise OpError("VALIDATION_ERROR", f"unknown flip '{p['flip']}'")
+        if center:
+            axis = float(center[0 if p["flip"] == "horizontal" else 1])
+            res = layer.transform_flip_simple(orient, False, axis)
+        else:
+            res = layer.transform_flip_simple(orient, True, 0.0)
+    else:
+        m = [float(v) for v in p["matrix"]]
+        if len(m) != 9:
+            raise OpError("VALIDATION_ERROR", "matrix needs exactly 9 numbers")
+        res = layer.transform_matrix(*m)
+    return res
+
+
+@op("gimp.layer.mask", mutating=True)
+def layer_mask(p):
+    layer = find_layer(p["layer"])
+    action = p["action"]
+    if action == "add":
+        if layer.get_mask() is not None:
+            raise OpError("INVALID_STATE", f"layer '{layer.get_name()}' already has a mask")
+        init = p.get("init", "white")
+        kinds = {"white": Gimp.AddMaskType.WHITE, "black": Gimp.AddMaskType.BLACK,
+                 "alpha": Gimp.AddMaskType.ALPHA, "selection": Gimp.AddMaskType.SELECTION,
+                 "copy": Gimp.AddMaskType.COPY}
+        if init not in kinds:
+            raise OpError("VALIDATION_ERROR", f"unknown mask init '{init}'")
+        layer.add_mask(layer.create_mask(kinds[init]))
+    elif action in ("apply", "discard"):
+        if layer.get_mask() is None:
+            raise OpError("INVALID_STATE", f"layer '{layer.get_name()}' has no mask")
+        layer.remove_mask(Gimp.MaskApplyMode.APPLY if action == "apply" else Gimp.MaskApplyMode.DISCARD)
+    else:
+        raise OpError("VALIDATION_ERROR", f"unknown mask action '{action}'")
+    return layer_out(layer)
+"####
+priv const BRIDGE_6: str = r####""""gimp.text.* ops. Register handlers with @op from .util; names and params are
+fixed by the registry (blood/sumi/src/spec_data.blood)."""
+
+import difflib
+
+from .util import Gimp, OpError, color, enum_value, find_layer, insert_layer, op, opaque, require_image
+
+
+def _font_names():
+    return [f.get_name() for f in Gimp.fonts_get_list(None)]
+
+
+def _font(name):
+    font = Gimp.Font.get_by_name(name)
+    if font is None:
+        names = _font_names()
+        close = difflib.get_close_matches(name, names, n=8, cutoff=0.4)
+        if not close:
+            close = [n for n in names if name.lower() in n.lower()][:8]
+        raise OpError("VALIDATION_ERROR", f"unknown font '{name}'", {"close": close})
+    return font
+
+
+def _justify(name):
+    return enum_value(Gimp.TextJustification, name, "justify")
+
+
+def _apply(layer, p, creating):
+    if p.get("font") is not None:
+        layer.set_font(_font(p["font"]))
+    if p.get("size") is not None:
+        layer.set_font_size(float(p["size"]), Gimp.Unit.pixel())
+    if p.get("color") is not None:
+        layer.set_color(opaque(p["color"], "text colour"))
+    if p.get("justify") is not None:
+        layer.set_justification(_justify(p["justify"]))
+    if p.get("line_spacing") is not None:
+        layer.set_line_spacing(float(p["line_spacing"]))
+    if p.get("letter_spacing") is not None:
+        layer.set_letter_spacing(float(p["letter_spacing"]))
+    if p.get("text") is not None:
+        layer.set_text(p["text"])
+    if p.get("box") is not None:
+        layer.resize(float(p["box"]["width"]), float(p["box"]["height"]))
+
+
+def _baseline(layer):
+    """Distance from the layer's top to the first line's baseline: the font's ascent at its size."""
+    size, _unit = layer.get_font_size()
+    res = Gimp.text_get_extents_font("H", size, layer.get_font())
+    return int(res[-2])
+
+
+def _out(layer):
+    return {"layer": layer.get_name(), "width": layer.get_width(), "height": layer.get_height(),
+            "baseline": _baseline(layer)}
+
+
+@op("gimp.text.new", mutating=True)
+def text_new(p):
+    img = require_image()
+    font = _font(p.get("font", "Sans-serif"))
+    layer = Gimp.TextLayer.new(img, p["text"], font, float(p.get("size", 32)), Gimp.Unit.pixel())
+    if layer is None:
+        raise OpError("HOST_ERROR", "GIMP could not create the text layer")
+    name = p.get("name") or p["text"].strip().split("\n")[0][:64] or "Text"
+    layer.set_name(name)
+    insert_layer(layer, p.get("parent"), int(p.get("position", 0)))
+    layer.set_color(opaque(p.get("color", "#000000"), "text colour"))
+    layer.set_antialias(bool(p.get("antialias", True)))
+    _apply(layer, {k: p.get(k) for k in ("justify", "line_spacing", "letter_spacing", "box")}, True)
+    y = p.get("y", 0)
+    if p.get("baseline") is not None:
+        if p.get("y") is not None:
+            raise OpError("VALIDATION_ERROR", "give y (top of the layer) or baseline (y of the first baseline), not both")
+        y = float(p["baseline"]) - _baseline(layer)
+    layer.set_offsets(int(round(p.get("x", 0))), int(round(y)))
+    return _out(layer)
+
+
+@op("gimp.text.set", mutating=True)
+def text_set(p):
+    layer = find_layer(p["layer"])
+    if not isinstance(layer, Gimp.TextLayer):
+        raise OpError("VALIDATION_ERROR", f"layer '{layer.get_name()}' is not a text layer")
+    _apply(layer, p, False)
+    return _out(layer)
+
+
+@op("gimp.font.list", mutating=False)
+def font_list(p):
+    q = (p.get("query") or "").lower()
+    names = [n for n in _font_names() if q in n.lower()]
+    limit = int(p.get("limit", 50))
+    return {"fonts": names[:limit], "total": len(names)}
+"####
+priv const BRIDGE_7: str = r####""""gimp.select.* ops. Register handlers with @op from .util; names and params are
+fixed by the registry (blood/sumi/src/spec_data.blood)."""
+
+from .util import (Gimp, OpError, all_layers, channel_op, color, enum_value, find_layer, find_path,
+                   op, require_image, selection_out)
+
+
+def _feather(radius):
+    r = float(radius or 0)
+    Gimp.context_set_feather(r > 0)
+    if r > 0:
+        Gimp.context_set_feather_radius(r, r)
+
+
+def _shape(fn_name, p):
+    img = require_image()
+    _feather(p.get("feather", 0))
+    getattr(img, fn_name)(channel_op(p.get("op")), float(p["x"]), float(p["y"]),
+                          float(p["width"]), float(p["height"]))
+    return selection_out()
+
+
+@op("gimp.select.rect", mutating=True)
+def select_rect(p):
+    return _shape("select_rectangle", p)
+
+
+@op("gimp.select.ellipse", mutating=True)
+def select_ellipse(p):
+    return _shape("select_ellipse", p)
+
+
+@op("gimp.select.polygon", mutating=True)
+def select_polygon(p):
+    img = require_image()
+    pts = p["points"]
+    if len(pts) < 3:
+        raise OpError("VALIDATION_ERROR", "a polygon needs at least 3 points")
+    segs = []
+    for pt in pts:
+        segs += [float(pt[0]), float(pt[1])]
+    _feather(p.get("feather", 0))
+    img.select_polygon(channel_op(p.get("op")), segs)
+    return selection_out()
+
+
+def _sample_layer(p, merged):
+    if p.get("layer"):
+        return find_layer(p["layer"])
+    layers = all_layers()
+    if not layers:
+        raise OpError("INVALID_STATE", "the document has no layers")
+    if merged:
+        return layers[0]
+    sel = require_image().get_selected_layers()
+    return sel[0] if sel else layers[0]
+
+
+def _sampling(p):
+    merged = bool(p.get("sample_merged", False))
+    Gimp.context_set_sample_merged(merged)
+    Gimp.context_set_sample_threshold_int(int(p.get("threshold", 15)))
+    return merged
+
+
+@op("gimp.select.by_color", mutating=True)
+def select_by_color(p):
+    img = require_image()
+    merged = _sampling(p)
+    Gimp.context_set_sample_criterion(
+        enum_value(Gimp.SelectCriterion, p.get("criterion", "composite"), "criterion"))
+    drawable = _sample_layer(p, merged)
+    img.select_color(channel_op(p.get("op")), drawable, color(p["color"]))
+    return selection_out()
+
+
+@op("gimp.select.fuzzy", mutating=True)
+def select_fuzzy(p):
+    img = require_image()
+    merged = _sampling(p)
+    Gimp.context_set_sample_criterion(Gimp.SelectCriterion.COMPOSITE)
+    drawable = _sample_layer(p, merged)
+    x, y = float(p["x"]), float(p["y"])
+    if not merged:
+        _, ox, oy = drawable.get_offsets()
+        x, y = x - ox, y - oy
+    img.select_contiguous_color(channel_op(p.get("op")), drawable, x, y)
+    return selection_out()
+
+
+@op("gimp.select.alpha", mutating=True)
+def select_alpha(p):
+    img = require_image()
+    layer = find_layer(p["layer"])
+    img.select_item(channel_op(p.get("op")), layer)
+    return selection_out()
+
+
+@op("gimp.select.set", mutating=True)
+def select_set(p):
+    img = require_image()
+    action = p["action"]
+    fn = {"all": Gimp.Selection.all, "none": Gimp.Selection.none,
+          "invert": Gimp.Selection.invert}.get(action)
+    if fn is None:
+        raise OpError("VALIDATION_ERROR", f"unknown action '{action}'")
+    fn(img)
+    return selection_out()
+
+
+@op("gimp.select.modify", mutating=True)
+def select_modify(p):
+    img = require_image()
+    action = p["action"]
+    r = float(p.get("radius", 1))
+    if action == "sharpen":
+        Gimp.Selection.sharpen(img)
+    elif action == "feather":
+        Gimp.Selection.feather(img, r)
+    elif action == "grow":
+        Gimp.Selection.grow(img, int(round(r)))
+    elif action == "shrink":
+        Gimp.Selection.shrink(img, int(round(r)))
+    elif action == "border":
+        Gimp.Selection.border(img, int(round(r)))
+    else:
+        raise OpError("VALIDATION_ERROR", f"unknown action '{action}'")
+    return selection_out()
+
+
+@op("gimp.select.from_path", mutating=True)
+def select_from_path(p):
+    img = require_image()
+    img.select_item(channel_op(p.get("op")), find_path(p["path"]))
+    return selection_out()
+
+
+@op("gimp.select.bounds", mutating=False)
+def select_bounds(p):
+    return selection_out()
+"####
+priv const BRIDGE_8: str = r####""""gimp.path.* ops. Register handlers with @op from .util; names and params are
+fixed by the registry (blood/sumi/src/spec_data.blood)."""
+
+import math
+import re
+
+from .util import Gimp, OpError, inking, find_layer, find_path, op, require_image, target_of
+
+_ARITY = {"M": 2, "L": 2, "H": 1, "V": 1, "C": 6, "S": 4, "Q": 4, "T": 2, "A": 7, "Z": 0}
+_NUM = re.compile(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?")
+_FLAG = re.compile(r"[01]")
+_SPACE = re.compile(r"\s*")
+_COMMA = re.compile(r"\s*(?:,\s*)?")
+
+
+def _bad(d, message, **details):
+    raise OpError("VALIDATION_ERROR", message, dict(details, d=d[:200]))
+
+
+def _check_d(d):
+    """Parse SVG path data and return it respelled with every number separate. GIMP reads a missing
+    number as 0 and draws a spike to the corner, so anything short of a full segment is refused."""
+    if not isinstance(d, str) or not re.match(r"\s*[Mm]", d):
+        _bad(str(d), "invalid SVG path data; it must start with M, e.g. 'M 10 10 L 90 10 Z'")
+    out, i = [], _SPACE.match(d).end()
+    while i < len(d):
+        cmd = d[i]
+        need = _ARITY.get(cmd.upper())
+        if need is None:
+            _bad(d, f"invalid SVG path data: expected a command at '{d[i:i + 20]}'")
+        start = i = _SPACE.match(d, i + 1).end()
+        out.append(cmd)
+        count = 0
+        # One token at a time, so a number is never split in two to make up the count.
+        while need:
+            j = _COMMA.match(d, i).end() if count else i
+            # The two flags of an arc are single digits and need no separator (a1 1 0 01.5.5).
+            m = (_FLAG if need == 7 and count % 7 in (3, 4) else _NUM).match(d, j)
+            if not m:
+                break
+            value = float(m.group())
+            if not math.isfinite(value):
+                _bad(d, f"invalid SVG path data: {m.group()[:40]} is not a finite number")
+            out.append(repr(value) if need != 7 or count % 7 not in (3, 4) else m.group())
+            i = m.end()
+            count += 1
+        if need and (count == 0 or count % need):
+            end = re.compile(r"[MmLlHhVvCcSsQqTtAaZz]").search(d, start)
+            got = d[start:end.start() if end else len(d)].strip()[:80]
+            _bad(d, f"incomplete SVG path data: '{cmd}' takes {need} number(s) per segment, got '{got}'",
+                 command=cmd, numbers_per_segment=need)
+        i = _SPACE.match(d, i).end()
+    return " ".join(out)
+
+
+@op("gimp.path.new", mutating=True)
+def path_new(p):
+    img = require_image()
+    d = p["d"]
+    spelled = _check_d(d)
+    w, h = img.get_width(), img.get_height()
+    svg = (f'<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" '
+           f'viewBox="0 0 {w} {h}"><path id="sumi-path" d="{spelled}"/></svg>')
+    before = {x.get_id() for x in img.get_paths()}
+    try:
+        res = img.import_paths_from_string(svg, -1, False, False)
+    except Exception as e:
+        raise OpError("VALIDATION_ERROR", f"cannot parse path data: {e}", {"d": d})
+    new = [x for x in img.get_paths() if x.get_id() not in before]
+    if not res[0] or not new:
+        for x in new:
+            img.remove_path(x)
+        raise OpError("VALIDATION_ERROR", "cannot parse path data", {"d": d})
+    for extra in new[1:]:
+        img.remove_path(extra)
+    new[0].set_name(p["name"])
+    return {"path": new[0].get_name()}
+
+
+@op("gimp.path.delete", mutating=True)
+def path_delete(p):
+    img = require_image()
+    path = find_path(p["path"])
+    name = path.get_name()
+    img.remove_path(path)
+    return {"deleted": name}
+
+
+@op("gimp.path.stroke", mutating=True)
+def path_stroke(p):
+    path = find_path(p["path"])
+    layer = find_layer(p["layer"])
+    target_of(layer, {})
+    c = inking(p.get("color", "#000000"), "colour")
+    Gimp.context_set_foreground(c)
+    Gimp.context_set_opacity(100.0 * float(c.get_rgba()[3]))
+    Gimp.context_set_line_width(float(p.get("width", 2)))
+    Gimp.context_set_antialias(bool(p.get("antialias", True)))
+    Gimp.context_set_stroke_method(Gimp.StrokeMethod.LINE)
+    layer.edit_stroke_item(path)
+    return {"layer": layer.get_name()}
+"####
+priv const BRIDGE_9: str = r####""""gimp.draw.* ops. Register handlers with @op from .util; names and params are
+fixed by the registry (blood/sumi/src/spec_data.blood)."""
+
+import difflib
+import glob
+import os
+import re
+
+from .ops_color import css_color as color
+from .util import (Gegl, Gimp, OpError, alpha_of, enum_value, find_layer, inking, layer_mode, layer_out, op, require_image,
+                   target_of)
+
+_DEFAULT_BRUSH = "2. Hardness 100"
+
+
+def _close(name, names):
+    return difflib.get_close_matches(name, names, n=8, cutoff=0.4)
+
+
+def _resource(cls, lister, name, what):
+    res = cls.get_by_name(name)
+    if res is None:
+        names = [r.get_name() for r in lister("")]
+        raise OpError("NOT_FOUND", f"{what} '{name}' does not exist",
+                      {"close": _close(name, names), "total": len(names)})
+    return res
+
+
+_random_cache = None
+
+
+def _random_brushes():
+    """Names of the image pipes that pick cells at random or in turn: GIMP offers no seed or reset,
+    and its turn carries over from one stroke to the next. The PDB does not tell a pipe's selection
+    modes, so they are read from the .gih headers on GIMP's brush path."""
+    global _random_cache
+    if _random_cache is None:
+        _random_cache = set()
+        for base in (Gimp.gimprc_query("brush-path") or "").split(os.pathsep):
+            for path in glob.glob(os.path.join(glob.escape(base), "**", "*.gih"), recursive=True) if base else []:
+                try:
+                    with open(path, "rb") as f:
+                        name, params = (f.readline(4096).decode("utf-8", "replace").strip() for _ in range(2))
+                except OSError:
+                    continue
+                # angular, velocity, pressure and tilt follow from the stroke itself
+                if any(t.startswith("sel") and t.split(":")[-1] in ("random", "incremental") for t in params.split()):
+                    _random_cache.add(name)
+    return _random_cache
+
+
+def _is_random(name):
+    # GIMP renames a clashing brush to "name #2"; a file's own name may end like that too.
+    return name in _random_brushes() or re.sub(r" #\d+$", "", name) in _random_brushes()
+
+
+@op("gimp.brush.list", mutating=False)
+def brush_list(p):
+    q = (p.get("query") or "").lower()
+    brushes = {b.get_name(): b for b in Gimp.brushes_get_list("")}
+    names = sorted(n for n in brushes if q in n.lower())
+    names, total = names[:int(p.get("limit", 50))], len(names)
+    return {"brushes": names, "total": total, "random": [n for n in names if _is_random(n)],
+            "spacing": {n: brushes[n].get_spacing() for n in names}}
+
+
+def _percent(p, default=100.0):
+    v = p.get("opacity")
+    return float(default if v is None else v)
+
+
+def _set_paint_context(p):
+    Gimp.context_set_opacity(_percent(p))
+    Gimp.context_set_paint_mode(layer_mode(p.get("mode")))
+    Gimp.context_set_antialias(True)
+
+
+def _ensure_alpha(layer):
+    if not layer.has_alpha():
+        layer.add_alpha()
+
+
+def _local(layer, x, y):
+    """Image coordinates -> layer-relative coordinates."""
+    _ok, ox, oy = layer.get_offsets()
+    return float(x) - ox, float(y) - oy
+
+
+def _point(v, what):
+    if not isinstance(v, (list, tuple)) or len(v) != 2 or not all(
+            isinstance(c, (int, float)) and not isinstance(c, bool) for c in v):
+        raise OpError("VALIDATION_ERROR", f"{what} must be [x, y]")
+    return float(v[0]), float(v[1])
+
+
+@op("gimp.draw.fill", mutating=True)
+def draw_fill(p):
+    layer = find_layer(p["layer"])
+    target = target_of(layer, p)
+    kind = p.get("fill") or "color"
+    _set_paint_context(p)
+    if kind == "color":
+        if p.get("color") is None:
+            raise OpError("VALIDATION_ERROR", "fill:color needs a 'color'",
+                          {"fix": "pass color, or fill: white|transparent|pattern"})
+        c = inking(p["color"], "colour")
+        Gimp.context_set_foreground(c)
+        # GIMP fills with the colour's RGB only: carry its alpha through the fill opacity.
+        Gimp.context_set_opacity(_percent(p) * alpha_of(c))
+        fill = Gimp.FillType.FOREGROUND
+    elif kind == "white":
+        fill = Gimp.FillType.WHITE
+    elif kind == "transparent":
+        if target is not layer:
+            raise OpError("VALIDATION_ERROR", "a mask has no transparency", {"fix": "fill it with black to hide"})
+        _ensure_alpha(layer)
+        fill = Gimp.FillType.TRANSPARENT
+    elif kind == "pattern":
+        if not p.get("pattern"):
+            raise OpError("VALIDATION_ERROR", "fill:pattern needs a 'pattern' name")
+        Gimp.context_set_pattern(_resource(Gimp.Pattern, Gimp.patterns_get_list, p["pattern"], "pattern"))
+        fill = Gimp.FillType.PATTERN
+    else:
+        raise OpError("VALIDATION_ERROR", f"unknown fill '{kind}'")
+    target.edit_fill(fill)
+    return layer_out(layer)
+
+
+@op("gimp.draw.clear", mutating=True)
+def draw_clear(p):
+    layer = find_layer(p["layer"])
+    target_of(layer, {})
+    _ensure_alpha(layer)
+    Gimp.context_set_opacity(100.0)
+    Gimp.context_set_paint_mode(Gimp.LayerMode.NORMAL)
+    layer.edit_clear()
+    return layer_out(layer)
+
+
+_SHAPES = {
+    "linear": "LINEAR", "bilinear": "BILINEAR", "radial": "RADIAL", "square": "SQUARE",
+    "conical_symmetric": "CONICAL_SYMMETRIC", "conical_asymmetric": "CONICAL_ASYMMETRIC",
+    "shapeburst_angular": "SHAPEBURST_ANGULAR", "shapeburst_spherical": "SHAPEBURST_SPHERICAL",
+    "shapeburst_dimpled": "SHAPEBURST_DIMPLED", "spiral_clockwise": "SPIRAL_CLOCKWISE",
+    "spiral_anticlockwise": "SPIRAL_ANTICLOCKWISE",
+}
+
+
+@op("gimp.draw.gradient", mutating=True)
+def draw_gradient(p):
+    layer = find_layer(p["layer"])
+    target = target_of(layer, p)
+    colors, gname = p.get("colors"), p.get("gradient")
+    if (colors is None) == (gname is None):
+        raise OpError("VALIDATION_ERROR", "give exactly one of 'colors' (two or more) or 'gradient' (name)")
+    positions = None
+    if p.get("positions") is not None:
+        positions = _positions(p["positions"], colors)
+    shape = p.get("shape") or "linear"
+    if shape not in _SHAPES:
+        raise OpError("VALIDATION_ERROR", f"unknown shape '{shape}'", {"shapes": sorted(_SHAPES)})
+    gtype = getattr(Gimp.GradientType, _SHAPES[shape])
+    repeat = enum_value(Gimp.RepeatMode, p.get("repeat") or "none", "repeat mode")
+    x1, y1 = _local(layer, *_point(p["start"], "start"))
+    x2, y2 = _local(layer, *_point(p["end"], "end"))
+    _set_paint_context(p)
+    tmp = None
+    try:
+        if colors is None:
+            Gimp.context_set_gradient(_resource(Gimp.Gradient, Gimp.gradients_get_list, gname, "gradient"))
+        else:
+            if len(colors) < 2:
+                raise OpError("VALIDATION_ERROR", "colors needs at least two colours")
+            stops = [color(c) for c in colors]
+            if len(stops) == 2 and all(alpha_of(c) >= 0.999 for c in stops):
+                Gimp.context_set_foreground(stops[0])
+                Gimp.context_set_background(stops[1])
+                Gimp.context_set_gradient_fg_bg_rgb()
+            else:
+                # FG-to-BG gradients have two ends and ignore alpha.
+                tmp = Gimp.Gradient.new("sumi-tmp-gradient")
+                _set_stops(tmp, stops, positions or [i / (len(stops) - 1) for i in range(len(stops))])
+                Gimp.context_set_gradient(tmp)
+        Gimp.context_set_gradient_repeat_mode(repeat)
+        Gimp.context_set_gradient_reverse(bool(p.get("reverse", False)))
+        target.edit_gradient_fill(gtype, 0.0, False, 1, 0.2, False, x1, y1, x2, y2)
+    finally:
+        if tmp is not None:
+            tmp.delete()
+    return layer_out(layer)
+
+
+def _positions(positions, colors):
+    ok = (colors is not None and isinstance(positions, list) and len(positions) == len(colors) and len(positions) >= 2
+          and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in positions)
+          and positions[0] == 0 and positions[-1] == 1 and all(a < b for a, b in zip(positions, positions[1:])))
+    if not ok:
+        raise OpError("VALIDATION_ERROR",
+                      "positions needs one number per colour, strictly ascending, the first 0 and the last 1",
+                      {"positions": positions, "colors": None if colors is None else len(colors)})
+    return [float(v) for v in positions]
+
+
+def _set_stops(gradient, stops, positions):
+    """Turn a new one-segment gradient into one segment between each pair of neighbouring stops."""
+    for i, pos in enumerate(positions[1:-1]):
+        # Splitting the last segment at its midpoint places a boundary without GIMP's handle clamping.
+        gradient.segment_set_middle_pos(i, pos)
+        gradient.segment_range_split_midpoint(i, i)
+    for i, (left, right) in enumerate(zip(stops, stops[1:])):
+        gradient.segment_set_left_color(i, left)
+        gradient.segment_set_right_color(i, right)
+
+
+@op("gimp.draw.stroke_selection", mutating=True)
+def draw_stroke_selection(p):
+    layer = find_layer(p["layer"])
+    target_of(layer, {})
+    img = require_image()
+    if not Gimp.Selection.bounds(img)[1]:
+        raise OpError("INVALID_STATE", "there is no selection to stroke",
+                      {"fix": "make one with gimp.select.* first"})
+    c = inking(p.get("color") or "#000000", "colour")
+    Gimp.context_set_foreground(c)
+    Gimp.context_set_line_width(float(p.get("width", 2)))
+    Gimp.context_set_stroke_method(Gimp.StrokeMethod.LINE)
+    Gimp.context_set_antialias(True)
+    Gimp.context_set_opacity(100.0 * alpha_of(c))
+    Gimp.context_set_paint_mode(Gimp.LayerMode.NORMAL)
+    layer.edit_stroke_selection()
+    return layer_out(layer)
+
+
+def _flat_points(pts, what):
+    if not isinstance(pts, list) or not pts:
+        raise OpError("VALIDATION_ERROR", f"{what} must be a non-empty [[x,y],...]")
+    out = []
+    for pt in pts:
+        x, y = _point(pt, "each point")
+        out += [x, y]
+    if len(pts) == 1:
+        out += out  # GIMP wants a segment; a zero-length one paints a dab
+    return out
+
+
+class _Brush:
+    """Applies brush settings to the context, skipping the calls that would change nothing."""
+
+    def __init__(self):
+        self.brushes = {}
+        self.applied = None
+
+    def use(self, name, size, hardness, spacing=None, angle=None):
+        key = (name, size, hardness, spacing, angle)
+        if key == self.applied:
+            return
+        brush = self.brushes.get(name)
+        if brush is None:
+            brush = _resource(Gimp.Brush, Gimp.brushes_get_list, name, "brush") if name \
+                else Gimp.Brush.get_by_name(_DEFAULT_BRUSH)
+            self.brushes[name] = brush
+        if brush is not None:
+            Gimp.context_set_brush(brush)
+        Gimp.context_set_brush_size(float(size))
+        if hardness is None:
+            Gimp.context_set_brush_default_hardness()
+        else:
+            Gimp.context_set_brush_hardness(float(hardness))
+        if spacing is None:
+            Gimp.context_set_brush_default_spacing()
+        else:
+            Gimp.context_set_brush_spacing(float(spacing) / 100.0)
+        Gimp.context_set_brush_angle(float(angle or 0.0))
+        self.applied = key
+
+
+@op("gimp.draw.paint", mutating=True)
+def draw_paint(p):
+    layer = find_layer(p["layer"])
+    target = target_of(layer, p)
+    batch = p.get("strokes")
+    if (batch is None) == (p.get("points") is None):
+        raise OpError("VALIDATION_ERROR", "give exactly one of 'points' or 'strokes'")
+    if batch is not None and (not isinstance(batch, list) or not batch):
+        raise OpError("VALIDATION_ERROR", "strokes must be a non-empty list")
+    shared = {k: p.get(k) for k in ("points", "size", "opacity", "color", "hardness", "brush", "spacing", "angle")}
+    strokes = []
+    for i, s in enumerate(batch if batch is not None else [{}]):
+        s = dict(shared, **{k: v for k, v in s.items() if v is not None})
+        strokes.append((_flat_points(s["points"], "points" if batch is None else f"strokes[{i}].points"), s))
+    tool = p.get("tool") or "paintbrush"
+    if tool not in ("paintbrush", "pencil", "airbrush", "eraser"):
+        raise OpError("VALIDATION_ERROR", f"unknown tool '{tool}'")
+    if tool == "eraser":
+        if target is not layer:
+            raise OpError("VALIDATION_ERROR", "the eraser does not work on a mask",
+                          {"fix": "paint it black to hide, white to show"})
+        _ensure_alpha(layer)
+    _set_paint_context(p)
+    Gimp.context_set_dynamics_name("Dynamics Off")
+    brush, colors, paint = _Brush(), {}, None
+    for points, s in strokes:
+        css = s["color"] or "#000000"
+        if css not in colors:
+            colors[css] = color(css) if tool == "eraser" else inking(css, "colour")
+        opacity = _percent(s) * alpha_of(colors[css])
+        if paint != (css, opacity):
+            Gimp.context_set_foreground(colors[css])
+            Gimp.context_set_opacity(opacity)
+            paint = (css, opacity)
+        brush.use(s["brush"], 10 if s["size"] is None else s["size"], s["hardness"], s["spacing"], s["angle"])
+        if tool == "paintbrush":
+            Gimp.paintbrush(target, 0.0, points, Gimp.PaintApplicationMode.CONSTANT, 0.0)
+        elif tool == "pencil":
+            Gimp.pencil(target, points)
+        elif tool == "airbrush":
+            Gimp.airbrush(target, 50.0, points)
+        else:
+            soft = Gimp.context_get_brush_hardness() < 1.0
+            mode = Gimp.BrushApplicationMode.SOFT if soft else Gimp.BrushApplicationMode.HARD
+            Gimp.eraser(layer, points, mode, Gimp.PaintApplicationMode.CONSTANT)
+    return layer_out(layer)
+
+
+def _heal_needs_pixels(layer, points, size):
+    """Healing blends with the pixels under the brush: on a layer with none it paints nothing yet reports success."""
+    if not layer.has_alpha():
+        return
+    _ok, ox, oy = layer.get_offsets()
+    pad = float(size) + 2
+    x0, y0 = int(max(0, min(points[0::2]) - pad - ox)), int(max(0, min(points[1::2]) - pad - oy))
+    x1 = int(min(layer.get_width(), max(points[0::2]) + pad - ox))
+    y1 = int(min(layer.get_height(), max(points[1::2]) + pad - oy))
+    if x1 <= x0 or y1 <= y0:
+        return
+    rect = Gegl.Rectangle.new(x0, y0, x1 - x0, y1 - y0)
+    if not any(layer.get_buffer().get(rect, 1.0, "A u8", Gegl.AbyssPolicy.NONE)):
+        raise OpError("VALIDATION_ERROR", f"layer '{layer.get_name()}' is fully transparent under the stroke, and healing blends with "
+                      "the pixels under the brush, so it would paint nothing",
+                      {"fix": "heal on a layer that has the pixels (a gimp.layer.duplicate of the source layer), or use heal: false to paint a copy "
+                              "onto a transparent layer; GIMP's heal has no sample-merged option"})
+
+
+@op("gimp.draw.clone", mutating=True)
+def draw_clone(p):
+    layer = find_layer(p["layer"])
+    source = find_layer(p["source_layer"]) if p.get("source_layer") else layer
+    for item in (layer, source):
+        if item.is_group():
+            raise OpError("VALIDATION_ERROR", f"'{item.get_name()}' is a group; clone from and onto layers")
+    points = _flat_points(p.get("points"), "points")
+    sx, sy = _point(p["source"], "source")
+    _ok, ox, oy = source.get_offsets()
+    if not (ox <= sx < ox + source.get_width() and oy <= sy < oy + source.get_height()):
+        raise OpError("VALIDATION_ERROR", f"source {sx:g},{sy:g} is outside layer '{source.get_name()}', which covers "
+                      f"x {ox}..{ox + source.get_width() - 1}, y {oy}..{oy + source.get_height() - 1}",
+                      {"bounds": [ox, oy, source.get_width(), source.get_height()]})
+    if p.get("heal"):
+        _heal_needs_pixels(layer, points, p.get("size", 20))
+    _set_paint_context(p)
+    Gimp.context_set_dynamics_name("Dynamics Off")
+    _Brush().use(p.get("brush"), p.get("size", 20), p.get("hardness"))
+    # Strokes and source are both image coordinates, whatever the layer offsets.
+    if p.get("heal"):
+        ok = Gimp.heal(layer, source, sx, sy, points)
+    else:
+        ok = Gimp.clone(layer, source, Gimp.CloneType.IMAGE, sx, sy, points)
+    if not ok:
+        raise OpError("HOST_ERROR", Gimp.get_pdb().get_last_error() or "GIMP could not clone")
+    return layer_out(layer)
+"####
+priv const BRIDGE_10: str = r####""""gimp.filter.* ops.
+
+GEGL operations are applied through Gimp.DrawableFilter. Operations that read or write files,
+run scripts, or touch the display are refused (is_refused): the rules are by name and by property
+type, so a renamed or newly installed op with a file-path property is refused as well.
+"""
+
+import difflib
+import math
+import re
+
+from gi.repository import GObject
+
+from .ops_color import css_color as color
+from .util import Gegl, Gimp, OpError, color_hex, find_layer, layer_mode, op, target_of
+
+_DENY_NAME = re.compile(
+    r"^(?:gegl:)?(?:"
+    r".*-(?:load|save)"                       # every loader and saver
+    r"|load|save|ff-.*|v4l2?"                 # generic loader/saver, ffmpeg, video capture
+    r"|gluas|ctx-script|gegl"                 # script / graph-description interpreters
+    r"|open-buffer|write-buffer|buffer-sink|buffer-source|copy-buffer|cache"
+    r"|pixbuf|save-pixbuf|display|sdl3-display"
+    r")$")
+_FILE_PROP_TYPES = ("ParamFilePath", "ParamUri")
+_FILE_PROP_NAMES = {"path", "uri", "url", "file", "filename", "src", "directory"}
+
+_inited = False
+_catalog = None   # sorted names of usable ops
+# PyGObject crashes in the cyclic GC when pspec lists or per-access enum classes are freed, so
+# both are cached for the life of the process.
+_PROPS = {}
+_ENUMS = {}
+
+
+def _init():
+    global _inited
+    if not _inited:
+        Gegl.init(None)
+        _inited = True
+
+
+def _all_ops():
+    _init()
+    return set(Gegl.list_operations())
+
+
+def refusal(name):
+    """Why `name` may not be applied, or None. Pure name rule plus property types."""
+    if _DENY_NAME.match(name):
+        return "operations that load or save files, run scripts or use the display are refused"
+    for ps in _props(name).values():
+        if type(ps).__name__ in _FILE_PROP_TYPES or (
+                ps.value_type.name == "gchararray" and ps.name in _FILE_PROP_NAMES):
+            return f"property '{ps.name}' takes a file path"
+    return None
+
+
+def is_refused(name):
+    return refusal(name) is not None
+
+
+_APPLICABLE = {}   # op name -> whether GIMP accepts it as a drawable filter
+
+
+def _gimp_accepts(name, layer=None):
+    """GIMP refuses many GEGL ops as layer filters (composers, generators, geometry, gegl:threshold,
+    ...): Gimp.DrawableFilter.new then returns NULL. Probe once per op and cache."""
+    if name in _APPLICABLE:
+        return _APPLICABLE[name]
+    scratch = None
+    if layer is None:
+        scratch = Gimp.Image.new(1, 1, Gimp.ImageBaseType.RGB)
+        layer = Gimp.Layer.new(scratch, "probe", 1, 1, Gimp.ImageType.RGBA_IMAGE, 100, Gimp.LayerMode.NORMAL)
+        scratch.insert_layer(layer, None, 0)
+    try:
+        flt = Gimp.DrawableFilter.new(layer, name, name)
+        ok = flt is not None
+        if ok:
+            flt.delete()
+    except Exception:
+        ok = False
+    finally:
+        if scratch is not None:
+            scratch.delete()
+    _APPLICABLE[name] = ok
+    return ok
+
+
+def _not_applicable(name):
+    return OpError(
+        "VALIDATION_ERROR",
+        f"GIMP cannot apply '{name}' as a layer filter (it composes, generates or transforms rather than "
+        "filtering pixels in place)",
+        {"op": name, "fix": "gimp.filter.list lists only ops GIMP can apply; for thresholds, posterize, levels and "
+                              "geometry use gimp.color.*, gimp.layer.transform or gimp.pdb.run (e.g. "
+                              "gimp-drawable-threshold, gimp-drawable-posterize)"})
+
+
+def _usable():
+    global _catalog
+    if _catalog is None:
+        node = Gegl.Node()
+        candidates = []
+        for n in sorted(_all_ops()):
+            if is_refused(n):
+                continue
+            try:
+                if node.create_child(n).has_pad("output"):
+                    candidates.append(n)
+            except Exception:
+                continue
+        scratch = Gimp.Image.new(1, 1, Gimp.ImageBaseType.RGB)
+        layer = Gimp.Layer.new(scratch, "probe", 1, 1, Gimp.ImageType.RGBA_IMAGE, 100, Gimp.LayerMode.NORMAL)
+        scratch.insert_layer(layer, None, 0)
+        try:
+            _catalog = [n for n in candidates if _gimp_accepts(n, layer)]
+        finally:
+            scratch.delete()
+    return _catalog
+
+
+def _check_op(name):
+    if not isinstance(name, str) or not name:
+        raise OpError("VALIDATION_ERROR", "op must be a GEGL operation name such as gegl:gaussian-blur")
+    why = None
+    if _DENY_NAME.match(name):
+        why = refusal(name)
+    elif name in _all_ops():
+        why = refusal(name)
+    else:
+        raise OpError("NOT_FOUND", f"GEGL operation '{name}' does not exist",
+                      {"close": difflib.get_close_matches(name, sorted(_all_ops()), n=8, cutoff=0.4),
+                       "fix": "gimp.filter.list {query} finds operations"})
+    if why:
+        raise OpError("PERMISSION_DENIED", f"GEGL operation '{name}' is refused: {why}", {"op": name})
+
+
+def _props(name):
+    if name not in _PROPS:
+        lst = Gegl.Operation.list_properties(name)
+        _PROPS[name] = (lst, {ps.name: ps for ps in lst})
+    return _PROPS[name][1]
+
+
+def _kind(ps):
+    cls = type(ps).__name__
+    vt = ps.value_type.name
+    if cls == "ParamSeed":
+        return "seed"
+    if vt == "gboolean":
+        return "boolean"
+    if vt in ("gint", "guint", "glong", "gulong", "gint64", "guint64"):
+        return "int"
+    if vt in ("gdouble", "gfloat"):
+        return "double"
+    if vt == "gchararray":
+        return "string"
+    if vt == "GeglColor":
+        return "color"
+    if cls == "ParamCurve":
+        return "curve"
+    if cls == "ParamPath":
+        return "path"
+    if ps.value_type.is_a(GObject.TYPE_ENUM):
+        return "enum"
+    return "other"
+
+
+def _enum_members(ps):
+    """nick -> enum member, built once per enum type."""
+    key = ps.value_type.name
+    if key not in _ENUMS:
+        _ENUMS[key] = {m.name.lower().replace("_", "-"): m for m in ps.enum_class}
+    return _ENUMS[key]
+
+
+def _default(ps):
+    try:
+        d = ps.get_default_value()
+    except Exception:
+        return None
+    kind = _kind(ps)
+    if kind == "color":
+        return color_hex(d) if d is not None else None
+    if kind == "enum":
+        return str(getattr(d, "name", d)).lower().replace("_", "-")
+    if isinstance(d, (bool, int, float, str)) or d is None:
+        return d
+    return None
+
+
+def _convert(name, ps, value, op_name=""):
+    kind = _kind(ps)
+    bad = lambda what: OpError("VALIDATION_ERROR", f"property '{name}' expects {what}, got {value!r}")  # noqa: E731
+    if kind == "boolean":
+        if not isinstance(value, bool):
+            raise bad("true or false")
+        return value
+    if kind in ("int", "seed", "double"):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise bad("a number")
+        if kind != "double":
+            if value != int(value):
+                raise bad("an integer")
+            value = int(value)
+        lo, hi = getattr(ps, "minimum", None), getattr(ps, "maximum", None)
+        if (lo is not None and value < lo) or (hi is not None and value > hi):
+            raise OpError("VALIDATION_ERROR", f"property '{name}' = {value} is outside {lo}..{hi}, the range GEGL allows for it in {op_name or 'this filter'}",
+                          {"minimum": lo, "maximum": hi,
+                           "fix": "that limit is GEGL's, not sumi's: scale the layer down, apply the filter with a proportionally smaller value, then scale back up"})
+        return float(value) if kind == "double" else value
+    if kind == "string":
+        if not isinstance(value, str):
+            raise bad("a string")
+        return value
+    if kind == "color":
+        if not isinstance(value, str):
+            raise bad("a CSS colour string")
+        return color(value)
+    if kind == "enum":
+        members = _enum_members(ps)
+        if isinstance(value, str):
+            key = value.strip().lower().replace("_", "-")
+            if key in members:
+                return members[key]
+        elif isinstance(value, int) and not isinstance(value, bool):
+            for m in members.values():
+                if m.value == value:
+                    return m
+        raise OpError("VALIDATION_ERROR", f"property '{name}' = {value!r} is not one of the allowed values",
+                      {"values": sorted(members)})
+    raise OpError("VALIDATION_ERROR", f"property '{name}' cannot be set from JSON (type {ps.value_type.name})")
+
+
+@op("gimp.filter.apply", mutating=True)
+def filter_apply(p):
+    name = p["op"]
+    _check_op(name)
+    layer = find_layer(p["layer"])
+    target = target_of(layer, p)
+    _check_not_emptying(name)
+    specs = _props(name)
+    raw = p.get("props") or {}
+    if not isinstance(raw, dict):
+        raise OpError("VALIDATION_ERROR", "props must be an object")
+    values = {}
+    for key, value in raw.items():
+        canon = key if key in specs else str(key).replace("_", "-")
+        if canon not in specs:
+            raise OpError("VALIDATION_ERROR", f"{name} has no property '{key}'",
+                          {"properties": {n: _kind(s) for n, s in specs.items() if _kind(s) != "other"}})
+        values[canon] = _convert(canon, specs[canon], value, name)
+    before = _bounds(layer)
+    try:
+        flt = Gimp.DrawableFilter.new(target, name, name)
+    except TypeError:
+        flt = None
+    if flt is None:
+        _APPLICABLE[name] = False
+        raise _not_applicable(name)
+    try:
+        cfg = flt.get_config()
+        for canon, value in values.items():
+            cfg.set_property(canon, value)
+        opacity = p.get("opacity")
+        flt.set_opacity((100.0 if opacity is None else float(opacity)) / 100.0)
+        # "normal" means the filter's output replaces the layer (colour-to-alpha etc. need that).
+        mode = p.get("mode") or "normal"
+        flt.set_blend_mode(Gimp.LayerMode.REPLACE if mode == "normal" else layer_mode(mode))
+        target.merge_filter(flt)
+    finally:
+        if flt.is_valid():
+            flt.delete()
+    after = _bounds(layer)
+    return dict(after, layer=layer.get_name(), op=name, resized=after != before)
+
+
+def _bounds(layer):
+    _ok, x, y = layer.get_offsets()
+    return {"x": x, "y": y, "width": layer.get_width(), "height": layer.get_height()}
+
+
+_TRIALS = {}   # op name -> "same", "resized", "empty" or None (cannot be tried)
+
+
+def _trial(name):
+    """What applying `name` with its defaults does to a test layer's bounds."""
+    if name not in _TRIALS:
+        scratch = Gimp.Image.new(128, 128, Gimp.ImageBaseType.RGB)
+        try:
+            scratch.undo_disable()
+            layer = Gimp.Layer.new(scratch, "probe", 64, 48, Gimp.ImageType.RGBA_IMAGE, 100, Gimp.LayerMode.NORMAL)
+            scratch.insert_layer(layer, None, 0)
+            layer.set_offsets(32, 40)
+            layer.fill(Gimp.FillType.WHITE)
+            before = _bounds(layer)
+            flt = Gimp.DrawableFilter.new(layer, name, name)
+            flt.set_blend_mode(Gimp.LayerMode.REPLACE)
+            layer.merge_filter(flt)
+            after = _bounds(layer)
+            _TRIALS[name] = ("empty" if not (after["width"] and after["height"])
+                             else "resized" if after != before else "same")
+        except Exception:
+            _TRIALS[name] = None
+        finally:
+            scratch.delete()
+    return _TRIALS[name]
+
+
+def _check_not_emptying(name):
+    if _trial(name) == "empty":
+        raise OpError("VALIDATION_ERROR",
+                      f"'{name}' needs a second input that a layer filter cannot give it: it would empty the layer",
+                      {"op": name, "fix": "use another op; gimp.filter.list finds them"})
+
+
+@op("gimp.filter.list", mutating=False)
+def filter_list(p):
+    q = (p.get("query") or "").lower()
+    limit = p.get("limit")
+    limit = 100 if limit is None else int(limit)
+    ops = [n for n in _usable() if q in n.lower()]
+    return {"ops": ops[:limit] if limit >= 0 else ops, "total": len(ops)}
+
+
+@op("gimp.filter.describe", mutating=False)
+def filter_describe(p):
+    name = p["op"]
+    _check_op(name)
+    if not _gimp_accepts(name):
+        raise _not_applicable(name)
+    props = []
+    for pname, ps in _props(name).items():
+        kind = _kind(ps)
+        d = {"name": pname, "type": kind, "default": _default(ps), "blurb": ps.get_blurb() or ""}
+        for attr, key in (("minimum", "minimum"), ("maximum", "maximum"),
+                          ("ui_minimum", "ui_minimum"), ("ui_maximum", "ui_maximum")):
+            if kind in ("int", "double", "seed") and hasattr(ps, attr):
+                d[key] = getattr(ps, attr)
+        if kind == "seed":
+            d["unset"] = f"{d['default']}, not random: give another number for another pattern"
+        if kind == "enum":
+            d["enum"] = list(_enum_members(ps))
+        if kind in ("int", "double", "seed", "boolean", "string", "color", "enum"):
+            props.append(d)
+    _check_not_emptying(name)
+    trial = _trial(name)
+    return dict({} if trial is None else {"resizes_with_defaults": trial == "resized"}, **{
+        "op": name,
+        "description": Gegl.Operation.get_key(name, "description") or "",
+        "title": Gegl.Operation.get_key(name, "title") or "",
+        "categories": Gegl.Operation.get_key(name, "categories") or "",
+        "properties": props,
+    })
+"####
+priv const BRIDGE_11: str = r####""""gimp.color.* ops. All of them respect the selection."""
+
+from .util import Gimp, OpError, color, find_layer, layer_out, op, target_of
+
+css_color = color  # kept for importers
+
+_CHANNELS = {
+    "value": "VALUE", "red": "RED", "green": "GREEN", "blue": "BLUE", "alpha": "ALPHA",
+}
+_DESAT = {
+    "luminance": "LUMINANCE", "luma": "LUMA", "lightness": "LIGHTNESS", "average": "AVERAGE",
+    "value": "VALUE",
+}
+
+
+def _channel(name):
+    name = name or "value"
+    if name not in _CHANNELS:
+        raise OpError("VALIDATION_ERROR", f"unknown channel '{name}'", {"channels": sorted(_CHANNELS)})
+    return getattr(Gimp.HistogramChannel, _CHANNELS[name])
+
+
+def _num(p, key, default):
+    v = p.get(key)
+    return float(default if v is None else v)
+
+
+@op("gimp.color.adjust", mutating=True)
+def color_adjust(p):
+    layer = find_layer(p["layer"])
+    target_of(layer, {})
+    if p.get("brightness") is not None or p.get("contrast") is not None:
+        layer.brightness_contrast(_num(p, "brightness", 0), _num(p, "contrast", 0))
+    if any(p.get(k) is not None for k in ("hue", "saturation", "lightness")):
+        layer.hue_saturation(Gimp.HueRange.ALL, _num(p, "hue", 0), _num(p, "lightness", 0),
+                             _num(p, "saturation", 0), 0.0)
+    return layer_out(layer)
+
+
+@op("gimp.color.levels", mutating=True)
+def color_levels(p):
+    layer = find_layer(p["layer"])
+    target_of(layer, {})
+    lo, hi = _num(p, "low_input", 0), _num(p, "high_input", 1)
+    olo, ohi = _num(p, "low_output", 0), _num(p, "high_output", 1)
+    gamma = _num(p, "gamma", 1)
+    if not 0.0 <= lo < hi <= 1.0 or not 0.0 <= olo <= ohi <= 1.0:
+        raise OpError("VALIDATION_ERROR", "levels need 0 <= low_input < high_input <= 1 and 0 <= low_output <= high_output <= 1")
+    if not 0.1 <= gamma <= 10.0:
+        raise OpError("VALIDATION_ERROR", "gamma must be between 0.1 and 10")
+    layer.levels(_channel(p.get("channel")), lo, hi, True, gamma, olo, ohi, True)
+    return layer_out(layer)
+
+
+@op("gimp.color.curves", mutating=True)
+def color_curves(p):
+    layer = find_layer(p["layer"])
+    target_of(layer, {})
+    pts = p.get("points")
+    flat = []
+    last_x = None
+    for pt in pts or []:
+        if not isinstance(pt, (list, tuple)) or len(pt) != 2:
+            raise OpError("VALIDATION_ERROR", "points must be [[in,out],...]")
+        x, y = float(pt[0]), float(pt[1])
+        if not (0.0 <= x <= 1.0 and 0.0 <= y <= 1.0):
+            raise OpError("VALIDATION_ERROR", f"curve point [{x}, {y}] is outside 0-1")
+        if last_x is not None and x < last_x:
+            raise OpError("VALIDATION_ERROR", "curve points must be sorted by input value")
+        last_x = x
+        flat += [x, y]
+    if len(flat) < 4:
+        raise OpError("VALIDATION_ERROR", "curves need at least two points")
+    layer.curves_spline(_channel(p.get("channel")), flat)
+    return layer_out(layer)
+
+
+@op("gimp.color.desaturate", mutating=True)
+def color_desaturate(p):
+    layer = find_layer(p["layer"])
+    target_of(layer, {})
+    mode = p.get("mode") or "luminance"
+    if mode not in _DESAT:
+        raise OpError("VALIDATION_ERROR", f"unknown mode '{mode}'", {"modes": sorted(_DESAT)})
+    layer.desaturate(getattr(Gimp.DesaturateMode, _DESAT[mode]))
+    return layer_out(layer)
+
+
+@op("gimp.color.invert", mutating=True)
+def color_invert(p):
+    layer = find_layer(p["layer"])
+    target_of(layer, {})
+    layer.invert(bool(p.get("linear", False)))
+    return layer_out(layer)
+"####
+priv const BRIDGE_12: str = r####""""gimp.pixels.* ops. Coordinates are image pixels; data is non-linear sRGB RGBA8."""
+
+import base64
+import contextlib
+import math
+
+from .util import Gegl, Gimp, OpError, find_layer, layer_out, op, require_image
+
+MAX_PIXELS = 65536
+_FMT = "R'G'B'A u8"
+_HIST = {
+    "value": "VALUE", "red": "RED", "green": "GREEN", "blue": "BLUE", "alpha": "ALPHA",
+    "luminance": "LUMINANCE",
+}
+
+
+def _int(p, key):
+    v = p.get(key)
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != int(v):
+        raise OpError("VALIDATION_ERROR", f"'{key}' must be an integer")
+    return int(v)
+
+
+def _region(p):
+    x, y, w, h = _int(p, "x"), _int(p, "y"), _int(p, "width"), _int(p, "height")
+    if w < 1 or h < 1:
+        raise OpError("VALIDATION_ERROR", "width and height must be at least 1")
+    if w * h > MAX_PIXELS:
+        raise OpError("RESOURCE_LIMIT", f"{w}x{h} = {w * h} pixels exceeds the {MAX_PIXELS} pixel limit",
+                      {"max_pixels": MAX_PIXELS, "fix": "read in tiles, or use gimp.pixels.sample/histogram"})
+    return x, y, w, h
+
+
+@contextlib.contextmanager
+def _source(layer_name):
+    """Yield (drawable, offset_x, offset_y); the composite is a merged duplicate of the image."""
+    img = require_image()
+    if layer_name:
+        d = find_layer(layer_name)
+        _ok, ox, oy = d.get_offsets()
+        yield d, ox, oy
+        return
+    dup = img.duplicate()
+    try:
+        if dup.get_base_type() == Gimp.ImageBaseType.INDEXED:
+            dup.convert_rgb()
+        kind = (Gimp.ImageType.GRAYA_IMAGE if dup.get_base_type() == Gimp.ImageBaseType.GRAY
+                else Gimp.ImageType.RGBA_IMAGE)
+        # a transparent image-sized layer underneath makes the merged layer cover the whole image
+        base = Gimp.Layer.new(dup, "sumi-base", dup.get_width(), dup.get_height(), kind, 100,
+                              Gimp.LayerMode.NORMAL)
+        dup.insert_layer(base, None, len(dup.get_layers()))
+        base.edit_fill(Gimp.FillType.TRANSPARENT)
+        merged = dup.merge_visible_layers(Gimp.MergeType.CLIP_TO_IMAGE)
+        _ok, ox, oy = merged.get_offsets()
+        yield merged, ox, oy
+    finally:
+        dup.delete()
+
+
+def _inside(x, y, w, h, bounds):
+    bx, by, bw, bh = bounds
+    return x >= bx and y >= by and x + w <= bx + bw and y + h <= by + bh
+
+
+def _bounds(drawable, ox, oy):
+    return ox, oy, drawable.get_width(), drawable.get_height()
+
+
+def _covers(bounds):
+    x, y, w, h = bounds
+    return f"x {x}..{x + w - 1}, y {y}..{y + h - 1}"
+
+
+@op("gimp.pixels.read", mutating=False)
+def pixels_read(p):
+    x, y, w, h = _region(p)
+    with _source(p.get("layer")) as (d, ox, oy):
+        b = _bounds(d, ox, oy)
+        if not _inside(x, y, w, h, b):
+            what = f"layer '{p['layer']}'" if p.get("layer") else "the image"
+            raise OpError("VALIDATION_ERROR", f"region {x},{y} {w}x{h} is not inside {what}, which covers {_covers(b)}",
+                          {"bounds": list(b)})
+        data = d.get_buffer().get(Gegl.Rectangle.new(x - ox, y - oy, w, h), 1.0, _FMT, Gegl.AbyssPolicy.NONE)
+    return {"width": w, "height": h, "format": "rgba8", "data": base64.b64encode(bytes(data)).decode("ascii")}
+
+
+@op("gimp.pixels.write", mutating=True)
+def pixels_write(p):
+    x, y, w, h = _region(p)
+    layer = find_layer(p["layer"])
+    try:
+        raw = base64.b64decode(p.get("data") or "", validate=True)
+    except Exception:
+        raise OpError("VALIDATION_ERROR", "data is not valid base64")
+    if len(raw) != w * h * 4:
+        raise OpError("VALIDATION_ERROR", f"data has {len(raw)} bytes, expected {w * h * 4} (width*height*4)")
+    _ok, ox, oy = layer.get_offsets()
+    if not _inside(x, y, w, h, _bounds(layer, ox, oy)):
+        b = _bounds(layer, ox, oy)
+        raise OpError("VALIDATION_ERROR",
+                      f"region {x},{y} {w}x{h} is not inside layer '{p['layer']}', which covers {_covers(b)}",
+                      {"bounds": list(b)})
+    buf = layer.get_buffer()
+    buf.set(Gegl.Rectangle.new(x - ox, y - oy, w, h), _FMT, raw)
+    buf.flush()
+    layer.update(x - ox, y - oy, w, h)
+    out = layer_out(layer)
+    if not layer.has_alpha():
+        out["alpha_discarded"] = True
+    return out
+
+
+def _average(d, cx, cy, radius):
+    """Mean RGBA over the disc of `radius` around (cx, cy) in drawable coordinates."""
+    r = max(0.0, float(radius))
+    px, py = math.floor(cx), math.floor(cy)
+    if r <= 0:
+        raw = d.get_buffer().get(Gegl.Rectangle.new(px, py, 1, 1), 1.0, _FMT, Gegl.AbyssPolicy.NONE)
+        return [int(v) for v in raw]
+    n = int(math.ceil(r))
+    x0, y0, size = px - n, py - n, 2 * n + 1
+    raw = bytes(d.get_buffer().get(Gegl.Rectangle.new(x0, y0, size, size), 1.0, _FMT, Gegl.AbyssPolicy.NONE))
+    sums, count = [0, 0, 0, 0], 0
+    for j in range(size):
+        for i in range(size):
+            if (x0 + i + 0.5 - cx) ** 2 + (y0 + j + 0.5 - cy) ** 2 <= r * r:
+                o = (j * size + i) * 4
+                for c in range(4):
+                    sums[c] += raw[o + c]
+                count += 1
+    if count == 0:
+        count, sums = 1, [raw[(n * size + n) * 4 + c] for c in range(4)]
+    return [int(round(s / count)) for s in sums]
+
+
+@op("gimp.pixels.sample", mutating=False)
+def pixels_sample(p):
+    x, y = float(p["x"]), float(p["y"])
+    radius = float(p.get("radius") or 0)
+    if radius > 256:
+        raise OpError("RESOURCE_LIMIT", "radius is limited to 256")
+    with _source(p.get("layer")) as (d, ox, oy):
+        b = _bounds(d, ox, oy)
+        if not _inside(math.floor(x), math.floor(y), 1, 1, b):
+            raise OpError("VALIDATION_ERROR", "point {},{} is outside {} (x {}..{}, y {}..{})".format(
+                x, y, "the layer" if p.get("layer") else "the image", b[0], b[0] + b[2] - 1, b[1], b[1] + b[3] - 1),
+                          {"bounds": list(b), "fix": "sample inside the bounds, or leave out layer to read the composite"})
+        rgba = _average(d, x - ox, y - oy, radius)
+    return {"color": "#%02x%02x%02x%02x" % tuple(rgba), "rgba": rgba}
+
+
+@op("gimp.pixels.histogram", mutating=False)
+def pixels_histogram(p):
+    name = p.get("channel") or "value"
+    if name not in _HIST:
+        raise OpError("VALIDATION_ERROR", f"unknown channel '{name}'", {"channels": sorted(_HIST)})
+    chan = getattr(Gimp.HistogramChannel, _HIST[name])
+    with _source(p.get("layer")) as (d, _ox, _oy):
+        res = d.histogram(chan, 0.0, 1.0)
+    _ok, mean, std, median, pixels, count, _pct = res
+
+    def finite(v):   # an empty or fully transparent region yields NaN, which is not valid JSON
+        return float(v) if math.isfinite(v) else 0.0
+
+    out = {"mean": finite(mean), "std_dev": finite(std), "median": finite(median),
+           "pixels": int(finite(pixels)), "count": int(finite(count))}
+    if name == "luminance":
+        out["note"] = "luminance is measured in linear light; other channels are non-linear 0-255"
+    return out
+
+"####
+priv const BRIDGE_13: str = r####""""gimp.pdb.* ops. THIS FILE IS A SECURITY BOUNDARY.
+
+GIMP's Python is unconfined, so what stops agent input from reaching procedures that run code,
+read or write files outside the session root, or use the network is the allowlist below. It is a
+default-deny policy: a procedure is runnable only if ALL of these hold (see `judge`):
+
+  1. its canonical name is plain `[a-z0-9-]` (no NUL, whitespace, case or Unicode tricks), and the
+     name GIMP reports for it is exactly that string;
+  2. it is an INTERNAL procedure (not a plug-in, extension or temporary procedure, which is where
+     file-*, plug-in-*, script-fu-*, python-fu-* live);
+  3. its name starts with one of ALLOW_PREFIXES (image / layer / drawable / selection / channel /
+     item / path / text-layer / paint-tool families);
+  4. no `-`-separated token of its name is in DENY_TOKENS (file, export, import, load, save, new,
+     filter, ... ) and it does not match DENY_NAMES;
+  5. every argument has a type we can marshal from JSON (SAFE_ARG_TYPES or an enum): this removes
+     every GFile, display, callback, parasite, export-options and drawable-filter argument;
+  6. it does not return an image, a file or a display.
+
+Arguments are converted by name from JSON; strings are never interpreted as file names because
+no allowed procedure takes a file. `run-mode` is always non-interactive.
+"""
+
+import base64
+import difflib
+import math
+import re
+
+from gi.repository import GObject
+
+from .ops_color import css_color as color
+from .util import (Gegl, Gimp, OpError, all_layers, color_hex, find_layer, find_path, op,
+                   reads_only, require_image, settle_empty_groups)
+
+ALLOW_PREFIXES = (
+    "gimp-image-", "gimp-layer-", "gimp-drawable-", "gimp-selection-", "gimp-channel-",
+    "gimp-item-", "gimp-path-", "gimp-vector-layer-", "gimp-text-layer-", "gimp-text-get-extents-",
+    "gimp-group-layer-", "gimp-floating-sel-", "gimp-rasterizable-",
+    "gimp-paintbrush", "gimp-pencil", "gimp-airbrush", "gimp-eraser", "gimp-clone-",
+    "gimp-heal-", "gimp-smudge-", "gimp-convolve-", "gimp-dodgeburn-",
+)
+
+# Any '-'-separated token of the name in this set denies the procedure.
+DENY_TOKENS = frozenset("""
+    file files uri url load save export import eval script scripts python plug plugin plugins
+    extension extensions help online quit gimprc display displays progress popup callback temp
+    debug message exec clipboard buffer buffers xcf thumbnail parasite parasites context
+    new copy duplicate delete filter filters from
+""".split())
+
+DENY_NAMES = (
+    re.compile(r"^gimp-(file|xcf|plug|pdb|temp|gimprc|help|display|progress|debug|quit|message)"),
+    re.compile(r"(^|-)(python|script-fu|plug-in|eval)(-|$)"),
+    re.compile(r"^(file|plug-in|script-fu|python-fu|extension)-"),
+)
+
+_NAME_OK = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+
+_OBJECT_TYPES = frozenset("""
+    GimpImage GimpItem GimpDrawable GimpLayer GimpChannel GimpLayerMask GimpPath GimpTextLayer
+    GimpGroupLayer GimpVectorLayer GimpRasterizable GimpSelection GimpBrush GimpGradient
+    GimpPalette GimpPattern GimpFont GimpResource
+""".split())
+_ARRAY_TYPES = frozenset({"GimpDoubleArray", "GimpInt32Array", "GimpCoreObjectArray"})
+_SCALAR_TYPES = frozenset({"gboolean", "gint", "guint", "gdouble", "gchararray", "GeglColor",
+                           "GimpUnit", "GimpRunMode"})
+SAFE_ARG_TYPES = _OBJECT_TYPES | _ARRAY_TYPES | _SCALAR_TYPES
+DENY_RETURN_TYPES = frozenset({"GimpImage", "GFile", "GimpDisplay", "GimpDrawableFilter", "GimpLinkLayer"})
+_MAX_ARRAY = 1 << 20
+
+
+def normalize_name(name):
+    """User string -> canonical procedure name, or OpError. Pure; no GIMP calls."""
+    if not isinstance(name, str) or not name:
+        raise OpError("VALIDATION_ERROR", "procedure must be a procedure name such as gimp-drawable-invert")
+    canon = name.replace("_", "-")
+    if not _NAME_OK.match(canon):
+        raise OpError("PERMISSION_DENIED", f"'{name}' is not a valid procedure name (lowercase letters, digits and '-')",
+                      {"procedure": name})
+    return canon
+
+
+def name_refusal(name):
+    """Reason string if a canonical `name` fails the name-only rules, else None. Pure."""
+    if not any(name.startswith(p) for p in ALLOW_PREFIXES):
+        return "not in the allowed procedure families (image, layer, drawable, selection, channel, item, path, text layer, paint tools)"
+    bad = sorted(set(name.split("-")) & DENY_TOKENS)
+    if bad:
+        return f"name contains the refused word '{bad[0]}' (file I/O, creation, filters, plug-in or GUI access)"
+    for rx in DENY_NAMES:
+        if rx.search(name):
+            return "name matches a refused pattern (file I/O, interpreters, plug-ins, GUI, quit, gimprc)"
+    return None
+
+
+def judge(name, proc_type, args, returns):
+    """(allowed, reason). args/returns are lists of (name, type_name, is_enum)."""
+    why = name_refusal(name)
+    if why:
+        return False, why
+    if int(proc_type) != int(Gimp.PDBProcType.INTERNAL):
+        return False, "plug-in, extension and temporary procedures are refused"
+    for aname, atype, is_enum in args:
+        if atype not in SAFE_ARG_TYPES and not is_enum:
+            return False, f"argument '{aname}' has type {atype}, which gimp.pdb.run cannot pass safely"
+        if "callback" in aname or aname in ("file", "filename", "uri", "url"):
+            return False, f"argument '{aname}' is a file or callback"
+    for _rname, rtype, _e in returns:
+        if rtype in DENY_RETURN_TYPES:
+            return False, f"returns {rtype}, which would escape the session document"
+    return True, None
+
+
+# ---- the table of all procedures (built once; the PDB does not change at runtime) ----------
+
+_table = None
+
+
+def _pdb():
+    return Gimp.get_pdb()
+
+
+# PyGObject crashes in the cyclic GC when per-access enum classes are freed: build each once.
+_ENUMS = {}
+_PROCS = {}   # name -> (procedure, arguments, returns), kept alive for the process
+
+
+def _is_enum(ps):
+    return ps.value_type.is_a(GObject.TYPE_ENUM)
+
+
+def _describe_specs(specs):
+    return [(s.name, s.value_type.name, _is_enum(s)) for s in specs]
+
+
+def _build():
+    global _table
+    if _table is not None:
+        return _table
+    pdb = _pdb()
+    table = {}
+    for n in pdb.query_procedures(".*", "", "", "", "", "", "", ""):
+        if not _NAME_OK.match(n):
+            continue
+        pr = pdb.lookup_procedure(n)
+        if pr is None or pr.get_name() != n:
+            continue
+        args, rets = pr.get_arguments(), pr.get_return_values()
+        _PROCS[n] = (pr, args, rets)
+        ok, why = judge(n, pr.get_proc_type(), _describe_specs(args), _describe_specs(rets))
+        table[n] = (ok, why, pr.get_blurb() or "")
+    _table = table
+    return table
+
+
+def allowed_names():
+    return sorted(n for n, (ok, _w, _b) in _build().items() if ok)
+
+
+def _lookup(name):
+    """Canonical name -> (procedure, allowed, reason). NOT_FOUND / PERMISSION_DENIED otherwise."""
+    canon = normalize_name(name)
+    why = name_refusal(canon)
+    entry = _build().get(canon)
+    if entry is None:
+        if why:
+            raise OpError("PERMISSION_DENIED", f"procedure '{canon}' is refused: {why}", {"procedure": canon})
+        near = difflib.get_close_matches(canon, allowed_names(), n=8, cutoff=0.5)
+        raise OpError("NOT_FOUND", f"procedure '{canon}' does not exist", {"close": near,
+                      "fix": "gimp.pdb.search {query} lists allowed procedures"})
+    return canon, _PROCS[canon], entry[0], entry[1]
+
+
+# ---- search / describe -----------------------------------------------------------------------
+
+_SAFE_REGEX = re.compile(r"^[\w\s.\-*?|^$]{1,200}$")
+
+
+def _matcher(query):
+    """Case-insensitive regex for simple patterns, plain substring otherwise. Patterns with more
+    than two quantifiers or eight alternatives are not compiled: the query comes from an agent and
+    a backtracking blow-up would hang GIMP."""
+    q = (query or "").strip()
+    if (_SAFE_REGEX.match(q) and q.count("*") + q.count("?") <= 2 and q.count("|") <= 8
+            and "**" not in q and "*?" not in q):
+        try:
+            rx = re.compile(q, re.IGNORECASE)
+            return lambda s: rx.search(s) is not None
+        except re.error:
+            pass
+    low = q.lower()
+    return lambda s: low in s.lower()
+
+
+@op("gimp.pdb.search", mutating=False)
+def pdb_search(p):
+    match = _matcher(p["query"])
+    limit = p.get("limit")
+    limit = 50 if limit is None else int(limit)
+    found = [{"name": n, "blurb": b} for n, (ok, _w, b) in sorted(_build().items())
+             if ok and (match(n) or match(b))]
+    return {"procedures": found[:limit] if limit >= 0 else found, "total": len(found)}
+
+
+def _accepts(atype, is_enum, ps):
+    if is_enum:
+        members = _enum_map(ps)
+        return "one of: " + ", ".join(members)
+    return {
+        "gboolean": "true | false", "gint": "integer", "guint": "non-negative integer",
+        "gdouble": "number", "gchararray": "string", "GeglColor": "CSS colour string",
+        "GimpUnit": "pixel | inch | mm | point | pica",
+        "GimpRunMode": "(set automatically)", "GimpImage": "omit: the document",
+        "GimpDoubleArray": "[numbers]", "GimpInt32Array": "[integers]",
+        "GimpCoreObjectArray": "[layer or path names]",
+    }.get(atype, "name of an existing " + atype.replace("Gimp", "").lower())
+
+
+def _enum_map(ps):
+    key = ps.value_type.name
+    if key not in _ENUMS:
+        _ENUMS[key] = {m.name.lower().replace("_", "-"): m for m in ps.enum_class}
+    return _ENUMS[key]
+
+
+def _spec_default(ps):
+    d = getattr(ps, "default_value", None)
+    if d is None:
+        return None
+    if _is_enum(ps):
+        for nick, m in _enum_map(ps).items():
+            if m.value == d:
+                return nick
+        return None
+    if isinstance(d, float) and not math.isfinite(d):
+        return None
+    return d if isinstance(d, (bool, int, float, str)) else None
+
+
+@op("gimp.pdb.describe", mutating=False)
+def pdb_describe(p):
+    canon = normalize_name(p["procedure"])
+    entry = _build().get(canon)
+    if entry is None:
+        raise OpError("NOT_FOUND", f"procedure '{canon}' does not exist",
+                      {"close": difflib.get_close_matches(canon, allowed_names(), n=8, cutoff=0.5)})
+    _pr, pr_args, pr_rets = _PROCS[canon]
+    args = []
+    for ps in pr_args:
+        atype, en = ps.value_type.name, _is_enum(ps)
+        a = {"name": ps.name, "type": atype, "blurb": ps.get_blurb() or "",
+             "accepts": _accepts(atype, en, ps)}
+        d = _spec_default(ps)
+        if d is not None:
+            a["default"] = d
+        for key in ("minimum", "maximum"):
+            v = getattr(ps, key, None)
+            if v is not None and atype in ("gint", "guint", "gdouble") and abs(v) < 1e9:
+                a[key] = v
+        args.append(a)
+    rets = [{"name": ps.name, "type": ps.value_type.name, "blurb": ps.get_blurb() or ""}
+            for ps in pr_rets]
+    out = {"name": canon, "blurb": entry[2], "allowed": entry[0], "arguments": args, "returns": rets}
+    if not entry[0]:
+        out["reason"] = entry[1]
+    return out
+
+
+# ---- argument marshalling ----------------------------------------------------------------------
+
+def _num(name, v, integer):
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+        raise OpError("VALIDATION_ERROR", f"argument '{name}' must be a number, got {v!r}")
+    if integer:
+        if v != int(v):
+            raise OpError("VALIDATION_ERROR", f"argument '{name}' must be an integer, got {v!r}")
+        return int(v)
+    return float(v)
+
+
+def _find_channel(name):
+    img = require_image()
+    for ch in img.get_channels():
+        if ch.get_name() == name:
+            return ch
+    raise OpError("NOT_FOUND", f"channel '{name}' does not exist",
+                  {"channels": [c.get_name() for c in img.get_channels()]})
+
+
+def _item(tname, name, v):
+    if not isinstance(v, str):
+        raise OpError("VALIDATION_ERROR", f"argument '{name}' takes a name (string), got {v!r}")
+    if tname == "GimpPath":
+        return find_path(v)
+    if tname == "GimpChannel":
+        return _find_channel(v)
+    if tname == "GimpLayerMask":
+        mask = find_layer(v).get_mask()
+        if mask is None:
+            raise OpError("NOT_FOUND", f"layer '{v}' has no mask")
+        return mask
+    if tname in ("GimpDrawable", "GimpItem"):
+        img = require_image()
+        found = [l for l in all_layers(img) if l.get_name() == v]
+        found += [c for c in img.get_channels() if c.get_name() == v]
+        if tname == "GimpItem":
+            found += [x for x in img.get_paths() if x.get_name() == v]
+        if not found:
+            raise OpError("NOT_FOUND", f"item '{v}' does not exist",
+                          {"layers": [l.get_name() for l in all_layers(img)][:100]})
+        return found[0]
+    layer = find_layer(v)
+    ok = {
+        "GimpLayer": True,
+        "GimpTextLayer": isinstance(layer, Gimp.TextLayer),
+        "GimpGroupLayer": layer.is_group(),
+        "GimpVectorLayer": isinstance(layer, Gimp.VectorLayer),
+        "GimpRasterizable": isinstance(layer, (Gimp.TextLayer, Gimp.VectorLayer)),
+    }.get(tname, False)
+    if not ok:
+        raise OpError("VALIDATION_ERROR", f"layer '{v}' is not a {tname.replace('Gimp', '').lower()}")
+    return layer
+
+
+_UNITS = {"pixel": "pixel", "px": "pixel", "inch": "inch", "in": "inch", "mm": "mm",
+          "millimeter": "mm", "point": "point", "pt": "point", "pica": "pica"}
+
+
+def _resource(tname, name, v):
+    if not isinstance(v, str):
+        raise OpError("VALIDATION_ERROR", f"argument '{name}' takes a name (string), got {v!r}")
+    classes = {"GimpBrush": Gimp.Brush, "GimpGradient": Gimp.Gradient, "GimpPalette": Gimp.Palette,
+               "GimpPattern": Gimp.Pattern, "GimpFont": Gimp.Font}
+    if tname == "GimpResource":
+        for cls in classes.values():
+            r = cls.get_by_name(v)
+            if r is not None:
+                return r
+        r = None
+    else:
+        r = classes[tname].get_by_name(v)
+    if r is None:
+        raise OpError("NOT_FOUND", f"{tname.replace('Gimp', '').lower()} '{v}' does not exist")
+    return r
+
+
+def _array(name, v, kind):
+    if not isinstance(v, list) or len(v) > _MAX_ARRAY:
+        raise OpError("VALIDATION_ERROR", f"argument '{name}' must be a list (at most {_MAX_ARRAY} items)")
+    if kind == "GimpDoubleArray":
+        return [_num(name, x, False) for x in v]
+    return [_num(name, x, True) for x in v]
+
+
+def _set_arg(cfg, ps, v):
+    name, tname = ps.name, ps.value_type.name
+    if tname == "GimpRunMode":
+        cfg.set_property(name, Gimp.RunMode.NONINTERACTIVE)
+    elif _is_enum(ps):
+        members = _enum_map(ps)
+        if isinstance(v, str) and v.strip().lower().replace("_", "-") in members:
+            cfg.set_property(name, members[v.strip().lower().replace("_", "-")])
+            return
+        if isinstance(v, int) and not isinstance(v, bool):
+            for m in members.values():
+                if m.value == v:
+                    cfg.set_property(name, m)
+                    return
+        raise OpError("VALIDATION_ERROR", f"argument '{name}' = {v!r} is not one of the allowed values",
+                      {"values": list(members)})
+    elif tname == "gboolean":
+        if not isinstance(v, bool):
+            raise OpError("VALIDATION_ERROR", f"argument '{name}' must be true or false, got {v!r}")
+        cfg.set_property(name, v)
+    elif tname in ("gint", "guint"):
+        n = _num(name, v, True)
+        _check_range(ps, name, n)
+        cfg.set_property(name, n)
+    elif tname == "gdouble":
+        n = _num(name, v, False)
+        _check_range(ps, name, n)
+        cfg.set_property(name, n)
+    elif tname == "gchararray":
+        if not isinstance(v, str):
+            raise OpError("VALIDATION_ERROR", f"argument '{name}' must be a string, got {v!r}")
+        cfg.set_property(name, v)
+    elif tname == "GeglColor":
+        if not isinstance(v, str):
+            raise OpError("VALIDATION_ERROR", f"argument '{name}' must be a CSS colour string")
+        cfg.set_property(name, color(v))
+    elif tname == "GimpUnit":
+        key = _UNITS.get(str(v).strip().lower())
+        if key is None:
+            raise OpError("VALIDATION_ERROR", f"argument '{name}': unit must be one of {sorted(set(_UNITS.values()))}")
+        cfg.set_property(name, getattr(Gimp.Unit, key)())
+    elif tname == "GimpImage":
+        if v not in (None, "document"):
+            raise OpError("VALIDATION_ERROR", "the image argument can only be the session document: omit it")
+        cfg.set_property(name, require_image())
+    elif tname in ("GimpDoubleArray", "GimpInt32Array"):
+        val = GObject.Value()
+        val.init(ps.value_type)
+        if tname == "GimpDoubleArray":
+            Gimp.value_set_double_array(val, _array(name, v, tname))
+        else:
+            Gimp.value_set_int32_array(val, _array(name, v, tname))
+        cfg.set_property(name, val.get_boxed())
+    elif tname == "GimpCoreObjectArray":
+        if not isinstance(v, list) or not all(isinstance(x, str) for x in v) or len(v) > _MAX_ARRAY:
+            raise OpError("VALIDATION_ERROR", f"argument '{name}' must be a list of layer or path names")
+        objs = []
+        for x in v:
+            objs.append(_item("GimpDrawable", name, x))
+        cfg.set_core_object_array(name, objs)
+    elif tname in ("GimpBrush", "GimpGradient", "GimpPalette", "GimpPattern", "GimpFont", "GimpResource"):
+        cfg.set_property(name, _resource(tname, name, v))
+    elif tname in _OBJECT_TYPES:
+        cfg.set_property(name, _item(tname, name, v))
+    else:
+        raise OpError("PERMISSION_DENIED", f"argument '{name}' has unsupported type {tname}")
+
+
+def _check_range(ps, name, n):
+    lo, hi = getattr(ps, "minimum", None), getattr(ps, "maximum", None)
+    if (lo is not None and n < lo) or (hi is not None and n > hi):
+        raise OpError("VALIDATION_ERROR", f"argument '{name}' = {n} is outside {lo}..{hi}",
+                      {"minimum": lo, "maximum": hi})
+
+
+# ---- return values --------------------------------------------------------------------------------
+
+def _out(v):
+    if v is None or isinstance(v, (bool, str)):
+        return v
+    if isinstance(v, (int, float)):
+        return v if not isinstance(v, float) or math.isfinite(v) else None
+    if isinstance(v, Gimp.Image):
+        return "document"
+    if isinstance(v, Gimp.Item):
+        return v.get_name()
+    if isinstance(v, Gegl.Color):
+        return color_hex(v)
+    if isinstance(v, (list, tuple)):
+        return [_out(x) for x in v]
+    if isinstance(v, (bytes, bytearray)):
+        return base64.b64encode(bytes(v)).decode("ascii")
+    if hasattr(v, "get_name"):
+        return v.get_name()
+    if hasattr(v, "value_nick"):
+        return v.value_nick
+    if hasattr(v, "name") and isinstance(getattr(v, "name"), str):
+        return v.name.lower()
+    return str(v)
+
+
+def _return_value(res, i, tname):
+    try:
+        if tname == "GimpCoreObjectArray":
+            return [_out(x) for x in (res.get_core_object_array(i) or [])]
+        if tname == "GimpColorArray":
+            return [_out(x) for x in (res.get_color_array(i) or [])]
+        return _out(res.index(i))
+    except Exception:
+        return None
+
+
+@op("gimp.pdb.run", mutating=True)
+def pdb_run(p):
+    canon, (pr, pr_args, pr_rets), ok, why = _lookup(p["procedure"])
+    if not ok:
+        raise OpError("PERMISSION_DENIED", f"procedure '{canon}' is refused: {why}",
+                      {"procedure": canon, "fix": "gimp.pdb.search lists the allowed procedures"})
+    args = p.get("args") or {}
+    if not isinstance(args, dict):
+        raise OpError("VALIDATION_ERROR", "args must be an object keyed by argument name")
+    specs = {ps.name: ps for ps in pr_args}
+    given = {}
+    for key, value in args.items():
+        k = key if key in specs else str(key).replace("_", "-")
+        if k not in specs:
+            raise OpError("VALIDATION_ERROR", f"{canon} has no argument '{key}'",
+                          {"arguments": [n for n in specs]})
+        if specs[k].value_type.name == "GimpRunMode":
+            raise OpError("VALIDATION_ERROR", "run-mode is always non-interactive and cannot be set")
+        given[k] = value
+    require_image()
+    cfg = pr.create_config()
+    missing = []
+    for name, ps in specs.items():
+        tname = ps.value_type.name
+        if name in given:
+            _set_arg(cfg, ps, given[name])
+        elif tname in ("GimpImage", "GimpRunMode"):
+            _set_arg(cfg, ps, None)
+        elif tname == "GeglColor":
+            # libgimp segfaults on a colour left unset, so one GIMP ignores here gets a value and any
+            # other has to be given.
+            if canon == "gimp-drawable-offset" and "color" not in given.get("fill-type", "color"):
+                _set_arg(cfg, ps, "#000000")
+            else:
+                missing.append(name)
+        elif _is_enum(ps) or (tname in _SCALAR_TYPES and tname != "gchararray"):
+            continue  # GIMP's default for the argument
+        else:
+            missing.append(name)
+    if missing:
+        raise OpError("VALIDATION_ERROR", f"missing required argument(s): {', '.join(missing)}",
+                      {"missing": missing, "fix": f"gimp.pdb.describe {{procedure: \"{canon}\"}} lists them"})
+    result = pr.run(cfg)
+    status = result.index(0)
+    if int(status) != int(Gimp.PDBStatusType.SUCCESS):
+        msg = _pdb().get_last_error() or str(status)
+        code = "VALIDATION_ERROR" if int(status) == int(Gimp.PDBStatusType.CALLING_ERROR) else "HOST_ERROR"
+        raise OpError(code, f"{canon} failed: {msg}", {"procedure": canon, "status": getattr(status, "value_nick", str(status))})
+    if "convert" in canon:
+        settle_empty_groups(require_image())
+    rets = [ps.value_type.name for ps in pr_rets]
+    out = {"values": [_return_value(result, i + 1, t) for i, t in enumerate(rets)]}
+    if reads_only(canon):
+        out["_mutated"] = False   # the daemon strips it and keeps the undo step
+    return out
+
+"####
+
+pub fn bridge_files() -> Vec<(str, str)> {
+    [
+        ("sumi_bridge/__init__.py", BRIDGE_0),
+        ("sumi_bridge/server.py", BRIDGE_1),
+        ("sumi_bridge/util.py", BRIDGE_2),
+        ("sumi_bridge/ops_doc.py", BRIDGE_3),
+        ("sumi_bridge/ops_image.py", BRIDGE_4),
+        ("sumi_bridge/ops_layer.py", BRIDGE_5),
+        ("sumi_bridge/ops_text.py", BRIDGE_6),
+        ("sumi_bridge/ops_select.py", BRIDGE_7),
+        ("sumi_bridge/ops_path.py", BRIDGE_8),
+        ("sumi_bridge/ops_draw.py", BRIDGE_9),
+        ("sumi_bridge/ops_filter.py", BRIDGE_10),
+        ("sumi_bridge/ops_color.py", BRIDGE_11),
+        ("sumi_bridge/ops_pixels.py", BRIDGE_12),
+        ("sumi_bridge/ops_pdb.py", BRIDGE_13),
+    ]
+}

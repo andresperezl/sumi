@@ -1,0 +1,540 @@
+namespace sumi
+
+// The client of a session's daemon, as the command line and the MCP server use it.
+
+priv const SPAWN_TIMEOUT_MS: u64 = 10_000
+
+/// The code of the error a client without a `Starter` returns where it would start a daemon.
+pub const NEEDS_STARTER: str = "SUMI_NEEDS_STARTER"
+
+/// What the client takes from the environment, read before any task runs: tasks cannot read it.
+pub struct ClientEnv {
+    /// XDG_RUNTIME_DIR, for socket aliases.
+    pub xdg: str = ""
+    /// SUMI_CLIENT, when set.
+    pub client: Option<str> = .None
+    /// SUMI_SCRATCH_DIR, when set.
+    pub scratch: Option<str> = .None
+    /// What starting a daemon takes; the command line reads it only when one has to start (it probes systemd-run).
+    pub starter: Option<Starter> = .None
+}
+
+/// The environment's settings, without a starter.
+pub fn ClientEnv.read() -> ClientEnv needs { std.sys.Env } {
+    ClientEnv {
+        xdg: std.sys.Env.var("XDG_RUNTIME_DIR") ?? "",
+        client: match std.sys.Env.var("SUMI_CLIENT") { .Some(c) if c.len() > 0 => .Some(c), _ => .None },
+        scratch: std.sys.Env.var("SUMI_SCRATCH_DIR"),
+    }
+}
+
+/// The environment's settings and what starting a daemon takes.
+pub fn ClientEnv.read_with_starter() -> ClientEnv needs { std.sys.Env, std.sys.Fs, std.sys.Process, CSys, std.os.Libc, std.sys.ProcSys } {
+    ClientEnv { starter: .Some(Starter.read()), ..ClientEnv.read() }
+}
+
+/// One connection to a daemon.
+pub struct Client {
+    pub fd: i32
+    pub pending: std.bytes.Bytes
+    pub session: str
+    /// Sent with `call` as the request's client.
+    pub name: Option<str> = .None
+}
+
+pub fn Client.close(c: Client) needs { std.os.Libc } { std.os.close_quiet(std.os.from_raw(c.fd)) }
+
+/// Rust's text for an errno: "Connection refused (os error 111)".
+pub fn errno_text(code: i32) -> str {
+    let m: str = match code {
+        2 => "No such file or directory",
+        11 => "Resource temporarily unavailable",
+        13 => "Permission denied",
+        20 => "Not a directory",
+        32 => "Broken pipe",
+        36 => "File name too long",
+        104 => "Connection reset by peer",
+        111 => "Connection refused",
+        _ => "",
+    }
+    if m.len() == 0 { return "os error ${code}" }
+    "${m} (os error ${code})"
+}
+
+/// A connection to `session`'s socket, or why there is none.
+pub fn connect_socket(rt: Layout, ce: ClientEnv, session: str) -> Result<Client, str> needs { std.sys.Fs, std.os.Libc, CSys, std.sys.Clock, std.sys.ProcSys } {
+    let addr: str = match socket_address_in(rt.socket_path(session), ce.xdg) {
+        .Ok(a) => a,
+        .Err(e) => return .Err(e.message),
+    }
+    let fd: std.os.Fd = std.os.unix_connect(addr) catch { std.os.Errno { code } => return .Err(errno_text(code)) }
+    .Ok(Client { fd: std.os.into_raw(move fd), pending: std.bytes.Bytes.new(), session: session.clone() })
+}
+
+/// The lock file at `path` held by us, or .None when somebody else holds it (or it cannot be opened).
+pub fn try_lock_file(path: str) -> Option<i32> needs { std.sys.Fs, std.os.Libc } {
+    let fd: std.os.Fd = std.sys.Fs.open(path, std.sys.OpenHow.ReadWriteCreate) catch { std.sys.IoError { .. } => return .None }
+    let ok: bool = try { std.sys.Fs.lock(fd, std.os.FlockMode.ExclusiveNonBlocking)?; true } catch { std.sys.IoError { .. } => false }
+    if !ok {
+        std.sys.Fs.close_quiet(move fd)
+        return .None
+    }
+    .Some(std.os.into_raw(move fd))
+}
+
+pub fn unlock_file(fd: i32) needs { std.os.Libc } { std.os.close_quiet(std.os.from_raw(fd)) }
+
+/// Whether the lock at `path` is free now (taken and let go at once).
+pub fn lock_free_now(path: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    match try_lock_file(path) {
+        .Some(fd) => {
+            unlock_file(fd)
+            true
+        },
+        .None => false,
+    }
+}
+
+/// The daemon's answer to `req`; progress frames are written to stderr when `progress` is set.
+/// A daemon silent for the silence limit is "daemon stopped answering".
+pub fn Client.request(mut c: Client, req: std.json.Value, progress: bool) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.Stdio } {
+    if !write_frame(c.fd, req) { return .Err(e_io("sending to daemon: Broken pipe (os error 32)")) }
+    loop {
+        match read_frame(c.fd, mut c.pending, SILENCE_LIMIT_MS) {
+            FrameRead.Got { value: raw } => {
+                let value: std.json.Value = int_form(raw)
+                if jhas(value, "ok") {
+                    if !(jget_bool(value, "ok") is .Some(_)) || !(jget_f64(value, "ms") is .Some(_)) {
+                        return .Err(e_internal("invalid response frame: ${value.encode()}"))
+                    }
+                    return .Ok(value)
+                }
+                if jhas(value, "keepalive") { continue }
+                if jis_obj(value) && jhas(value, "progress") {
+                    if progress {
+                        let o = std.json.object()
+                        o.push("progress", jat(value, "progress"))
+                        std.sys.Stdio.eprintln(o.finish().encode())
+                    }
+                    continue
+                }
+                return .Err(e_internal("unrecognised frame: ${value.encode()}"))
+            },
+            FrameRead.Eof => return .Err(err("SESSION_STOPPING", "daemon closed the connection").retry(true)),
+            FrameRead.TimedOut => return .Err(e_internal("daemon stopped answering: Resource temporarily unavailable (os error 11)")),
+            FrameRead.Bad { message } => return .Err(e_internal("daemon stopped answering: ${message}")),
+        }
+    }
+}
+
+/// A response's result, or its error.
+pub fn response_outcome(r: std.json.Value) -> Result<std.json.Value, SumiError> {
+    if jget_bool(r, "ok") == .Some(true) { return .Ok(jat(r, "result")) }
+    match jget(r, "error") {
+        .Some(e) if jis_obj(e) => .Err(SumiError.from_json(e)),
+        _ => .Err(e_internal("response without error")),
+    }
+}
+
+/// `request` of a plain command, its result or its error.
+pub fn Client.call(mut c: Client, cmd: str, params: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.Stdio } {
+    let req: Request = Request { cmd: cmd.clone(), params: params.clone(), client: c.name.clone() }
+    response_outcome(c.request(req.to_json(), false)?)
+}
+
+/// Commands that may bring a session into being; anything else on an unknown name is a mistake.
+/// The build of a live daemon that is not this one, as its manifest names it.
+priv fn other_build(rt: Layout, session: str) -> Option<str> needs { std.sys.Fs } {
+    let .Some(m) = read_manifest_of(rt, session) else { return .None }
+    if m.build.len() == 0 || m.build == build_id() { .None } else { .Some(m.build.clone()) }
+}
+
+priv fn may_create(name: str) -> bool {
+    name == "session.new" || name == "session.open" || name == "session.ping" || name == "image.stats" || name == "image.compare" || is_catalog_command(name)
+}
+
+priv fn read_manifest_of(rt: Layout, session: str) -> Option<Manifest> needs { std.sys.Fs } {
+    match read_manifest(rt.manifest_path(session)) { .Ok(m) => .Some(m), .Err(_) => .None }
+}
+
+priv fn no_such_session(rt: Layout, ce: ClientEnv, name: str) -> SumiError needs { std.sys.Fs, std.os.Libc, std.sys.Clock, CSys, std.sys.ProcSys } {
+    let known: Vec<str> = []
+    for s in visible_sessions(rt, ce, false).0 { known.push(jget_str(s, "name") ?? "") }
+    let hint: str = if known.len() == 0 {
+        "Start one with session.new or session.open."
+    } else {
+        "Open sessions: ${std.text.join(known, ", ")}. Start a new one with session.new or session.open."
+    }
+    e_not_found("no session '${name}' is open").hint(hint).detail("sessions", jstrs(known))
+}
+
+/// Whether there is something to bring back, or something to say about it.
+priv fn recoverable(rt: Layout, session: str) -> bool needs { std.sys.Fs } {
+    let path: str = rt.manifest_path(session)
+    match read_manifest(path) {
+        .Ok(m) => m.concerns(),
+        .Err(_) => exists(path),
+    }
+}
+
+priv fn not_running(session: str, why: str) -> SumiError {
+    e_not_found("session '${session}' is not running (${why})").hint("Nothing to do if you were closing it; otherwise run `sumi session.list` (or drop --no-spawn).")
+}
+
+/// A connection, starting the daemon when none answers.
+pub fn connect_or_spawn(rt: Layout, ce: ClientEnv, session: str) -> Result<Client, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys } {
+    validate_session_name(session)?
+    match connect_socket(rt, ce, session) {
+        .Ok(c) => .Ok(c),
+        .Err(_) => spawn_and_connect(rt, ce, session),
+    }
+}
+
+/// Run one command on a session as the command line and the MCP server do: start or wake the daemon
+/// when that makes sense, and try again when it was on its way out and had not begun.
+/// `id` names the request, so that it can be cancelled; .None makes one up.
+pub fn client_run(reg: Registry, rt: Layout, ce: ClientEnv, session: str, no_spawn: bool, cmd: str, params: std.json.Value, origin: Option<std.json.Value>, client: Option<str>, progress: bool, id: Option<str>) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Stdio, std.os.Libc, CSys } {
+    validate_session_name(session)?
+    let .Some(spec) = reg.get(cmd) else { return .Err(e_unknown_command(cmd)) }
+    if cmd == "session.close" { return close_session(rt, ce, session, params) }
+    if cmd == "session.cancel" { return cancel_session(rt, ce, session, params, spec) }
+    let give_up: u64 = std.sys.Clock.now() + SPAWN_TIMEOUT_MS * 1000000
+    loop {
+        let c: Client = match connect_socket(rt, ce, session) {
+            .Ok(c) => {
+                if other_build(rt, session) is .Some(b) {
+                    c.close()
+                    return .Err(e_state("session ${session} is run by ${b}'s daemon, not ${build_id()}")
+                        .hint("Save what you need with ${b}, then end it: sumi --session ${session} session.close").detail("daemon_build", jstr(b)))
+                }
+                c
+            },
+            .Err(why) => {
+                // Nothing is started for a call that cannot work.
+                check_params(spec, params)?
+                if no_spawn { return .Err(not_running(session, why)) }
+                if !may_create(cmd) && !recoverable(rt, session) { return .Err(no_such_session(rt, ce, session)) }
+                spawn_and_connect(rt, ce, session)?
+            },
+        }
+        let req: Request = with_id(Request { cmd: cmd.clone(), params: params.clone(), origin: origin.clone(), id: id.clone() }, match ce.client { .Some(c) => .Some(c.clone()), .None => client.clone() })
+        let answered: Result<std.json.Value, SumiError> = c.request(req.to_json(), progress)
+        c.close()
+        let r: std.json.Value = match answered {
+            .Ok(r) => r,
+            .Err(e) => return .Err(daemon_died(rt, session, req) ?? e),
+        }
+        let e: SumiError = match response_outcome(r) {
+            .Ok(v) => return .Ok(v),
+            .Err(e) => e,
+        }
+        let not_begun: bool = e.code == "SESSION_STOPPING" && jget_bool(e.details, "executed") == .Some(false)
+        if !not_begun || no_spawn || std.sys.Clock.now() > give_up { return .Err(e) }
+        sleep_ms(50)
+    }
+}
+
+/// `client_run` that reads what starting a daemon takes only when one has to start.
+pub fn client_run_reading(reg: Registry, rt: Layout, ce: ClientEnv, session: str, no_spawn: bool, cmd: str, params: std.json.Value, origin: Option<std.json.Value>, client: Option<str>, progress: bool) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Stdio, std.os.Libc, CSys } {
+    match client_run(reg, rt, ce, session, no_spawn, cmd, params, origin, client, progress, .None) {
+        .Err(e) if e.code == NEEDS_STARTER => client_run(reg, rt, ClientEnv { starter: .Some(Starter.read()), ..ce.clone() }, session, no_spawn, cmd, params, origin, client, progress, .None),
+        other => other,
+    }
+}
+
+/// The answer a daemon left for request `id` before it ended itself; read once.
+priv fn left_answer(path: str, id: Option<str>) -> Option<SumiError> needs { std.sys.Fs } {
+    let t: str = std.sys.Fs.read_text(path) catch { std.sys.IoError { .. } => return .None, std.Malformed { .. } => return .None }
+    remove_quiet(path)
+    let .Some(v) = jparse(t) else { return .None }
+    if id is .None || jget_str(v, "id") != id { return .None }
+    match response_outcome(v) { .Err(e) => .Some(e), .Ok(_) => .None }
+}
+
+/// A daemon that leaves by itself records that first.
+priv fn daemon_died(rt: Layout, session: str, req: Request) -> Option<SumiError> needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    let path: str = rt.manifest_path(session)
+    let gone: bool = false
+    for i in 0..40 {
+        if i > 0 { sleep_ms(50) }
+        let left: bool = match read_manifest(path) { .Ok(m) => m.state != "running", .Err(_) => false }
+        if left || lock_free_now(rt.lock_path(session)) {
+            gone = true
+            break
+        }
+    }
+    let m: Manifest = match read_manifest(path) { .Ok(m) => m, .Err(_) => return .None }
+    if !gone || m.state != "running" { return .None }
+    let cmd: str = req.cmd
+    let carried_out: bool = match (req.id, m.done) {
+        (.Some(id), .Some(d)) => match (try d.rfind("@")).ok() {
+            .Some(at) => std.text.from_utf8_lossy(std.bytes.of_str(d).view_of()[0..at]) == id,
+            .None => false,
+        },
+        _ => false,
+    }
+    let outcome: str = if carried_out { "was killed right after it had carried out" } else { "was killed while running" }
+    let what: str = if carried_out { "its result is lost, what it did is not" } else { "it did not take effect" }
+    let lost: u64 = m.untold_loss()
+    let next: str = if !m.document {
+        "The session has no document: go on with session.new or session.open."
+    } else if lost > 0 {
+        "Of the work before that, ${lost} round(s) were not on disk yet and are lost: the next command will not run but say what the document holds now."
+    } else {
+        "Every round before that is safe: the next command brings the document back, without its undo history."
+    }
+    // A daemon that ended the round itself (a guard stop or a deadline the script did not hear) left its answer.
+    if left_answer(rt.ended_path(session), req.id) is .Some(e) {
+        let told: SumiError = e.detail("executed", jbool(carried_out)).detail("recovered", jbool(false)).detail("lost_rounds", ju(lost))
+        return .Some(if lost > 0 || !m.document { told.hint("${told.fix_hint ?? ""} ${next}") } else { told })
+    }
+    .Some(e_host_crashed("sumi's daemon for session '${session}' ${outcome} ${cmd}; ${what}")
+        .detail("reason", jstr("daemon"))
+        .detail("executed", jbool(carried_out))
+        .detail("recovered", jbool(false))
+        .detail("lost_rounds", ju(lost))
+        .hint(next))
+}
+
+/// What the caller says about whom it acts for: few labels, short ones, none of MCP's own; sorted by name.
+pub fn labels(pairs: Vec<(str, str)>) -> Option<std.json.Value> {
+    let kept: Vec<(str, str)> = []
+    for p in pairs {
+        if kept.len() >= 16 { break }
+        let k: str = p.0.clone()
+        if k.len() == 0 || k.len() > 256 || p.1.len() > 256 || k == "progressToken" || k.starts_with("io.modelcontextprotocol/") { continue }
+        let at: Option<u64> = .None
+        for i in 0..kept.len() { if kept[i].0 == k { at = .Some(i) } }
+        match at {
+            .Some(i) => kept[i] = (k, p.1.clone()),
+            .None => kept.push((k, p.1.clone())),
+        }
+    }
+    if kept.len() == 0 { return .None }
+    kept.sort_by { a, b => a.0.cmp(b.0) }
+    let o = std.json.object()
+    for p in kept { o.push(p.0, jstr(p.1)) }
+    .Some(o.finish())
+}
+
+/// The labels named by SUMI_ORIGIN_ENV, from the environment.
+pub fn origin_from_env() -> Option<std.json.Value> needs { std.sys.Env } {
+    let .Some(names) = std.sys.Env.var("SUMI_ORIGIN_ENV") else { return .None }
+    let pairs: Vec<(str, str)> = []
+    for n in names.split(",") {
+        let name: str = n.trim()
+        if name.len() == 0 { continue }
+        if std.sys.Env.var(name) is .Some(v) { pairs.push((name.clone(), v)) }
+    }
+    labels(pairs)
+}
+
+/// A request id unique within the process: the monotonic clock in place of a counter.
+pub fn new_request_id() -> str needs { std.sys.Clock, std.os.Libc } {
+    "${current_pid()}-${now_ms()}-${std.sys.Clock.now() % 1000000000}"
+}
+
+/// `r` with an id, unless it has one, and `client` as its client.
+pub fn with_id(r: Request, client: Option<str>) -> Request needs { std.sys.Clock, std.os.Libc } {
+    Request {
+        id: .Some(match r.id { .Some(x) => x.clone(), .None => new_request_id() }),
+        client: client.clone(),
+        ..r.clone()
+    }
+}
+
+/// session.close without starting anything: a parked session is discarded on disk, unless it has to be woken to be saved.
+pub fn close_session(rt: Layout, ce: ClientEnv, session: str, params: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Stdio, std.os.Libc, CSys } {
+    let closed = std.json.object()
+    closed.push("closed", jbool(true))
+    closed.push("saved", jnull())
+    let closed: std.json.Value = closed.finish()
+    let c: Client = match connect_socket(rt, ce, session) {
+        .Ok(c) => c,
+        .Err(_) => {
+            if !recoverable(rt, session) { return .Err(no_such_session(rt, ce, session)) }
+            if jget_bool(params, "save") == .Some(true) || has_news(rt, session) || died_with_document(rt, session) {
+                spawn_and_connect(rt, ce, session)?
+            } else {
+                return discard_parked(rt, ce, session, closed)
+            }
+        },
+    }
+    let r: Result<std.json.Value, SumiError> = c.call("session.close", params)
+    c.close()
+    if r is .Err(e) {
+        if e.code == "SESSION_STOPPING" && !recoverable(rt, session) { return .Ok(closed) }
+    }
+    r
+}
+
+priv fn discard_parked(rt: Layout, ce: ClientEnv, session: str, closed: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.os.Libc, CSys, std.sys.Clock, std.sys.ProcSys } {
+    let .Some(lock) = try_lock_file(rt.lock_path(session)) else {
+        return .Err(err("SESSION_STOPPING", "session '${session}' is starting or stopping").retry(true))
+    }
+    let out: Result<std.json.Value, SumiError> = discard_locked(rt, session, closed)
+    unlock_file(lock)
+    if out is .Ok(_) { sweep_dead_sessions(rt, ce) }
+    out
+}
+
+priv fn discard_locked(rt: Layout, session: str, closed: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.sys.Fs } {
+    let m: Manifest = read_manifest(rt.manifest_path(session))?
+    let out: std.json.Value = closed.clone()
+    let checkpoint: Option<str> = .None
+    if m.checkpoint is .Some(c) { if is_file(c) { checkpoint = .Some(c) } }
+    let named: Vec<KeptSnapshot> = m.named.clone()
+    let unrestored: bool = m.unrestored
+    m.checkpoint = .None
+    m.named = []
+    m.unrestored = false
+    if checkpoint is .Some(c) {
+        if unrestored {
+            let to: str = rt.unrestored_path(session, c)
+            std.sys.Fs.rename(c, to) catch { std.sys.IoError { kind, path } => return .Err(io_error(kind, path)) }
+            out = jset(out, "unrestored", jstr(to))
+        }
+    }
+    m.state = "stopped"
+    m.document = false
+    m.next = .None
+    m.saved = .None
+    m.created_as = .None
+    m.write_atomic(rt.manifest_path(session))?
+    // Only once nothing refers to them any more.
+    if checkpoint is .Some(c) {
+        remove_quiet("${c}.meta.json")
+        remove_quiet(c)
+    }
+    for n in named { if n.file is .Some(f) { remove_quiet(f) } }
+    .Ok(out)
+}
+
+/// A daemon that was killed left a checkpoint nobody has looked at.
+priv fn died_with_document(rt: Layout, session: str) -> bool needs { std.sys.Fs } {
+    match read_manifest_of(rt, session) { .Some(m) => m.state == "running" && m.document, .None => false }
+}
+
+priv fn has_news(rt: Layout, session: str) -> bool needs { std.sys.Fs } {
+    match read_manifest_of(rt, session) { .Some(m) => m.notice is .Some(_) || m.untold_loss() > 0, .None => true }
+}
+
+/// Start a daemon (one at a time per session: `spawn.lock` serializes clients) and connect to it.
+pub fn spawn_and_connect(rt: Layout, ce: ClientEnv, session: str) -> Result<Client, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys } {
+    let .Some(st) = ce.starter else { return .Err(err(NEEDS_STARTER, "no starter to start session '${session}'")) }
+    let fd: i32 = start_daemon_with(rt, session, SPAWN_TIMEOUT_MS, st)?
+    .Ok(Client { fd: fd, pending: std.bytes.Bytes.new(), session: session.clone() })
+}
+
+/// Swap files of sessions whose daemon was killed, and their half-written files beside the user's.
+pub fn sweep_dead_sessions(rt: Layout, ce: ClientEnv) needs { std.sys.Fs, std.sys.Clock, std.os.Libc, CSys, std.sys.ProcSys } {
+    for name in rt.list_sessions() {
+        forget_old_history(rt, name)
+        let tmp: str = host_tmp_dir_in(rt, name, ce.scratch)
+        let filled: bool = try { std.sys.Fs.list(tmp)?.len() > 0 } catch { std.sys.IoError { .. } => false }
+        let dir: str = rt.session_dir(name)
+        let journal: bool = journal_pending(dir)
+        if filled || journal {
+            if try_lock_file(rt.lock_path(name)) is .Some(fd) {
+                std.sys.Fs.remove_tree(tmp) catch { std.sys.IoError { .. } => {} }
+                if journal {
+                    let done: Option<str> = match read_manifest(rt.manifest_path(name)) { .Ok(m) => m.done.clone(), .Err(_) => .None }
+                    let _back: Vec<str> = journal_recover(dir, done)
+                }
+                unlock_file(fd)
+            }
+        }
+    }
+}
+
+/// Whether a daemon answers on `session`'s socket; a keepalive counts.
+priv fn answers_ping(rt: Layout, ce: ClientEnv, session: str) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Clock, CSys, std.sys.ProcSys } {
+    let .Ok(c) = connect_socket(rt, ce, session) else { return false }
+    let req: Request = Request { cmd: "session.ping", params: jempty() }
+    let answered: bool = write_frame(c.fd, req.to_json()) && (read_frame(c.fd, mut c.pending, 2000) is FrameRead.Got { .. })
+    c.close()
+    answered
+}
+
+/// Every session in the runtime root; running only if its socket answers. Never spawns.
+pub fn list_sessions(rt: Layout, ce: ClientEnv) -> Vec<std.json.Value> needs { std.sys.Fs, std.os.Libc, std.sys.Clock, CSys, std.sys.ProcSys } {
+    let out: Vec<std.json.Value> = []
+    for name in rt.list_sessions() {
+        let .Some(m) = read_manifest_of(rt, name) else { continue }
+        let running: bool = answers_ping(rt, ce, name)
+        // The manifest says running but nobody answers: the daemon died, as session.watch says.
+        let state: str = if running { "running" } else if m.state == "running" { "died" } else { m.state.clone() }
+        let rec: bool = m.recoverable()
+        let o = std.json.object()
+        o.push("name", jstr(name))
+        o.push("state", jstr(state))
+        o.push("document", jbool(rec || (running && m.backend is .Some(_))))
+        o.push("backend", jopt_str(m.backend))
+        o.push("doc_path", jopt_str(m.doc_path))
+        o.push("dirty", jbool(m.dirty))
+        o.push("pid", if running { jopt_u(m.pid) } else { jnull() })
+        o.push("recoverable", jbool(rec))
+        out.push(o.finish())
+    }
+    out
+}
+
+/// `session.list`: running, parked and recoverable sessions; with `all` also the closed ones. The listing and how many were left out.
+pub fn visible_sessions(rt: Layout, ce: ClientEnv, all: bool) -> (Vec<std.json.Value>, u64) needs { std.sys.Fs, std.os.Libc, std.sys.Clock, CSys, std.sys.ProcSys } {
+    let every: Vec<std.json.Value> = list_sessions(rt, ce)
+    let shown: Vec<std.json.Value> = []
+    for s in every {
+        if all || !jeq(s, "state", "stopped") || jis_true(s, "recoverable") { shown.push(s.clone()) }
+    }
+    (shown, every.len() - shown.len())
+}
+
+/// session.cancel from the command line or MCP: the daemon answers at once, also during a round. A session
+/// without a daemon runs nothing, so nothing is woken or started for it.
+priv fn cancel_session(rt: Layout, ce: ClientEnv, session: str, params: std.json.Value, spec: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Stdio, std.os.Libc, CSys } {
+    check_params(spec, params)?
+    let .Ok(c) = connect_socket(rt, ce, session) else {
+        if read_manifest_of(rt, session) is .None { return .Err(no_such_session(rt, ce, session)) }
+        let o = std.json.object()
+        o.push("cancelled", jbool(false))
+        return .Ok(o.finish())
+    }
+    let answered: Result<std.json.Value, SumiError> = c.call("session.cancel", params)
+    c.close()
+    answered
+}
+
+/// Ask `session`'s daemon to cancel the round of request `request` (session.cancel): a script round
+/// rolls back, a host step has its host stopped. Whatever it answers, nothing more is done.
+pub fn cancel_request(rt: Layout, ce: ClientEnv, session: str, request: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.os.Libc, CSys, std.sys.ProcSys } {
+    let .Ok(c) = connect_socket(rt, ce, session) else { return }
+    let p = std.json.object()
+    p.push("id", jstr(request))
+    let _answer: Result<std.json.Value, SumiError> = c.call("session.cancel", p.finish())
+    c.close()
+}
+
+/// session.close every running session; their names.
+pub fn stop_all(rt: Layout, ce: ClientEnv) -> Result<Vec<str>, SumiError> needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.os.Libc, CSys, std.sys.ProcSys } {
+    let stopped: Vec<str> = []
+    for s in list_sessions(rt, ce) {
+        if !jeq(s, "state", "running") { continue }
+        let name: str = jget_str(s, "name") ?? ""
+        let .Ok(c) = connect_socket(rt, ce, name) else { continue }
+        let r: Result<std.json.Value, SumiError> = c.call("session.close", jempty())
+        if r is .Err(e) {
+            if e.code == "HOST_CRASHED" && jget_bool(e.details, "executed") == .Some(false) {
+                // It had news; everything is to go all the same.
+                r = c.call("session.close", jempty())
+            }
+        }
+        c.close()
+        match r {
+            .Ok(_) => stopped.push(name),
+            .Err(e) if e.code == "SESSION_STOPPING" => stopped.push(name),
+            .Err(e) => return .Err(e),
+        }
+    }
+    sweep_dead_sessions(rt, ce)
+    .Ok(stopped)
+}

@@ -1,0 +1,628 @@
+namespace sumi
+
+// Text that Inkscape silently fails to draw. Two checks ask Inkscape about a scratch copy of the
+// document converted to paths: a cluster whose probe leaves no outline (a colour-bitmap emoji) is
+// invisible, and flowed text whose outlines reach beyond its live box has hidden overflow. A third
+// uses the live boxes alone: text running past the edge of every page it reaches.
+
+pub const PURPOSE_NONE: u8 = 0
+pub const PURPOSE_RENDER: u8 = 1
+pub const PURPOSE_OUTLINE: u8 = 2
+pub const PURPOSE_VECTOR: u8 = 3
+
+priv const MAX_PROBES: u64 = 200
+/// CSS px; a hidden line adds at least a good part of the font size.
+priv const TC_SLACK: f64 = 0.75
+priv const PROBE: str = "sumiprobe"
+priv const NOT_COPIED: [str; 15] = ["id", "x", "y", "dx", "dy", "rotate", "textLength", "lengthAdjust", "clip-path", "mask", "filter", "shape-inside", "shape-subtract", "inline-size", "role"]
+
+priv struct TElement {
+    pub id: Option<str>
+    /// First words, to point at an element without an id.
+    pub excerpt: str
+    /// Ids of the element, its ancestors and its descendants.
+    pub related: Vec<str>
+}
+
+priv struct Placed {
+    pub element: TElement
+    /// Ink box: x, y, width, height in CSS px.
+    pub ink: [f64; 4]
+    pub slack: f64
+    pub rtl: bool
+}
+
+pub struct TextFindings {
+    pub invisible: Vec<TElement> = []
+    pub invisible_chars: Vec<Vec<str>> = []
+    pub overflow: Vec<TElement> = []
+    /// Text not inside every page its ink reaches, or reaching none.
+    pub off_page: Vec<Placed> = []
+    /// Page areas: x0, y0, x1, y1 in CSS px.
+    pub pages: Vec<[f64; 4]> = []
+    /// User units per CSS px.
+    pub ux: f64 = 1.0
+    pub uy: f64 = 1.0
+    pub fonts: Vec<FontMiss> = []
+    pub note: Option<str> = .None
+}
+
+priv fn hit(e: TElement, only: Option<Vec<str>>) -> bool {
+    match only {
+        .None => true,
+        .Some(ids) => {
+            for i in ids { if e.related.contains(i) { return true } }
+            false
+        },
+    }
+}
+
+priv fn el_ids(es: Vec<TElement>) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in es { if e.id is .Some(i) { out.push(i.clone()) } }
+    out
+}
+
+priv fn el_name(e: TElement) -> str {
+    match e.id { .Some(i) => "'${i}'", .None => "without id (\"${e.excerpt}\")" }
+}
+
+priv fn tc_warning(code: str, ids: Vec<str>, message: str) -> std.json.Value {
+    let w = std.json.object()
+    w.push("code", jstr(code))
+    w.push("ids", jstrs(ids))
+    w.push("message", jstr(message))
+    w.finish()
+}
+
+pub fn TextFindings.overflow_ids(f: TextFindings, only: Option<Vec<str>>) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in f.overflow { if hit(e, only) && e.id is .Some(i) { out.push(i.clone()) } }
+    out
+}
+
+/// Judge text against page `n` alone (1-based): only text reaching into it.
+pub fn TextFindings.on_page(f: TextFindings, n: Option<u64>) -> TextFindings {
+    let out: TextFindings = f.clone()
+    let .Some(k) = n else { return out }
+    if k == 0 || k > f.pages.len() { return out }
+    let page: [f64; 4] = f.pages[k - 1]
+    out.pages = [page]
+    let kept: Vec<Placed> = []
+    for t in f.off_page { if box_overlaps(t.ink, box_shrunk(page, t.slack)) { kept.push(t.clone()) } }
+    out.off_page = kept
+    out
+}
+
+/// How text `t` leaves the pages, or None when one page holds it.
+priv fn TextFindings.beyond(f: TextFindings, t: Placed) -> Option<str> {
+    for p in f.pages { if box_inside(t.ink, p, t.slack) { return .None } }
+    let several: bool = f.pages.len() > 1
+    let best: Option<u64> = .None
+    let best_area: f64 = -1.0
+    for i in 0..f.pages.len() {
+        if !box_overlaps(t.ink, box_shrunk(f.pages[i], t.slack)) { continue }
+        let a: f64 = box_shared(t.ink, f.pages[i])
+        if a >= best_area { best = .Some(i); best_area = a }
+    }
+    let .Some(i) = best else {
+        return .Some("lies wholly outside ${if several { "every page" } else { "the page" }}")
+    }
+    let p: [f64; 4] = f.pages[i]
+    let c: [f64; 4] = box_corners(t.ink)
+    let px: [f64; 4] = [p[0] - c[0], p[1] - c[1], c[2] - p[2], c[3] - p[3]]
+    let scale: [f64; 4] = [f.ux, f.uy, f.ux, f.uy]
+    let edge: [str; 4] = ["left", "top", "right", "bottom"]
+    let runs: Vec<str> = []
+    for k in 0..4 {
+        if px[k] > t.slack { runs.push("${svgdom.fmt_num((px[k] * scale[k] * 10.0).round() / 10.0)} past the ${edge[k]} edge") }
+    }
+    let page: str = if several { "page ${i + 1}" } else { "the page" }
+    .Some("runs ${std.text.join(runs, " and ")} of ${page}")
+}
+
+pub fn TextFindings.warnings(f: TextFindings, purpose: u8, only: Option<Vec<str>>) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if purpose != PURPOSE_VECTOR {
+        let bad: Vec<TElement> = []
+        let list: Vec<str> = []
+        for i in 0..f.invisible.len() {
+            if !hit(f.invisible[i], only) { continue }
+            bad.push(f.invisible[i].clone())
+            list.push("text ${el_name(f.invisible[i])}: ${std.text.join(f.invisible_chars[i], " ")}")
+        }
+        if bad.len() > 0 {
+            let effect: str = if purpose == PURPOSE_OUTLINE { "these characters are lost when converted to paths" } else { "these characters are missing from the image (a PDF without text_to_path draws them)" }
+            out.push(tc_warning("invisible_glyphs", el_ids(bad), "${std.text.join(list, "; ")}. Inkscape cannot draw or outline colour-bitmap glyphs, so ${effect} (a live-text PDF ignores fill-opacity on them; only opacity: 0 hides them). Use a font with outline glyphs, or place the emoji as an <image>."))
+        }
+    }
+    let over: Vec<TElement> = []
+    let names: Vec<str> = []
+    for e in f.overflow { if hit(e, only) { over.push(e.clone()); names.push("text ${el_name(e)}") } }
+    if over.len() > 0 {
+        let effect: str = if purpose == PURPOSE_OUTLINE { "converting to paths draws the hidden text outside its frame" } else { "the rest is not drawn" }
+        out.push(tc_warning("text_overflow", el_ids(over), "${std.text.join(names, ", ")}: more text than the flow region holds; ${effect}. Shorten it, lower font-size (svg.fit) or enlarge the shape."))
+    }
+    // Exports of chosen ids are cropped to them, so the page does not matter there.
+    if only is .None {
+        let off: Vec<TElement> = []
+        let list: Vec<str> = []
+        let rtl: bool = false
+        for t in f.off_page {
+            let .Some(d) = f.beyond(t) else { continue }
+            off.push(t.element.clone())
+            list.push("text ${el_name(t.element)} ${d}")
+            if t.rtl { rtl = true }
+        }
+        if off.len() > 0 {
+            let hint: str = if rtl { " On a right-to-left line text-anchor follows the text direction: start is its right end and end its left end, so text-anchor: end runs rightwards from x." } else { "" }
+            out.push(tc_warning("text_off_page", el_ids(off), "${std.text.join(list, "; ")}, so a page export or preview cuts it off. Check x, y, width and text-anchor.${hint}"))
+        }
+    }
+    for m in f.fonts { if m.hit(only) { out.push(m.warning(true)) } }
+    if f.note is .Some(n) { out.push(tc_warning("text_check_incomplete", [], n)) }
+    out
+}
+
+// ---- static scan
+
+priv fn tc_property(d: svgdom.Dom, e: u64, name: str) -> Option<str> {
+    if svgdom.attr(d, e, "style") is .Some(s) {
+        let decls: Vec<str> = std.text.split(s, ";")
+        let i: u64 = decls.len()
+        while i > 0 {
+            i -= 1
+            let kv: Vec<str> = std.text.split(decls[i], ":")
+            if kv.len() >= 2 && std.text.trim(kv[0]) == name { return .Some(std.text.trim(decls[i][kv[0].len() + 1..decls[i].len()])) }
+        }
+    }
+    match svgdom.attr(d, e, name) { .Some(v) => .Some(std.text.trim(v)), .None => .None }
+}
+
+/// Right-to-left with a start or end anchor, where anchors do the opposite of what they do in LTR.
+priv fn rtl_anchored(d: svgdom.Dom, t: u64) -> bool {
+    let rtl: bool = false
+    for a in svgdom.ancestors(d, t) { if tc_property(d, a, "direction") is .Some(v) { rtl = v == "rtl"; break } }
+    if !rtl { return false }
+    let anchor: Option<str> = .None
+    for a in svgdom.ancestors(d, t) { if anchor is .None { anchor = tc_property(d, a, "text-anchor") } }
+    if anchor is .None {
+        let below: Vec<u64> = svgdom.subtree_elements(d, t)
+        for i in 1..below.len() { if anchor is .None { anchor = tc_property(d, below[i], "text-anchor") } }
+    }
+    (anchor ?? "start") != "middle"
+}
+
+/// Not drawn where it stands: a definition, a clip or a mask.
+priv fn in_definition(d: svgdom.Dom, e: u64) -> bool {
+    for a in svgdom.ancestors(d, e) {
+        let n: str = svgdom.local_name(d, a)
+        if n == "defs" || n == "symbol" || n == "clipPath" || n == "mask" || n == "marker" || n == "pattern" { return true }
+    }
+    false
+}
+
+priv fn size_of(d: svgdom.Dom, e: u64) -> Option<f64> {
+    let (v, unit): (f64, str) = svgdom.parse_length(tc_property(d, e, "font-size")?)?
+    if unit == "%" { return .Some(v * 0.16) }
+    .Some(v * svgdom.unit_to_px(unit)?)
+}
+
+/// Biggest font size in user units in or above `t`: glyphs may overhang their box by part of it.
+priv fn tc_font_size(d: svgdom.Dom, t: u64) -> f64 {
+    let own: f64 = 0.0
+    for e in svgdom.subtree_elements(d, t) { if size_of(d, e) is .Some(s) { own = std.num.max(own, s) } }
+    let up: Vec<u64> = svgdom.ancestors(d, t)
+    let inherited: f64 = 16.0
+    for i in 1..up.len() { if size_of(d, up[i]) is .Some(s) { inherited = s; break } }
+    std.num.max(own, inherited)
+}
+
+/// x0, y0, x1, y1 of an x, y, width, height box.
+priv fn box_corners(b: [f64; 4]) -> [f64; 4] { [b[0], b[1], b[0] + b[2], b[1] + b[3]] }
+
+priv fn box_shrunk(p: [f64; 4], by: f64) -> [f64; 4] { [p[0] + by, p[1] + by, p[2] - by, p[3] - by] }
+
+/// Whether the box `b` reaches into the area `p` (x0, y0, x1, y1).
+priv fn box_overlaps(b: [f64; 4], p: [f64; 4]) -> bool {
+    let c: [f64; 4] = box_corners(b)
+    c[0] < p[2] && p[0] < c[2] && c[1] < p[3] && p[1] < c[3]
+}
+
+priv fn box_inside(b: [f64; 4], p: [f64; 4], slack: f64) -> bool {
+    let c: [f64; 4] = box_corners(b)
+    c[0] >= p[0] - slack && c[1] >= p[1] - slack && c[2] <= p[2] + slack && c[3] <= p[3] + slack
+}
+
+priv fn box_shared(b: [f64; 4], p: [f64; 4]) -> f64 {
+    let c: [f64; 4] = box_corners(b)
+    std.num.max(std.num.min(c[2], p[2]) - std.num.max(c[0], p[0]), 0.0) * std.num.max(std.num.min(c[3], p[3]) - std.num.max(c[1], p[1]), 0.0)
+}
+
+priv fn is_flowed(d: svgdom.Dom, e: u64, sheet: bool) -> bool {
+    svgdom.local_name(d, e) == "flowRoot" || sheet || svgdom.attr(d, e, "shape-inside") is .Some(_)
+        || match svgdom.attr(d, e, "style") { .Some(s) => s.contains("shape-inside"), .None => false }
+}
+
+priv fn is_text_el(d: svgdom.Dom, e: u64) -> bool {
+    let n: str = svgdom.local_name(d, e)
+    n == "text" || n == "flowRoot"
+}
+
+/// Every node below `e` in document order.
+priv fn tc_walk(d: svgdom.Dom, e: u64, mut out: Vec<u64>) {
+    for k in d.nodes[e].kids {
+        out.push(k)
+        if d.nodes[k].kind == svgdom.ELEMENT { tc_walk(d, k, mut out) }
+    }
+}
+
+priv fn is_chars(d: svgdom.Dom, n: u64) -> bool { d.nodes[n].kind == svgdom.TEXT || d.nodes[n].kind == svgdom.CDATA }
+
+/// The character nodes below `e`, in document order.
+priv fn char_nodes(d: svgdom.Dom, e: u64) -> Vec<u64> {
+    let all: Vec<u64> = []
+    tc_walk(d, e, mut all)
+    let out: Vec<u64> = []
+    for n in all { if is_chars(d, n) { out.push(n) } }
+    out
+}
+
+/// The characters directly inside `e`.
+priv fn own_chars(d: svgdom.Dom, e: u64) -> str {
+    let out = std.text.Builder.new()
+    for k in d.nodes[e].kids { if is_chars(d, k) { out.push_str(d.nodes[k].data) } }
+    out.finish()
+}
+
+/// Ids of `t`, its ancestors and its descendants.
+priv fn related_ids(d: svgdom.Dom, t: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for a in svgdom.ancestors(d, t) { if svgdom.attr(d, a, "id") is .Some(i) { out.push(i.clone()) } }
+    let below: Vec<u64> = svgdom.subtree_elements(d, t)
+    for i in 1..below.len() { if svgdom.attr(d, below[i], "id") is .Some(id) { out.push(id.clone()) } }
+    out
+}
+
+priv fn excerpt_of(d: svgdom.Dom, t: u64) -> str {
+    let words: Vec<str> = []
+    for n in char_nodes(d, t) { for w in std.text.split_whitespace(d.nodes[n].data) { words.push(w.clone()) } }
+    let s: str = std.text.join(words, " ")
+    let i: u64 = 0
+    let k: u64 = 0
+    while i < s.len() && k < 30 {
+        i += std.text.decode_char(s, i).len
+        k += 1
+    }
+    s[0..i].clone()
+}
+
+priv fn not_copied(name: str) -> bool {
+    for n in NOT_COPIED { if n == name { return true } }
+    false
+}
+
+/// The font-relevant attributes of `e`, serialized.
+priv fn attrs_of(d: svgdom.Dom, e: u64, keep_transform: bool) -> str {
+    let out = std.text.Builder.new()
+    for a in 0..d.nodes[e].anames.len() {
+        let name: str = d.nodes[e].anames[a].clone()
+        if name.starts_with("xmlns") { continue }
+        if name.contains(":") && !name.starts_with("xml:") { continue }
+        if not_copied(name) || (name == "transform" && !keep_transform) { continue }
+        let raw: str = d.nodes[e].avals[a].clone()
+        let value: str = if name == "style" {
+            let kept: Vec<str> = []
+            for decl in std.text.split(raw, ";") {
+                if !not_copied(std.text.trim(std.text.split(decl, ":")[0])) { kept.push(decl.clone()) }
+            }
+            std.text.join(kept, ";")
+        } else { raw }
+        out.push_str(" ${name}=\"${svgdom.xml_escape(value)}\"")
+    }
+    out.finish()
+}
+
+priv struct Probe {
+    /// Attributes of the text element, then of each element down to the characters.
+    pub chain: Vec<str>
+    pub parent: u64
+    /// Where the probe goes: right after its text element, so inheritance matches.
+    pub at: u64
+    pub cluster: str
+    pub users: Vec<u64>
+}
+
+priv fn Probe.xml(q: Probe, id: str, content: str) -> str {
+    let s = std.text.Builder.new()
+    s.push_str("<text xmlns=\"http://www.w3.org/2000/svg\" id=\"${id}\"${q.chain[0]}>")
+    for i in 1..q.chain.len() { s.push_str("<tspan${q.chain[i]}>") }
+    s.push_str(svgdom.xml_escape(content))
+    for _ in 1..q.chain.len() { s.push_str("</tspan>") }
+    s.push_str("</text>")
+    s.finish()
+}
+
+priv struct FlowedAt {
+    pub index: u64
+    pub id: str
+}
+
+priv struct PlacedAt {
+    pub index: u64
+    pub id: str
+    pub slack: f64
+    pub rtl: bool
+}
+
+priv struct Plan {
+    pub elements: Vec<TElement> = []
+    pub flowed: Vec<FlowedAt> = []
+    /// Text drawn in place.
+    pub placed: Vec<PlacedAt> = []
+    pub pages: Vec<[f64; 4]> = []
+    pub ux: f64 = 1.0
+    pub uy: f64 = 1.0
+    pub probes: Vec<Probe> = []
+    pub inserts: Vec<svgdom.Edit> = []
+    pub skipped: u64 = 0
+}
+
+priv fn Inkscape.plan(mut b: Inkscape, text: str) -> Result<Plan, SumiError> needs { std.sys.Process, Tick, std.sys.Clock, std.sys.ProcSys } {
+    let d: svgdom.Dom = parse_checked(text)?
+    let texts: Vec<u64> = []
+    for e in svgdom.elements(d) { if is_text_el(d, e) && !display_hidden(d, e) { texts.push(e) } }
+    let p: Plan = Plan {}
+    if texts.len() == 0 { return .Ok(p) }
+    let m: svgdom.Meta = svgdom.dom_meta(d)
+    p.pages = page_px_areas(m, text)
+    let (ux, uy): (f64, f64) = m.units_per_px()
+    p.ux = ux
+    p.uy = uy
+    let sheet: bool = false
+    for e in svgdom.elements(d) { if svgdom.local_name(d, e) == "style" && own_chars(d, e).contains("shape-inside") { sheet = true } }
+    let faces: Option<Vec<Face>> = match b.installed_fonts() { .Ok(f) => .Some(f), .Err(_) => .None }
+    let lower: str = ascii_lower(text)
+    let named: bool = false
+    if faces is .Some(fs) {
+        for f in fs { if f.color { for n in f.families { if lower.contains(ascii_lower(n)) { named = true } } } }
+    }
+    let colour: Colour = Colour { faces, named }
+    let used: Map<str, bool> = svgdom.all_ids(d)
+    let fresh: u64 = 0
+    for t in texts {
+        let index: u64 = p.elements.len()
+        p.elements.push(TElement { id: svgdom.attr(d, t, "id"), excerpt: excerpt_of(d, t), related: related_ids(d, t) })
+        let flowed: bool = is_flowed(d, t, sheet)
+        let placed: bool = !in_definition(d, t)
+        if flowed || placed {
+            let id: str = match svgdom.attr(d, t, "id") {
+                .Some(i) => i.clone(),
+                .None => {
+                    while used.contains("${PROBE}f${fresh}") { fresh += 1 }
+                    let id: str = "${PROBE}f${fresh}"
+                    used.insert(id.clone(), true)
+                    let v: [u8] = text
+                    let at: u64 = d.nodes[t].at
+                    let q: u64 = at
+                    while q < v.len() && !(v[q] == ' ' || v[q] == '\t' || v[q] == '\n' || v[q] == '\r' || v[q] == '/' || v[q] == '>') { q += 1 }
+                    p.inserts.push(svgdom.Edit { start: q, end: q, with: " id=\"${id}\"" })
+                    id
+                },
+            }
+            if placed {
+                // Antialiasing, and an overhang of part of the font size.
+                let slack: f64 = 0.5 + 0.15 * tc_font_size(d, t) / std.num.max(p.ux, p.uy)
+                p.placed.push(PlacedAt { index, id: id.clone(), slack, rtl: rtl_anchored(d, t) })
+            }
+            if flowed && !id.contains(",") && !id.contains(";") && !id.contains("\n") { p.flowed.push(FlowedAt { index, id }) }
+        }
+        for node in char_nodes(d, t) {
+            for cluster in emoji_clusters(d.nodes[node].data) {
+                if !colour.suspect(cluster) { continue }
+                let up: Vec<u64> = []
+                let a: u64 = d.nodes[node].parent
+                while a != t && a != svgdom.NONE { up.push(a); a = d.nodes[a].parent }
+                up.push(t)
+                let chain: Vec<str> = []
+                let i: u64 = up.len()
+                while i > 0 {
+                    i -= 1
+                    chain.push(attrs_of(d, up[i], i == up.len() - 1))
+                }
+                let parent: u64 = d.nodes[d.nodes[t].parent].at
+                let same: Option<u64> = .None
+                for k in 0..p.probes.len() {
+                    if same is .None && p.probes[k].cluster == cluster && p.probes[k].chain == chain && p.probes[k].parent == parent { same = .Some(k) }
+                }
+                match same {
+                    .Some(k) => p.probes[k].users.push(index),
+                    .None => if p.probes.len() < MAX_PROBES {
+                        p.probes.push(Probe { chain, parent, at: d.nodes[t].elem_end, cluster: cluster.clone(), users: [index] })
+                    } else { p.skipped += 1 },
+                }
+            }
+        }
+    }
+    .Ok(p)
+}
+
+// ---- asking Inkscape
+
+priv fn box_lookup(boxes: Vec<PxBox>, id: str) -> Option<[f64; 4]> {
+    for x in boxes {
+        if x.id == id { return if x.b[2] > 0.01 || x.b[3] > 0.01 { .Some(x.b) } else { .None } }
+    }
+    .None
+}
+
+priv fn box_outside(inner: [f64; 4], outer: [f64; 4]) -> bool {
+    outer[0] < inner[0] - TC_SLACK || outer[1] < inner[1] - TC_SLACK
+        || outer[0] + outer[2] > inner[0] + inner[2] + TC_SLACK || outer[1] + outer[3] > inner[1] + inner[3] + TC_SLACK
+}
+
+/// The text some page it reaches does not hold, and text reaching no page.
+priv fn off_page_of(p: Plan, live: Vec<PxBox>) -> TextFindings {
+    let off: Vec<Placed> = []
+    for q in p.placed {
+        let .Some(ink) = box_lookup(live, q.id) else { continue }
+        let reached: u64 = 0
+        let held: bool = true
+        for page in p.pages {
+            if box_overlaps(ink, box_shrunk(page, q.slack)) {
+                reached += 1
+                if !box_inside(ink, page, q.slack) { held = false }
+            }
+        }
+        if reached == 0 || !held { off.push(Placed { element: p.elements[q.index].clone(), ink, slack: q.slack, rtl: q.rtl }) }
+    }
+    TextFindings { off_page: off, pages: p.pages.clone(), ux: p.ux, uy: p.uy }
+}
+
+priv fn safe_selector_id(id: str) -> bool { !id.contains("\"") && !id.contains("\\") && !id.contains("<") && !id.contains("&") }
+
+priv fn Inkscape.run_plan(mut b: Inkscape, text: str, p: Plan, deadline_ns: Option<u64>) -> Result<TextFindings, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    let select: Vec<str> = []
+    for f in p.flowed { select.push(f.id.clone()) }
+    let edits: Vec<svgdom.Edit> = p.inserts.clone()
+    for n in 0..p.probes.len() {
+        let q: Probe = p.probes[n].clone()
+        let id: str = "${PROBE}${n}"
+        let control: str = "${PROBE}c${n}"
+        edits.push(svgdom.Edit { start: q.at, end: q.at, with: "${q.xml(id, q.cluster)}${q.xml(control, "x")}" })
+        select.push(id)
+        select.push(control)
+    }
+    // Stroke and filter bounds are estimated differently before and after conversion, so the
+    // overflow comparison leaves them out.
+    if p.flowed.len() > 0 {
+        if (try std.text.rfind(text, "</")).ok() is .Some(end) {
+            let selectors: Vec<str> = []
+            for f in p.flowed {
+                if safe_selector_id(f.id) { selectors.push("[id=\"${f.id}\"]"); selectors.push("[id=\"${f.id}\"] *") }
+            }
+            edits.push(svgdom.Edit { start: end, end, with: "<style xmlns=\"http://www.w3.org/2000/svg\">${std.text.join(selectors, ",")}{stroke:none!important;filter:none!important;marker:none!important}</style>" })
+        }
+    }
+    let scratch: str = svgdom.apply_edits(text, edits)
+    b.load_scratch(scratch)?
+    let live: Vec<PxBox> = parse_query_all(b.run_line("query-all", deadline_ns)?.out)
+    let f: TextFindings = off_page_of(p, live)
+    if select.len() == 0 { return .Ok(f) }
+    let line: str = "select-clear; select-by-id:${std.text.join(select, ",")}; object-to-path; select-clear; query-all"
+    let outlined: Vec<PxBox> = parse_query_all(b.run_line(line, deadline_ns)?.out)
+    for q in p.flowed {
+        let .Some(after) = box_lookup(outlined, q.id) else { continue }
+        let over: bool = match box_lookup(live, q.id) { .Some(before) => box_outside(before, after), .None => true }
+        if over { f.overflow.push(p.elements[q.index].clone()) }
+    }
+    let bad_user: Vec<u64> = []
+    let bad_cluster: Vec<str> = []
+    for n in 0..p.probes.len() {
+        // The control shows the context is rendered at all (not hidden or in <defs>).
+        if box_lookup(outlined, "${PROBE}${n}") is .None && box_lookup(outlined, "${PROBE}c${n}") is .Some(_) {
+            for u in p.probes[n].users { bad_user.push(u); bad_cluster.push(p.probes[n].cluster.clone()) }
+        }
+    }
+    for index in 0..p.elements.len() {
+        let chars: Vec<str> = []
+        for k in 0..bad_user.len() { if bad_user[k] == index && !chars.contains(bad_cluster[k]) { chars.push(bad_cluster[k].clone()) } }
+        if chars.len() > 0 {
+            f.invisible.push(p.elements[index].clone())
+            f.invisible_chars.push(chars)
+        }
+    }
+    if p.skipped > 0 { f.note = .Some("too many different emoji-like characters: only the first ${MAX_PROBES} were checked") }
+    .Ok(f)
+}
+
+/// Whether text the checks would outline is flowed text in the subtrees of `ids`, without starting anything.
+pub fn Inkscape.has_flowed(b: Inkscape, ids: Vec<str>) -> Result<bool, SumiError> needs { Tick } {
+    let d: svgdom.Dom = parse_checked(b.text)?
+    let sheet: bool = b.text.contains("<style") && b.text.contains("shape-inside")
+    let wanted: Set<str> = Set.new()
+    for i in ids { wanted.insert(i.clone()) }
+    for e in svgdom.elements(d) {
+        if Tick.stopped() != 0 { return .Err(e_stopped(Tick.stopped())) }
+        if !is_text_el(d, e) || !is_flowed(d, e, sheet) { continue }
+        for a in svgdom.ancestors(d, e) { if svgdom.attr(d, a, "id") is .Some(i) { if wanted.contains(i) { return .Ok(true) } } }
+    }
+    .Ok(false)
+}
+
+/// Kept per document generation. A document without text costs one parse; an ordinary one (no
+/// flowed text, no emoji-like characters, ids on every text) one query-all of the document itself.
+pub fn Inkscape.text_findings(mut b: Inkscape, deadline_ns: Option<u64>) -> Result<TextFindings, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    if !b.has_doc { return .Err(e_state("no document is open")) }
+    if b.findings_gen == .Some(b.gen) { return .Ok(b.findings.clone()) }
+    let text: str = b.text.clone()
+    let p: Plan = b.plan(text)?
+    let missing: Vec<FontMiss> = b.missing_fonts(parse_checked(text)?)
+    if Tick.stopped() != 0 { return .Err(e_stopped(Tick.stopped())) }
+    let found: TextFindings = if p.placed.len() == 0 && p.flowed.len() == 0 && p.probes.len() == 0 {
+        TextFindings {}
+    } else if p.flowed.len() == 0 && p.probes.len() == 0 && p.inserts.len() == 0 {
+        b.ensure_synced()?
+        off_page_of(p, parse_query_all(b.run_line("query-all", deadline_ns)?.out))
+    } else {
+        let r: Result<TextFindings, SumiError> = b.run_plan(text, p, deadline_ns)
+        b.loaded_gen = .None
+        match r {
+            .Ok(f) => f,
+            .Err(e) => {
+                if e.code == "HOST_CRASHED" || e.code == "TIMEOUT" || e.code == "PERMISSION_DENIED" { return .Err(e) }
+                return .Ok(TextFindings { fonts: missing, note: .Some("text could not be checked: ${e.message}") })
+            },
+        }
+    }
+    found.fonts = missing
+    b.findings = found.clone()
+    b.findings_gen = .Some(b.gen)
+    .Ok(found)
+}
+
+/// `missing_font` and `glyph_fallback` warnings for the text of `svg`; ids are named when it is
+/// the session's document.
+pub fn Inkscape.missing_font_warnings(mut b: Inkscape, svg: str, in_document: bool) -> Result<Vec<std.json.Value>, SumiError> needs { std.sys.Process, Tick, std.sys.Clock, std.sys.ProcSys } {
+    let out: Vec<std.json.Value> = []
+    for m in b.missing_fonts(parse_checked(svg)?) { out.push(m.warning(in_document)) }
+    if Tick.stopped() != 0 { return .Err(e_stopped(Tick.stopped())) }
+    .Ok(out)
+}
+
+/// Missing fonts and linked images: cheap enough after every round.
+priv fn Inkscape.parse_warnings(mut b: Inkscape) -> Result<Vec<std.json.Value>, SumiError> needs { std.sys.Fs, std.sys.Process, Tick, std.sys.Clock, std.sys.ProcSys } {
+    if !b.has_doc { return .Ok([]) }
+    let text: str = b.text.clone()
+    let out: Vec<std.json.Value> = b.missing_font_warnings(text, true)?
+    for w in image_warnings(text, b.doc_dir(), decode_failures(b.load_errors), [])? { out.push(w.clone()) }
+    .Ok(out)
+}
+
+/// The parse warnings of the document when they differ from those reported last.
+pub fn Inkscape.round_warnings(mut b: Inkscape) -> Vec<std.json.Value> needs { std.sys.Fs, std.sys.Process, Tick, std.sys.Clock, std.sys.ProcSys } {
+    let found: Vec<std.json.Value> = match b.parse_warnings() { .Ok(w) => w, .Err(_) => [] }
+    let shown: str = jlist(found).encode()
+    if shown == b.reported { return [] }
+    b.reported = shown
+    found
+}
+
+/// Every warning a whole-document preview would give now, leaving what round_warnings reports next.
+pub fn Inkscape.check_warnings(mut b: Inkscape) -> Result<Vec<std.json.Value>, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    let out: Vec<std.json.Value> = b.text_findings(.None)?.warnings(PURPOSE_RENDER, .None)
+    for w in b.parse_warnings()? { out.push(w.clone()) }
+    .Ok(out)
+}
+
+test "text past the page edges is described edge by edge" {
+    let t: Placed = Placed { element: TElement { id: .Some("t"), excerpt: "", related: ["t"] }, ink: [90.0, 10.0, 20.0, 5.0], slack: 0.5, rtl: false }
+    let f: TextFindings = TextFindings { off_page: [t], pages: [[0.0, 0.0, 100.0, 100.0]] }
+    let w: Vec<std.json.Value> = f.warnings(PURPOSE_RENDER, .None)
+    assert(w.len() == 1 && jget_str(w[0], "message") == .Some("text 't' runs 10 past the right edge of the page, so a page export or preview cuts it off. Check x, y, width and text-anchor."))
+    assert(f.warnings(PURPOSE_RENDER, .Some(["t"])).len() == 0)
+    let two: TextFindings = TextFindings { off_page: [Placed { element: TElement { id: .None, excerpt: "Hi there", related: [] }, ink: [300.0, 0.0, 5.0, 5.0], slack: 0.5, rtl: true }], pages: [[0.0, 0.0, 100.0, 100.0], [100.0, 0.0, 200.0, 100.0]] }
+    let m: str = jget_str(two.warnings(PURPOSE_RENDER, .None)[0], "message") ?? ""
+    assert(m.starts_with("text without id (\"Hi there\") lies wholly outside every page") && m.contains("right-to-left"))
+    assert(two.on_page(.Some(1)).off_page.len() == 0)
+}

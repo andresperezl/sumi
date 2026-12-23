@@ -1,0 +1,6 @@
+namespace sumi
+
+test "whole numbers are printed without a fraction, others as they are" {
+    let v: std.json.Value = jparse("{\"a\": 16.0, \"b\": [255.0, -3.0, 0.0], \"c\": 98.52179999999973, \"d\": 1e300, \"e\": 7, \"f\": \"16.0\"}") ?? jnull()
+    assert int_form(v).encode() == "{\"a\":16,\"b\":[255,-3,0],\"c\":98.52179999999973,\"d\":1e300,\"e\":7,\"f\":\"16.0\"}"
+}

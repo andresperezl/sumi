@@ -1,0 +1,91 @@
+namespace sumi
+
+// Inkscape draws stars, arcs, offsets and path effects from their parameters; a clean export keeps
+// only `d`. Where `d` was edited by hand the two differ: found by comparing their boxes as written
+// and rotated.
+
+priv const SODIPODI_NS: str = "http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+priv const MAX_SHAPES: u64 = 200
+/// CSS px.
+priv const REDRAWN_SLACK: f64 = 0.1
+priv const REDRAWN_PREFIX: str = "sumiredrawn"
+
+priv fn parametric(d: svgdom.Dom, e: u64) -> bool {
+    svgdom.local_name(d, e) == "path" && svgdom.attr(d, e, "d") is .Some(_)
+        && (svgdom.attr_ns(d, e, SODIPODI_NS, "type") is .Some(_) || svgdom.attr_ns(d, e, svgdom.INKSCAPE_NS, "original-d") is .Some(_))
+}
+
+/// The element again as `id`; `live` keeps the parameters Inkscape redraws it from.
+priv fn redrawn_copy(d: svgdom.Dom, e: u64, id: str, live: bool) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("<path xmlns=\"http://www.w3.org/2000/svg\" xmlns:sodipodi=\"${SODIPODI_NS}\" xmlns:inkscape=\"${svgdom.INKSCAPE_NS}\" id=\"${id}\"")
+    for a in 0..d.nodes[e].anames.len() {
+        let name: str = d.nodes[e].anames[a].clone()
+        if name.starts_with("xmlns") { continue }
+        let parts: Vec<str> = std.text.split(name, ":")
+        let written: str = if parts.len() == 1 {
+            if name == "id" { continue }
+            name.clone()
+        } else {
+            if !live || parts.len() != 2 { continue }
+            let ns: Option<str> = svgdom.prefix_ns(d, e, parts[0])
+            if ns == .Some(SODIPODI_NS) { "sodipodi:${parts[1]}" } else if ns == .Some(svgdom.INKSCAPE_NS) { "inkscape:${parts[1]}" } else { continue }
+        }
+        out.push_str(" ${written}=\"${svgdom.xml_escape(d.nodes[e].avals[a])}\"")
+    }
+    out.push_str("/>")
+    out.finish()
+}
+
+priv fn turned(s: str) -> str { "<g xmlns=\"http://www.w3.org/2000/svg\" transform=\"rotate(33)\">${s}</g>" }
+
+priv fn boxes_differ(boxes: Map<str, [f64; 4]>, a: str, b: str) -> bool {
+    let (.Some(x), .Some(y)) = (boxes.get_cloned(a), boxes.get_cloned(b)) else { return false }
+    for k in 0..4 { if (x[k] - y[k]).abs() > REDRAWN_SLACK { return true } }
+    false
+}
+
+/// A `redrawn_shape` warning for the shapes under `only` (all when empty).
+pub fn Inkscape.redrawn_warnings(mut b: Inkscape, only: Vec<str>) -> Result<Vec<std.json.Value>, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    if !b.has_doc { return .Err(e_state("no document is open")) }
+    let text: str = b.text.clone()
+    if !text.contains("sodipodi:type") && !text.contains("original-d") { return .Ok([]) }
+    let d: svgdom.Dom = parse_checked(text)?
+    let shapes: Vec<u64> = []
+    let wanted: Set<str> = Set.new()
+    for i in only { wanted.insert(i.clone()) }
+    for e in svgdom.elements(d) {
+        if Tick.stopped() != 0 { return .Err(e_stopped(Tick.stopped())) }
+        if shapes.len() == MAX_SHAPES { break }
+        if !parametric(d, e) { continue }
+        let under: bool = only.len() == 0
+        if !under { for a in svgdom.ancestors(d, e) { if svgdom.attr(d, a, "id") is .Some(i) { if wanted.contains(i) { under = true } } } }
+        if under { shapes.push(e) }
+    }
+    if shapes.len() == 0 { return .Ok([]) }
+    let edits: Vec<svgdom.Edit> = []
+    for i in 0..shapes.len() {
+        let e: u64 = shapes[i]
+        let k: str = "${REDRAWN_PREFIX}${i}"
+        let at: u64 = d.nodes[e].elem_end
+        edits.push(svgdom.Edit { start: at, end: at, with: "${redrawn_copy(d, e, "${k}a", true)}${redrawn_copy(d, e, "${k}b", false)}${turned(redrawn_copy(d, e, "${k}c", true))}${turned(redrawn_copy(d, e, "${k}d", false))}" })
+    }
+    b.ensure_shell()?
+    b.load_scratch(svgdom.apply_edits(text, edits))?
+    b.loaded_gen = .None
+    let boxes: Map<str, [f64; 4]> = box_map(parse_query_all(b.run_line("query-all", .None)?.out))
+    let ids: Vec<str> = []
+    let changed: u64 = 0
+    for i in 0..shapes.len() {
+        let k: str = "${REDRAWN_PREFIX}${i}"
+        if !boxes_differ(boxes, "${k}a", "${k}b") && !boxes_differ(boxes, "${k}c", "${k}d") { continue }
+        changed += 1
+        if svgdom.attr(d, shapes[i], "id") is .Some(id) { ids.push(id.clone()) }
+    }
+    if changed == 0 { return .Ok([]) }
+    let w = std.json.object()
+    w.push("code", jstr("redrawn_shape"))
+    w.push("ids", jstrs(ids))
+    w.push("message", jstr("${changed} shape(s) have a d that differs from what their star, arc, offset or path-effect parameters draw. The session shows the parameters; the clean file keeps only d, so it looks different. To keep what you see, rewrite d or convert with inkscape.path.from_object first."))
+    .Ok([w.finish()])
+}

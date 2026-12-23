@@ -1,0 +1,201 @@
+namespace sumi
+
+// Linked images Inkscape draws as a red cross without saying so.
+
+priv const MAX_IMAGE_WARNINGS: u64 = 20
+
+/// Files Inkscape reported it could not decode, from the lines it prints while loading.
+pub fn decode_failures(err: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    if err.len() < 2 { return out }
+    for i in 0..err.len() - 1 {
+        if !err[i].contains("Pixbuf::create_from_file") { continue }
+        let l: str = err[i + 1].clone()
+        if l.starts_with("(") && l.ends_with(")") { out.push(l[1..l.len() - 1].clone()) }
+    }
+    out
+}
+
+pub fn join_path(base: Option<str>, p: str) -> str {
+    if p.starts_with("/") { return p.clone() }
+    match base {
+        .Some(b) => if b.ends_with("/") { "${b}${p}" } else { "${b}/${p}" },
+        .None => p.clone(),
+    }
+}
+
+priv fn is_hex_byte(b: u8) -> bool { (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F') }
+
+/// `s` percent-decoded, with a `%` that starts no escape kept as written (`50%.png`), as 0.4.1 did.
+pub fn percent_decode_lenient(s: str) -> Vec<u8> {
+    let v: [u8] = s
+    let fixed = std.text.Builder.new()
+    let run: u64 = 0
+    for i in 0..v.len() {
+        if v[i] != '%' || (i + 2 < v.len() && is_hex_byte(v[i + 1]) && is_hex_byte(v[i + 2])) { continue }
+        fixed.push_str(s[run..i])
+        fixed.push_str("%25")
+        run = i + 1
+    }
+    fixed.push_str(s[run..s.len()])
+    let t: str = fixed.finish()
+    let tb: [u8] = t
+    std.enc.percent_decode_bytes(tb) catch { std.Malformed { .. } => std.bytes.of_str(s) }
+}
+
+pub fn percent_decode(s: str) -> Option<str> {
+    (try std.text.from_utf8(percent_decode_lenient(s))).ok()
+}
+
+priv fn has_scheme(r: str) -> bool {
+    let v: [u8] = r
+    if v.len() == 0 || !((v[0] >= 'a' && v[0] <= 'z') || (v[0] >= 'A' && v[0] <= 'Z')) { return false }
+    for i in 1..v.len() {
+        let c: u8 = v[i]
+        if c == ':' { return i > 1 }
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.') { return false }
+    }
+    false
+}
+
+/// The file an `<image href>` names.
+pub fn image_path(base: Option<str>, href: str) -> Option<str> needs { std.sys.Fs } {
+    if !has_scheme(href) && (base is .Some(_) || href.starts_with("/")) && is_file(join_path(base, href)) { return .Some(join_path(base, href)) }
+    let url: str = match strip_prefix(href, "file://") { .Some(p) => strip_prefix(p, "localhost") ?? p, .None => href.clone() }
+    let cut: u64 = url.len()
+    let v: [u8] = url
+    for i in 0..v.len() { if cut == url.len() && (v[i] == '?' || v[i] == '#') { cut = i } }
+    .Some(join_path(base, percent_decode(url[0..cut])?))
+}
+
+priv fn data_looks_like_image(data: str) -> bool {
+    let parts: Vec<str> = std.text.split(data, ",")
+    if parts.len() < 2 { return false }
+    let meta: str = parts[0].clone()
+    let payload: str = data[meta.len() + 1..data.len()].clone()
+    let b64: bool = false
+    for p in std.text.split(meta, ";") { if p.trim() == "base64" { b64 = true } }
+    if !b64 { return meta.contains("svg") || payload.contains("%") }
+    let head = std.text.Builder.new()
+    let n: u64 = 0
+    for c in std.bytes.of_str(payload) {
+        if n >= 16 { break }
+        if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 12u8 { continue }
+        if c >= 128 { break }
+        head.push_byte(c)
+        n += 1
+    }
+    let h: str = head.finish()
+    for m in ["iVBORw0KGgo", "/9j/", "R0lGOD", "UklGR", "Qk", "SUkq", "TU0A", "PHN2Zy", "PD94bWw", "AAAA", "H4sI", "UD"] {
+        if h.starts_with(m) { return true }
+    }
+    false
+}
+
+/// Why `href` cannot be drawn, and the file it points at.
+priv fn image_fault(href0: str, base: Option<str>, failed: Vec<str>) -> Option<(str, Option<str>)> needs { std.sys.Fs } {
+    let href: str = href0.trim().clone()
+    if href.len() == 0 { return .Some(("has no href", .None)) }
+    if href.starts_with("#") { return .None }
+    if strip_prefix(href, "data:") is .Some(data) {
+        return if data_looks_like_image(data) { .None } else { .Some(("has a data: URI that is not an image", .None)) }
+    }
+    let path: str = image_path(base, href)?
+    let got: Result<std.sys.Stat, std.sys.IoKind> = try { .Ok(std.sys.Fs.stat(path)?) } catch { std.sys.IoError { kind, .. } => .Err(kind) }
+    let why: str = match got {
+        .Err(kind) => if kind is std.sys.IoKind.NotFound { "does not exist" } else { "cannot be read" },
+        .Ok(st) => {
+            if !(st.kind is std.sys.FileKind.File) { "is not a file" }
+            else if read_text_head(path) is .None { "cannot be read" }
+            else {
+                let bad: bool = false
+                let canon: str = resolved(path)
+                for f in failed { if f == path || resolved(f) == canon { bad = true } }
+                if !bad { return .None }
+                "cannot be decoded as an image"
+            }
+        },
+    }
+    let w: str = why.clone()
+    if href.contains("#") || href.contains("?") || href.contains("%") { w = "${w} (href is a URL: write # as %23, ? as %3F, % as %25)" }
+    .Some((w, .Some(path)))
+}
+
+priv fn resolved(p: str) -> str needs { std.sys.Fs } { std.sys.Fs.resolve(p) catch { std.sys.IoError { .. } => p.clone() } }
+
+priv fn read_text_head(path: str) -> Option<()> needs { std.sys.Fs } {
+    let fd: std.os.Fd = std.sys.Fs.open(path, std.sys.OpenHow.Read) catch { std.sys.IoError { .. } => return .None }
+    std.sys.Fs.close_quiet(move fd)
+    .Some(())
+}
+
+/// Hidden by `display: none` on it or an ancestor.
+pub fn display_hidden(d: svgdom.Dom, e: u64) -> bool {
+    for a in svgdom.ancestors(d, e) {
+        if svgdom.attr(d, a, "display") == .Some("none") { return true }
+        if svgdom.attr(d, a, "style") is .Some(s) {
+            for decl in std.text.split(s, ";") {
+                let kv: Vec<str> = std.text.split(decl, ":")
+                if kv.len() >= 2 && kv[0].trim() == "display" && decl[kv[0].len() + 1..decl.len()].trim() == "none" { return true }
+            }
+        }
+    }
+    false
+}
+
+priv fn under_ids(d: svgdom.Dom, e: u64, only: Set<str>) -> bool {
+    for a in svgdom.ancestors(d, e) { if svgdom.attr(d, a, "id") is .Some(i) { if only.contains(i) { return true } } }
+    false
+}
+
+priv fn attr_local(d: svgdom.Dom, e: u64, local: str) -> Option<str> {
+    let k: u64 = d.nodes[e].anames.len()
+    for a in 0..k {
+        let n: str = d.nodes[e].anames[a].clone()
+        if n.starts_with("xmlns") { continue }
+        if svgdom.local_part(n) == local { return .Some(d.nodes[e].avals[a].clone()) }
+    }
+    .None
+}
+
+/// `missing_image` warnings for the images of `text`, limited to the subtrees of `only`.
+pub fn image_warnings(text: str, base: Option<str>, failed: Vec<str>, only: Vec<str>) -> Result<Vec<std.json.Value>, SumiError> needs { std.sys.Fs , Tick} {
+    let out: Vec<std.json.Value> = []
+    if !text.contains("image") && !text.contains("feImage") { return .Ok(out) }
+    let d: svgdom.Dom = parse_checked(text)?
+    let wanted: Set<str> = Set.new()
+    for i in only { wanted.insert(i.clone()) }
+    for e in svgdom.elements(d) {
+        if Tick.stopped() != 0 { return .Err(e_stopped(Tick.stopped())) }
+        let name: str = svgdom.local_name(d, e)
+        if !(name == "image" || name == "feImage") || display_hidden(d, e) { continue }
+        if only.len() > 0 && !under_ids(d, e, wanted) { continue }
+        let href: str = attr_local(d, e, "href") ?? ""
+        let .Some(f) = image_fault(href, base, failed) else { continue }
+        let fallback: bool = match attr_local(d, e, "absref") {
+            .Some(a) => a.len() > 0 && is_file(join_path(base, a)),
+            .None => false,
+        }
+        if href.len() > 0 && fallback { continue }
+        let id: Option<str> = svgdom.attr(d, e, "id")
+        let who: str = match id { .Some(i) => "<${name}> '${i}'", .None => "<${name}>" }
+        let shown: str = match f.1 { .Some(p) => " ${p}", .None => "" }
+        let w = std.json.object()
+        w.push("code", jstr("missing_image"))
+        w.push("ids", jstrs(match id { .Some(i) => [i.clone()], .None => [] }))
+        w.push("message", jstr("${who}: the linked image${shown} ${f.0}; Inkscape draws a red cross in its place."))
+        if f.1 is .Some(p) { w.push("path", jstr(p)) }
+        out.push(w.finish())
+        if out.len() == MAX_IMAGE_WARNINGS { break }
+    }
+    .Ok(out)
+}
+
+test "percent decoding keeps a stray percent sign" {
+    assert(percent_decode("caf%C3%A9.png") == .Some("café.png"))
+    assert(percent_decode("50%.png") == .Some("50%.png"))
+    assert(percent_decode("a%2") == .Some("a%2"))
+    assert(percent_decode("a%41") == .Some("aA"))
+    assert(percent_decode("%41b") == .Some("Ab"))
+    assert(percent_decode("%ff") is .None)
+}

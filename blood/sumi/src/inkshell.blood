@@ -1,0 +1,290 @@
+namespace sumi
+
+// A warm `inkscape --shell`: one line of `;`-separated actions in, stdout up to the `> ` prompt and
+// what arrived on stderr out.
+
+priv const POSIX_SPAWN_SETPGROUP: i16 = 2
+priv const POSIX_SPAWN_SETSIGDEF: i16 = 4
+priv const POSIX_SPAWN_SETSIGMASK: i16 = 8
+priv const SHELL_SLICE_NS: u64 = 50_000_000
+priv const SHELL_MAX_OUTPUT: u64 = 268_435_456
+
+pub struct Shell {
+    pub proc: Proc
+    pub fd_in: i32 = -1
+    pub fd_out: i32 = -1
+    pub fd_err: i32 = -1
+    pub out: std.bytes.Bytes
+    pub err: std.bytes.Bytes
+    pub unit: Option<str> = .None
+    pub oom_before: Option<u64> = .None
+    pub dead: bool = false
+}
+
+pub enum ShellFail {
+    Timeout
+    Died { message: str, memory: Option<MemoryKill> }
+}
+
+pub struct ShellOutput {
+    /// stdout lines without the echo of the command and the prompt.
+    pub out: Vec<str> = []
+    /// stderr lines minus known noise.
+    pub err: Vec<str> = []
+}
+
+priv fn close_fd(fd: i32) needs { std.os.Libc } { if fd >= 0 { std.os.close_quiet(std.os.from_raw(fd)) } }
+
+priv fn new_pipe() -> Result<std.sys.PipePair, SumiError> needs { std.sys.ProcSys } {
+    let pp = std.sys.PipePair { read: -1, write: -1 }
+    std.sys.ProcSys.pipe2(mut pp, std.os.O_CLOEXEC) catch { std.os.Errno { code } => return .Err(e_host_unavailable("cannot make a pipe for inkscape (errno ${code})")) }
+    .Ok(pp)
+}
+
+/// `program args` with stdin, stdout and stderr on pipes, leading a process group of its own.
+priv fn spawn_piped(program: str, args: Vec<str>, env: Vec<str>) -> Result<Shell, SumiError> needs { std.sys.ProcSys, std.os.Libc } {
+    let pin: std.sys.PipePair = new_pipe()?
+    let pout: std.sys.PipePair = match new_pipe() { .Ok(p) => p, .Err(e) => { close_fd(pin.read); close_fd(pin.write); return .Err(e) } }
+    let perr: std.sys.PipePair = match new_pipe() { .Ok(p) => p, .Err(e) => { close_fd(pin.read); close_fd(pin.write); close_fd(pout.read); close_fd(pout.write); return .Err(e) } }
+    let actions = std.sys.SpawnActions { words: [0u64; 12] }
+    let attrs = std.sys.SpawnAttrs { words: [0u64; 48] }
+    let _a: i32 = std.sys.ProcSys.actions_init(mut actions)
+    let _b: i32 = std.sys.ProcSys.actions_dup(mut actions, pin.read, 0)
+    let _c: i32 = std.sys.ProcSys.actions_dup(mut actions, pout.write, 1)
+    let _d: i32 = std.sys.ProcSys.actions_dup(mut actions, perr.write, 2)
+    let _e: i32 = std.sys.ProcSys.attrs_init(mut attrs)
+    let _f: i32 = std.sys.ProcSys.attrs_flags(mut attrs, POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK)
+    let _g: i32 = std.sys.ProcSys.attrs_pgroup(mut attrs, 0)
+    let none = std.sys.SigSet { words: [0u64; 16] }
+    let pipe_sig = std.sys.SigSet { words: [0u64; 16] }
+    pipe_sig.words[0] = 1u64 << 12u64
+    let _h: i32 = std.sys.ProcSys.attrs_sigmask(mut attrs, mut none)
+    let _i: i32 = std.sys.ProcSys.attrs_sigdefault(mut attrs, mut pipe_sig)
+    let argv: Vec<str> = [program.clone()]
+    for a in args { argv.push(a.clone()) }
+    let pid = std.sys.SpawnPid { value: 0 }
+    let rc: i32 = std.sys.ProcSys.spawn_attrs(mut pid, program, .Some(actions), .Some(attrs), argv, env) catch { std.os.Errno { code } => code }
+    let _j: i32 = std.sys.ProcSys.actions_destroy(mut actions)
+    let _k: i32 = std.sys.ProcSys.attrs_destroy(mut attrs)
+    close_fd(pin.read)
+    close_fd(pout.write)
+    close_fd(perr.write)
+    if rc != 0 {
+        close_fd(pin.write)
+        close_fd(pout.read)
+        close_fd(perr.read)
+        return .Err(e_host_unavailable("cannot start ${program} (errno ${rc})").detail("binary", jstr(program)))
+    }
+    .Ok(Shell { proc: Proc { pid: pid.value.to_u64() }, fd_in: pin.write, fd_out: pout.read, fd_err: perr.read, out: std.bytes.Bytes.new(), err: std.bytes.Bytes.new() })
+}
+
+pub struct ShellSpec {
+    pub binary: str
+    pub profile: str
+    pub data_home: str
+    pub startup_timeout_ms: u64
+    pub scoped: bool = false
+    pub session_limit: Option<u64> = .None
+}
+
+pub fn shell_env(spec: ShellSpec) -> Vec<str> needs { std.sys.Env } {
+    // Concurrent instances crash while registering on the shared session bus, and a desktop Inkscape
+    // must never receive our actions. cairo dates PDFs from SOURCE_DATE_EPOCH (it ignores 0): a fixed
+    // date, noon so that no time zone shows another day, unless the user chose one.
+    let extra: Vec<str> = ["DBUS_SESSION_BUS_ADDRESS=disabled:", "INKSCAPE_PROFILE_DIR=${spec.profile}", "XDG_DATA_HOME=${spec.data_home}"]
+    if std.sys.Env.var("SOURCE_DATE_EPOCH") is .None { extra.push("SOURCE_DATE_EPOCH=1767268800") }
+    env_with(extra, [])
+}
+
+/// `env` is shell_env(spec), worked out once, so that restarting needs nothing from the environment.
+pub fn shell_spawn(spec: ShellSpec, env: Vec<str>) -> Result<Shell, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    let cmd: HostCommand = host_command(spec.binary, ["--shell"], "inkscape", spec.scoped, spec.session_limit)
+    let oom_before: Option<u64> = own_oom_kills()
+    let sh: Shell = spawn_piped(cmd.program, cmd.args, env)?
+    sh.unit = cmd.unit.clone()
+    sh.oom_before = oom_before
+    let deadline: u64 = std.sys.Clock.now() + spec.startup_timeout_ms * 1_000_000
+    let r: Result<ShellOutput, ShellFail> = sh.read_until_prompt(deadline)
+    match r {
+        .Ok(_) => .Ok(sh),
+        .Err(ShellFail.Timeout) => {
+            let said: str = "${tail_text(sh.out, 200)}, errors ${tail_text(sh.err, 200)}"
+            sh.kill()
+            .Err(e_host_unavailable("no prompt from inkscape --shell within ${spec.startup_timeout_ms / 1000} s; it had printed ${said}").detail("reason", jstr("startup_timeout")))
+        },
+        .Err(ShellFail.Died { message, .. }) => {
+            sh.kill()
+            .Err(e_host_unavailable("inkscape --shell exited during startup: ${message}").detail("reason", jstr("exited")))
+        },
+    }
+}
+
+priv fn tail_text(b: std.bytes.Bytes, n: u64) -> str {
+    let v = b.view_of()
+    let from: u64 = if v.len() > n { v.len() - n } else { 0 }
+    std.text.from_utf8_lossy(v[from..v.len()])
+}
+
+pub fn Shell.pid(sh: Shell) -> u64 { sh.proc.pid }
+
+pub fn Shell.is_alive(mut sh: Shell) -> bool needs { std.sys.ProcSys } { !sh.dead && sh.proc.poll() is .None }
+
+priv fn prompt_ready(b: std.bytes.Bytes) -> bool {
+    let v = b.view_of()
+    let n: u64 = v.len()
+    if n == 2 { return v[0] == '>' && v[1] == ' ' }
+    n >= 3 && v[n - 3] == '\n' && v[n - 2] == '>' && v[n - 1] == ' '
+}
+
+/// Whatever stderr holds now, without waiting.
+priv fn Shell.drain_err(mut sh: Shell) needs { std.os.Libc } {
+    loop {
+        let n: u64 = std.sys.read_fd_within(sh.fd_err, "inkscape", mut sh.err, 0, false) catch { _ => 0 }
+        if n == 0 || sh.err.len() > SHELL_MAX_OUTPUT { break }
+    }
+}
+
+pub fn Shell.read_until_prompt(mut sh: Shell, deadline: u64) -> Result<ShellOutput, ShellFail> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, Tick } {
+    loop {
+        let now: u64 = std.sys.Clock.now()
+        if now >= deadline { return .Err(ShellFail.Timeout) }
+        let slice: u64 = std.num.min(deadline - now, SHELL_SLICE_NS)
+        let eof: bool = false
+        let n: u64 = std.sys.read_fd_within(sh.fd_out, "inkscape", mut sh.out, slice, false) catch {
+            std.sys.IoError { kind, .. } => {
+                if !(kind is std.sys.IoKind.TimedOut | std.sys.IoKind.WouldBlock) { eof = true }
+                0
+            },
+        }
+        // A zero read before the slice ended: the other side closed.
+        if n == 0 && std.sys.Clock.now() < now + slice { eof = true }
+        sh.drain_err()
+        if prompt_ready(sh.out) {
+            sh.drain_err()
+            return .Ok(sh.take_output())
+        }
+        if sh.out.len() > SHELL_MAX_OUTPUT { return .Err(sh.died("inkscape printed more than ${SHELL_MAX_OUTPUT / 1048576} MiB")) }
+        if eof { return .Err(sh.died("inkscape closed its output")) }
+        if n == 0 { Tick.tick() }
+    }
+}
+
+priv fn noise(l: str) -> bool {
+    l.contains("GtkRecentManager") || l.contains("Gtk-WARNING") || l.contains("Gdk-WARNING") || l.contains("dbus")
+}
+
+priv fn Shell.take_output(mut sh: Shell) -> ShellOutput {
+    let text: str = std.text.from_utf8_lossy(sh.out.view_of())
+    let body: str = if text.ends_with("> ") { text[0..text.len() - 2].clone() } else { text }
+    let lines: Vec<str> = []
+    let first: bool = true
+    for l in std.text.lines(body) {
+        // The first line is the shell's echo of the command.
+        if first { first = false; continue }
+        lines.push(l.clone())
+    }
+    let errs: Vec<str> = []
+    for l in std.text.lines(std.text.from_utf8_lossy(sh.err.view_of())) {
+        let t: str = l.trim().clone()
+        if t.len() > 0 && !noise(t) { errs.push(t) }
+    }
+    sh.out.clear()
+    sh.err.clear()
+    ShellOutput { out: lines, err: errs }
+}
+
+pub fn Shell.run(mut sh: Shell, line: str, timeout_ms: u64) -> Result<ShellOutput, ShellFail> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, Tick } {
+    let deadline: u64 = std.sys.Clock.now() + timeout_ms * 1_000_000
+    sh.out.clear()
+    sh.err.clear()
+    if sh.dead || sh.fd_in < 0 { return .Err(ShellFail.Died { message: "inkscape is not running", memory: .None }) }
+    let guard: Option<std.sys.SigpipeGuard> = try { .Some(std.sys.ignore_sigpipe_scoped()?) } catch { std.os.Errno { .. } => .None }
+    let wrote: bool = try { std.os.write_raw_all(sh.fd_in, std.bytes.of_str("${line}\n"))?; true } catch { std.os.Errno { .. } => false }
+    match move guard { .Some(g) => std.sys.SigpipeGuard.restore(move g), .None => {} }
+    if !wrote { return .Err(sh.died("write failed: Broken pipe")) }
+    sh.read_until_prompt(deadline)
+}
+
+/// The shell is gone: how it ended, what it said last, and whether memory was the reason.
+priv fn Shell.died(mut sh: Shell, fallback: str) -> ShellFail needs { std.sys.ProcSys, std.sys.Clock, std.sys.Fs, std.sys.Process, std.os.Libc } {
+    let st: Option<i32> = .None
+    let until: u64 = std.sys.Clock.now() + 300_000_000
+    while st is .None && std.sys.Clock.now() < until {
+        st = sh.proc.poll()
+        if st is .None { std.sys.Clock.sleep(std.time.millis(10)) }
+    }
+    sh.drain_err()
+    let said: str = std.text.from_utf8_lossy(sh.err.view_of()).trim().clone()
+    let signal: Option<i32> = match st { .Some(s) => status_signal(s), .None => .None }
+    let g: GuardState = GuardState {}
+    let memory: Option<MemoryKill> = memory_kill(mut g, sh.unit, sh.oom_before, signal, said)
+    let note: str = match st { .Some(s) => "inkscape exited (${describe_status(s)})", .None => fallback.clone() }
+    let kept: str = without_backtrace(said)
+    let n: u64 = std.text.char_count(kept)
+    let tail: str = if n > 300 { last_chars(kept, 300) } else { kept }
+    ShellFail.Died { message: if tail.len() == 0 { note } else { "${note}: ${tail}" }, memory }
+}
+
+priv fn last_chars(s: str, n: u64) -> str {
+    let i: u64 = s.len()
+    let k: u64 = 0
+    while i > 0 && k < n {
+        i -= 1
+        while i > 0 && !s.is_char_boundary(i) { i -= 1 }
+        k += 1
+    }
+    s[i..s.len()].clone()
+}
+
+priv fn stack_frame_line(l: str) -> bool {
+    let parts: Vec<str> = std.text.split(l, "# ")
+    if parts.len() < 2 { return false }
+    let n: str = parts[0].trim().clone()
+    if n.len() == 0 { return false }
+    for b in std.bytes.of_str(n) { if b < '0' || b > '9' { return false } }
+    true
+}
+
+/// What Inkscape said before dying, without the stack and the farewell it prints after the reason.
+pub fn without_backtrace(said: str) -> str {
+    let kept: Vec<str> = []
+    for l in std.text.lines(said) {
+        let skip: bool = stack_frame_line(l) || l.trim().len() == 0 || l.contains("Failed to wrap object of type")
+            || l.starts_with("Emergency save") || l.starts_with("If you can reproduce this crash")
+            || l.starts_with("with a detailed description")
+        if !skip { kept.push(l.clone()) }
+    }
+    std.text.join(kept, "\n")
+}
+
+/// Ask the shell to quit, then make sure the whole process group is gone.
+pub fn Shell.quit(mut sh: Shell, grace_ms: u64) needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Process, CSys } {
+    if sh.fd_in >= 0 {
+        let guard: Option<std.sys.SigpipeGuard> = try { .Some(std.sys.ignore_sigpipe_scoped()?) } catch { std.os.Errno { .. } => .None }
+        let _w: bool = try { std.os.write_raw_all(sh.fd_in, std.bytes.of_str("quit-immediate\n"))?; true } catch { std.os.Errno { .. } => false }
+        match move guard { .Some(g) => std.sys.SigpipeGuard.restore(move g), .None => {} }
+    }
+    let until: u64 = std.sys.Clock.now() + grace_ms * 1_000_000
+    while std.sys.Clock.now() < until {
+        if sh.proc.poll() is .Some(_) { break }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    sh.kill()
+}
+
+pub fn Shell.kill(mut sh: Shell) needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, CSys } {
+    if sh.dead { return }
+    sh.dead = true
+    sh.proc.kill_group_and_reap()
+    close_fd(sh.fd_in)
+    close_fd(sh.fd_out)
+    close_fd(sh.fd_err)
+    sh.fd_in = -1
+    sh.fd_out = -1
+    sh.fd_err = -1
+}
+
+test "the reason survives the backtrace" {
+    let said: str = "\n** (inkscape:1): WARNING **: Failed to wrap object of type 'X'.\ninkscape: cairo-utils.cpp:1724: Assertion `c == 0' failed.\n\nEmergency save activated!\nEmergency save completed. Inkscape will close now.\n 1# 0x00 in /usr/lib/a.so\n36# main in /usr/bin/inkscape"
+    assert(without_backtrace(said) == "inkscape: cairo-utils.cpp:1724: Assertion `c == 0' failed.")
+}

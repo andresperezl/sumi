@@ -1,0 +1,129 @@
+namespace sumi
+
+// `text_to_path`: every `<text>` replaced by its outlines, the rest of the file left as it is.
+// Inkscape's own export option applies the opacity of text and its groups twice, draws text in
+// symbols twice and leaves text in `<defs>` alone in SVG.
+
+priv const OPAQUE: str = "opacity:1 !important"
+
+/// Inkscape does not convert what is in these.
+priv fn hiding(name: str) -> bool {
+    name == "defs" || name == "symbol" || name == "clipPath" || name == "mask" || name == "pattern" || name == "marker"
+}
+
+priv fn outline_text(name: str) -> bool { name == "text" || name == "flowRoot" }
+
+/// The element's name as written, prefix included.
+priv fn tag_written(svg: str, d: svgdom.Dom, e: u64) -> str {
+    let v: [u8] = svg
+    let a: u64 = d.nodes[e].at + 1
+    let z: u64 = a
+    while z < v.len() && !(v[z] == ' ' || v[z] == '\t' || v[z] == '\n' || v[z] == '\r' || v[z] == '/' || v[z] == '>') { z += 1 }
+    svg[a..z].clone()
+}
+
+priv fn style_span(svg: str, d: svgdom.Dom, e: u64) -> Option<svgdom.AttrSpan> {
+    for s in svgdom.attr_spans(svg, d, e) { if s.name == "style" { return .Some(s.clone()) } }
+    .None
+}
+
+/// Give the element itself full opacity, whatever rules say.
+priv fn opaque_edit(svg: str, d: svgdom.Dom, e: u64, mut edits: Vec<svgdom.Edit>) {
+    match style_span(svg, d, e) {
+        .Some(s) => edits.push(svgdom.Edit { start: s.end - 1, end: s.end - 1, with: ";${OPAQUE}" }),
+        .None => {
+            let at: u64 = d.nodes[e].at + 1 + tag_written(svg, d, e).len()
+            edits.push(svgdom.Edit { start: at, end: at, with: " style=\"${OPAQUE}\"" })
+        },
+    }
+}
+
+/// Make a plain group of it, start and end tag.
+priv fn rename_to_group(svg: str, d: svgdom.Dom, e: u64, name: str, mut edits: Vec<svgdom.Edit>) {
+    let (start, end): (u64, u64) = svgdom.elem_range(d, e)
+    let tag: str = tag_written(svg, d, e)
+    let open: u64 = start + 1 + tag.len() - name.len()
+    edits.push(svgdom.Edit { start: open, end: open + name.len(), with: "g" })
+    let all: str = svg[start..end].clone()
+    if d.nodes[e].kids.len() > 0 || !all.ends_with("/>") {
+        if (try std.text.rfind(all, "</")).ok() is .Some(i) {
+            let c: u64 = start + i + 2 + tag.len() - name.len()
+            edits.push(svgdom.Edit { start: c, end: c + name.len(), with: "g" })
+        }
+    }
+}
+
+/// Where to add an attribute to the start tag of the element at `start` in `svg`, relative to `start`.
+priv fn attr_insert_at(svg: str, start: u64) -> u64 {
+    let v: [u8] = svg
+    let z: u64 = start + 1
+    while z < v.len() && !(v[z] == ' ' || v[z] == '\t' || v[z] == '\n' || v[z] == '\r' || v[z] == '/' || v[z] == '>') { z += 1 }
+    z - start
+}
+
+pub fn Inkscape.outline(mut b: Inkscape, svg: str) -> Result<str, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    let first: svgdom.Dom = parse_checked(svg)?
+    let lacking: Vec<u64> = []
+    for e in svgdom.elements(first) { if outline_text(svgdom.local_name(first, e)) && svgdom.attr(first, e, "id") is .None { lacking.push(e) } }
+    let named: str = if lacking.len() == 0 { svg.clone() } else {
+        try { svgdom.assign_ids(svg, lacking)? } catch { svgdom.DomError.Bad { message } => return .Err(e_validation(message)), svgdom.DomError.Stopped { reason } => return .Err(e_stopped(reason)) }
+    }
+    let d: svgdom.Dom = parse_checked(named)?
+    let sheet: Sheet = read_sheet(d)
+    if Tick.stopped() != 0 { return .Err(e_stopped(Tick.stopped())) }
+    let texts: Vec<u64> = []
+    for e in svgdom.elements(d) { if outline_text(svgdom.local_name(d, e)) { texts.push(e) } }
+    if texts.len() == 0 { return .Ok(svg.clone()) }
+
+    let edits: Vec<svgdom.Edit> = []
+    for e in svgdom.elements(d) {
+        let name: str = svgdom.local_name(d, e)
+        if hiding(name) { rename_to_group(named, d, e, name, mut edits) }
+        if sheet.opacity(d, e) is .Some(_) || (sheet.unsure && name != "style") { opaque_edit(named, d, e, mut edits) }
+    }
+    let scratch: str = svgdom.apply_edits(named, edits)
+    b.loaded_gen = .None
+    b.load_scratch(scratch)?
+    let out: str = b.scratch_file("svg")?
+    let ran: Result<ShellOutput, SumiError> = b.export_outlines(out)
+    let done_text: Option<str> = read_text(out)
+    remove_quiet(out)
+    b.loaded_gen = .None
+    ran?
+    let .Some(done) = done_text else { return .Err(e_io("${out}: Inkscape's output could not be read")) }
+
+    let traced: svgdom.Dom = parse_checked(done)?
+    let by_id: Map<str, u64> = Map.new()
+    for e in svgdom.elements(traced) { if svgdom.attr(traced, e, "id") is .Some(i) { if !by_id.contains(i) { by_id.insert(i.clone(), e) } } }
+    let out_edits: Vec<svgdom.Edit> = []
+    for t in texts {
+        let .Some(id) = svgdom.attr(d, t, "id") else { continue }
+        let .Some(p) = by_id.get_cloned(id) else { continue }
+        if outline_text(svgdom.local_name(traced, p)) { continue }
+        let (ps, pe): (u64, u64) = svgdom.elem_range(traced, p)
+        let new: str = done[ps..pe].clone()
+        // Rules for `text` no longer match, those for its class still do: say it on the element.
+        let own: Option<str> = match svgdom.attr(d, t, "style") { .Some(s) => inline_opacity(s), .None => .None }
+        let value: Option<f64> = match sheet.opacity(d, t) { .Some(o) => .Some(o.value), .None => .None }
+        let inner: Vec<svgdom.Edit> = []
+        if value is .Some(_) || own is .Some(_) {
+            let flag: str = if sheet.is_empty() { "" } else { " !important" }
+            let o: str = "opacity:${svgdom.fmt_num(value ?? 1.0)}${flag}"
+            match style_span(done, traced, p) {
+                .Some(s) => inner.push(svgdom.Edit { start: s.end - 1 - ps, end: s.end - 1 - ps, with: ";${o}" }),
+                .None => {
+                    let k: u64 = attr_insert_at(done, ps)
+                    inner.push(svgdom.Edit { start: k, end: k, with: " style=\"${o}\"" })
+                },
+            }
+        }
+        if svgdom.local_name(d, t) != "text" || tag_written(named, d, t).contains(":") {
+            let k: u64 = attr_insert_at(done, ps)
+            inner.push(svgdom.Edit { start: k, end: k, with: " xmlns=\"http://www.w3.org/2000/svg\"" })
+        }
+        let replaced: str = if inner.len() > 0 { svgdom.apply_edits(new, inner) } else { new }
+        let (ts, te): (u64, u64) = svgdom.elem_range(d, t)
+        out_edits.push(svgdom.Edit { start: ts, end: te, with: replaced })
+    }
+    .Ok(svgdom.apply_edits(named, out_edits))
+}

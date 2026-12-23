@@ -1,0 +1,280 @@
+namespace sumi
+
+// The live card (docs/live-card.md): an MCP Apps view on `session_new` and `session_open`, fed by
+// `session_card`, which reads `history/` and never reaches a session as a command.
+
+pub const CARD_EXTENSION: str = "io.modelcontextprotocol/ui"
+pub const CARD_MIME: str = "text/html;profile=mcp-app"
+pub const CARD_URI: str = "ui://sumi/card.html"
+pub const CARD_TOOL: str = "session_card"
+pub const CARD_META_KEY: str = "io.github.andresperezl.sumi/card"
+/// Characters of base64 a picture may take.
+priv const MAX_PICTURE: u64 = 100_000
+/// The longest side a picture is sent at.
+priv const PICTURE_SIDE: u64 = 768
+/// How long a session is watched after the last poll of any of its cards.
+priv const KEEP_WATCHING_MS: u64 = 30_000
+/// Changes in one answer.
+priv const CARD_PAGE: u64 = 50
+/// How far back the newest picture is looked for: pictures are drawn only when somebody watches.
+priv const CARD_NEAR: u64 = 1000
+
+priv struct CardSeen {
+    session: str
+    stamp: (u64, i64)
+    seq: std.json.Value
+    picture: Option<u64>
+    /// The name shown for a document that has no file yet.
+    untitled: Option<str>
+}
+
+priv struct CardWatch {
+    session: str
+    watcher: Watcher
+    last_poll: u64
+}
+
+/// What the server knows of its cards: the newest card of each session, the history last read, who is watched.
+pub struct CardState {
+    next: u64 = 1
+    newest: Vec<(str, u64)> = []
+    seen: Vec<CardSeen> = []
+    watching: Vec<CardWatch> = []
+}
+
+/// Whether the client's `initialize` declared the extension with our view type.
+pub fn card_declared(params: std.json.Value) -> bool {
+    let mimes: std.json.Value = jat(jat(jat(jat(params, "capabilities"), "extensions"), CARD_EXTENSION), "mimeTypes")
+    for m in jitems(mimes) { if m.as_str() == .Some(CARD_MIME) { return true } }
+    false
+}
+
+pub fn card_tool() -> std.json.Value {
+    jparse(r#"{"name":"session_card","description":"State, changes and picture of a session, for sumi's own card","annotations":{"readOnlyHint":true},"inputSchema":{"type":"object","required":["session"],"properties":{"session":{"type":"string"},"card":{"type":"integer","minimum":0,"description":"the card asking, from the result it hangs on"},"after":{"type":"integer","minimum":0,"description":"only changes after this seq"},"before":{"type":"integer","minimum":0,"description":"the newest changes before this seq"},"frame":{"type":"integer","minimum":0,"description":"the picture of this change, or of the newest one before it that has one"},"shown":{"type":"integer","minimum":0,"description":"the change whose picture the card shows; the newest is sent only if it differs"}}},"_meta":{"ui":{"visibility":["app"]}}}"#) ?? jnull()
+}
+
+pub fn card_resource() -> std.json.Value {
+    let o = std.json.object()
+    o.push("uri", jstr(CARD_URI))
+    o.push("name", jstr("sumi card"))
+    o.push("mimeType", jstr(CARD_MIME))
+    o.finish()
+}
+
+pub fn card_read() -> std.json.Value {
+    let ui = std.json.object()
+    ui.push("prefersBorder", jbool(true))
+    let meta = std.json.object()
+    meta.push("ui", ui.finish())
+    let c = std.json.object()
+    c.push("uri", jstr(CARD_URI))
+    c.push("mimeType", jstr(CARD_MIME))
+    c.push("text", jstr(CARD_HTML))
+    c.push("_meta", meta.finish())
+    let o = std.json.object()
+    o.push("contents", jlist([c.finish()]))
+    o.finish()
+}
+
+/// A new card for `session`; older ones stop when they learn of it.
+pub fn card_identity(mut st: CardState, session: str) -> std.json.Value {
+    let card: u64 = st.next
+    st.next += 1
+    let kept: Vec<(str, u64)> = []
+    for n in st.newest { if n.0 != session { kept.push(n.clone()) } }
+    kept.push((session.clone(), card))
+    st.newest = kept
+    let inner = std.json.object()
+    inner.push("session", jstr(session))
+    inner.push("card", ju(card))
+    let o = std.json.object()
+    o.push(CARD_META_KEY, inner.finish())
+    o.finish()
+}
+
+priv fn newest_card(st: CardState, session: str) -> Option<u64> {
+    for n in st.newest { if n.0 == session { return .Some(n.1) } }
+    .None
+}
+
+/// One `session.watch` per session shown, so that its pictures are drawn, until nobody polls.
+priv fn keep_watching(mut st: CardState, rt: Layout, session: str) needs { std.sys.Fs, std.sys.Clock } {
+    for i in 0..st.watching.len() {
+        if st.watching[i].session == session {
+            st.watching[i].last_poll = std.sys.Clock.now()
+            return
+        }
+    }
+    if watcher_new(rt, .Some(session.clone()), true) is .Ok(w) {
+        st.watching.push(CardWatch { session: session.clone(), watcher: w, last_poll: std.sys.Clock.now() })
+    }
+}
+
+/// The watchers' turn between messages: each looks and reads what came; one nobody polled lately stops.
+pub fn card_watch_turn(mut st: CardState) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.os.Libc, CSys, std.sys.Unix, std.sys.ProcSys } {
+    if st.watching.len() == 0 { return }
+    let kept: Vec<CardWatch> = []
+    for cw in st.watching {
+        let w: Watcher = cw.watcher.clone()
+        if std.sys.Clock.now() - cw.last_poll >= KEEP_WATCHING_MS * 1000000 {
+            w.close()
+            continue
+        }
+        w.step_within(5_000_000)
+        kept.push(CardWatch { watcher: w, ..cw.clone() })
+    }
+    st.watching = kept
+}
+
+pub fn card_watch_stop(mut st: CardState) needs { std.os.Libc } {
+    for cw in st.watching {
+        let w: Watcher = cw.watcher.clone()
+        w.close()
+    }
+    st.watching = []
+}
+
+priv fn side_text(change: std.json.Value, k: str) -> str {
+    match jat(change, k).as_f64() { .Some(x) => "${x.round().to_i64()}", .None => "?" }
+}
+
+priv fn untitled_name(change: std.json.Value) -> str { "untitled ${side_text(change, "width")}×${side_text(change, "height")}" }
+
+priv fn card_stamp(rt: Layout, session: str) -> Option<(u64, i64)> needs { std.sys.Fs } {
+    let st: std.sys.Stat = std.sys.Fs.stat("${rt.history_dir(session)}/${CHANGES_FILE}") catch { std.sys.IoError { .. } => return .None }
+    .Some((st.len, st.modified.ns))
+}
+
+/// What the card shows of a change: no paths, no document sizes.
+priv fn brief(c: std.json.Value) -> std.json.Value {
+    let o = std.json.object()
+    for k in ["seq", "kind", "round", "at_ms", "same_as", "lost_rounds"] {
+        let v: std.json.Value = jat(c, k)
+        if !v.is_null() { o.push(k, v) }
+    }
+    o.push("picture", jbool(jat(jat(c, "frame"), "path").is_str()))
+    o.finish()
+}
+
+priv fn card_summary(session: str, state: str, recoverable: bool, doc: Option<str>, seq: std.json.Value, changes: Vec<std.json.Value>, more: std.json.Value, sent: std.json.Value, superseded: bool) -> (str, std.json.Value) {
+    let o = std.json.object()
+    o.push("session", jstr(session))
+    o.push("state", jstr(state))
+    o.push("recoverable", jbool(recoverable))
+    o.push("document", jopt_str(doc))
+    o.push("seq", seq.clone())
+    o.push("changes", jlist(changes))
+    o.push("more", more.clone())
+    o.push("picture", sent.clone())
+    o.push("superseded", jbool(superseded))
+    ("${session}: ${state}, change ${seq.encode()}", o.finish())
+}
+
+priv fn card_reply(content: Vec<std.json.Value>, structured: std.json.Value) -> std.json.Value {
+    let o = std.json.object()
+    o.push("content", jlist(content))
+    o.push("structuredContent", structured)
+    o.finish()
+}
+
+priv fn card_text(t: str) -> std.json.Value {
+    let o = std.json.object()
+    o.push("type", jstr("text"))
+    o.push("text", jstr(t))
+    o.finish()
+}
+
+/// The answer to the view's `session_card`.
+pub fn card_answer(mut st: CardState, rt: Layout, args: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    let .Some(session) = jget_str(args, "session") else { return .Err(e_validation("session_card needs `session`")) }
+    let after: Option<u64> = jget_u64(args, "after")
+    let before: Option<u64> = jget_u64(args, "before")
+    let frame: Option<u64> = jget_u64(args, "frame")
+    let shown: Option<u64> = jget_u64(args, "shown")
+    let superseded: bool = match (jget_u64(args, "card"), newest_card(st, session)) { (.Some(c), .Some(n)) => n > c, _ => false }
+    let sd: (str, Option<str>, bool) = watch_state(rt, session)
+    let state: str = sd.0
+    let doc: Option<str> = sd.1
+    let recoverable: bool = sd.2
+    // A closed session that can resume still has its document.
+    let gone: bool = state == "closed" && !recoverable
+    if state == "running" && !superseded { keep_watching(mut st, rt, session) }
+    // Most polls find nothing new, and need not read the history for it.
+    let now: Option<(u64, i64)> = card_stamp(rt, session)
+    if now is .Some(n) {
+        if frame is .None && before is .None {
+            for c in st.seen {
+                if c.session == session && c.stamp.0 == n.0 && c.stamp.1 == n.1 && after == c.seq.as_u64() && shown == c.picture {
+                    let named: Option<str> = match doc { .Some(d) => .Some(d.clone()), .None => if gone { .None } else { c.untitled.clone() } }
+                    let s: (str, std.json.Value) = card_summary(session, state, recoverable, named, c.seq, [], jbool(false), jnull(), superseded)
+                    return .Ok(card_reply([card_text(s.0)], s.1))
+                }
+            }
+        }
+    }
+    let page = std.json.object()
+    page.push("limit", ju(CARD_PAGE))
+    if after is .Some(a) { page.push("after", ju(a)) } else if before is .Some(b) { page.push("before", ju(b)) }
+    let story: std.json.Value = session_history(rt, session, page.finish())?
+    let changes: Vec<std.json.Value> = []
+    for c in jitems(jat(story, "changes")) { changes.push(brief(c)) }
+    // The picture: the one asked for, else the newest if the card shows another.
+    let near = std.json.object()
+    near.push("limit", ju(CARD_NEAR))
+    if frame is .Some(f) { near.push("before", ju(f + 1)) }
+    let recent: Vec<std.json.Value> = jitems(jat(session_history(rt, session, near.finish())?, "changes"))
+    // Never a picture of the document a `new` or `open` replaced.
+    let framed: Option<std.json.Value> = .None
+    if recent.len() > 0 {
+        let doc_of: std.json.Value = jat(recent[recent.len() - 1], "doc")
+        let i: u64 = recent.len()
+        while i > 0 {
+            i -= 1
+            if !jsame(jat(recent[i], "doc"), doc_of) { break }
+            if jat(jat(recent[i], "frame"), "path").is_str() {
+                framed = .Some(recent[i].clone())
+                break
+            }
+        }
+    }
+    // A document that has no file yet (session.new) is named by its size.
+    let untitled: Option<str> = if recent.len() > 0 { .Some(untitled_name(recent[recent.len() - 1])) } else { .None }
+    if doc is .None && !gone { doc = untitled.clone() }
+    let picture_seq: Option<u64> = match framed { .Some(c) => jget_u64(c, "seq"), .None => .None }
+    let content: Vec<std.json.Value> = []
+    let sent: std.json.Value = jnull()
+    if framed is .Some(c) {
+        if frame is .Some(_) || (before is .None && shown != picture_seq) {
+            if jget_str(jat(c, "frame"), "path") is .Some(p) {
+                content.push(card_picture(p)?)
+                sent = jopt_u(picture_seq)
+            }
+        }
+    }
+    if now is .Some(n) {
+        let kept: Vec<CardSeen> = []
+        for c in st.seen { if c.session != session { kept.push(c.clone()) } }
+        kept.push(CardSeen { session: session.clone(), stamp: n, seq: jat(story, "seq"), picture: picture_seq, untitled: untitled.clone() })
+        st.seen = kept
+    }
+    let s: (str, std.json.Value) = card_summary(session, state, recoverable, doc, jat(story, "seq"), changes, jat(story, "more"), sent, superseded)
+    let all: Vec<std.json.Value> = [card_text(s.0)]
+    for c in content { all.push(c.clone()) }
+    .Ok(card_reply(all, s.1))
+}
+
+priv fn card_picture(path: str) -> Result<std.json.Value, SumiError> needs { std.sys.Fs } {
+    let side: u64 = PICTURE_SIDE
+    loop {
+        let got: (Vec<u8>, str) = image_attachment(path, side, true)?
+        let data: str = std.enc.base64_str(got.0.view_of(), std.enc.Base64.Standard)
+        if data.len() <= MAX_PICTURE || side <= 128 {
+            let o = std.json.object()
+            o.push("type", jstr("image"))
+            o.push("mimeType", jstr(got.1))
+            o.push("data", jstr(data))
+            return .Ok(o.finish())
+        }
+        side = side * 3 / 4
+    }
+}

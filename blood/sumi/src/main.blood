@@ -1,0 +1,5 @@
+namespace sumi
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.sys.ProcSys, CSys, std.os.Libc, std.tasks.PoolTasks } { cli_main(std.os.args()) }
+}

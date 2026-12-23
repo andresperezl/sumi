@@ -1,0 +1,854 @@
+namespace sumi
+
+// The daemon: lock, socket, and two threads. The main thread is the executor: it owns the session,
+// its hosts and scripts, and runs requests one at a time. A forked task is the I/O loop: it holds
+// every connection, answers what needs no session at once, follows rounds for watchers, keeps
+// waiting clients alive and runs the memory guard's timer.
+
+priv const MOST_CONNS: u64 = 1024
+pub const MOST_OBSERVERS: u64 = 8
+priv const FEED_KEEP: u64 = 2000
+priv const LISTENER_TOKEN: u64 = 1
+priv const SIGNAL_TOKEN: u64 = 2
+priv const WAKE_TOKEN: u64 = 3
+priv const CONN_TOKEN: u64 = 1u64 << 32u64
+/// The I/O loop's longest sleep: keepalives and the guard's timer fall within it.
+priv const IO_WAIT_NS: u64 = 250_000_000
+/// After session.cancel, how long a round has to end by itself before its host is stopped.
+priv const CANCEL_GRACE_NS: u64 = 300_000_000
+/// After a cancel, a guard stop or SIGTERM, how long a round may go on before the daemon ends
+/// itself, so that a stop the round does not hear still ends it; the session then recovers.
+priv const STOP_BOUND_NS: u64 = 5_000_000_000
+
+pub struct Conn {
+    pub id: u64
+    pub fd: i32
+    pub pending: std.bytes.Bytes
+    /// A request of this connection is queued or running.
+    pub waiting: bool = false
+    /// Watching: the feed position up to which lines were sent, and the request's id.
+    pub watch: Option<u64> = .None
+    pub watch_id: Option<str> = .None
+    pub sent_ns: u64 = 0
+}
+
+pub struct Job {
+    pub conn: u64
+    pub req: Request
+}
+
+priv struct Running {
+    conn: u64
+    id: Option<str>
+    cmd: str
+    started_ns: u64
+}
+
+pub struct Hub {
+    listener: i32 = -1i32
+    conns: Vec<Conn> = []
+    jobs: Vec<Job> = []
+    next_id: u64 = 0
+    last_keepalive_ns: u64 = 0
+    stopping: bool = false
+    quit: bool = false
+    log: str = ""
+    signal_fd: i32 = -1i32
+    term: bool = false
+    /// Answers the executor gave, for the I/O loop to write.
+    out: Vec<(u64, std.json.Value)> = []
+    running: Option<Running> = .None
+    /// Watch lines, numbered from `feed_first`.
+    feed: Vec<std.json.Value> = []
+    feed_first: u64 = 0
+    session: str = ""
+    hist_dir: str = ""
+    backend: Option<str> = .None
+    file: Option<str> = .None
+    /// File descriptors the I/O loop has to register with, or remove from, its poller.
+    added: Vec<i32> = []
+    closing: Vec<i32> = []
+    /// A request asked to cancel the running round.
+    cancel: bool = false
+    jobs_came: bool = false
+}
+
+priv fn stopping_error() -> SumiError { e_session_stopping() }
+
+pub fn e_session_stopping() -> SumiError { err("SESSION_STOPPING", "the session daemon is shutting down").retry(true) }
+
+pub fn e_cancelled(why: str) -> SumiError {
+    err("CANCELLED", "the round was cancelled (${why}); the document is as it was before it").hint("Run it again if it is still wanted.")
+}
+
+priv fn send_frame(fd: i32, v: std.json.Value) -> bool needs { std.os.Libc } {
+    let b: std.bytes.Bytes = encode_frame(v)
+    if b.len() - 4 > MAX_FRAME_BYTES {
+        let id: Option<str> = jget_str(v, "id")
+        let e: SumiError = e_resource("the response is too large to send: ${b.len() - 4} bytes").hint("Return less data; write large results to a file.")
+        return write_frame(fd, response_err(id, e, jget_f64(v, "ms") ?? 0.0))
+    }
+    write_all_waiting(fd, b.view_of())
+}
+
+priv fn close_raw(fd: i32) needs { std.os.Libc } { std.os.close_quiet(move std.os.from_raw(fd)) }
+
+priv fn Hub.find(h: Hub, conn: u64) -> Option<u64> {
+    for j in 0..h.conns.len() { if h.conns[j].id == conn { return .Some(j) } }
+    .None
+}
+
+/// The connection's fd is closed by the I/O loop once its poller has let go of it.
+priv fn Hub.drop_conn(mut h: Hub, i: u64) {
+    let c: Conn = h.conns.remove(i) ?? return
+    h.closing.push(c.fd)
+}
+
+priv fn Hub.observers(h: Hub) -> u64 {
+    let n: u64 = 0
+    for c in h.conns { if c.watch is .Some(_) { n += 1 } }
+    n
+}
+
+priv fn Hub.feed_end(h: Hub) -> u64 { h.feed_first + h.feed.len() }
+
+priv fn Hub.accept_all(mut h: Hub) needs { std.os.Libc, std.sys.Net, std.sys.Clock, std.sys.Fs } {
+    loop {
+        let addr: std.os.SockAddrIn = std.os.SockAddrIn { len: 0u8, family: 0u8, port: 0u16, addr: 0u32, zero: [0u8; 120] }
+        let alen: std.os.SockLen = std.os.SockLen { len: 128u32 }
+        let got: Option<std.os.Fd> = try { .Some(std.os.from_raw(std.os.Libc.accept(h.listener, mut addr, mut alen)?)) } catch {
+            std.os.Errno { code } => {
+                // EAGAIN, EINTR, ECONNABORTED
+                if code != 11i32 && code != 4i32 && code != 103i32 { log_line(h.log, "accept failed: errno ${code}") }
+                .None
+            },
+        }
+        let .Some(conn) = got else { return }
+        std.sys.Net.set_nonblocking(conn, true) catch { std.sys.IoError { .. } => {} }
+        let fd: i32 = std.os.into_raw(move conn)
+        if h.conns.len() >= MOST_CONNS {
+            let _w: bool = write_frame(fd, response_err(.None, e_resource("too many connections to this session daemon").retry(true), 0.0))
+            close_raw(fd)
+            continue
+        }
+        h.next_id += 1
+        h.conns.push(Conn { id: h.next_id, fd, pending: std.bytes.Bytes.new(), sent_ns: std.sys.Clock.now() })
+        h.added.push(fd)
+    }
+}
+
+priv fn Hub.answer(mut h: Hub, i: u64, frame: std.json.Value) -> bool needs { std.os.Libc, std.sys.Clock } {
+    let ok: bool = send_frame(h.conns[i].fd, frame)
+    h.conns[i].sent_ns = std.sys.Clock.now()
+    ok
+}
+
+/// `busy` names the round that runs, so that a client can tell a working session from a stuck one.
+priv fn pong(busy: Option<Running>) -> std.json.Value needs { std.sys.Clock } {
+    let o = std.json.object()
+    o.push("pong", jbool(true))
+    o.push("protocol", ju(PROTOCOL_VERSION))
+    o.push("build", jstr(build_id()))
+    if busy is .Some(r) {
+        let b = std.json.object()
+        b.push("cmd", jstr(r.cmd))
+        b.push("ms", ju((std.sys.Clock.now() - r.started_ns) / 1000000))
+        o.push("busy", b.finish())
+    }
+    o.finish()
+}
+
+/// What a request that needs no session is answered at once; .None queues it for the executor.
+priv fn Hub.at_once(mut h: Hub, i: u64, req: Request) -> Option<Result<std.json.Value, SumiError>> needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    match req.cmd {
+        // A ping with params goes to the executor, which says what is wrong with them.
+        "session.ping" => if jkeys(req.params).len() == 0 { .Some(.Ok(pong(h.running.clone()))) } else { .None },
+        "session.cancel" => {
+            let want: Option<str> = jget_str(req.params, "id")
+            let hit: bool = match h.running {
+                .Some(r) => match want { .Some(w) => r.id == .Some(w.clone()), .None => true },
+                .None => false,
+            }
+            if hit { h.cancel = true }
+            let o = std.json.object()
+            o.push("cancelled", jbool(hit))
+            if hit && h.running is .Some(r) {
+                o.push("cmd", jstr(r.cmd))
+                o.push("ms", ju((std.sys.Clock.now() - r.started_ns) / 1000000))
+                if r.id is .Some(x) { o.push("id", jstr(x)) }
+            }
+            .Some(.Ok(o.finish()))
+        },
+        "session.close" => {
+            // A round that runs is cancelled first; the close then waits its turn.
+            if h.running is .Some(_) { h.cancel = true }
+            .None
+        },
+        _ => .None,
+    }
+}
+
+priv fn Hub.start_watch(mut h: Hub, i: u64, req: Request) -> bool needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    if h.observers() >= MOST_OBSERVERS {
+        let e: SumiError = e_resource("${MOST_OBSERVERS} observers already watch this session").hint("Stop one that is no longer needed.")
+        return h.answer(i, response_err(req.id, e, 0.0))
+    }
+    let after: u64 = jget_u64(req.params, "after") ?? 0
+    let story: ReadStory = read_story(h.hist_dir)
+    let lines: Vec<std.json.Value> = [session_line(h.session, "running", h.backend, h.file, h.hist_dir, story)]
+    // An observer that comes back may have missed the picture of the last one it saw.
+    if story.frame_of(after) is .Some(f) { lines.push(frame_line(h.session, h.hist_dir, f)) }
+    for c in story.after(after) {
+        lines.push(change_line(h.session, c))
+        if story.frame_of(c.seq) is .Some(f) { lines.push(frame_line(h.session, h.hist_dir, f)) }
+    }
+    h.conns[i].watch = .Some(h.feed_end())
+    h.conns[i].watch_id = req.id.clone()
+    for l in lines { if !h.answer(i, progress_frame(l)) { return false } }
+    true
+}
+
+/// Read what connection `i` sent; false when it is gone.
+priv fn Hub.read_conn(mut h: Hub, i: u64) -> bool needs { std.os.Libc, std.sys.Clock, std.sys.Fs } {
+    let fd: i32 = h.conns[i].fd
+    let n: u64 = std.sys.read_fd_within(fd, "sumi socket", mut h.conns[i].pending, 0, false) catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is std.sys.IoKind.TimedOut | std.sys.IoKind.WouldBlock { return true }
+            return false
+        },
+    }
+    if n == 0 { return false }
+    loop {
+        let .Some(f) = take_frame(mut h.conns[i].pending) else { return true }
+        match f {
+            .Got { value } => {
+                let id: Option<str> = jget_str(value, "id")
+                let proto: Option<u64> = jget_u64(value, "protocol")
+                if jis_obj(value) && proto != .Some(PROTOCOL_VERSION) {
+                    let got: std.json.Value = jat(value, "protocol")
+                    let d = std.json.object()
+                    d.push("daemon_protocol", ju(PROTOCOL_VERSION))
+                    d.push("request_protocol", got)
+                    let e: SumiError = err("PROTOCOL_MISMATCH", "this daemon speaks protocol ${PROTOCOL_VERSION}, the request sent ${got.encode()}").with_details(d.finish())
+                    if !h.answer(i, response_err(id, e, 0.0)) { return false }
+                    continue
+                }
+                match parse_request(value) {
+                    .Err(e) => {
+                        let m: SumiError = if jis_obj(value) { SumiError { message: "malformed request: ${e.message}", ..e } } else { e_parse("request must be a JSON object") }
+                        if !h.answer(i, response_err(id, m, 0.0)) { return false }
+                    },
+                    .Ok(req) => {
+                        if h.stopping {
+                            let _w: bool = h.answer(i, response_err(req.id, stopping_error(), 0.0))
+                            return false
+                        }
+                        if req.cmd == "session.watch" {
+                            if !h.start_watch(i, req) { return false }
+                            continue
+                        }
+                        match h.at_once(i, req) {
+                            .Some(r) => {
+                                let frame: std.json.Value = match r { .Ok(v) => response_ok(req.id, v, 0.0), .Err(e) => response_err(req.id, e, 0.0) }
+                                if !h.answer(i, frame) { return false }
+                            },
+                            .None => {
+                                h.conns[i].waiting = true
+                                h.jobs.push(Job { conn: h.conns[i].id, req })
+                                h.jobs_came = true
+                            },
+                        }
+                    },
+                }
+            },
+            .Bad { message } => {
+                let _w: bool = h.answer(i, response_err(.None, e_parse("unreadable frame: ${message}"), 0.0))
+                return false
+            },
+            _ => return true,
+        }
+    }
+}
+
+/// Answers, watch lines and keepalives, written out.
+priv fn Hub.flush(mut h: Hub) needs { std.os.Libc, std.sys.Clock } {
+    let out: Vec<(u64, std.json.Value)> = std.mem.replace(mut h.out, [])
+    for o in out {
+        let .Some(j) = h.find(o.0) else { continue }
+        if !h.answer(j, o.1) { h.drop_conn(j) }
+    }
+    if h.feed_first > 0 || h.feed.len() > 0 {
+        let gone: Vec<u64> = []
+        for j in 0..h.conns.len() {
+            let .Some(at) = h.conns[j].watch else { continue }
+            let from: u64 = std.num.max(at, h.feed_first)
+            let ok: bool = true
+            for k in from..h.feed_end() {
+                if ok { ok = h.answer(j, progress_frame(h.feed[k - h.feed_first])) }
+            }
+            h.conns[j].watch = .Some(h.feed_end())
+            if !ok { gone.push(j) }
+        }
+        let k: u64 = gone.len()
+        while k > 0 {
+            k -= 1
+            h.drop_conn(gone[k])
+        }
+    }
+    let now: u64 = std.sys.Clock.now()
+    if now >= h.last_keepalive_ns + KEEPALIVE_MS * 1000000 {
+        h.last_keepalive_ns = now
+        let gone: Vec<u64> = []
+        for j in 0..h.conns.len() {
+            let due: bool = h.conns[j].waiting || (h.conns[j].watch is .Some(_) && now >= h.conns[j].sent_ns + KEEPALIVE_MS * 1000000)
+            if due && !h.answer(j, keepalive_frame()) { gone.push(j) }
+        }
+        let k: u64 = gone.len()
+        while k > 0 {
+            k -= 1
+            h.drop_conn(gone[k])
+        }
+    }
+}
+
+priv struct Turn {
+    added: Vec<i32> = []
+    closing: Vec<i32> = []
+    jobs: bool = false
+    cancel: bool = false
+    term: bool = false
+    quit: bool = false
+    running: bool = false
+    /// When the running round began, so that what was said to one round does not reach the next.
+    round_ns: u64 = 0
+    wait_ns: u64 = IO_WAIT_NS
+}
+
+priv fn Hub.turn(mut h: Hub, events: Vec<std.sys.PollEvent>) -> Turn needs { std.os.Libc, std.sys.Clock, std.sys.Net, std.sys.Fs } {
+    let t: Turn = Turn {}
+    for ev in events {
+        let tok: u64 = ev.token.raw
+        if tok == LISTENER_TOKEN {
+            h.accept_all()
+        } else if tok == SIGNAL_TOKEN {
+            if !h.term {
+                h.term = true
+                t.term = true
+                if h.running is .Some(_) { h.cancel = true }
+            }
+        } else if tok >= CONN_TOKEN {
+            let fd: i32 = (tok - CONN_TOKEN).to_i32()
+            let at: Option<u64> = .None
+            for j in 0..h.conns.len() { if h.conns[j].fd == fd { at = .Some(j) } }
+            if at is .Some(j) {
+                let alive: bool = h.read_conn(j) && !(ev.hangup && h.conns[j].pending.len() == 0 && !ev.readable)
+                if !alive { h.drop_conn(j) }
+            }
+        }
+    }
+    h.flush()
+    t.added = std.mem.replace(mut h.added, [])
+    t.closing = std.mem.replace(mut h.closing, [])
+    t.jobs = std.mem.replace(mut h.jobs_came, false)
+    t.cancel = std.mem.replace(mut h.cancel, false)
+    t.quit = h.quit
+    t.running = h.running is .Some(_)
+    if h.running is .Some(r) { t.round_ns = r.started_ns }
+    let now: u64 = std.sys.Clock.now()
+    let any: bool = false
+    for c in h.conns { if c.waiting || c.watch is .Some(_) { any = true } }
+    if any { t.wait_ns = std.num.max(1_000_000, std.num.min(IO_WAIT_NS, sat_sub(h.last_keepalive_ns + KEEPALIVE_MS * 1000000, now))) }
+    t
+}
+
+/// The I/O loop, until the executor says it is done.
+priv fn io_loop(hub: std.sync.Shared<std.sync.Mutex<Hub>>, wake: std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>, bell: std.sync.Channel<u64>) needs { Tick, std.sys.Poll, std.os.Libc, std.sys.Clock, std.sys.Net, std.sys.Fs, CSys, std.sys.ProcSys } {
+    let log: str = std.sync.Shared.with_mutex<Hub, str>(hub, |mut h: Hub| -> str { h.log.clone() })
+    let p: std.sys.Poller = std.sys.Poll.open() catch {
+        std.sys.IoError { .. } => {
+            log_line(log, "the I/O loop could not open a poller")
+            let _b = bell.try_send(0)
+            return
+        }
+    }
+    let w: Option<std.sys.Waker> = try { .Some(p.waker(std.sys.Token { raw: WAKE_TOKEN })?) } catch { std.sys.IoError { .. } => .None }
+    match move w {
+        .Some(x) => {
+            std.sync.Shared.with_mutex<Option<std.sys.Waker>, ()>(wake, |mut slot: Option<std.sys.Waker>| {
+                let old: Option<std.sys.Waker> = std.mem.replace(mut slot, .Some(x.share()))
+                match move old {
+                    .Some(o) => std.sys.Waker.release(move o),
+                    .None => {},
+                }
+            })
+            std.sys.Waker.release(move x)
+        },
+        .None => {},
+    }
+    let fds: (i32, i32) = std.sync.Shared.with_mutex<Hub, (i32, i32)>(hub, |mut h: Hub| -> (i32, i32) { (h.listener, h.signal_fd) })
+    let readable: std.sys.Interest = std.sys.Interest.of(std.sys.InterestFlag.Readable)
+    std.sys.Poll.register(mut p, fds.0, std.sys.Token { raw: LISTENER_TOKEN }, readable) catch { std.sys.IoError { .. } => log_line(log, "the listener is not polled") }
+    let signal_on: bool = fds.1 >= 0i32
+    if signal_on { std.sys.Poll.register(mut p, fds.1, std.sys.Token { raw: SIGNAL_TOKEN }, readable) catch { std.sys.IoError { .. } => {} } }
+    let events: Vec<std.sys.PollEvent> = []
+    let wait_ns: u64 = IO_WAIT_NS
+    let cancel_at: Option<u64> = .None
+    let stopped_host: bool = false
+    let stop_at: Option<u64> = .None
+    let round_ns: u64 = 0
+    loop {
+        let look_ns: u64 = Tick.look_in_ns()
+        events.clear()
+        let _n: u64 = std.sys.Poll.wait(mut p, mut events, .Some(std.num.min(wait_ns, look_ns))) catch { std.sys.IoError { .. } => 0 }
+        let t: Turn = std.sync.Shared.with_mutex<Hub, Turn>(hub, |mut h: Hub| -> Turn { h.turn(events) })
+        for fd in t.added { std.sys.Poll.register(mut p, fd, std.sys.Token { raw: CONN_TOKEN + fd.to_u64() }, readable) catch { std.sys.IoError { .. } => {} } }
+        for fd in t.closing {
+            std.sys.Poll.deregister(mut p, fd) catch { std.sys.IoError { .. } => {} }
+            close_raw(fd)
+        }
+        if t.term && signal_on { std.sys.Poll.deregister(mut p, fds.1) catch { std.sys.IoError { .. } => {} } }
+        if t.round_ns != round_ns {
+            round_ns = t.round_ns
+            cancel_at = .None
+            stopped_host = false
+            stop_at = .None
+        }
+        if t.cancel {
+            Tick.stop(if t.term { STOP_SHUTDOWN } else { STOP_CANCEL })
+            if cancel_at is .None { cancel_at = .Some(std.sys.Clock.now()) }
+        }
+        if !t.running {
+            cancel_at = .None
+            stopped_host = false
+            stop_at = .None
+        } else if stop_at is .None && Tick.stopped() != STOP_NONE {
+            stop_at = .Some(std.sys.Clock.now())
+        }
+        let now: u64 = std.sys.Clock.now()
+        let stop_due: bool = match stop_at { .Some(at) => now >= at + STOP_BOUND_NS, .None => false }
+        let dl: u64 = if t.running { Tick.deadline_ns() } else { 0 }
+        let late: bool = dl > 0 && now >= dl + STOP_BOUND_NS
+        if stop_due || late {
+            let answer: Option<SumiError> = if stop_due {
+                log_line(log, "stop: the round did not end ${STOP_BOUND_NS / 1000000000} s after it was told to; the daemon ends so the session recovers without it")
+                if Tick.stopped() == STOP_GUARD { Tick.guard_answer() } else { .None }
+            } else {
+                log_line(log, "stop: the script was still running ${STOP_BOUND_NS / 1000000000} s past its deadline; the daemon ends so the session recovers without it")
+                .Some(Tick.timeout_answer())
+            }
+            if answer is .Some(e) { leave_answer(hub, log, e) }
+            stop_children()
+            std.sys.ProcSys._exit(70i32)
+        }
+        // A host step does not look at the flag: its host is stopped, as the guard stops one.
+        if cancel_at is .Some(c) {
+            if !stopped_host && std.sys.Clock.now() >= c + CANCEL_GRACE_NS {
+                stopped_host = true
+                log_line(log, "cancel: the round did not end by itself; its host processes are stopped")
+                stop_children()
+            }
+        }
+        Tick.io_look()
+        if t.jobs || t.term { let _b = bell.try_send(1) }
+        if t.quit { break }
+        wait_ns = t.wait_ns
+    }
+    std.sys.Poll.close(mut p) catch { std.sys.IoError { .. } => {} }
+}
+
+/// The answer for the running round, for its client to give once this daemon is gone.
+priv fn leave_answer(hub: std.sync.Shared<std.sync.Mutex<Hub>>, log: str, e: SumiError) needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    let id: Option<str> = std.sync.Shared.with_mutex<Hub, Option<str>>(hub, |mut h: Hub| -> Option<str> { match h.running { .Some(r) => r.id.clone(), .None => .None } })
+    let dir: str = std.text.strip_suffix(log, "/daemon.log") ?? parent_dir(log)
+    let path: str = "${dir}/ended.json"
+    let tmp: str = "${path}.tmp"
+    let text: str = response_err(id, e, 0.0).encode()
+    std.sys.Fs.write(tmp, std.bytes.of_str(text)) catch { std.sys.IoError { .. } => { log_line(log, "the answer for the round was not left"); return } }
+    std.sys.Fs.rename(tmp, path) catch { std.sys.IoError { .. } => log_line(log, "the answer for the round was not left") }
+}
+
+priv fn hub_wake(wake: std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>) {
+    std.sync.Shared.with_mutex<Option<std.sys.Waker>, ()>(wake, |mut slot: Option<std.sys.Waker>| { if slot is .Some(w) { w.wake() } })
+}
+
+/// The executor's side.
+priv fn hub_next_job(hub: std.sync.Shared<std.sync.Mutex<Hub>>) -> Option<Job> needs { std.sys.Clock } {
+    std.sync.Shared.with_mutex<Hub, Option<Job>>(hub, |mut h: Hub| -> Option<Job> {
+        if h.jobs.len() == 0 { return .None }
+        let j: Job = try { h.jobs.remove(0)? } catch { _ => return .None }
+        h.running = .Some(Running { conn: j.conn, id: j.req.id.clone(), cmd: j.req.cmd.clone(), started_ns: std.sys.Clock.now() })
+        .Some(j)
+    })
+}
+
+/// Queue the answer to `conn`'s request; false when the connection is gone.
+priv fn hub_reply(hub: std.sync.Shared<std.sync.Mutex<Hub>>, wake: std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>, conn: u64, frame: std.json.Value) -> bool {
+    let ok: bool = std.sync.Shared.with_mutex<Hub, bool>(hub, |mut h: Hub| -> bool {
+        h.running = .None
+        let .Some(j) = h.find(conn) else { return false }
+        h.conns[j].waiting = false
+        h.out.push((conn, frame.clone()))
+        true
+    })
+    hub_wake(wake)
+    ok
+}
+
+priv fn hub_publish(hub: std.sync.Shared<std.sync.Mutex<Hub>>, wake: std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>, backend: Option<str>, file: Option<str>, lines: Vec<std.json.Value>) {
+    std.sync.Shared.with_mutex<Hub, ()>(hub, |mut h: Hub| {
+        h.backend = backend.clone()
+        h.file = file.clone()
+        if lines.len() == 0 { return }
+        for l in lines { h.feed.push(l.clone()) }
+        if h.feed.len() > FEED_KEEP {
+            let drop: u64 = h.feed.len() - FEED_KEEP
+            h.feed = h.feed.slice(drop, h.feed.len())
+            h.feed_first += drop
+        }
+    })
+    hub_wake(wake)
+}
+
+priv fn hub_term(hub: std.sync.Shared<std.sync.Mutex<Hub>>) -> bool { std.sync.Shared.with_mutex<Hub, bool>(hub, |mut h: Hub| -> bool { h.term }) }
+
+/// From now on requests are answered SESSION_STOPPING; queued ones are answered so, watchers are
+/// let go, and the I/O loop ends.
+priv fn hub_quit(hub: std.sync.Shared<std.sync.Mutex<Hub>>, wake: std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>) needs { std.os.Libc, std.sys.Clock } {
+    std.sync.Shared.with_mutex<Hub, ()>(hub, |mut h: Hub| {
+        h.stopping = true
+        for job in h.jobs {
+            let e: SumiError = stopping_error().detail("executed", jbool(false))
+            h.out.push((job.conn, response_err(job.req.id, e, 0.0)))
+        }
+        h.jobs = []
+        h.flush()
+        for j in 0..h.conns.len() {
+            if h.conns[j].watch is .Some(_) { let _w: bool = h.answer(j, response_err(h.conns[j].watch_id, stopping_error(), 0.0)) }
+        }
+        h.quit = true
+    })
+    hub_wake(wake)
+}
+
+priv fn hub_close_all(hub: std.sync.Shared<std.sync.Mutex<Hub>>) needs { std.os.Libc } {
+    std.sync.Shared.with_mutex<Hub, ()>(hub, |mut h: Hub| {
+        for c in h.conns { close_raw(c.fd) }
+        h.conns = []
+        for fd in h.closing { close_raw(fd) }
+        h.closing = []
+    })
+}
+
+/// The flag the I/O loop sets on a stop or a cancel, and the script's clock reads.
+priv struct Watch {
+    pub armed: bool = false
+    pub policy: MemoryPolicy = MemoryPolicy {}
+    pub guard: GuardState = GuardState {}
+    pub deadline_ns: u64 = 0
+    pub timeout_ms: u64 = 0
+    pub held_ns: u64 = 0
+    pub ctx: MemoryCtx = MemoryCtx {}
+}
+
+/// The memory guard's timer runs on the I/O loop (`io_look`); a stop raises the one flag that the
+/// script's clock and long native work read without a lock.
+/// `deaf` is for tests only: the script never hears a stop or its deadline, as if a long step inside the engine held it.
+pub layer Tick.Serve(deaf: bool, enc_jobs: std.sync.Channel<EncodeJob>, enc_done: std.sync.Channel<Encoded>): Tick needs { std.sys.Fs, std.sys.Clock, std.os.Libc, CSys, std.sys.ProcSys } {
+    let st: std.sync.Shared<std.sync.Mutex<Watch>> = std.sync.Shared.new_mutex<Watch>(Watch {})
+    let flag: std.sync.Shared<std.sync.Atomic<u8>> = std.sync.Shared.new_atomic<u8>(STOP_NONE)
+    let enc_next: std.sync.Shared<std.sync.Atomic<u64>> = std.sync.Shared.new_atomic<u64>(0)
+
+    fn tick() {}
+    fn arm(p: MemoryPolicy, g: GuardState) {
+        let raise: bool = std.sync.Shared.with_mutex<Watch, bool>(st, |mut w: Watch| -> bool {
+            w.armed = true
+            w.policy = p.clone()
+            w.guard = g.clone()
+            w.guard.script_stop
+        })
+        if raise { let _r: (u8, bool) = flag.with { a => a.compare_exchange(STOP_NONE, STOP_GUARD, std.sync.Ordering.SeqCst, std.sync.Ordering.SeqCst) } }
+    }
+    fn disarm() -> Option<GuardState> {
+        std.sync.Shared.with_mutex<Watch, Option<GuardState>>(st, |mut w: Watch| -> Option<GuardState> {
+            if !w.armed { return .None }
+            w.armed = false
+            .Some(w.guard.clone())
+        })
+    }
+    fn wait_ns() -> u64 { 100_000_000 }
+    fn script_clock() -> u64 {
+        if !deaf && (flag.with { a => a.load(std.sync.Ordering.Relaxed) }) != STOP_NONE { SCRIPT_STOP_JUMP_NS } else { 0 }
+    }
+    fn look_in_ns() -> u64 {
+        let now: u64 = std.sys.Clock.now()
+        std.sync.Shared.with_mutex<Watch, u64>(st, |mut w: Watch| -> u64 {
+            if !w.armed || !w.guard.on { return 250_000_000 }
+            std.num.max(1_000_000, std.num.min(sat_sub(w.guard.next_look_ns, now), 250_000_000))
+        })
+    }
+    fn io_look() {
+        let raise: bool = std.sync.Shared.with_mutex<Watch, bool>(st, |mut w: Watch| -> bool {
+            if !w.armed { return false }
+            guard_look(w.policy, mut w.guard)
+            w.guard.script_stop
+        })
+        if raise { let _r: (u8, bool) = flag.with { a => a.compare_exchange(STOP_NONE, STOP_GUARD, std.sync.Ordering.SeqCst, std.sync.Ordering.SeqCst) } }
+    }
+    fn stop(why: u8) {
+        let _r: (u8, bool) = flag.with { a => a.compare_exchange(STOP_NONE, why, std.sync.Ordering.SeqCst, std.sync.Ordering.SeqCst) }
+    }
+    fn take_cancel() -> bool {
+        let was: u8 = flag.with { a => a.load(std.sync.Ordering.SeqCst) }
+        flag.with { a => a.store(STOP_NONE, std.sync.Ordering.SeqCst) }
+        was != STOP_NONE
+    }
+    fn stopped() -> u8 { flag.with { a => a.load(std.sync.Ordering.Relaxed) } }
+    fn round_facts(deadline_ns: u64, timeout_ms: u64, ctx: MemoryCtx) {
+        std.sync.Shared.with_mutex<Watch, ()>(st, |mut w: Watch| {
+            w.deadline_ns = deadline_ns
+            w.timeout_ms = timeout_ms
+            w.held_ns = if deadline_ns > 0 { std.sys.Clock.now() } else { 0 }
+            w.ctx = ctx.clone()
+        })
+    }
+    fn deadline_ns() -> u64 { std.sync.Shared.with_mutex<Watch, u64>(st, |mut w: Watch| -> u64 { w.deadline_ns }) }
+    // A deaf script does not hear its deadline either: its clock stands still for the round.
+    fn script_held() -> u64 { if !deaf { 0 } else { std.sync.Shared.with_mutex<Watch, u64>(st, |mut w: Watch| -> u64 { w.held_ns }) } }
+    // As the round answers a guard stop it hears (commands.blood, the script's RESOURCE_LIMIT).
+    fn guard_answer() -> Option<SumiError> {
+        std.sync.Shared.with_mutex<Watch, Option<SumiError>>(st, |mut w: Watch| -> Option<SumiError> {
+            if !w.guard.script_stop { return .None }
+            let .Some(k) = w.guard.stop else { return .None }
+            .Some(explain_memory_in(w.ctx, e_resource("the script was stopped: ${k.message}").detail("reason", jstr("memory")).detail("memory", k.details)))
+        })
+    }
+    fn timeout_answer() -> SumiError {
+        let ms: u64 = std.sync.Shared.with_mutex<Watch, u64>(st, |mut w: Watch| -> u64 { w.timeout_ms })
+        e_timeout("script exceeded its ${ms} ms timeout")
+    }
+    fn encode_png(move img: image.Image) -> Result<Vec<u8>, SumiError> {
+        let id: u64 = (enc_next.with { a => a.fetch_add(1u64, std.sync.Ordering.SeqCst) }) + 1u64
+        if enc_jobs.send(EncodeJob { id, img }) is .Err(_) { return .Err(png_failed()) }
+        loop {
+            match enc_done.recv_timeout(ENCODE_SLICE_NS) {
+                // An earlier round's PNG, finished after that round stopped waiting.
+                .Ok(r) => if r.id == id { return if r.failed { .Err(png_failed()) } else { .Ok(r.bytes) } },
+                _ => {},
+            }
+            if (flag.with { a => a.load(std.sync.Ordering.SeqCst) }) != STOP_NONE { return .Err(err("STOPPED", "the round was told to stop")) }
+        }
+    }
+}
+
+/// How often a round waiting on the encoder looks at the stop flag.
+priv const ENCODE_SLICE_NS: u64 = 20_000_000
+
+/// Serve one session until session.close, idle parking, or a fatal error.
+pub fn run_daemon(args: DaemonArgs) -> Result<(), SumiError> needs { std.sys.Signals, std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.tasks.Tasks, CSys } {
+    validate_session_name(args.session)?
+    let l: Layout = args.layout.clone()
+    let name: str = args.session.clone()
+    mkdirs(l.session_dir(name))?
+    mkdirs(l.previews_dir(name))?
+    mkdirs(l.scratch_dir(name))?
+    let lock: std.os.Fd = std.sys.Fs.open(l.lock_path(name), std.sys.OpenHow.ReadWriteCreate) catch {
+        std.sys.IoError { kind, path } => return .Err(io_error(kind, path))
+    }
+    // Others take it for a moment to see whether we are alive.
+    let until: u64 = std.sys.Clock.now() + 500000000
+    loop {
+        let got: bool = try { std.sys.Fs.lock(lock, std.os.FlockMode.ExclusiveNonBlocking)?; true } catch { std.sys.IoError { .. } => false }
+        if got { break }
+        if std.sys.Clock.now() >= until {
+            std.os.close_quiet(move lock)
+            return .Err(e_state("session '${name}' already has a running daemon")
+                .hint("Talk to the running daemon, or `sumi --session NAME session.close` first."))
+        }
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
+    let logp: str = l.log_path(name)
+    log_line(logp, "daemon starting (pid ${current_pid()})")
+    // Only the lock holder may touch these files: anything already there is stale.
+    let sock: str = l.socket_path(name)
+    remove_quiet(sock)
+    let addr: str = match socket_address(sock) {
+        .Ok(a) => a,
+        .Err(e) => {
+            std.os.close_quiet(move lock)
+            return .Err(e)
+        },
+    }
+    let listener: std.os.Fd = std.sys.Unix.listen(addr, 64i32) catch {
+        std.sys.IoError { kind, .. } => {
+            std.os.close_quiet(move lock)
+            return .Err(e_io("binding ${addr}: ${io_kind_text(kind)}"))
+        }
+    }
+    std.sys.Net.set_nonblocking(listener, true) catch { std.sys.IoError { .. } => {} }
+    std.sys.Fs.write(l.pid_path(name), std.bytes.of_str("${current_pid()}\n")) catch { std.sys.IoError { .. } => {} }
+    let lfd: i32 = std.os.into_raw(move listener)
+    // Swap files and half-written files of sessions whose daemon was killed.
+    sweep_dead_sessions(l, ClientEnv.read())
+    let policy: MemoryPolicy = policy_from_env()
+    let watcher: Option<std.sys.SignalWatcher> = try { .Some(std.sys.Signals.open([std.sys.Signal.Term])?) } catch {
+        std.sys.IoError { .. } => {
+            log_line(logp, "SIGTERM is not watched: the signal watcher did not open")
+            .None
+        },
+    }
+    let sig_fd: i32 = -1i32
+    if watcher is .Some(w) { if std.sys.Signals.poll_fd(w) is .Some(b) { sig_fd = b.raw_fd() } }
+    let hub: std.sync.Shared<std.sync.Mutex<Hub>> = std.sync.Shared.new_mutex<Hub>(Hub { listener: lfd, log: logp.clone(), signal_fd: sig_fd, session: name.clone(), hist_dir: l.history_dir(name) })
+    let bell: std.sync.Channel<u64> = std.sync.Channel.new(0)
+    let wake: std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>> = std.sync.Shared.new_mutex<Option<std.sys.Waker>>(.None)
+    let large: std.sync.Channel<Large> = std.sync.Channel.new(0)
+    let shrunk: std.sync.Channel<Shrunk> = std.sync.Channel.new(0)
+    let enc_jobs: std.sync.Channel<EncodeJob> = std.sync.Channel.new(0)
+    let enc_done: std.sync.Channel<Encoded> = std.sync.Channel.new(0)
+    let deaf: bool = std.sys.Env.var("SUMI_TEST_DEAF_SCRIPT") == .Some("1")
+    provide { Tick.Serve(deaf, enc_jobs, enc_done) } {
+        let s: Session = session_new(args, policy)
+        s.init_from_manifest()
+        s.publish(.None)
+        // The I/O loop needs a thread of its own: a pool too small would run it here, in place.
+        scope(max_concurrency = 4) {
+            let io: std.tasks.Task<(), std.tasks.NoError> = fork { io_loop(hub, wake, bell) }
+            let small: std.tasks.Task<(), std.tasks.NoError> = fork { shrinker(large, shrunk, bell, logp) }
+            let png: std.tasks.Task<(), std.tasks.NoError> = fork { encoder(enc_jobs, enc_done) }
+            serve(mut s, hub, wake, bell, large, shrunk)
+            if hub_term(hub) {
+                if watcher is .Some(w) { let _g: Option<std.sys.Signal> = try { std.sys.Signals.try_recv(w)? } catch { std.sys.IoError { .. } => .None } }
+            }
+            // Leave nothing behind that a later daemon could mistake for its own, and only then
+            // release the lock.
+            s.remove_runtime_files()
+            hub_quit(hub, wake)
+            std.sync.Channel.close(large)
+            std.sync.Channel.close(enc_jobs)
+            std.tasks.Task.join_ok(move io)
+            std.tasks.Task.join_ok(move small)
+            std.tasks.Task.join_ok(move png)
+        }
+        hub_close_all(hub)
+        guard_end(mut s.guard)
+    }
+    match watcher {
+        .Some(w) => { std.sys.Signals.close(move w) catch { std.sys.IoError { .. } => {} } },
+        .None => {},
+    }
+    std.sync.Channel.release(move bell)
+    std.sync.Channel.release(move large)
+    std.sync.Channel.release(move shrunk)
+    std.sync.Channel.release(move enc_jobs)
+    std.sync.Channel.release(move enc_done)
+    std.sync.Shared.release_mutex(move hub)
+    std.sync.Shared.release_mutex_with(move wake) { move slot =>
+        match move slot {
+            .Some(x) => std.sys.Waker.release(move x),
+            .None => {},
+        }
+    }
+    close_raw(lfd)
+    if addr != sock { remove_quiet(parent_dir(addr)) }
+    log_line(logp, "daemon stopped")
+    std.os.close_quiet(move lock)
+    .Ok(())
+}
+
+priv fn serve(mut s: Session, hub: std.sync.Shared<std.sync.Mutex<Hub>>, wake: std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>, bell: std.sync.Channel<u64>, large: std.sync.Channel<Large>, shrunk: std.sync.Channel<Shrunk>) needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
+    s.tell_hub(hub, wake)
+    while !s.done {
+        s.watched = hub_watched(hub)
+        s.pass_pictures(large, shrunk)
+        if hub_term(hub) {
+            s.park("SIGTERM")
+            break
+        }
+        match hub_next_job(hub) {
+            .Some(job) => {
+                // A ping is a liveness probe (session.list sends one), not use of the session.
+                let activity: bool = job.req.cmd != "session.ping"
+                run_job(mut s, hub, wake, large, shrunk, job)
+                if activity {
+                    s.checkpoint_if_busy()
+                    s.last_activity_ns = std.sys.Clock.now()
+                }
+            },
+            .None => {
+                let _r = bell.recv_timeout(s.next_wait_ms() * 1000000)
+                if hub_has_jobs(hub) || hub_term(hub) { continue }
+                guard_look(s.policy, mut s.guard)
+                s.watched = hub_watched(hub)
+                s.on_idle()
+                s.publish(.None)
+                s.pass_pictures(large, shrunk)
+                s.tell_hub(hub, wake)
+            },
+        }
+    }
+}
+
+priv fn hub_watched(hub: std.sync.Shared<std.sync.Mutex<Hub>>) -> bool { std.sync.Shared.with_mutex<Hub, bool>(hub, |mut h: Hub| -> bool { h.observers() > 0 }) }
+
+priv fn hub_has_jobs(hub: std.sync.Shared<std.sync.Mutex<Hub>>) -> bool { std.sync.Shared.with_mutex<Hub, bool>(hub, |mut h: Hub| -> bool { h.jobs.len() > 0 }) }
+
+priv fn run_job(mut s: Session, hub: std.sync.Shared<std.sync.Mutex<Hub>>, wake: std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>, large: std.sync.Channel<Large>, shrunk: std.sync.Channel<Shrunk>, job: Job) needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
+    let started: u64 = std.sys.Clock.now()
+    // A cancel meant for an earlier round does not reach this one.
+    let _stale: bool = Tick.take_cancel()
+    let r0: Result<std.json.Value, SumiError> = s.handle(job.req)
+    let why: u8 = Tick.stopped()
+    let _clear: bool = Tick.take_cancel()
+    // A guard stop already reads as the guard's RESOURCE_LIMIT: `handle` turns it into that.
+    let r: Result<std.json.Value, SumiError> = if why == STOP_CANCEL || why == STOP_SHUTDOWN {
+        match r0 {
+            .Err(e) => .Err(e_cancelled(if e.code == "HOST_CRASHED" { "its host was stopped" } else if why == STOP_SHUTDOWN { "sumi was told to shut down" } else { "session.cancel or a close" }).with_details(e.details).detail("was", jstr(e.code))),
+            ok => ok,
+        }
+    } else if why == STOP_GUARD {
+        match r0 {
+            .Err(e) if e.code == "STOPPED" => .Err(e_resource("the memory guard stopped ${job.req.cmd}").hint("Hold less in memory: process data in pieces.")),
+            other => other,
+        }
+    } else { r0 }
+    let ms: f64 = (std.sys.Clock.now() - started).to_f64() / 1000000.0
+    let frame: std.json.Value = match r { .Ok(v) => response_ok(job.req.id, v, ms), .Err(e) => response_err(job.req.id, e, ms) }
+    if s.history.changed() { s.history.worked(std.sys.Clock.now() - started) }
+    s.publish(.Some(job.req.clone()))
+    s.pass_pictures(large, shrunk)
+    s.tell_hub(hub, wake)
+    let written: bool = hub_reply(hub, wake, job.conn, frame)
+    let telling: bool = s.telling
+    s.telling = false
+    if telling && written {
+        s.notice_told()
+        s.told_caller()
+    }
+}
+
+/// What the I/O loop passes on while the executor works: watch lines.
+priv fn Session.tell_hub(mut s: Session, hub: std.sync.Shared<std.sync.Mutex<Hub>>, wake: std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>) needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    let lines: Vec<std.json.Value> = []
+    let dir: str = s.history.dir.clone()
+    for e in std.mem.replace(mut s.history.fed, []) {
+        if watch_entry_line(s.name, dir, e) is .Some(l) { lines.push(l) }
+    }
+    let backend: Option<str> = if s.has_doc { s.kind.clone() } else { .None }
+    let file: Option<str> = match s.doc_path { .Some(p) => if s.has_doc { .Some(file_name(p)) } else { .None }, .None => .None }
+    let named: str = jlist([jopt_str(backend), jopt_str(file)]).encode()
+    // A closed session is announced by watchers as closed, not as running with no document.
+    if named != s.told_named && !s.done {
+        s.told_named = named
+        lines.push(session_line(s.name, "running", backend, file, dir, read_story(dir)))
+    }
+    hub_publish(hub, wake, backend, file, lines)
+}
+
+/// The document as viewers know it and what happened since the last call.
+pub fn Session.publish(mut s: Session, req: Option<Request>) needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    let side: u64 = if s.history.has_offer() { s.pixel_side() } else { 0 }
+    match req {
+        .Some(r) => s.history.publish(.Some(r.cmd.clone()), r.client.clone(), r.origin.clone(), side),
+        .None => s.history.publish(.None, .None, .None, side),
+    }
+}

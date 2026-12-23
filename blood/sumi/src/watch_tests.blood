@@ -1,0 +1,20 @@
+namespace sumi
+
+priv const STORY_LINES: str = "{\"type\":\"change\",\"rev\":1,\"seq\":1,\"doc\":1,\"kind\":\"open\",\"round\":0,\"cmd\":\"session.open\",\"client\":null,\"origin\":null,\"at_ms\":10,\"width\":793.7007874015749,\"height\":1122.5196850393702,\"same_as\":null}\n{\"type\":\"change\",\"rev\":2,\"seq\":2,\"doc\":1,\"kind\":\"round\",\"round\":1,\"cmd\":\"script.run\",\"client\":\"c\",\"origin\":{\"A\":\"b\"},\"at_ms\":20,\"width\":16,\"height\":16,\"same_as\":null}\n{\"type\":\"frame\",\"seq\":2,\"file\":\"000002.png\",\"width\":8,\"height\":8}\n{\"type\":\"frame\",\"seq\":1,\"file\":\"000001.png\",\"width\":8,\"height\":8}\n{\"type\":\"frame\",\"seq\":2,\"file\":\"000002b.png\",\"width\":16,\"height\":16}\n{\"type\":\"change\",\"rev\":3,\"seq\":3,\"doc\":1,\"kind\":\"bogus\",\"round\":2,\"at_ms\":30,\"width\":16,\"height\":16,\"rev\":3}\n{\"type\":\"change\",\"rev\":4,\"seq\":4,\"do"
+
+test "a history is read as its writer meant it, a cut-off last line and bad kinds left out" {
+    provide { std.sys.Host, std.os.Libc } {
+        let base: str = std.sys.Env.var_non_empty("TMPDIR") ?? "/tmp"
+        let dir: str = "${base}/sumi-test-story-${current_pid()}"
+        std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => {} }
+        std.sys.Fs.write("${dir}/${CHANGES_FILE}", std.bytes.of_str(STORY_LINES)) catch { std.sys.IoError { .. } => {} }
+        let s: ReadStory = read_story(dir)
+        assert s.changes.len() == 2 && s.seq == 2 && s.doc == 1
+        assert s.frames.len() == 2 && s.frames[0].seq == 1 && s.frames[1].file == "000002b.png"
+        assert s.after(1).len() == 1 && s.after(1)[0].seq == 2
+        assert s.changes[1].has_origin && !s.changes[0].has_origin
+        assert jat(s.changes[0].json, "width").encode() == "793.7007874015749"
+        assert jat(s.changes[1].json, "width").encode() == "16"
+        std.sys.Fs.remove_tree(dir) catch { std.sys.IoError { .. } => {} }
+    }
+}

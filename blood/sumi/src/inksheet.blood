@@ -1,0 +1,204 @@
+namespace sumi
+
+// The opacity, filter and mask an element ends up with: attribute, `<style>` rules, inline style.
+
+priv const SHEET_PROPERTIES: [str; 3] = ["opacity", "filter", "mask"]
+
+priv struct SheetDecl {
+    pub value: str
+    pub important: bool
+}
+
+priv struct SheetRule {
+    pub property: str
+    pub selector: svgdom.Selector
+    pub value: SheetDecl
+}
+
+pub struct Sheet {
+    pub rules: Vec<SheetRule> = []
+    /// Opacity is set by rules sumi cannot evaluate (`@media`, unusual selectors).
+    pub unsure: bool = false
+}
+
+pub struct Opacity {
+    pub value: f64
+    /// Set by a rule that a group around the element would detach it from.
+    pub positional: bool
+}
+
+/// The last (or the last important) `property` in a declaration block.
+priv fn sheet_declared(block: str, property: str) -> Option<SheetDecl> {
+    let found: Option<SheetDecl> = .None
+    let want: str = ascii_lower(property)
+    for d in std.text.split(block, ";") {
+        let kv: Vec<str> = std.text.split(d, ":")
+        if kv.len() < 2 || ascii_lower(std.text.trim(kv[0])) != want { continue }
+        let v: str = d[kv[0].len() + 1..d.len()].clone()
+        let bang: Vec<str> = std.text.split(v, "!")
+        let (value, important): (str, bool) = if bang.len() >= 2 {
+            (bang[0].clone(), ascii_lower(std.text.trim(v[bang[0].len() + 1..v.len()])) == "important")
+        } else { (v.clone(), false) }
+        let earlier: bool = match found { .Some(f) => f.important, .None => false }
+        if important || !earlier { found = .Some(SheetDecl { value: std.text.trim(value), important }) }
+    }
+    found
+}
+
+/// `opacity` as an inline style gives it.
+pub fn inline_opacity(style: str) -> Option<str> {
+    match sheet_declared(style, "opacity") { .Some(d) => .Some(d.value), .None => .None }
+}
+
+priv fn opacity_number(v: str) -> Option<f64> {
+    let f: f64 = if v.ends_with("%") {
+        (try std.num.parse_f64(std.text.trim(v[0..v.len() - 1]))).ok()? / 100.0
+    } else {
+        (try std.num.parse_f64(v)).ok()?
+    }
+    if f != f || f > 1.0e308 || f < -1.0e308 { return .None }
+    .Some(std.num.min(std.num.max(f, 0.0), 1.0))
+}
+
+priv fn without_comments(css: str) -> str {
+    let out = std.text.Builder.new()
+    let rest: str = css.clone()
+    loop {
+        let .Some(i) = (try rest.find("/*")).ok() else { break }
+        out.push_str(rest[0..i])
+        out.push_str(" ")
+        let after: str = rest[i + 2..rest.len()].clone()
+        rest = match (try after.find("*/")).ok() { .Some(e) => after[e + 2..after.len()].clone(), .None => "" }
+    }
+    out.push_str(rest)
+    out.finish()
+}
+
+priv fn sheet_chars(d: svgdom.Dom, e: u64) -> str {
+    let out = std.text.Builder.new()
+    for k in d.nodes[e].kids { if d.nodes[k].kind == svgdom.TEXT || d.nodes[k].kind == svgdom.CDATA { out.push_str(d.nodes[k].data) } }
+    out.finish()
+}
+
+pub fn read_sheet(d: svgdom.Dom) -> Sheet {
+    let sheet: Sheet = Sheet {}
+    for e in svgdom.elements(d) {
+        if svgdom.local_name(d, e) != "style" { continue }
+        let css: str = sheet_chars(d, e)
+        let any: bool = false
+        for p in SHEET_PROPERTIES { if css.contains(p) { any = true } }
+        if any { sheet.add(without_comments(css)) }
+    }
+    sheet
+}
+
+pub fn Sheet.is_empty(s: Sheet) -> bool { s.rules.len() == 0 && !s.unsure }
+
+priv fn Sheet.add(mut s: Sheet, css: str) {
+    let v: [u8] = css
+    let rest: u64 = 0
+    loop {
+        let open: u64 = rest
+        while open < v.len() && v[open] != '{' { open += 1 }
+        if open >= v.len() { return }
+        let prelude: str = std.text.trim(css[rest..open])
+        // Statements without a block, such as @import and @charset.
+        while prelude.starts_with("@") {
+            let .Some(end) = (try prelude.find(";")).ok() else { break }
+            prelude = std.text.trim(prelude[end + 1..prelude.len()])
+        }
+        let depth: u64 = 0
+        let end: u64 = open
+        let closed: bool = false
+        while end < v.len() {
+            if v[end] == '{' { depth += 1 }
+            if v[end] == '}' { depth -= 1 }
+            if depth == 0 { closed = true; break }
+            end += 1
+        }
+        if !closed { end = v.len() }
+        let block: str = css[open + 1..end].clone()
+        rest = std.num.min(end + 1, v.len())
+        if prelude.starts_with("@") {
+            for part in std.text.split(std.text.replace(block, "}", "{"), "{") { if sheet_declared(part, "opacity") is .Some(_) { s.unsure = true } }
+            if rest >= v.len() { return }
+            continue
+        }
+        let props: Vec<str> = []
+        let decls: Vec<SheetDecl> = []
+        for p in SHEET_PROPERTIES { if sheet_declared(block, p) is .Some(dc) { props.push(p.clone()); decls.push(dc) } }
+        if props.len() > 0 {
+            let list: Option<Vec<svgdom.Selector>> = try { .Some(svgdom.parse_selector(prelude)?) } catch { _ => .None }
+            match list {
+                .Some(sels) => {
+                    for sel in sels { for i in 0..props.len() { s.rules.push(SheetRule { property: props[i].clone(), selector: sel.clone(), value: decls[i].clone() }) } }
+                },
+                .None => { if props.contains("opacity") { s.unsure = true } },
+            }
+        }
+        if rest >= v.len() { return }
+    }
+}
+
+priv fn later_key(a: (bool, (u64, u64, u64), u64), b: (bool, (u64, u64, u64), u64)) -> bool {
+    if a.0 != b.0 { return a.0 }
+    let x: (u64, u64, u64) = a.1
+    let y: (u64, u64, u64) = b.1
+    if x.0 != y.0 { return x.0 > y.0 }
+    if x.1 != y.1 { return x.1 > y.1 }
+    if x.2 != y.2 { return x.2 > y.2 }
+    a.2 > b.2
+}
+
+/// The winning value of `property` on `e` itself, and whether a positional rule gave it.
+priv fn Sheet.value(s: Sheet, d: svgdom.Dom, e: u64, property: str) -> Option<(str, bool)> {
+    let inline: Option<SheetDecl> = match svgdom.attr(d, e, "style") { .Some(st) => sheet_declared(st, property), .None => .None }
+    let best: Option<u64> = .None
+    let best_key: (bool, (u64, u64, u64), u64) = (false, (0, 0, 0), 0)
+    for i in 0..s.rules.len() {
+        let r: SheetRule = s.rules[i].clone()
+        if r.property != property || !svgdom.selector_matches(r.selector, d, e) { continue }
+        let key: (bool, (u64, u64, u64), u64) = (r.value.important, r.selector.specificity(), i)
+        if best is .None || later_key(key, best_key) { best = .Some(i); best_key = key }
+    }
+    match (inline, best) {
+        (.Some(il), .Some(k)) => {
+            let r: SheetRule = s.rules[k].clone()
+            if r.value.important && !il.important { .Some((r.value.value.clone(), r.selector.positional())) } else { .Some((il.value.clone(), false)) }
+        },
+        (.Some(il), .None) => .Some((il.value.clone(), false)),
+        (.None, .Some(k)) => .Some((s.rules[k].value.value.clone(), s.rules[k].selector.positional())),
+        (.None, .None) => match svgdom.attr(d, e, property) { .Some(a) => .Some((std.text.trim(a), false)), .None => .None },
+    }
+}
+
+/// Whether `e` itself has a `filter` or `mask`.
+pub fn Sheet.has(s: Sheet, d: svgdom.Dom, e: u64, property: str) -> bool {
+    match s.value(d, e, property) { .Some(v) => v.0 != "none", .None => false }
+}
+
+/// The opacity of `e` itself when it is below 1.
+pub fn Sheet.opacity(s: Sheet, d: svgdom.Dom, e: u64) -> Option<Opacity> {
+    let (value, positional): (str, bool) = s.value(d, e, "opacity")?
+    let v: f64 = opacity_number(value)?
+    if v < 1.0 { .Some(Opacity { value: v, positional }) } else { .None }
+}
+
+test "the cascade decides" {
+    let d: svgdom.Dom = try { svgdom.dom_parse("<svg><style>/* .a{opacity:.1} */ @import url(\"#x\"); .a{opacity:.5} #b{opacity:.4;fill:red}\n.a.c{opacity:.3} text{opacity:.9} .i{opacity:.2 !important} g > .k{opacity:.6} .f{fill-opacity:.1}</style>\n<text id=\"1\" class=\"a\"/><text id=\"b\" class=\"a c\"/><text id=\"3\" class=\"a c\" opacity=\".7\"/>\n<text id=\"4\" class=\"a\" style=\"opacity:50%;opacity:.25\"/><text id=\"5\" class=\"i\" style=\"opacity:1\"/>\n<text id=\"6\" class=\"i\" style=\"opacity:1!important\"/><rect id=\"7\" opacity=\".7\"/><g><use id=\"8\" class=\"k\"/></g>\n<use id=\"9\" class=\"f\"/></svg>")? } catch { _ => { assert(false); return } }
+    let s: Sheet = read_sheet(d)
+    assert(!s.unsure)
+    let ids: [str; 9] = ["1", "b", "3", "4", "5", "6", "7", "9", "8"]
+    let want: [f64; 9] = [0.5, 0.4, 0.3, 0.25, 0.2, -1.0, 0.7, -1.0, 0.6]
+    for k in 0..9 {
+        let got: f64 = -1.0
+        let pos: bool = false
+        for e in svgdom.elements(d) { if svgdom.attr(d, e, "id") == .Some(ids[k].clone()) { if s.opacity(d, e) is .Some(o) { got = o.value; pos = o.positional } } }
+        assert(got == want[k])
+        assert(pos == (k == 8))
+    }
+    for css in ["@media print{.a{opacity:.5}}", "text::first-line{opacity:.5}"] {
+        let d2: svgdom.Dom = try { svgdom.dom_parse("<svg><style>${css}</style></svg>")? } catch { _ => { assert(false); return } }
+        assert(read_sheet(d2).unsure)
+    }
+}

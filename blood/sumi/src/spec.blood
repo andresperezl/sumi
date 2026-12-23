@@ -1,0 +1,159 @@
+namespace sumi
+
+/// Every command's spec, as `describe CMD --full` gives it, looked up by name.
+pub struct Registry {
+    pub names: Vec<str>
+    pub specs: Vec<std.json.Value>
+    pub index: Map<str, u64>
+}
+
+pub fn registry_load() -> Registry {
+    let all: std.json.Value = jparse(SPEC_JSON) ?? jlist([])
+    let names: Vec<str> = []
+    let specs: Vec<std.json.Value> = []
+    let index: Map<str, u64> = Map.new()
+    for s in jitems(all) {
+        let n: str = jget_str(s, "name") ?? ""
+        index.insert(n.clone(), specs.len())
+        names.push(n)
+        specs.push(s.clone())
+    }
+    Registry { names, specs, index }
+}
+
+pub fn Registry.get(r: Registry, name: str) -> Option<std.json.Value> {
+    let .Some(i) = r.index.get_view(name) else { return .None }
+    let k: u64 = i.to_owned()
+    .Some(r.specs[k].clone())
+}
+
+pub fn spec_name(s: std.json.Value) -> str { jget_str(s, "name") ?? "" }
+pub fn spec_scope(s: std.json.Value) -> str { jget_str(s, "scope") ?? "" }
+pub fn spec_effect(s: std.json.Value) -> str { jget_str(s, "effect") ?? "" }
+pub fn spec_doc_access(s: std.json.Value) -> str { jget_str(s, "doc_access") ?? "none" }
+pub fn spec_script_allowed(s: std.json.Value) -> bool { jeq(s, "script", "allowed") }
+
+/// Every violation as "path: message"; empty when valid.
+pub fn validate(params: std.json.Value, schema: std.json.Value) -> Vec<str> {
+    let errs: Vec<str> = []
+    walk(params, schema, "params", mut errs)
+    errs
+}
+
+/// VALIDATION_ERROR with details.errors and a hint naming `sumi describe <cmd>`.
+pub fn check_params(spec: std.json.Value, params: std.json.Value) -> Result<(), SumiError> {
+    let errs: Vec<str> = validate(params, jat(spec, "params"))
+    if errs.len() == 0 { return .Ok(()) }
+    let name: str = spec_name(spec)
+    let joined: str = std.text.join(errs, "; ")
+    let d = std.json.object()
+    d.push("errors", jstrs(errs))
+    .Err(e_validation("${name}: ${joined}").hint("Run `sumi describe ${name}` for the parameters.").with_details(d.finish()))
+}
+
+priv fn type_ok(v: std.json.Value, t: str) -> bool {
+    match t {
+        "object" => v.is_object(),
+        "array" => v.is_array(),
+        "string" => v.is_str(),
+        "boolean" => v.is_bool(),
+        "null" => v.is_null(),
+        "number" => v.is_number(),
+        "integer" => {
+            if v.as_i64() is .Some(_) || v.as_u64() is .Some(_) { return true }
+            match v.as_f64() { .Some(f) => f.is_finite() && f.trunc() == f, .None => false }
+        },
+        _ => true,
+    }
+}
+
+/// JSON text cut to 40 characters, as errors quote values.
+pub fn short(v: std.json.Value) -> str {
+    let s: str = v.encode()
+    if char_count(s) > 40 { return "${first_chars(s, 40)}..." }
+    s
+}
+
+priv fn walk(v: std.json.Value, s: std.json.Value, at: str, mut errs: Vec<str>) {
+    if v.as_str() is .Some(t) {
+        if t.contains("\0") {
+            errs.push("${at}: contains a NUL character")
+            return
+        }
+    }
+    if !jis_obj(s) { return }
+    if jget(s, "type") is .Some(t) {
+        let ok: bool = match t.as_str() {
+            .Some(name) => type_ok(v, name),
+            .None => {
+                if t.is_array() {
+                    let any: bool = false
+                    for x in jitems(t) { if x.as_str() is .Some(n) { if type_ok(v, n) { any = true } } }
+                    any
+                } else { true }
+            },
+        }
+        if !ok {
+            let expected: str = match t.as_str() {
+                .Some(n) => n,
+                .None => {
+                    let parts: Vec<str> = []
+                    for x in jitems(t) { if x.as_str() is .Some(n) { parts.push(n) } }
+                    std.text.join(parts, "|")
+                },
+            }
+            errs.push("${at}: expected ${expected}, got ${short(v)}")
+            return
+        }
+    }
+    if jget(s, "enum") is .Some(allowed) {
+        if allowed.is_array() {
+            let hit: bool = false
+            for a in jitems(allowed) { if jsame(a, v) { hit = true } }
+            if !hit { errs.push("${at}: ${short(v)} is not one of ${allowed.encode()}") }
+        }
+    }
+    if v.as_f64() is .Some(n) {
+        if jget_f64(s, "minimum") is .Some(min) {
+            if n < min { errs.push("${at}: ${fmt_f64(n)} is below the minimum ${fmt_f64(min)}") }
+        }
+        if jget_f64(s, "maximum") is .Some(max) {
+            if n > max { errs.push("${at}: ${fmt_f64(n)} is above the maximum ${fmt_f64(max)}") }
+        }
+    }
+    if v.is_array() {
+        let items: Vec<std.json.Value> = jitems(v)
+        if jget_u64(s, "minItems") is .Some(min) {
+            if items.len() < min { errs.push("${at}: needs at least ${min} items, got ${items.len()}") }
+        }
+        if jget_u64(s, "maxItems") is .Some(max) {
+            if items.len() > max { errs.push("${at}: allows at most ${max} items, got ${items.len()}") }
+        }
+        if jget(s, "items") is .Some(item_schema) {
+            for i in 0..items.len() { walk(items[i], item_schema, "${at}[${i}]", mut errs) }
+        }
+    }
+    if v.is_object() {
+        let props: std.json.Value = jat(s, "properties")
+        if jget(s, "required") is .Some(req) {
+            for r in jitems(req) {
+                if r.as_str() is .Some(name) {
+                    if !jhas(v, name) { errs.push("${at}: missing required '${name}'") }
+                }
+            }
+        }
+        let closed: bool = match jget(s, "additionalProperties") { .Some(x) => x.as_bool() == .Some(false), .None => false }
+        for k in jkeys(v) {
+            match jget(props, k) {
+                .Some(ps) => walk(jat(v, k), ps, "${at}.${k}", mut errs),
+                .None => {
+                    if closed {
+                        let known: Vec<str> = jkeys(props)
+                        let list: str = if known.len() == 0 { "none" } else { std.text.join(known, ", ") }
+                        errs.push("${at}: unknown property '${k}' (known: ${list})")
+                    }
+                },
+            }
+        }
+    }
+}

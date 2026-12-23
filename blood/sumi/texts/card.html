@@ -1,0 +1,230 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+:root{color-scheme:light dark;font-family:var(--font-sans,system-ui,sans-serif);font-size:13px}
+body{margin:0;padding:10px;background:var(--color-background-primary,transparent);color:var(--color-text-primary,CanvasText)}
+#pic{display:block;max-width:100%;max-height:420px;margin:0 auto 8px;border-radius:4px;background:repeating-conic-gradient(#8882 0 25%,#0000 0 50%) 0 0/16px 16px}
+.big #pic{max-height:calc(100vh - 110px)}
+#pic:not([src]){display:none}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#name{font-weight:600}
+#state{padding:1px 6px;border-radius:8px;background:#8883}
+.dim{opacity:.7}
+#strip{display:flex;gap:2px;margin:6px 0;overflow-x:auto;scrollbar-width:thin}
+#strip i{flex:0 0 7px;height:14px;border-radius:2px;background:#8884;cursor:pointer}
+#strip i.p{background:#8889}
+#strip i.on{background:var(--color-text-primary,CanvasText)}
+button{font:inherit;color:inherit;background:#8882;border:1px solid #8885;border-radius:6px;padding:1px 8px;cursor:pointer}
+button[hidden]{display:none}
+#note:empty{display:none}
+</style></head>
+<body>
+<img id="pic" alt="">
+<div class="row"><span id="name">sumi</span><span id="doc" class="dim"></span><span id="state">waiting</span><span id="round" class="dim"></span></div>
+<div id="strip" title="Earlier changes"></div>
+<div class="row">
+<button id="back" title="The change before">‹</button><button id="fwd" title="The change after">›</button>
+<button id="live" hidden>Live</button>
+<span id="at" class="dim"></span>
+<span style="flex:1"></span>
+<button id="pip" hidden title="Keep the card in view while the conversation scrolls">Keep in view</button>
+<button id="full" hidden>Full size</button>
+</div>
+<div id="note" class="row dim"></div>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const KEY = "io.github.andresperezl.sumi/card", QUIET = 60e3, PAUSE = 30 * 60e3, KEEP = 200;
+let nextId = 1, pending = new Map(), card = null, timer = null, queue = Promise.resolve();
+let changes = [], last = null, shown = null, viewing = null, lastChange = Date.now();
+let stopped = "", modes = [], mode = "inline";
+
+function send(m) { window.parent.postMessage(m, "*"); }
+function request(method, params) {
+  const id = nextId++;
+  send({ jsonrpc: "2.0", id, method, params });
+  return new Promise((ok, fail) => pending.set(id, { ok, fail }));
+}
+function notify(method, params) { send({ jsonrpc: "2.0", method, params }); }
+
+// What stops the card says why, and a click goes on where that makes sense.
+function stop(why, resumable) {
+  stopped = why || "stopped"; clearTimeout(timer);
+  $("note").textContent = why;
+  if (resumable) { const b = document.createElement("button"); b.textContent = "Go on"; b.onclick = resume; $("note").append(" ", b); }
+}
+function resume() { stopped = ""; $("note").textContent = ""; lastChange = Date.now(); viewing = null; poll(); }
+
+function merge(list) {
+  for (const c of list || []) {
+    if (last != null && c.seq <= last) continue;
+    changes.push(c); last = c.seq; lastChange = Date.now();
+  }
+  if (changes.length > KEEP) changes.splice(0, changes.length - KEEP);
+}
+
+function picture(r) {
+  const img = (r.content || []).find((c) => c.type === "image");
+  if (img) $("pic").src = "data:" + img.mimeType + ";base64," + img.data;
+  return img;
+}
+
+function draw(s) {
+  if (s) {
+    $("name").textContent = s.session;
+    $("doc").textContent = s.document || "";
+    $("state").textContent = s.state || "";
+  }
+  const at = viewing ?? last;
+  const c = changes.find((x) => x.seq === at);
+  $("round").textContent = at == null ? "" : "change " + at + (c && c.round != null ? " · round " + c.round : "") + (c && c.kind !== "round" ? " · " + c.kind : "");
+  $("at").textContent = viewing == null ? "" : c && c.at_ms ? new Date(c.at_ms).toLocaleTimeString() : "";
+  $("live").hidden = viewing == null;
+  const strip = $("strip");
+  strip.replaceChildren(...changes.map((x) => {
+    const i = document.createElement("i");
+    i.className = (x.picture ? "p" : "") + (x.seq === at ? " on" : "");
+    i.title = "change " + x.seq + " · " + x.kind;
+    i.onclick = () => step(x.seq);
+    return i;
+  }));
+  if (viewing == null) strip.scrollLeft = strip.scrollWidth;
+}
+
+// One call out at a time; a click or poll asked for meanwhile waits its turn.
+function call(args) {
+  const r = queue.then(() => ask(args));
+  queue = r.catch(() => {});
+  return r;
+}
+
+async function ask(args) {
+  try {
+    const r = await request("tools/call", { name: "session_card", arguments: { session: card.session, card: card.card, ...args } });
+    if (r.isError) { stop("stopped: " + ((r.content && r.content[0] && r.content[0].text) || "error"), true); return null; }
+    return r;
+  } catch (e) {
+    // A refusal: asking again would only ask the user again.
+    stop("stopped: " + (e && e.message || e), true); return null;
+  }
+}
+
+async function poll() {
+  clearTimeout(timer);
+  if (stopped || !card || viewing != null) return;
+  const args = {};
+  if (last != null) args.after = last;
+  if (shown != null) args.shown = shown;
+  const r = await call(args);
+  if (!r) return;
+  const s = r.structuredContent || {};
+  merge(s.changes);
+  if (viewing == null && picture(r)) shown = s.picture;
+  draw(s);
+  if (s.superseded) return stop("A newer card follows this session.");
+  if (s.state === "closed" && !s.recoverable) return stop("The session is closed.");
+  schedule();
+}
+
+function schedule() {
+  clearTimeout(timer);
+  if (stopped || document.hidden || viewing != null) return;
+  const quiet = Date.now() - lastChange;
+  if (quiet > PAUSE) return stop("Paused after half an hour without a change.", true);
+  timer = setTimeout(poll, quiet > QUIET ? 10000 : 2000);
+}
+
+async function step(seq) {
+  if (!card) return;
+  clearTimeout(timer); viewing = seq;
+  const r = await call({ frame: seq });
+  if (!r) return;
+  const s = r.structuredContent || {};
+  if (!picture(r)) $("pic").removeAttribute("src");
+  draw(s);
+  if (s.picture != null && s.picture !== seq) $("at").textContent += " (picture of change " + s.picture + ")";
+}
+
+async function older() {
+  if (!changes.length) return;
+  const r = await call({ before: changes[0].seq });
+  const add = r && r.structuredContent && r.structuredContent.changes || [];
+  changes = add.filter((c) => c.seq < changes[0].seq).concat(changes);
+  if (add.length) step(add[add.length - 1].seq);
+}
+
+function by(d) {
+  const at = viewing ?? last, i = changes.findIndex((x) => x.seq === at);
+  if (i < 0) return;
+  if (i + d < 0) return older();
+  if (i + d >= changes.length - 1 && viewing != null) return goLive();
+  if (changes[i + d]) step(changes[i + d].seq);
+}
+function goLive() { viewing = null; shown = null; stopped || poll(); draw(); }
+
+$("back").onclick = () => by(-1);
+$("fwd").onclick = () => by(1);
+$("live").onclick = goLive;
+$("pip").onclick = () => setMode(mode === "pip" ? "inline" : "pip");
+$("full").onclick = () => setMode(mode === "fullscreen" ? "inline" : "fullscreen");
+
+async function setMode(m) {
+  try { const r = await request("ui/request-display-mode", { mode: m }); context({ displayMode: r && r.mode || m }); }
+  catch (e) { $("note").textContent = "The host keeps the card where it is."; }
+}
+
+function context(ctx) {
+  if (!ctx) return;
+  const v = ctx.styles && ctx.styles.variables;
+  if (v) for (const k in v) if (v[k]) document.documentElement.style.setProperty(k, v[k]);
+  if (ctx.availableDisplayModes) modes = ctx.availableDisplayModes;
+  if (ctx.displayMode) mode = ctx.displayMode;
+  $("pip").hidden = !modes.includes("pip");
+  $("full").hidden = !modes.includes("fullscreen");
+  $("pip").textContent = mode === "pip" ? "Back in place" : "Keep in view";
+  $("full").textContent = mode === "fullscreen" ? "Back in place" : "Full size";
+  document.body.classList.toggle("big", mode === "fullscreen");
+}
+
+window.addEventListener("message", (ev) => {
+  const m = ev.data;
+  if (!m || m.jsonrpc !== "2.0") return;
+  if (m.id != null && !m.method) {
+    const p = pending.get(m.id);
+    if (!p) return;
+    pending.delete(m.id);
+    if (m.error) p.fail(new Error(m.error.message || JSON.stringify(m.error))); else p.ok(m.result);
+    return;
+  }
+  const p = m.params || {};
+  switch (m.method) {
+    case "ui/notifications/tool-input":
+      if (p.arguments && p.arguments.session) $("name").textContent = p.arguments.session;
+      break;
+    case "ui/notifications/tool-result": {
+      const id = p._meta && p._meta[KEY];
+      if (!id) { stop(p.isError ? "The call failed." : "No session to show."); break; }
+      card = id; $("name").textContent = id.session; $("state").textContent = "running";
+      poll();
+      break;
+    }
+    case "ui/notifications/tool-cancelled": stop("The call was cancelled."); break;
+    case "ui/notifications/host-context-changed": context(p); break;
+    case "ui/resource-teardown": stop(""); clearTimeout(timer); send({ jsonrpc: "2.0", id: m.id, result: {} }); break;
+    case "ping": send({ jsonrpc: "2.0", id: m.id, result: {} }); break;
+  }
+});
+
+// Out of sight it asks for nothing.
+document.addEventListener("visibilitychange", () => { if (document.hidden) clearTimeout(timer); else poll(); });
+new ResizeObserver(() => notify("ui/notifications/size-changed",
+  { width: document.documentElement.scrollWidth, height: Math.ceil(document.body.getBoundingClientRect().height) })).observe(document.body);
+
+request("ui/initialize", {
+  protocolVersion: "2026-01-26",
+  appInfo: { name: "sumi card", version: "0.3" },
+  appCapabilities: { availableDisplayModes: ["inline", "pip", "fullscreen"] },
+}).then((r) => { context(r && r.hostContext); notify("ui/notifications/initialized", {}); })
+  .catch((e) => stop("No host: " + e.message));
+</script>
+</body></html>

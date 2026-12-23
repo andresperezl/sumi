@@ -1,0 +1,616 @@
+namespace sumi
+
+// Lossless shrinking of an animated GIF: each frame keeps only what changed. GIMP stores whole frames.
+
+/// A transparent pixel on a canvas; opaque ones are 0xFF_RR_GG_BB.
+priv const GIF_CLEAR: u32 = 0u32
+
+/// One frame as a viewer shows it.
+priv struct GifShown {
+    canvas: Vec<u32>
+    delay: u64
+    palette: Option<Vec<u8>>
+    transparent: Option<u64>
+}
+
+priv struct GifIn {
+    data: Vec<u8>
+    at: u64 = 0
+    width: u64 = 0
+    height: u64 = 0
+    global: Vec<u8> = []
+    canvas: Vec<u32> = []
+    /// The NETSCAPE loop count, when the file has one.
+    repeat: Option<u64> = .None
+}
+
+priv struct GifRect {
+    left: u64
+    top: u64
+    right: u64
+    bottom: u64
+}
+
+priv fn GifIn.byte(mut g: GifIn) -> Result<u64, str> {
+    if g.at >= g.data.len() { return .Err("the file ends early") }
+    let b: u64 = g.data[g.at].to_u64()
+    g.at += 1
+    .Ok(b)
+}
+
+priv fn GifIn.word(mut g: GifIn) -> Result<u64, str> {
+    let lo: u64 = g.byte()?
+    let hi: u64 = g.byte()?
+    .Ok(lo | (hi << 8))
+}
+
+priv fn GifIn.take(mut g: GifIn, n: u64) -> Result<Vec<u8>, str> {
+    if g.at + n > g.data.len() { return .Err("the file ends early") }
+    let out: Vec<u8> = std.Vec.with_capacity<u8>(n)
+    out.push_bytes(g.data.view_of()[g.at..g.at + n])
+    g.at += n
+    .Ok(out)
+}
+
+/// Data sub-blocks up to their terminator, joined.
+priv fn GifIn.blocks(mut g: GifIn) -> Result<Vec<u8>, str> {
+    let out: Vec<u8> = []
+    loop {
+        let n: u64 = g.byte()?
+        if n == 0 { return .Ok(out) }
+        if g.at + n > g.data.len() { return .Err("the file ends early") }
+        out.push_bytes(g.data.view_of()[g.at..g.at + n])
+        g.at += n
+    }
+}
+
+priv fn gif_open(move data: Vec<u8>) -> Result<GifIn, str> {
+    let g: GifIn = GifIn { data }
+    let sig: Vec<u8> = g.take(6)?
+    if sig[0] != 'G' || sig[1] != 'I' || sig[2] != 'F' { return .Err("not a GIF") }
+    g.width = g.word()?
+    g.height = g.word()?
+    let packed: u64 = g.byte()?
+    let _bg: u64 = g.byte()?
+    let _aspect: u64 = g.byte()?
+    if packed & 0x80 != 0 { g.global = g.take(3 << ((packed & 7) + 1))? }
+    if g.width == 0 || g.height == 0 { return .Err("empty screen") }
+    g.canvas = std.Vec.filled<u32>(g.width * g.height, GIF_CLEAR)
+    .Ok(g)
+}
+
+priv fn gif_colors(palette: Vec<u8>) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let i: u64 = 0
+    while i + 3 <= palette.len() {
+        out.push(0xff000000u32 | (palette[i].to_u32() << 16) | (palette[i + 1].to_u32() << 8) | palette[i + 2].to_u32())
+        i += 3
+    }
+    out
+}
+
+/// The next frame as shown, or none after the last.
+priv fn GifIn.read_frame(mut g: GifIn) -> Result<Option<GifShown>, str> {
+    let delay: u64 = 0
+    let dispose: u64 = 0
+    let transparent: Option<u64> = .None
+    loop {
+        let b: u64 = g.byte()?
+        if b == 0x3b { return .Ok(.None) }
+        if b == 0x21 {
+            let label: u64 = g.byte()?
+            let blk: Vec<u8> = g.blocks()?
+            if label == 0xf9 {
+                if blk.len() < 4 { return .Err("short graphic control extension") }
+                let p: u64 = blk[0].to_u64()
+                dispose = (p >> 2) & 7
+                delay = blk[1].to_u64() | (blk[2].to_u64() << 8)
+                transparent = if p & 1 == 1 { .Some(blk[3].to_u64()) } else { .None }
+            } else if label == 0xff && blk.len() >= 14 && blk[11] == 1u8 {
+                let app: str = std.text.from_utf8_lossy(blk.view_of()[0..11])
+                if app == "NETSCAPE2.0" || app == "ANIMEXTS1.0" { g.repeat = .Some(blk[12].to_u64() | (blk[13].to_u64() << 8)) }
+            }
+            continue
+        }
+        if b != 0x2c { return .Err("unknown block ${b}") }
+        let left: u64 = g.word()?
+        let top: u64 = g.word()?
+        let w: u64 = g.word()?
+        let h: u64 = g.word()?
+        let packed: u64 = g.byte()?
+        let local: Option<Vec<u8>> = if packed & 0x80 != 0 { .Some(g.take(3 << ((packed & 7) + 1))?) } else { .None }
+        let min: u64 = g.byte()?
+        let lzw: Vec<u8> = g.blocks()?
+        let flat: Vec<u8> = lzw_decode(lzw, min, w * h)?
+        let idx: Vec<u8> = if packed & 0x40 != 0 { gif_deinterlace(flat, w, h) } else { flat }
+        let palette: Vec<u8> = match local { .Some(p) => p.clone(), .None => g.global.clone() }
+        if palette.len() == 0 { return .Err("frame without a palette") }
+        let colors: Vec<u32> = gif_colors(palette)
+        if left + w > g.width || (top + h) * g.width > g.canvas.len() { return .Err("frame outside the screen") }
+        let before: Option<Vec<u32>> = if dispose == 3 { .Some(g.canvas.clone()) } else { .None }
+        for y in 0..h {
+            let at: u64 = (top + y) * g.width + left
+            for x in 0..w {
+                let index: u64 = idx[y * w + x].to_u64()
+                if transparent != .Some(index) {
+                    if index >= colors.len() { return .Err("index past palette") }
+                    g.canvas[at + x] = colors[index]
+                }
+            }
+        }
+        let shown: GifShown = GifShown { canvas: g.canvas.clone(), delay, palette: local, transparent }
+        if dispose == 2 {
+            for y in top..top + h { for x in left..left + w { g.canvas[y * g.width + x] = GIF_CLEAR } }
+        } else if dispose == 3 {
+            g.canvas = before ?? []
+        }
+        return .Ok(.Some(shown))
+    }
+}
+
+priv fn gif_deinterlace(flat: Vec<u8>, w: u64, h: u64) -> Vec<u8> {
+    let out: Vec<u8> = std.Vec.filled<u8>(w * h, 0u8)
+    let row: u64 = 0
+    let passes: Vec<(u64, u64)> = [(0, 8), (4, 8), (2, 4), (1, 2)]
+    for p in passes {
+        let y: u64 = p.0
+        while y < h {
+            for x in 0..w { out[y * w + x] = flat[row * w + x] }
+            row += 1
+            y += p.1
+        }
+    }
+    out
+}
+
+/// `expected` indices from GIF LZW data; a stream cut short is padded with index 0.
+priv fn lzw_decode(data: Vec<u8>, min: u64, expected: u64) -> Result<Vec<u8>, str> {
+    if min == 0 || min > 8 { return .Err("bad LZW code size ${min}") }
+    let clear: u64 = 1 << min
+    let end: u64 = clear + 1
+    let prefix: Vec<u32> = std.Vec.filled<u32>(4096, 0u32)
+    let suffix: Vec<u8> = std.Vec.filled<u8>(4096, 0u8)
+    let lens: Vec<u32> = std.Vec.filled<u32>(4096, 0u32)
+    for i in 0..clear {
+        suffix[i] = i.to_u8()
+        lens[i] = 1u32
+    }
+    let tmp: Vec<u8> = std.Vec.filled<u8>(4096, 0u8)
+    let next: u64 = end + 1
+    let width: u64 = min + 1
+    let prev: Option<u64> = .None
+    let acc: u64 = 0
+    let have: u64 = 0
+    let pos: u64 = 0
+    let out: Vec<u8> = std.Vec.with_capacity<u8>(expected)
+    while out.len() < expected {
+        while have < width && pos < data.len() {
+            acc = acc | (data[pos].to_u64() << have)
+            have += 8
+            pos += 1
+        }
+        if have < width { break }
+        let code: u64 = acc & ((1 << width) - 1)
+        acc = acc >> width
+        have -= width
+        if code == clear {
+            next = end + 1
+            width = min + 1
+            prev = .None
+            continue
+        }
+        if code == end { break }
+        let .Some(p) = prev else {
+            if code >= clear { return .Err("LZW data starts with an unknown code") }
+            out.push(code.to_u8())
+            prev = .Some(code)
+            continue
+        }
+        let shown: u64 = if code < next { code } else if code == next { p } else { return .Err("bad LZW code") }
+        let n: u64 = lens[shown].to_u64()
+        let c: u64 = shown
+        let k: u64 = n
+        while k > 0 {
+            k -= 1
+            tmp[k] = suffix[c]
+            c = prefix[c].to_u64()
+        }
+        let first: u8 = tmp[0]
+        out.push_bytes(tmp.view_of()[0..n])
+        if code == next { out.push(first) }
+        if next < 4096 {
+            prefix[next] = p.to_u32()
+            suffix[next] = first
+            lens[next] = lens[p] + 1u32
+            next += 1
+            if next == (1 << width) && width < 12 { width += 1 }
+        }
+        prev = .Some(code)
+    }
+    out.truncate(expected)
+    while out.len() < expected { out.push(0u8) }
+    .Ok(out)
+}
+
+priv fn gif_code(mut raw: Vec<u8>, mut acc: u64, mut used: u64, code: u64, width: u64) {
+    acc = acc | (code << used)
+    used += width
+    while used >= 8 {
+        raw.push((acc & 0xff).to_u8())
+        acc = acc >> 8
+        used -= 8
+    }
+}
+
+/// GIF LZW for `indices` as sub-blocks with their terminator.
+priv fn lzw_encode(indices: Vec<u8>, min: u64) -> Vec<u8> {
+    let clear: u64 = 1 << min
+    let end: u64 = clear + 1
+    let next: u64 = end + 1
+    let width: u64 = min + 1
+    let limit: u64 = 1 << width
+    // (prefix << 8 | suffix) << 12 | code in an open-addressed table; zero is never a phrase.
+    let dict: Vec<u32> = std.Vec.filled<u32>(32768, 0u32)
+    let raw: Vec<u8> = []
+    let acc: u64 = 0
+    let used: u64 = 0
+    gif_code(mut raw, mut acc, mut used, clear, width)
+    if indices.len() > 0 {
+        let prefix: u64 = indices[0].to_u64()
+        for i in 1..indices.len() {
+            let sfx: u64 = indices[i].to_u64()
+            let key: u64 = (prefix << 8) | sfx
+            let slot: u64 = ((key * 0x9e3779b1) >> 17) & 32767
+            let e: u64 = dict[slot].to_u64()
+            while e != 0 && (e >> 12) != key {
+                slot = (slot + 1) & 32767
+                e = dict[slot].to_u64()
+            }
+            if e != 0 {
+                prefix = e & 4095
+                continue
+            }
+            gif_code(mut raw, mut acc, mut used, prefix, width)
+            if next < 4096 {
+                dict[slot] = ((key << 12) | next).to_u32()
+                next += 1
+                if next > limit && width < 12 {
+                    width += 1
+                    limit = limit << 1
+                }
+            } else {
+                gif_code(mut raw, mut acc, mut used, clear, width)
+                for j in 0..dict.len() { dict[j] = 0u32 }
+                next = end + 1
+                width = min + 1
+                limit = 1 << width
+            }
+            prefix = sfx
+        }
+        gif_code(mut raw, mut acc, mut used, prefix, width)
+        // The reader adds an entry for the last code too, which can widen the end code.
+        if next == limit && width < 12 { width += 1 }
+    }
+    gif_code(mut raw, mut acc, mut used, end, width)
+    if used > 0 { raw.push((acc & 0xff).to_u8()) }
+    let out: Vec<u8> = std.Vec.with_capacity<u8>(raw.len() + raw.len() / 255 + 2)
+    out.push(min.to_u8())
+    let at: u64 = 0
+    while at < raw.len() {
+        let n: u64 = std.num.min(255, raw.len() - at)
+        out.push(n.to_u8())
+        out.push_bytes(raw.view_of()[at..at + n])
+        at += n
+    }
+    out.push(0u8)
+    out
+}
+
+priv fn gif_table_size(entries: u64) -> u64 {
+    let t: u64 = 2
+    while t < entries && t < 256 { t = t << 1 }
+    t
+}
+
+priv fn gif_table_bits(table: u64) -> u64 {
+    let b: u64 = 1
+    while (1 << b) < table { b += 1 }
+    b
+}
+
+/// A palette as written: padded to its table size.
+priv fn gif_padded(palette: Vec<u8>) -> Vec<u8> {
+    let out: Vec<u8> = palette.clone()
+    let want: u64 = gif_table_size(palette.len() / 3) * 3
+    while out.len() < want { out.push(0u8) }
+    out.truncate(want)
+    out
+}
+
+priv fn gif_word(mut out: Vec<u8>, v: u64) {
+    out.push((v & 0xff).to_u8())
+    out.push(((v >> 8) & 0xff).to_u8())
+}
+
+/// Control extension, descriptor and data of one frame.
+priv fn gif_frame_bytes(shown: GifShown, rect: GifRect, clears: bool, indices: Vec<u8>, transparent: Option<u64>, table: u64) -> Vec<u8> {
+    let out: Vec<u8> = [0x21u8, 0xf9u8, 4u8]
+    let dispose: u64 = if clears { 2 } else { 1 }
+    out.push(((dispose << 2) | (if transparent is .Some(_) { 1 } else { 0 })).to_u8())
+    gif_word(mut out, shown.delay)
+    out.push((transparent ?? 0).to_u8())
+    out.push(0u8)
+    out.push(0x2cu8)
+    gif_word(mut out, rect.left)
+    gif_word(mut out, rect.top)
+    gif_word(mut out, rect.right - rect.left)
+    gif_word(mut out, rect.bottom - rect.top)
+    match shown.palette {
+        .Some(p) => {
+            let pal: Vec<u8> = gif_padded(p)
+            out.push((0x80 | (gif_table_bits(pal.len() / 3) - 1)).to_u8())
+            out.push_bytes(pal.view_of())
+        },
+        .None => out.push(0u8),
+    }
+    out.push_bytes(lzw_encode(indices, std.num.max(2, gif_table_bits(table))).view_of())
+    out
+}
+
+/// The frame that turns `base` into `shown`, then leaves what `after` needs.
+priv fn gif_encode_frame(shown: GifShown, after: Option<Vec<u32>>, mut base: Vec<u32>, width: u64, global: Vec<u8>) -> Result<Vec<u8>, str> {
+    let has: bool = false
+    let clears: bool = false
+    let rect: GifRect = GifRect { left: 0, top: 0, right: 1, bottom: 1 }
+    for i in 0..shown.canvas.len() {
+        let now: u32 = shown.canvas[i]
+        let goes: bool = now != GIF_CLEAR && match after { .Some(a) => a[i] == GIF_CLEAR, .None => false }
+        if goes { clears = true }
+        if goes || now != base[i] {
+            let x: u64 = i % width
+            let y: u64 = i / width
+            if !has {
+                rect = GifRect { left: x, top: y, right: x + 1, bottom: y + 1 }
+                has = true
+            } else {
+                rect.left = std.num.min(rect.left, x)
+                rect.right = std.num.max(rect.right, x + 1)
+                rect.bottom = std.num.max(rect.bottom, y + 1)
+            }
+        }
+    }
+    let colors: Vec<u32> = gif_colors(match shown.palette { .Some(p) => p.clone(), .None => global.clone() })
+    // The lowest index of each colour, never the transparent one.
+    let lookup: std.Map<u32, u64> = std.Map.new<u32, u64>()
+    let k: u64 = std.num.min(colors.len(), 256)
+    while k > 0 {
+        k -= 1
+        if shown.transparent != .Some(k) { lookup.insert(colors[k], k) }
+    }
+    // `opaque` repeats unchanged pixels, `sparse` leaves them to the frame before.
+    let used: Vec<bool> = std.Vec.filled<bool>(256, false)
+    let opaque: Vec<u8> = []
+    let same: Vec<bool> = []
+    let can_repeat: bool = true
+    for y in rect.top..rect.bottom {
+        for x in rect.left..rect.right {
+            let i: u64 = y * width + x
+            let now: u32 = shown.canvas[i]
+            let unchanged: bool = now == base[i]
+            if now == GIF_CLEAR {
+                if !unchanged { return .Err("a pixel would have to be erased") }
+                can_repeat = false
+                opaque.push(0u8)
+            } else {
+                match lookup.get_cloned(now) {
+                    .Some(index) => {
+                        opaque.push(index.to_u8())
+                        if !unchanged { used[index] = true }
+                    },
+                    // A colour carried over from a frame with another palette.
+                    .None => {
+                        if !unchanged { return .Err("colour missing from the palette") }
+                        can_repeat = false
+                        opaque.push(0u8)
+                    },
+                }
+            }
+            same.push(unchanged)
+        }
+    }
+    let table: u64 = gif_table_size(colors.len())
+    let spare: Option<u64> = .None
+    if shown.transparent is .Some(t) { if t < 256 && !used[t] { spare = .Some(t) } }
+    if spare is .None {
+        for i in 0..table { if spare is .None && !used[i] { spare = .Some(i) } }
+    }
+    let best: Option<Vec<u8>> = .None
+    if spare is .Some(t) {
+        let buf: Vec<u8> = []
+        for j in 0..opaque.len() { buf.push(if same[j] { t.to_u8() } else { opaque[j] }) }
+        best = .Some(gif_frame_bytes(shown, rect, clears, buf, .Some(t), table))
+    }
+    if can_repeat {
+        let whole: Vec<u8> = gif_frame_bytes(shown, rect, clears, opaque, .None, table)
+        let shorter: bool = match best { .Some(b) => whole.len() < b.len(), .None => true }
+        if shorter { best = .Some(whole) }
+    }
+    for i in 0..base.len() { base[i] = shown.canvas[i] }
+    if clears {
+        for y in rect.top..rect.bottom { for x in rect.left..rect.right { base[y * width + x] = GIF_CLEAR } }
+    }
+    match best { .Some(b) => .Ok(b), .None => .Err("no way to encode a frame") }
+}
+
+/// `.Ok(.None)` when the round was told to end on the way.
+priv fn gif_shrink(move data: Vec<u8>) -> Result<Option<Vec<u8>>, str> needs { Tick } {
+    let g: GifIn = gif_open(move data)?
+    let width: u64 = g.width
+    let global: Vec<u8> = g.global.clone()
+    let .Some(first) = g.read_frame()? else { return .Err("no frames") }
+    let current: GifShown = first
+    let out: Vec<u8> = []
+    out.push_bytes(std.bytes.of_str("GIF89a").view_of())
+    gif_word(mut out, g.width)
+    gif_word(mut out, g.height)
+    if global.len() > 0 {
+        let pal: Vec<u8> = gif_padded(global)
+        out.push((0xf0 | (gif_table_bits(pal.len() / 3) - 1)).to_u8())
+        out.push(0u8)
+        out.push(0u8)
+        out.push_bytes(pal.view_of())
+    } else {
+        out.push(0u8)
+        out.push(0u8)
+        out.push(0u8)
+    }
+    if g.repeat is .Some(n) {
+        for b in [0x21u8, 0xffu8, 11u8] { out.push(b) }
+        out.push_bytes(std.bytes.of_str("NETSCAPE2.0").view_of())
+        out.push(3u8)
+        out.push(1u8)
+        gif_word(mut out, n)
+        out.push(0u8)
+    }
+    // A loop must end on a clear screen if the first frame shows through: not every viewer clears.
+    let restart: Option<Vec<u32>> = if current.canvas.contains(GIF_CLEAR) { .Some(std.Vec.filled<u32>(current.canvas.len(), GIF_CLEAR)) } else { .None }
+    let base: Vec<u32> = std.Vec.filled<u32>(current.canvas.len(), GIF_CLEAR)
+    loop {
+        if Tick.stopped() != STOP_NONE { return .Ok(.None) }
+        let next: Option<GifShown> = g.read_frame()?
+        let after: Option<Vec<u32>> = match next { .Some(n) => .Some(n.canvas.clone()), .None => restart.clone() }
+        let frame: Vec<u8> = gif_encode_frame(current, after, mut base, width, global)?
+        out.push_bytes(frame.view_of())
+        match next {
+            .Some(n) => current = n.clone(),
+            .None => {
+                out.push(0x3bu8)
+                return .Ok(.Some(out))
+            },
+        }
+    }
+}
+
+/// Rewrite the GIF at `path` smaller, every frame shown as before. The file is left alone when it
+/// is not a GIF, cannot be read this way or would not shrink. It is nobody's yet: the daemon puts
+/// it in place when the export is complete.
+pub fn gif_optimize(path: str) -> Result<(), SumiError> needs { std.sys.Fs, Tick } {
+    let data: Vec<u8> = std.sys.Fs.read(path) catch { std.sys.IoError { kind, path: p } => return .Err(io_error(kind, p)) }
+    let size: u64 = data.len()
+    let got: Result<Option<Vec<u8>>, str> = gif_shrink(move data)
+    if got is .Ok(.None) { return heard_stop() }
+    if got is .Ok(.Some(small)) {
+        if small.len() < size {
+            std.sys.Fs.write(path, small) catch { std.sys.IoError { kind, path: p } => return .Err(io_error(kind, p)) }
+        }
+    }
+    .Ok(())
+}
+
+priv fn gif_test_palette() -> Vec<u8> {
+    let p: Vec<u8> = []
+    for i in 0..16 {
+        p.push((i * 16).to_u8())
+        p.push((255 - i * 16).to_u8())
+        p.push((i * 7).to_u8())
+    }
+    p
+}
+
+/// Whole frames over a noisy ground, with a square moving across, as GIMP writes them.
+priv fn gif_test_movie(w: u64, h: u64, frames: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_bytes(std.bytes.of_str("GIF89a").view_of())
+    gif_word(mut out, w)
+    gif_word(mut out, h)
+    out.push(0xf3u8)
+    out.push(0u8)
+    out.push(0u8)
+    out.push_bytes(gif_test_palette().view_of())
+    for b in [0x21u8, 0xffu8, 11u8] { out.push(b) }
+    out.push_bytes(std.bytes.of_str("NETSCAPE2.0").view_of())
+    out.push(3u8)
+    out.push(1u8)
+    gif_word(mut out, 0)
+    out.push(0u8)
+    for f in 0..frames {
+        let idx: Vec<u8> = []
+        let seed: u64 = 99
+        for y in 0..h {
+            for x in 0..w {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+                let inside: bool = x >= f * 10 && x < f * 10 + 12 && y >= 5 && y < 17
+                idx.push(if inside { 15u8 } else { ((seed >> 61) % 8).to_u8() })
+            }
+        }
+        let shown: GifShown = GifShown { canvas: [], delay: 7, palette: .None, transparent: .None }
+        out.push_bytes(gif_frame_bytes(shown, GifRect { left: 0, top: 0, right: w, bottom: h }, false, idx, .None, 16).view_of())
+    }
+    out.push(0x3bu8)
+    out
+}
+
+priv fn gif_test_frames(move data: Vec<u8>) -> Result<Vec<Vec<u32>>, str> {
+    let g: GifIn = gif_open(move data)?
+    let out: Vec<Vec<u32>> = []
+    loop {
+        match g.read_frame()? {
+            .Some(s) => out.push(s.canvas.clone()),
+            .None => return .Ok(out),
+        }
+    }
+}
+
+test "the GIF reader decodes what the image package encodes" {
+    let px: Vec<u8> = []
+    let seed: u64 = 7
+    for _i in 0u64..(120u64 * 90u64) {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+        let v: u8 = ((seed >> 58) * 4).to_u8()
+        px.push(v)
+        px.push(255u8 - v)
+        px.push(40u8)
+        px.push(255u8)
+    }
+    let src: image.Image = image.Image { w: 120u32, h: 90u32, pixels: px }
+    let gif: Vec<u8> = try { image.gif_encode(src)? } catch { _ => [] }
+    assert gif.len() > 0
+    let frames: Vec<Vec<u32>> = match gif_test_frames(gif) { .Ok(f) => f.clone(), .Err(_) => [] }
+    let ok: bool = frames.len() == 1
+    if ok {
+        for i in 0u64..(120u64 * 90u64) {
+            let want: u32 = 0xff000000u32 | (src.pixels[i * 4].to_u32() << 16) | (src.pixels[i * 4 + 1].to_u32() << 8) | src.pixels[i * 4 + 2].to_u32()
+            if frames[0][i] != want { ok = false }
+        }
+    }
+    assert ok
+}
+
+test "a shrunk GIF shows every frame as before, and is smaller" {
+    provide { Tick.Quiet } {
+        let movie: Vec<u8> = gif_test_movie(160, 100, 6)
+        let shrunk: Result<Vec<u8>, str> = match gif_shrink(movie.clone()) { .Ok(.Some(b)) => .Ok(b), .Ok(.None) => .Err("stopped"), .Err(e) => .Err(e) }
+        let why: str = match shrunk { .Err(e) => e.clone(), .Ok(_) => "" }
+        assert why == ""
+        let small: Vec<u8> = match shrunk { .Ok(b) => b.clone(), .Err(_) => [] }
+        assert small.len() * 2 < movie.len()
+        let a: Vec<Vec<u32>> = match gif_test_frames(movie.clone()) { .Ok(f) => f.clone(), .Err(_) => [] }
+        let b: Vec<Vec<u32>> = match gif_test_frames(small.clone()) { .Ok(f) => f.clone(), .Err(_) => [] }
+        assert a.len() == 6 && b.len() == 6
+        let same: bool = true
+        for i in 0..6 { if a[i] != b[i] { same = false } }
+        assert same
+        // An independent reader agrees on the first frame (all of it LZW from this encoder).
+        let first: image.Image = try { image.decode(small.view_of(), image.Caps {})? } catch { _ => image.Image { w: 0u32, h: 0u32, pixels: [] } }
+        assert first.w == 160u32 && first.h == 100u32
+        let agree: bool = true
+        for i in 0u64..(160u64 * 100u64) {
+            let p: u32 = 0xff000000u32 | (first.pixels[i * 4].to_u32() << 16) | (first.pixels[i * 4 + 1].to_u32() << 8) | first.pixels[i * 4 + 2].to_u32()
+            if p != a[0][i] { agree = false }
+        }
+        assert agree
+        // The same input gives the same bytes.
+        let again: Vec<u8> = match gif_shrink(movie) { .Ok(.Some(x)) => x, _ => [] }
+        assert again == small
+    }
+}

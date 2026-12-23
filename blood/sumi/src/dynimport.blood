@@ -1,0 +1,113 @@
+namespace sumi
+
+// The VM answers `import(…)` from its built-in modules only, so a script's own `import()` calls
+// become calls of the file's `require.__dyn`, which loads through sumi's confined resolver.
+
+priv fn ident_byte(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '$' || c >= 0x80u8
+}
+
+/// After these words a `/` starts a regular expression, not a division.
+priv fn regex_after_word(w: str) -> bool {
+    for k in ["return", "typeof", "case", "do", "else", "in", "of", "instanceof", "new", "delete", "void", "throw", "yield", "await"] {
+        if w == k { return true }
+    }
+    false
+}
+
+pub fn rewrite_dynamic_import(code: str) -> str {
+    let n: u64 = code.len()
+    let out: str = ""
+    let last: u64 = 0
+    let i: u64 = 0
+    // What came before, for telling a regular expression from a division.
+    let prev: u8 = 0u8
+    let word: str = ""
+    // Brace depths at which a template literal's `${` was opened.
+    let tmpl: Vec<u64> = []
+    let depth: u64 = 0
+    let in_tmpl: bool = false
+    while i < n {
+        let c: u8 = code.byte(i)
+        if in_tmpl {
+            if c == '\\' { i += 2; continue }
+            if c == '`' { in_tmpl = false; prev = 'a'; word = ""; i += 1; continue }
+            if c == '$' && i + 1 < n && code.byte(i + 1) == '{' { tmpl.push(depth); depth += 1; in_tmpl = false; prev = '{'; word = ""; i += 2; continue }
+            i += 1
+            continue
+        }
+        if c == '\'' || c == '"' {
+            i += 1
+            while i < n && code.byte(i) != c && code.byte(i) != '\n' { if code.byte(i) == '\\' { i += 1 }; i += 1 }
+            i += 1
+            prev = 'a'
+            word = ""
+            continue
+        }
+        if c == '`' { in_tmpl = true; i += 1; continue }
+        if c == '/' && i + 1 < n && code.byte(i + 1) == '/' {
+            while i < n && code.byte(i) != '\n' { i += 1 }
+            continue
+        }
+        if c == '/' && i + 1 < n && code.byte(i + 1) == '*' {
+            i += 2
+            while i + 1 < n && !(code.byte(i) == '*' && code.byte(i + 1) == '/') { i += 1 }
+            i += 2
+            continue
+        }
+        if c == '/' {
+            let regex: bool = if word.len() > 0 { regex_after_word(word) } else { prev == 0u8 || !(ident_byte(prev) || prev == ')' || prev == ']' || prev == '}') }
+            if regex {
+                i += 1
+                let class: bool = false
+                while i < n && code.byte(i) != '\n' {
+                    let d: u8 = code.byte(i)
+                    if d == '\\' { i += 2; continue }
+                    if d == '[' { class = true } else if d == ']' { class = false } else if d == '/' && !class { break }
+                    i += 1
+                }
+                i += 1
+                while i < n && ident_byte(code.byte(i)) { i += 1 }
+                prev = 'a'
+                word = ""
+                continue
+            }
+        }
+        if c == '{' { depth += 1 }
+        if c == '}' {
+            if tmpl.len() > 0 && tmpl[tmpl.len() - 1] == depth - 1 {
+                let _t: u64 = (try tmpl.pop()).ok() ?? 0
+                depth -= 1
+                in_tmpl = true
+                i += 1
+                continue
+            }
+            if depth > 0 { depth -= 1 }
+        }
+        if ident_byte(c) {
+            let s: u64 = i
+            while i < n && ident_byte(code.byte(i)) { i += 1 }
+            let w: str = code[s..i].clone()
+            if w == "import" && prev != '.' {
+                let j: u64 = i
+                while j < n && (code.byte(j) == ' ' || code.byte(j) == '\t' || code.byte(j) == '\n' || code.byte(j) == '\r') { j += 1 }
+                if j < n && code.byte(j) == '(' {
+                    out.push(code[last..s].clone())
+                    out.push("require.__dyn")
+                    last = i
+                }
+            }
+            prev = 'a'
+            word = w
+            continue
+        }
+        if !(c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+            prev = c
+            word = ""
+        }
+        i += 1
+    }
+    if last == 0 { return code.clone() }
+    out.push(code[last..n].clone())
+    out
+}

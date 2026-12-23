@@ -1,0 +1,154 @@
+namespace sumi
+
+pub const PROTOCOL_VERSION: u64 = 1
+pub const MAX_FRAME_BYTES: u64 = 33_554_432
+pub const KEEPALIVE_MS: u64 = 250
+pub const SILENCE_LIMIT_MS: u64 = 30_000
+
+pub fn build_id() -> str { "sumi 0.5.0" }
+
+pub struct Request {
+    pub id: Option<str> = .None
+    pub cmd: str
+    pub params: std.json.Value
+    pub protocol: u64 = 1
+    pub client: Option<str> = .None
+    pub origin: Option<std.json.Value> = .None
+}
+
+pub fn Request.to_json(r: Request) -> std.json.Value {
+    let o = std.json.object()
+    if r.id is .Some(i) { o.push("id", jstr(i)) }
+    o.push("cmd", jstr(r.cmd))
+    o.push("params", r.params.clone())
+    o.push("protocol", ju(r.protocol))
+    if r.client is .Some(c) { o.push("client", jstr(c)) }
+    if r.origin is .Some(g) { o.push("origin", g.clone()) }
+    o.finish()
+}
+
+/// A request as serde reads one: cmd and protocol are required.
+pub fn parse_request(v: std.json.Value) -> Result<Request, SumiError> {
+    if !jis_obj(v) { return .Err(e_parse("request is not a JSON object")) }
+    let .Some(cmd) = jget_str(v, "cmd") else { return .Err(e_parse("missing field `cmd`")) }
+    let .Some(proto) = jget_u64(v, "protocol") else { return .Err(e_parse("missing field `protocol`")) }
+    let params: std.json.Value = jget(v, "params") ?? jempty()
+    .Ok(Request {
+        id: jget_str(v, "id"),
+        cmd: cmd,
+        params: params,
+        protocol: proto,
+        client: jget_str(v, "client"),
+        origin: match jget(v, "origin") { .Some(x) if jis_obj(x) => .Some(x), _ => .None },
+    })
+}
+
+pub fn response_ok(id: Option<str>, result: std.json.Value, ms: f64) -> std.json.Value {
+    let o = std.json.object()
+    if id is .Some(i) { o.push("id", jstr(i)) }
+    o.push("ok", jbool(true))
+    o.push("ms", jf(ms))
+    o.push("result", result.clone())
+    o.push("build", jstr(build_id()))
+    o.finish()
+}
+
+pub fn response_err(id: Option<str>, e: SumiError, ms: f64) -> std.json.Value {
+    let o = std.json.object()
+    if id is .Some(i) { o.push("id", jstr(i)) }
+    o.push("ok", jbool(false))
+    o.push("ms", jf(ms))
+    o.push("error", e.to_json())
+    o.push("build", jstr(build_id()))
+    o.finish()
+}
+
+pub fn keepalive_frame() -> std.json.Value {
+    let o = std.json.object()
+    o.push("keepalive", jbool(true))
+    o.finish()
+}
+
+pub fn progress_frame(p: std.json.Value) -> std.json.Value {
+    let o = std.json.object()
+    o.push("progress", p.clone())
+    o.finish()
+}
+
+pub fn encode_frame(v: std.json.Value) -> std.bytes.Bytes {
+    let text: str = v.encode()
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_u32_be(text.len().to_u32())
+    out.push_str(text)
+    out
+}
+
+/// Write one frame; false when the peer is gone.
+pub fn write_frame(fd: i32, v: std.json.Value) -> bool needs { std.os.Libc } {
+    let b: std.bytes.Bytes = encode_frame(v)
+    write_all_waiting(fd, b.view_of())
+}
+
+/// All of `bytes`, also to a non-blocking socket: a full buffer is waited out, up to 30 s at a time.
+pub fn write_all_waiting(fd: i32, bytes: [u8]) -> bool needs { std.os.Libc } {
+    let at: u64 = 0
+    while at < bytes.len() {
+        let n: i64 = std.os.Libc.write(fd, bytes[at..bytes.len()]) catch {
+            std.os.Errno { code } => {
+                // EINTR: again; EAGAIN: until the reader takes some.
+                if code == 4i32 { continue }
+                if code != 11i32 { return false }
+                let batch: std.os.PollBatch = std.os.poll_batch(fd, 4i16)
+                let r: i32 = std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(1), 30000i32) catch { std.os.Errno { .. } => 0i32 }
+                if r <= 0i32 { return false }
+                continue
+            },
+        }
+        if n <= 0i64 { return false }
+        at += n.to_u64()
+    }
+    true
+}
+
+pub enum FrameRead {
+    Got { value: std.json.Value }
+    Eof
+    Bad { message: str }
+    TimedOut
+}
+
+/// A complete frame at the front of `pending`, consumed; .None until one has arrived.
+pub fn take_frame(mut pending: std.bytes.Bytes) -> Option<FrameRead> {
+    if pending.len() < 4 { return .None }
+    let len: u64 = std.bytes.load_u32_be(pending.view_of(), 0).to_u64()
+    if len == 0 || len > MAX_FRAME_BYTES { return .Some(FrameRead.Bad { message: "bad frame length ${len}" }) }
+    if pending.len() < 4 + len { return .None }
+    let parsed: Result<std.json.Value, str> = try { .Ok(std.json.Value.parse_bytes(pending.view_of()[4..4 + len])?) } catch {
+        std.json.Bad { at, expected, .. } => .Err("invalid JSON at byte ${at}: expected ${expected}"),
+    }
+    pending.consume(4 + len)
+    match parsed {
+        .Ok(v) => .Some(FrameRead.Got { value: v }),
+        .Err(m) => .Some(FrameRead.Bad { message: m }),
+    }
+}
+
+/// Read one frame within `timeout_ms`.
+pub fn read_frame(fd: i32, mut pending: std.bytes.Bytes, timeout_ms: u64) -> FrameRead needs { std.os.Libc, std.sys.Clock } {
+    let deadline: u64 = std.sys.Clock.now() + timeout_ms * 1000000
+    loop {
+        if take_frame(mut pending) is .Some(f) { return f }
+        let now: u64 = std.sys.Clock.now()
+        if now >= deadline { return FrameRead.TimedOut }
+        let n: u64 = std.sys.read_fd_within(fd, "sumi socket", mut pending, deadline - now, false) catch {
+            std.sys.IoError { kind, .. } => {
+                if kind is std.sys.IoKind.TimedOut | std.sys.IoKind.WouldBlock { return FrameRead.TimedOut }
+                return FrameRead.Eof
+            },
+        }
+        if n == 0 && std.sys.Clock.now() < deadline {
+            if pending.len() == 0 { return FrameRead.Eof }
+            return FrameRead.Bad { message: "truncated frame" }
+        }
+    }
+}

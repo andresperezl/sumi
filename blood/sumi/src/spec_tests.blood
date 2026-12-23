@@ -1,0 +1,35 @@
+namespace sumi
+
+test "the registry holds every command" {
+    let r: Registry = registry_load()
+    assert r.names.len() == 97
+    assert r.get("session.cancel") is .Some(_)
+    assert r.get("gimp.layer.new") is .Some(_)
+    assert r.get("nope") is .None
+}
+
+test "params are validated as 0.4.1 does" {
+    let r: Registry = registry_load()
+    let s: std.json.Value = r.get("gimp.layer.new") ?? jnull()
+    assert check_params(s, jparse(r#"{"name":"a","opacity":50}"#) ?? jnull()) is .Ok(_)
+    let bad: Result<(), SumiError> = check_params(s, jparse(r#"{"opacity":500,"bogus":1}"#) ?? jnull())
+    let n: u64 = match bad { .Err(e) => jitems(jat(e.details, "errors")).len(), .Ok(_) => 0 }
+    assert n == 3
+    let msg: str = match bad { .Err(e) => e.message, .Ok(_) => "" }
+    assert msg.contains("params.opacity: 500 is above the maximum 100")
+    assert check_params(s, jparse(r#"{"name":"a","width":1.5}"#) ?? jnull()) is .Err(_)
+    assert check_params(s, jparse(r#"{"name":"a","width":2.0}"#) ?? jnull()) is .Ok(_)
+}
+
+test "errors go on the wire in serde's field order" {
+    let e: SumiError = e_not_found("x").detail("a", ju(1))
+    assert e.to_json().encode() == r#"{"code":"NOT_FOUND","message":"x","fix_hint":"Run doc.inspect (or snapshot.list / session.list) to see what exists.","retryable":false,"details":{"a":1}}"#
+    assert jset(jparse(r#"{"a":1,"b":2}"#) ?? jnull(), "a", ju(3)).encode() == r#"{"a":3,"b":2}"#
+}
+
+test "manifests round trip" {
+    let m: Manifest = Manifest { name: "g", round: 3, named: [KeptSnapshot { name: "k", round: 1, created_unix_ms: 5, bytes: 9 }] }
+    let back: Manifest = Manifest.from_json(m.to_json())
+    assert back.to_json().encode() == m.to_json().encode()
+    assert std.json.encode_pretty(jparse(r#"{"a":[],"b":{"c":1}}"#) ?? jnull()) == "{\n  \"a\": [],\n  \"b\": {\n    \"c\": 1\n  }\n}"
+}

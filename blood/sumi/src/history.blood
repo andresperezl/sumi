@@ -1,0 +1,676 @@
+namespace sumi
+
+// What happened to a session's document: one line per committed change in
+// `<session>/history/changes.jsonl` and small pictures of some of them.
+
+pub const HISTORY_LIMIT_ENV: str = "SUMI_HISTORY_LIMIT"
+priv const HISTORY_DEFAULT_LIMIT: u64 = 209715200
+pub const LONGEST_SIDE: u64 = 1024
+priv const KEEP_CHANGES: u64 = 10000
+/// Rewriting the file is put off until this many more have come.
+priv const SLACK: u64 = 1000
+pub const HISTORY_FILE: str = "changes.jsonl"
+
+/// new, open, round, undo, restore, recovered
+pub struct Change {
+    pub seq: u64
+    pub doc: u64
+    pub kind: str
+    pub round: u64
+    pub cmd: Option<str> = .None
+    pub client: Option<str> = .None
+    pub origin: Option<std.json.Value> = .None
+    pub at_ms: u64
+    pub width: f64
+    pub height: f64
+    pub same_as: Option<u64> = .None
+    pub lost_rounds: Option<u64> = .None
+}
+
+/// The first change that left this very state.
+pub fn Change.state(c: Change) -> u64 { c.same_as ?? c.seq }
+
+priv fn Change.push_fields(c: Change, mut o: std.json.ObjectBuilder) {
+    o.push("seq", ju(c.seq))
+    o.push("doc", ju(c.doc))
+    o.push("kind", jstr(c.kind))
+    o.push("round", ju(c.round))
+    o.push("cmd", jopt_str(c.cmd))
+    o.push("client", jopt_str(c.client))
+    o.push("origin", c.origin ?? jnull())
+    o.push("at_ms", ju(c.at_ms))
+    o.push("width", whole(jf(c.width)))
+    o.push("height", whole(jf(c.height)))
+    o.push("same_as", jopt_u(c.same_as))
+    if c.lost_rounds is .Some(n) { o.push("lost_rounds", ju(n)) }
+}
+
+pub fn Change.to_json(c: Change) -> std.json.Value {
+    let o = std.json.object()
+    c.push_fields(mut o)
+    o.finish()
+}
+
+priv fn change_from(v: std.json.Value) -> Option<Change> {
+    let .Some(seq) = jget_u64(v, "seq") else { return .None }
+    let .Some(doc) = jget_u64(v, "doc") else { return .None }
+    let .Some(kind) = jget_str(v, "kind") else { return .None }
+    let .Some(round) = jget_u64(v, "round") else { return .None }
+    let .Some(at_ms) = jget_u64(v, "at_ms") else { return .None }
+    let .Some(width) = jget_f64(v, "width") else { return .None }
+    let .Some(height) = jget_f64(v, "height") else { return .None }
+    let origin: std.json.Value = jat(v, "origin")
+    .Some(Change {
+        seq, doc, kind, round, cmd: jget_str(v, "cmd"), client: jget_str(v, "client"),
+        origin: if origin.is_null() { .None } else { .Some(origin) },
+        at_ms, width, height, same_as: jget_u64(v, "same_as"), lost_rounds: jget_u64(v, "lost_rounds"),
+    })
+}
+
+pub struct Frame {
+    pub seq: u64
+    pub file: str
+    pub width: u64
+    pub height: u64
+}
+
+priv fn frame_json(f: Frame) -> std.json.Value {
+    let o = std.json.object()
+    o.push("type", jstr("frame"))
+    o.push("seq", ju(f.seq))
+    o.push("file", jstr(f.file))
+    o.push("width", ju(f.width))
+    o.push("height", ju(f.height))
+    o.finish()
+}
+
+priv fn change_entry(rev: u64, c: Change) -> std.json.Value {
+    let o = std.json.object()
+    o.push("type", jstr("change"))
+    o.push("rev", ju(rev))
+    c.push_fields(mut o)
+    o.finish()
+}
+
+priv fn base_entry(seq: u64, doc: u64) -> std.json.Value {
+    let o = std.json.object()
+    o.push("type", jstr("base"))
+    o.push("seq", ju(seq))
+    o.push("doc", ju(doc))
+    o.finish()
+}
+
+pub fn picture_file(seq: u64) -> str {
+    let s: str = "${seq}"
+    while s.len() < 6 { s = "0${s}" }
+    "${s}.png"
+}
+
+/// The file's content.
+pub struct Story {
+    pub changes: Vec<(u64, Change)> = []
+    /// Sorted by seq.
+    pub frames: Vec<Frame> = []
+    pub seq: u64 = 0
+    pub doc: u64 = 0
+}
+
+pub fn story_read(dir: str) -> Story needs { std.sys.Fs } {
+    let s: Story = Story {}
+    let .Some(text) = read_text("${dir}/${HISTORY_FILE}") else { return s }
+    // A line a killed daemon did not finish says nothing.
+    for line in std.text.split(text, "\n") {
+        if jparse(line) is .Some(v) { s.take(v) }
+    }
+    s
+}
+
+priv fn Story.take(mut s: Story, v: std.json.Value) {
+    match jget_str(v, "type") ?? "" {
+        "change" => {
+            let .Some(rev) = jget_u64(v, "rev") else { return }
+            let .Some(c) = change_from(v) else { return }
+            s.seq = c.seq
+            s.doc = c.doc
+            s.changes.push((rev, c))
+        },
+        "frame" => {
+            let .Some(seq) = jget_u64(v, "seq") else { return }
+            let .Some(file) = jget_str(v, "file") else { return }
+            s.put_frame(Frame { seq, file, width: jget_u64(v, "width") ?? 0, height: jget_u64(v, "height") ?? 0 })
+        },
+        "base" => {
+            s.seq = jget_u64(v, "seq") ?? s.seq
+            s.doc = jget_u64(v, "doc") ?? s.doc
+        },
+        _ => {},
+    }
+}
+
+priv fn Story.put_frame(mut s: Story, f: Frame) {
+    let i: u64 = 0
+    while i < s.frames.len() && s.frames[i].seq < f.seq { i += 1 }
+    if i < s.frames.len() && s.frames[i].seq == f.seq { s.frames[i] = f.clone() } else { s.frames.insert(i, f.clone()) catch { std.NotFound { .. } => s.frames.push(f.clone()) } }
+}
+
+pub fn Story.frame(s: Story, seq: u64) -> Option<Frame> {
+    for f in s.frames { if f.seq == seq { return .Some(f.clone()) } }
+    .None
+}
+
+pub fn Story.last(s: Story) -> Option<Change> {
+    if s.changes.len() == 0 { .None } else { .Some(s.changes[s.changes.len() - 1].1.clone()) }
+}
+
+priv fn picture_json(dir: str, f: Frame) -> std.json.Value {
+    let o = std.json.object()
+    o.push("path", jstr("${dir}/${f.file}"))
+    o.push("width", ju(f.width))
+    o.push("height", ju(f.height))
+    o.finish()
+}
+
+/// The answer of session.history.
+pub fn look_back(dir: str, limit: u64, before: Option<u64>, after: Option<u64>) -> std.json.Value needs { std.sys.Fs } {
+    let story: Story = story_read(dir)
+    let dropped: u64 = sat_sub(story.changes.len(), KEEP_CHANGES)
+    let asked: Vec<Change> = []
+    for i in dropped..story.changes.len() {
+        let c: Change = story.changes[i].1.clone()
+        let a_ok: bool = match after { .Some(a) => c.seq > a, .None => true }
+        let b_ok: bool = match before { .Some(b) => c.seq < b, .None => true }
+        if a_ok && b_ok { asked.push(c) }
+    }
+    let left_out: u64 = sat_sub(asked.len(), limit)
+    let out: Vec<std.json.Value> = []
+    for i in left_out..asked.len() {
+        let c: Change = asked[i].clone()
+        let o = std.json.object()
+        c.push_fields(mut o)
+        o.push("frame", match story.frame(c.seq) {
+            .Some(f) => if is_file("${dir}/${f.file}") { picture_json(dir, f) } else { jnull() },
+            .None => jnull(),
+        })
+        out.push(o.finish())
+    }
+    let r = std.json.object()
+    r.push("seq", ju(story.seq))
+    r.push("changes", jlist(out))
+    r.push("more", jbool(left_out > 0))
+    r.finish()
+}
+
+/// Delete a history but for the numbers, which are never used twice.
+pub fn history_expire(dir: str) -> Result<(), SumiError> needs { std.sys.Fs } {
+    let story: Story = story_read(dir)
+    if story.changes.len() == 0 { return .Ok(()) }
+    history_rewrite(dir, [base_entry(story.seq, story.doc)])?
+    let es: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir) catch { std.sys.IoError { kind, path } => return .Err(io_error(kind, path)) }
+    for e in es { if e.name != HISTORY_FILE { remove_quiet("${dir}/${e.name}") } }
+    .Ok(())
+}
+
+priv fn history_rewrite(dir: str, entries: Vec<std.json.Value>) -> Result<(), SumiError> needs { std.sys.Fs } {
+    let text: str = ""
+    for e in entries { text = "${text}${e.encode()}\n" }
+    let tmp: str = "${dir}/changes.tmp"
+    std.sys.Fs.write(tmp, std.bytes.of_str(text)) catch { std.sys.IoError { kind, path } => return .Err(io_error(kind, path)) }
+    std.sys.Fs.rename(tmp, "${dir}/${HISTORY_FILE}") catch { std.sys.IoError { kind, path } => return .Err(io_error(kind, path)) }
+    .Ok(())
+}
+
+/// What the daemon notes while it works, and publishes once the answer is out.
+pub struct History {
+    pub dir: str = ""
+    pub log_path: str = ""
+    pub limit: Option<u64> = .Some(HISTORY_DEFAULT_LIMIT)
+    pub story: Story = Story {}
+    /// Bytes of pictures on disk.
+    pub bytes: u64 = 0
+    pub opened: bool = false
+    pub failed: bool = false
+    pub pending: Vec<(u64, Change)> = []
+    /// The change that first left the present state.
+    pub state: Option<u64> = .None
+    /// The same for each state of the document that may come back, sorted by rev.
+    pub states: Vec<(u64, u64)> = []
+    /// A picture of the present state the agent asked for: (file, width, height).
+    pub offered: Option<(str, u64, u64)> = .None
+    /// Its picture is made, being made, or cannot be.
+    pub settled: u64 = 0
+    /// How long the last picture took (ns), and of how large a document it was.
+    pub cost: Option<(u64, u64)> = .None
+    /// What the last requests that changed the document took (ns), oldest first.
+    pub recent_rounds: Vec<u64> = []
+    pub next_tmp: u64 = 0
+    /// Lines written since the executor last passed them to watchers.
+    pub fed: Vec<std.json.Value> = []
+    /// The agent's previews too large for the history: (seq, file, longest side), to be made small apart from the executor.
+    pub large: Vec<(u64, str, u64)> = []
+}
+
+/// Only the holder of the session's lock may do this.
+pub fn history_open(dir: str, log_path: str) -> History needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let limit: Option<u64> = match std.sys.Env.var(HISTORY_LIMIT_ENV) {
+        .Some(v) if v.len() > 0 => match parse_size(v) {
+            .Ok(l) => l,
+            .Err(e) => {
+                log_line(log_path, "${HISTORY_LIMIT_ENV}: ${e}; the default is used")
+                .Some(HISTORY_DEFAULT_LIMIT)
+            },
+        },
+        _ => .Some(HISTORY_DEFAULT_LIMIT),
+    }
+    let story: Story = story_read(dir)
+    let bytes: u64 = 0
+    let there: Vec<str> = []
+    let es: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => [] }
+    for e in es {
+        if e.name == HISTORY_FILE { continue }
+        let p: str = "${dir}/${e.name}"
+        if e.name.starts_with(".") || !e.name.ends_with(".png") {
+            remove_quiet(p)
+            continue
+        }
+        bytes += file_len(p)
+        there.push(e.name.clone())
+    }
+    let kept: Vec<Frame> = []
+    for f in story.frames {
+        let found: bool = false
+        for t in there { if t == f.file { found = true } }
+        if found { kept.push(f.clone()) }
+    }
+    story.frames = kept
+    let h: History = History { dir: dir.clone(), log_path: log_path.clone(), limit, bytes }
+    for rc in story.changes {
+        // States after one that was gone back to are gone, and their numbers used again.
+        h.states_from(rc.0)
+        h.states.push((rc.0, rc.1.state()))
+        h.state = .Some(rc.1.state())
+    }
+    h.story = story
+    h
+}
+
+/// Drop the states at `rev` and after.
+priv fn History.states_from(mut h: History, rev: u64) {
+    let keep: Vec<(u64, u64)> = []
+    for x in h.states { if x.0 < rev { keep.push(x) } }
+    h.states = keep
+}
+
+priv fn History.state_at(h: History, rev: u64) -> Option<u64> {
+    for x in h.states { if x.0 == rev { return .Some(x.1) } }
+    .None
+}
+
+priv fn History.write(mut h: History, entries: Vec<std.json.Value>) needs { std.sys.Fs, std.sys.Clock } {
+    let text: str = ""
+    for e in entries {
+        text = "${text}${e.encode()}\n"
+        h.fed.push(e.clone())
+    }
+    let path: str = "${h.dir}/${HISTORY_FILE}"
+    let ok: bool = mkdirs(h.dir) is .Ok(_)
+    if ok && !h.opened {
+        // A line a killed daemon cut short gets its own line.
+        let old: Vec<u8> = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => [] }
+        if old.len() > 0 && old[old.len() - 1] != 10u8 { text = "\n${text}" }
+    }
+    let wrote: bool = ok && try {
+        if !exists(path) { std.sys.Fs.write(path, [])? }
+        let fd: std.os.Fd = std.sys.Fs.open(path, std.sys.OpenHow.Append)?
+        let r: bool = try { std.sys.Fs.write_all(fd, std.bytes.of_str(text).view_of())?; true } catch { std.sys.IoError { .. } => false }
+        std.sys.Fs.close_quiet(move fd)
+        r
+    } catch { std.sys.IoError { .. } => false }
+    // Watching goes on without it.
+    if !wrote && !h.failed { log_line(h.log_path, "writing the history: cannot append to ${path}") }
+    h.failed = !wrote
+    h.opened = wrote
+}
+
+priv fn History.add_changes(mut h: History, new: Vec<(u64, Change)>) needs { std.sys.Fs, std.sys.Clock } {
+    let entries: Vec<std.json.Value> = []
+    for rc in new {
+        let c: Change = rc.1.clone()
+        h.story.take(change_entry(rc.0, c))
+        entries.push(change_entry(rc.0, c))
+        // A state that is back has its picture already.
+        if c.same_as is .Some(a) {
+            if h.story.frame(a) is .Some(f) {
+                let g: Frame = Frame { seq: c.seq, ..f }
+                h.story.put_frame(g.clone())
+                entries.push(frame_json(g))
+            }
+        }
+    }
+    h.write(entries)
+    if h.story.changes.len() >= KEEP_CHANGES + SLACK { h.forget_oldest() }
+}
+
+/// A finished picture takes its place.
+pub fn History.add_frame(mut h: History, seq: u64, from: str, width: u64, height: u64) -> Result<(), SumiError> needs { std.sys.Fs, std.sys.Clock } {
+    let file: str = picture_file(seq)
+    let bytes: u64 = file_len(from)
+    std.sys.Fs.rename(from, "${h.dir}/${file}") catch { std.sys.IoError { kind, path } => return .Err(io_error(kind, path)) }
+    let f: Frame = Frame { seq, file, width, height }
+    h.bytes += bytes
+    h.story.put_frame(f.clone())
+    h.write([frame_json(f)])
+    h.thin()
+    .Ok(())
+}
+
+/// Over the limit, pictures of the older half go, those closest to their neighbours first: the
+/// beginning of a design stays visible, only more coarsely.
+priv fn History.thin(mut h: History) needs { std.sys.Fs } {
+    let .Some(limit) = h.limit else { return }
+    if h.bytes <= limit { return }
+    // Each file with the first seq that shows it, by seq.
+    let left: Vec<(u64, str)> = []
+    for f in h.story.frames {
+        let seen: bool = false
+        for x in left { if x.1 == f.file { seen = true } }
+        if !seen { left.push((f.seq, f.file.clone())) }
+    }
+    left.sort_by { a, b => a.0.cmp(b.0) }
+    while h.bytes > limit / 10 * 9 && left.len() > 2 {
+        let end: u64 = std.num.max(left.len() / 2, 2)
+        let best: u64 = 1
+        let gap: u64 = U64_MAX
+        for i in 1..end {
+            let g: u64 = left[i + 1].0 - left[i - 1].0
+            if g < gap {
+                gap = g
+                best = i
+            }
+        }
+        let gone: (u64, str) = left.remove(best) ?? return
+        h.remove_files([gone.1])
+    }
+}
+
+priv fn History.remove_files(mut h: History, gone: Vec<str>) needs { std.sys.Fs } {
+    for f in gone {
+        let p: str = "${h.dir}/${f}"
+        h.bytes = sat_sub(h.bytes, file_len(p))
+        remove_quiet(p)
+    }
+    let kept: Vec<Frame> = []
+    for f in h.story.frames {
+        let drop: bool = false
+        for g in gone { if g == f.file { drop = true } }
+        if !drop { kept.push(f.clone()) }
+    }
+    h.story.frames = kept
+}
+
+priv fn History.forget_oldest(mut h: History) needs { std.sys.Fs, std.sys.Clock } {
+    let n: u64 = h.story.changes.len() - KEEP_CHANGES
+    let rest: Vec<(u64, Change)> = []
+    for i in n..h.story.changes.len() { rest.push(h.story.changes[i].clone()) }
+    h.story.changes = rest
+    let oldest: u64 = if h.story.changes.len() > 0 { h.story.changes[0].1.seq } else { 0 }
+    let keep: Vec<Frame> = []
+    let old: Vec<Frame> = []
+    for f in h.story.frames { if f.seq >= oldest { keep.push(f.clone()) } else { old.push(f.clone()) } }
+    h.story.frames = keep
+    let gone: Vec<str> = []
+    for f in old {
+        let used: bool = false
+        for k in h.story.frames { if k.file == f.file { used = true } }
+        if !used { gone.push(f.file.clone()) }
+    }
+    h.remove_files(gone)
+    let all: Vec<std.json.Value> = []
+    for rc in h.story.changes {
+        all.push(change_entry(rc.0, rc.1))
+        if h.story.frame(rc.1.seq) is .Some(f) { all.push(frame_json(f)) }
+    }
+    if history_rewrite(h.dir, all) is .Err(e) { log_line(h.log_path, "shortening the history: ${e.message}") }
+    h.opened = false
+}
+
+/// (rev, seq, doc) of the latest change.
+priv fn History.latest(h: History) -> (Option<u64>, u64, u64) {
+    if h.pending.len() > 0 {
+        let rc: (u64, Change) = h.pending[h.pending.len() - 1].clone()
+        return (.Some(rc.0), rc.1.seq, rc.1.doc)
+    }
+    let rev: Option<u64> = if h.story.changes.len() > 0 { .Some(h.story.changes[h.story.changes.len() - 1].0) } else { .None }
+    (rev, h.story.seq, h.story.doc)
+}
+
+priv fn History.note(mut h: History, kind: str, rev: u64, round: u64, width: f64, height: f64, same_as: Option<u64>) needs { std.sys.Clock, std.sys.Fs } {
+    let l: (Option<u64>, u64, u64) = h.latest()
+    let c: Change = Change {
+        seq: l.1 + 1, doc: if kind == "new" { l.2 + 1 } else { std.num.max(l.2, 1) },
+        kind: kind.clone(), round, at_ms: now_ms(), width, height, same_as,
+    }
+    h.state = .Some(c.state())
+    h.states_from(rev)
+    h.states.push((rev, c.state()))
+    h.pending.push((rev, c))
+    h.withdraw_offer()
+}
+
+/// Another document took the place of the one before.
+pub fn History.document(mut h: History, rev: u64, width: f64, height: f64) needs { std.sys.Clock, std.sys.Fs } {
+    h.cost = .None
+    h.recent_rounds = []
+    h.note("new", rev, 0, width, height, .None)
+}
+
+pub fn History.round(mut h: History, rev: u64, round: u64, width: f64, height: f64) needs { std.sys.Clock, std.sys.Fs } {
+    h.note("round", rev, round, width, height, .None)
+}
+
+pub fn History.undo(mut h: History, rev: u64, round: u64, width: f64, height: f64, to: Option<u64>) needs { std.sys.Clock, std.sys.Fs } {
+    h.note("undo", rev, round, width, height, to)
+}
+
+/// The round just noted was the restoring of a named snapshot.
+pub fn History.was_restore(mut h: History, of: Option<u64>) {
+    if h.pending.len() == 0 { return }
+    let i: u64 = h.pending.len() - 1
+    let rc: (u64, Change) = h.pending[i].clone()
+    let c: Change = Change { kind: "restore", same_as: of, ..rc.1 }
+    h.pending[i] = (rc.0, c.clone())
+    h.state = .Some(c.state())
+    let found: bool = false
+    for j in 0..h.states.len() {
+        if h.states[j].0 == rc.0 {
+            h.states[j] = (rc.0, c.state())
+            found = true
+        }
+    }
+    if !found {
+        h.states.push((rc.0, c.state()))
+        h.states.sort_by { a, b => a.0.cmp(b.0) }
+    }
+}
+
+/// The state `rev` was brought back; `reached` is the one the session had got to.
+pub fn History.recovered(mut h: History, rev: u64, reached: u64, round: u64, width: f64, height: f64) needs { std.sys.Clock, std.sys.Fs } {
+    // Nobody has heard of what this request did after it.
+    let keep: Vec<(u64, Change)> = []
+    for rc in h.pending { if rc.0 <= rev { keep.push(rc.clone()) } }
+    h.pending = keep
+    let was: Option<u64> = h.latest().0
+    h.states_from(rev + 1)
+    h.withdraw_offer()
+    if was == .Some(rev) {
+        h.state = h.state_at(rev)
+        return
+    }
+    let same_as: Option<u64> = h.state_at(rev)
+    h.note("recovered", rev, round, width, height, same_as)
+    let i: u64 = h.pending.len() - 1
+    let rc: (u64, Change) = h.pending[i].clone()
+    let top: u64 = std.num.max(reached, was ?? 0)
+    h.pending[i] = (rc.0, Change { lost_rounds: .Some(sat_sub(top, rev)), ..rc.1 })
+}
+
+priv fn History.tmp(mut h: History) -> str {
+    h.next_tmp += 1
+    "${h.dir}/.${h.next_tmp}.png"
+}
+
+/// `file` shows the whole document as it is now.
+pub fn History.offer(mut h: History, file: str, width: u64, height: u64) needs { std.sys.Fs, CSys, std.os.Libc, std.sys.ProcSys } {
+    let link: str = h.tmp()
+    let _m: Result<(), SumiError> = mkdirs(h.dir)
+    let kept: bool = hard_link(file, link) || try { let _n: u64 = std.sys.Fs.copy_file(file, link)?; true } catch { std.sys.IoError { .. } => false }
+    h.withdraw_offer()
+    h.offered = if kept { .Some((link, width, height)) } else { .None }
+}
+
+pub fn History.has_offer(h: History) -> bool { h.offered is .Some(_) }
+
+pub fn History.withdraw_offer(mut h: History) needs { std.sys.Fs } {
+    let taken: Option<(str, u64, u64)> = std.mem.replace(mut h.offered, .None)
+    if taken is .Some(o) { remove_quiet(o.0) }
+}
+
+/// Record what happened since the last call.
+pub fn History.publish(mut h: History, cmd: Option<str>, client: Option<str>, origin: Option<std.json.Value>, side: u64) needs { std.sys.Fs, std.sys.Clock } {
+    if h.pending.len() > 0 {
+        let new: Vec<(u64, Change)> = std.mem.replace(mut h.pending, [])
+        let out: Vec<(u64, Change)> = []
+        for rc in new {
+            let c: Change = rc.1.clone()
+            if c.kind != "recovered" {
+                if c.kind == "new" && cmd == .Some("session.open") { c = Change { kind: "open", ..c } }
+                c = Change { cmd: cmd.clone(), client: client.clone(), origin: origin.clone(), ..c }
+            }
+            out.push((rc.0, c))
+        }
+        h.add_changes(out)
+    }
+    let taken: Option<(str, u64, u64)> = std.mem.replace(mut h.offered, .None)
+    let .Some(o) = taken else { return }
+    if h.due() is .Some(seq) {
+        if std.num.max(o.1, o.2) <= side {
+            if h.add_frame(seq, o.0, o.1, o.2) is .Ok(()) {
+                h.settled = seq
+                return
+            }
+        } else if side > 0 {
+            h.settled = seq
+            h.large.push((seq, o.0.clone(), side))
+            return
+        }
+    }
+    remove_quiet(o.0)
+}
+
+/// The latest change, if it still lacks a picture.
+pub fn History.due(h: History) -> Option<u64> {
+    let .Some(c) = h.story.last() else { return .None }
+    if c.seq != h.settled && h.story.frame(c.seq) is .None { .Some(c.seq) } else { .None }
+}
+
+/// How many of the latest changing requests tell what a round usually takes.
+priv const ROUNDS_KEPT: u64 = 9
+/// The longest quiet a picture waits for, however slow it is beside the agent's rounds.
+priv const QUIET_MAX_MS: u64 = 60_000
+
+/// What a round usually takes (ns): the median of the latest ones, so that one long round does not
+/// stand for the quick ones after it.
+pub fn History.usual_round(h: History) -> Option<u64> {
+    if h.recent_rounds.len() == 0 { return .None }
+    let sorted: Vec<u64> = h.recent_rounds.clone()
+    sorted.sort_by { a, b => a.cmp(b) }
+    .Some(sorted[sorted.len() / 2])
+}
+
+/// The terms of `quiet_needed_ms`, for the daemon's log.
+pub fn History.quiet_terms(h: History, document_bytes: u64) -> str {
+    let .Some(cost) = h.cost else { return "no picture yet: 2000 ms" }
+    let grown: f64 = document_bytes.to_f64() / std.num.max(cost.1, 1).to_f64()
+    let listed: str = ""
+    for r in h.recent_rounds.clone() { listed = if listed.len() == 0 { "${r / 1000000}" } else { "${listed} ${r / 1000000}" } }
+    let usual: u64 = h.usual_round() ?? 0
+    "picture ${cost.0 / 1000000} ms, grown ${grown}, rounds [${listed}] ms, usual ${usual / 1000000} ms: quiet ${h.quiet_needed_ms(document_bytes)} ms"
+}
+
+/// How long (ms) the session has to be quiet before a picture is drawn.
+pub fn History.quiet_needed_ms(h: History, document_bytes: u64) -> u64 {
+    let .Some(cost) = h.cost else { return 2000 }
+    let grown: f64 = document_bytes.to_f64() / std.num.max(cost.1, 1).to_f64()
+    let g: f64 = if grown < 1.0 { 1.0 } else if grown > 100.0 { 100.0 } else { grown }
+    let took: f64 = cost.0.to_f64() * g
+    let beside: f64 = match h.usual_round() {
+        .Some(r) => took / std.num.max(r, 1000000).to_f64() / 1.5,
+        .None => 1.0,
+    }
+    let b: f64 = if beside < 1.0 { 1.0 } else if beside > 10.0 { 10.0 } else { beside }
+    let ns: f64 = took * 20.0 * b
+    std.num.min(std.num.max((ns / 1000000.0).round().to_u64(), 1000), QUIET_MAX_MS)
+}
+
+/// Whether the running request has changed the document.
+pub fn History.changed(h: History) -> bool { h.pending.len() > 0 }
+
+/// A request that did took this long.
+pub fn History.worked(mut h: History, took_ns: u64) {
+    h.recent_rounds.push(took_ns)
+    if h.recent_rounds.len() > ROUNDS_KEPT { h.recent_rounds = h.recent_rounds.slice(h.recent_rounds.len() - ROUNDS_KEPT, h.recent_rounds.len()) }
+}
+
+pub fn History.picture_path(mut h: History) -> Result<str, SumiError> needs { std.sys.Fs } {
+    mkdirs(h.dir)?
+    .Ok(h.tmp())
+}
+
+pub fn History.drawn(mut h: History, seq: u64, file: str, width: u64, height: u64, took_ns: u64, bytes: u64) needs { std.sys.Fs, std.sys.Clock } {
+    h.cost = .Some((took_ns, bytes))
+    h.settled = seq
+    if h.add_frame(seq, file, width, height) is .Err(e) { log_line(h.log_path, "keeping a picture: ${e.message}") }
+}
+
+/// Not again before the next change.
+pub fn History.give_up(mut h: History, seq: u64) { h.settled = seq }
+
+priv const HISTORY_KEPT_MS: u64 = 30 * 24 * 60 * 60 * 1000
+
+/// A session unused for 30 days keeps only its current document in its history.
+pub fn forget_old_history(rt: Layout, name: str) needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    let dir: str = rt.history_dir(name)
+    if !is_dir(dir) || !history_old(rt, name) { return }
+    let lock: std.os.Fd = std.sys.Fs.open(rt.lock_path(name), std.sys.OpenHow.ReadWriteCreate) catch { std.sys.IoError { .. } => return }
+    let mine: bool = try { std.sys.Fs.lock(lock, std.os.FlockMode.ExclusiveNonBlocking)?; true } catch { std.sys.IoError { .. } => false }
+    // Looked at again under the lock: a daemon may have used it in between.
+    if mine && history_old(rt, name) { let _r: Result<(), SumiError> = history_expire(dir) }
+    std.os.close_quiet(move lock)
+}
+
+priv fn history_old(rt: Layout, name: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    match read_manifest(rt.manifest_path(name)) {
+        .Ok(m) => sat_sub(now_ms(), m.last_used_unix_ms) > HISTORY_KEPT_MS,
+        .Err(_) => false,
+    }
+}
+
+test "slow pictures beside quick rounds wait longer, up to a minute" {
+    let ms: u64 = 1_000_000
+    let h: History = History {}
+    assert h.quiet_needed_ms(1) == 2000
+    h.cost = .Some((20 * ms, 1))
+    assert h.quiet_needed_ms(1) == 1000
+    h.cost = .Some((900 * ms, 1))
+    assert h.quiet_needed_ms(1) == 18_000
+    h.worked(300 * ms)
+    assert h.quiet_needed_ms(1) == 36_000
+    h.worked(30_000 * ms)
+    assert h.quiet_needed_ms(1) == 18_000
+    // One long round among quick ones does not stand for them, and the quiet stops at a minute.
+    h.cost = .Some((852 * ms, 1))
+    for _i in 0..8u64 { h.worked(58 * ms) }
+    assert h.usual_round() == .Some(58 * ms)
+    assert h.quiet_needed_ms(1) == 60_000
+    h.cost = .Some((40 * ms, 1))
+    assert h.quiet_needed_ms(1) == 1000
+}

@@ -1,0 +1,137 @@
+namespace sumi
+
+pub const EXIT_FAILURE: i32 = 1
+pub const EXIT_USAGE: i32 = 2
+pub const EXIT_NOT_FOUND: i32 = 3
+pub const EXIT_PERMISSION: i32 = 4
+pub const EXIT_STATE: i32 = 5
+pub const EXIT_HOST: i32 = 6
+
+/// The one error type: on the wire, from the backend and in scripts. `code` is the wire name.
+pub struct SumiError {
+    pub code: str
+    pub message: str
+    pub fix_hint: Option<str> = .None
+    pub retryable: bool = false
+    pub details: std.json.Value = std.json.Value.Null
+}
+
+pub fn default_fix_hint(code: str) -> str {
+    match code {
+        "PARSE_ERROR" => "Send a JSON object; on the CLI pass --json '{...}' or --key value pairs.",
+        "PROTOCOL_MISMATCH" => "Save, then `sumi --session NAME session.close` and retry so a new daemon starts.",
+        "UNKNOWN_COMMAND" => "Run `sumi search <words>` or `sumi describe <command>`.",
+        "VALIDATION_ERROR" => "Run `sumi describe <command>` for the parameter schema.",
+        "UNSUPPORTED" => "Check session.info backend; `sumi describe <command>` shows which backend it needs.",
+        "NOT_FOUND" => "Run doc.inspect (or snapshot.list / session.list) to see what exists.",
+        "ALREADY_EXISTS" => "Choose a new path or name, or pass overwrite:true.",
+        "INVALID_STATE" => "Run session.info; open or create a document first with session.open or session.new.",
+        "PERMISSION_DENIED" => "Keep paths under the script root; use the allowlisted commands listed by `sumi describe`.",
+        "HOST_ERROR" => "Read details.host_message; check parameters against doc.inspect.",
+        "HOST_CRASHED" => "Run session.info; if details.recovered is false reopen your last saved file.",
+        "HOST_UNAVAILABLE" => "Run `sumi doctor`.",
+        "TIMEOUT" => "Raise timeout_ms or split the work into smaller rounds.",
+        "SCRIPT_ERROR" => "Fix the script using details.stack and details.logs; the document is unchanged.",
+        "RESOURCE_LIMIT" => "Return less data or raise the named limit.",
+        "IO_ERROR" => "Check the path exists and is writable.",
+        "SESSION_STOPPING" => "Retry after the session has stopped; it will start a new daemon.",
+        "CANCELLED" => "Run it again if it is still wanted.",
+        _ => "Report the error with the daemon log (session.info log_path).",
+    }
+}
+
+pub fn exit_code_of(code: str) -> i32 {
+    match code {
+        "PARSE_ERROR" | "UNKNOWN_COMMAND" | "VALIDATION_ERROR" => EXIT_USAGE,
+        "NOT_FOUND" => EXIT_NOT_FOUND,
+        "PERMISSION_DENIED" => EXIT_PERMISSION,
+        "UNSUPPORTED" | "ALREADY_EXISTS" | "INVALID_STATE" | "SESSION_STOPPING" | "PROTOCOL_MISMATCH" => EXIT_STATE,
+        "HOST_ERROR" | "HOST_CRASHED" | "HOST_UNAVAILABLE" => EXIT_HOST,
+        _ => EXIT_FAILURE,
+    }
+}
+
+pub fn err(code: str, message: str) -> SumiError {
+    SumiError {
+        code: code.clone(),
+        message: message.clone(),
+        fix_hint: .Some(default_fix_hint(code)),
+        retryable: code == "SESSION_STOPPING" || code == "HOST_CRASHED",
+    }
+}
+
+pub fn SumiError.hint(e: SumiError, h: str) -> SumiError { SumiError { fix_hint: .Some(h.clone()), ..e.clone() } }
+
+pub fn SumiError.with_details(e: SumiError, d: std.json.Value) -> SumiError { SumiError { details: d.clone(), ..e.clone() } }
+
+/// One key merged into details (Null becomes an object).
+pub fn SumiError.detail(e: SumiError, key: str, v: std.json.Value) -> SumiError {
+    let base: std.json.Value = if jis_obj(e.details) { e.details.clone() } else { jempty() }
+    SumiError { details: jset(base, key, v), ..e.clone() }
+}
+
+pub fn SumiError.retry(e: SumiError, r: bool) -> SumiError { SumiError { retryable: r, ..e.clone() } }
+
+pub fn SumiError.exit_code(e: SumiError) -> i32 { exit_code_of(e.code) }
+
+pub fn SumiError.to_json(e: SumiError) -> std.json.Value {
+    let o = std.json.object()
+    o.push("code", jstr(e.code))
+    o.push("message", jstr(e.message))
+    if e.fix_hint is .Some(h) { o.push("fix_hint", jstr(h)) }
+    o.push("retryable", jbool(e.retryable))
+    if !(e.details is std.json.Value.Null) { o.push("details", e.details.clone()) }
+    o.finish()
+}
+
+pub fn SumiError.from_json(v: std.json.Value) -> SumiError {
+    SumiError {
+        code: jget_str(v, "code") ?? "INTERNAL_ERROR",
+        message: jget_str(v, "message") ?? "",
+        fix_hint: jget_str(v, "fix_hint"),
+        retryable: jflag(v, "retryable", false),
+        details: jat(v, "details"),
+    }
+}
+
+pub fn e_parse(m: str) -> SumiError { err("PARSE_ERROR", m) }
+pub fn e_validation(m: str) -> SumiError { err("VALIDATION_ERROR", m) }
+pub fn e_unknown_command(name: str) -> SumiError { err("UNKNOWN_COMMAND", "unknown command '${name}'") }
+pub fn e_unsupported(m: str) -> SumiError { err("UNSUPPORTED", m) }
+pub fn e_not_found(m: str) -> SumiError { err("NOT_FOUND", m) }
+pub fn e_exists(m: str) -> SumiError { err("ALREADY_EXISTS", m) }
+pub fn e_state(m: str) -> SumiError { err("INVALID_STATE", m) }
+pub fn e_permission(m: str) -> SumiError { err("PERMISSION_DENIED", m) }
+pub fn e_host(m: str) -> SumiError { err("HOST_ERROR", m) }
+pub fn e_host_crashed(m: str) -> SumiError { err("HOST_CRASHED", m) }
+pub fn e_host_unavailable(m: str) -> SumiError { err("HOST_UNAVAILABLE", m) }
+pub fn e_timeout(m: str) -> SumiError { err("TIMEOUT", m) }
+pub fn e_script(m: str) -> SumiError { err("SCRIPT_ERROR", m) }
+pub fn e_resource(m: str) -> SumiError { err("RESOURCE_LIMIT", m) }
+pub fn e_io(m: str) -> SumiError { err("IO_ERROR", m) }
+pub fn e_internal(m: str) -> SumiError { err("INTERNAL_ERROR", m) }
+
+/// The text Rust's io::Error prints for the same failure.
+pub fn io_kind_text(kind: std.sys.IoKind) -> str {
+    match kind {
+        .NotFound => "No such file or directory (os error 2)",
+        .Denied => "Permission denied (os error 13)",
+        .Exists => "File exists (os error 17)",
+        .NotDir => "Not a directory (os error 20)",
+        .IsDir => "Is a directory (os error 21)",
+        .Invalid => "Invalid argument (os error 22)",
+        .NotEmpty => "Directory not empty (os error 39)",
+        .TimedOut => "Connection timed out (os error 110)",
+        .BrokenPipe => "Broken pipe (os error 32)",
+        .UnexpectedEof => "failed to fill whole buffer",
+        .WouldBlock => "Resource temporarily unavailable (os error 11)",
+        .Other(code) => "os error ${code}",
+    }
+}
+
+pub fn io_error(kind: std.sys.IoKind, path: str) -> SumiError {
+    if path.len() == 0 { return e_io(io_kind_text(kind)) }
+    e_io("${path}: ${io_kind_text(kind)}")
+}
+
+pub fn io_err(e: std.sys.IoError) -> SumiError { io_error(e.kind, e.path) }

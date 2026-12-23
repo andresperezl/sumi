@@ -1,0 +1,408 @@
+namespace sumi
+
+// Exact page sizes, TrimBox, BleedBox and the creation date, added to cairo's PDF as an incremental update: cairo
+// cannot write the boxes and takes the date from its environment at start.
+
+priv const POINTS_PER_PX: f64 = 0.75
+priv const BOX_TOLERANCE: f64 = 0.01
+
+pub struct PdfBoxes {
+    /// x, y, width, height in CSS px from the page's top left corner.
+    pub trim: Option<[f64; 4]>
+    pub bleed: f64
+}
+
+priv fn pdf_root_element(d: svgdom.Dom) -> u64 {
+    for k in d.nodes[0].kids { if d.nodes[k].kind == svgdom.ELEMENT { return k } }
+    svgdom.NONE
+}
+
+/// The `trim` and `bleed` options (document user units), if either is given.
+pub fn pdf_box_options(o: std.json.Value, m: svgdom.Meta, svg: str) -> Result<Option<PdfBoxes>, SumiError> needs { Tick } {
+    let trim: Option<std.json.Value> = jget(o, "trim")
+    let bleed: Option<f64> = jget_f64(o, "bleed")
+    if trim is .None && bleed is .None { return .Ok(.None) }
+    let vb: [f64; 4] = m.view_box
+    let (sx, sy): (f64, f64) = (m.width_px / vb[2], m.height_px / vb[3])
+    let (dx, dy): (f64, f64) = (0.0, 0.0)
+    if !m.has_view_box {
+        sx = 1.0
+        sy = 1.0
+    } else if (sx - sy).abs() > 1e-6 {
+        let d: svgdom.Dom = parse_checked(svg)?
+        let par: str = svgdom.attr(d, pdf_root_element(d), "preserveAspectRatio") ?? "xMidYMid"
+        if par == "xMidYMid" || par == "xMidYMid meet" {
+            let s: f64 = if sx < sy { sx } else { sy }
+            dx = (m.width_px - vb[2] * s) / 2.0
+            dy = (m.height_px - vb[3] * s) / 2.0
+            sx = s
+            sy = s
+        } else if par != "none" {
+            return .Err(e_validation("trim and bleed are not supported with preserveAspectRatio=\"${par}\""))
+        }
+    }
+    let ox: f64 = if m.has_view_box { vb[0] } else { 0.0 }
+    let oy: f64 = if m.has_view_box { vb[1] } else { 0.0 }
+    let trim_px: Option<[f64; 4]> = .None
+    if trim is .Some(t) {
+        let v: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+        let keys: [str; 4] = ["x", "y", "width", "height"]
+        for i in 0..4u64 {
+            match jget_f64(t, keys[i]) {
+                .Some(x) => { v[i] = x },
+                .None => return .Err(e_validation("trim.${keys[i]} must be a number")),
+            }
+        }
+        if v[2] <= 0.0 || v[3] <= 0.0 { return .Err(e_validation("trim width and height must be above 0")) }
+        trim_px = .Some([dx + (v[0] - ox) * sx, dy + (v[1] - oy) * sy, v[2] * sx, v[3] * sy])
+    }
+    let b: f64 = bleed ?? 0.0
+    if b < 0.0 { return .Err(e_validation("bleed must not be negative")) }
+    .Ok(.Some(PdfBoxes { trim: trim_px, bleed: b * (if sx < sy { sx } else { sy }) }))
+}
+
+priv fn pad_num(n: u64, w: u64) -> str {
+    let s: str = "${n}"
+    let b = std.text.Builder.new()
+    let k: u64 = s.len()
+    while k < w { b.push_str("0"); k += 1 }
+    b.push_str(s)
+    b.finish()
+}
+
+/// The `date` option as a PDF date: `now`, `YYYY-MM-DD` or `YYYY-MM-DDThh:mm[:ss][Z|+hh:mm]`.
+pub fn pdf_date(o: std.json.Value) -> Result<Option<str>, SumiError> needs { std.sys.Clock } {
+    let .Some(raw) = jget_str(o, "date") else { return .Ok(.None) }
+    let text: str = raw.trim().clone()
+    if text == "now" {
+        let ns: i64 = std.sys.Clock.wall().ns
+        let secs: u64 = if ns < 0 { 0 } else { ns.to_u64() / 1000000000 }
+        let (y, mo, d): (u64, u64, u64) = civil_days(secs / 86400)
+        let s: u64 = secs % 86400
+        return .Ok(.Some("D:${pad_num(y, 4)}${pad_num(mo, 2)}${pad_num(d, 2)}${pad_num(s / 3600, 2)}${pad_num(s / 60 % 60, 2)}${pad_num(s % 60, 2)}Z"))
+    }
+    match parse_pdf_date(text) {
+        .Some(d) => .Ok(.Some(d)),
+        .None => .Err(e_validation("date '${text}' is not a date")
+            .hint("Use 2026-03-14, 2026-03-14T09:30:00Z, 2026-03-14T09:30:00+01:00 or now.")),
+    }
+}
+
+/// Year, month and day of a count of days since 1970 (Howard Hinnant's algorithm).
+pub fn civil_days(days: u64) -> (u64, u64, u64) {
+    let z: u64 = days + 719468
+    let era: u64 = z / 146097
+    let doe: u64 = z % 146097
+    let yoe: u64 = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let doy: u64 = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp: u64 = (5 * doy + 2) / 153
+    let m: u64 = if mp < 10 { mp + 3 } else { mp - 9 }
+    (yoe + era * 400 + (if m <= 2 { 1 } else { 0 }), m, doy - (153 * mp + 2) / 5 + 1)
+}
+
+priv fn date_digits(s: str, n: u64, max: u64) -> Option<u64> {
+    if s.len() != n { return .None }
+    let b: [u8] = s
+    let v: u64 = 0
+    for i in 0..n {
+        if b[i] < 48 || b[i] > 57 { return .None }
+        v = v * 10 + (b[i] - 48).to_u64()
+    }
+    if v <= max { .Some(v) } else { .None }
+}
+
+pub fn parse_pdf_date(text: str) -> Option<str> {
+    let (day, time): (str, Option<str>) = match (try std.text.split_once(text, "T")).ok() {
+        .Some(p) => (p.before.clone(), .Some(p.after.clone())),
+        .None => (text.clone(), .None),
+    }
+    let parts: Vec<str> = std.text.split(day, "-")
+    if parts.len() != 3 { return .None }
+    let y: u64 = date_digits(parts[0], 4, 9999)?
+    let m: u64 = date_digits(parts[1], 2, 12)?
+    let d: u64 = date_digits(parts[2], 2, 31)?
+    let leap: bool = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)
+    let last: u64 = if m == 2 { if leap { 29 } else { 28 } } else if m == 4 || m == 6 || m == 9 || m == 11 { 30 } else { 31 }
+    if m == 0 || d == 0 || d > last { return .None }
+    let ymd: str = "D:${pad_num(y, 4)}${pad_num(m, 2)}${pad_num(d, 2)}"
+    // Noon is the same day in nearly every time zone a viewer may convert to.
+    let .Some(t) = time else { return .Some("${ymd}120000Z") }
+    let tb: [u8] = t
+    let cut: u64 = t.len()
+    for i in 0..t.len() { if cut == t.len() && (tb[i] == 90 || tb[i] == 43 || tb[i] == 45) { cut = i } }
+    let clock: str = t[0..cut].clone()
+    let zone: str = if cut == t.len() { "Z" } else { t[cut..t.len()].clone() }
+    let cp: Vec<str> = std.text.split(clock, ":")
+    if cp.len() < 2 || cp.len() > 3 { return .None }
+    let h: u64 = date_digits(cp[0], 2, 23)?
+    let mi: u64 = date_digits(cp[1], 2, 59)?
+    let sec: u64 = if cp.len() == 3 { date_digits(cp[2], 2, 59)? } else { 0 }
+    let z: str = if zone == "Z" { "Z" } else {
+        let zp: Vec<str> = std.text.split(zone[1..zone.len()].clone(), ":")
+        if zp.len() != 2 { return .None }
+        "${zone[0..1]}${pad_num(date_digits(zp[0], 2, 14)?, 2)}'${pad_num(date_digits(zp[1], 2, 59)?, 2)}'"
+    }
+    .Some("${ymd}${pad_num(h, 2)}${pad_num(mi, 2)}${pad_num(sec, 2)}${z}")
+}
+
+pub fn pdf_is_inkscape_page(d: svgdom.Dom, e: u64) -> bool {
+    let parts: Vec<str> = std.text.split(d.nodes[e].name, ":")
+    parts.len() == 2 && parts[1] == "page" && svgdom.prefix_ns(d, e, parts[0]) == .Some(svgdom.INKSCAPE_NS)
+}
+
+/// Width and height in points of each page the document defines: Inkscape rounds those up.
+pub fn pdf_page_sizes(m: svgdom.Meta, svg: str) -> Result<Vec<[f64; 2]>, SumiError> needs { Tick } {
+    let out: Vec<[f64; 2]> = []
+    if !svg.contains(":page") { return .Ok(out) }
+    let (ux, uy): (f64, f64) = m.units_per_px()
+    let d: svgdom.Dom = parse_checked(svg)?
+    for e in svgdom.elements(d) {
+        if !pdf_is_inkscape_page(d, e) { continue }
+        let w: Option<f64> = match svgdom.attr(d, e, "width") { .Some(v) => (try std.num.parse_f64(v.trim())).ok(), .None => .None }
+        let h: Option<f64> = match svgdom.attr(d, e, "height") { .Some(v) => (try std.num.parse_f64(v.trim())).ok(), .None => .None }
+        match (w, h) {
+            (.Some(a), .Some(b)) => out.push([a / ux * POINTS_PER_PX, b / uy * POINTS_PER_PX]),
+            _ => return .Ok([]),
+        }
+    }
+    .Ok(out)
+}
+
+/// Set exact page `sizes` and the creation date of the PDF at `path`, and add the boxes to its pages.
+pub fn pdf_apply(path: str, boxes: Option<PdfBoxes>, date: Option<str>, sizes: Vec<[f64; 2]>) -> Result<(), SumiError> needs { std.sys.Fs } {
+    let data: Vec<u8> = std.sys.Fs.read(path) catch { std.sys.IoError { kind, path: p } => return .Err(io_error(kind, p)) }
+    let misfit: Vec<bool> = []
+    let out: Vec<u8> = match pdf_update(data, boxes, date, sizes, mut misfit) {
+        .Some(o) => o,
+        .None => return .Err(if misfit.len() > 0 { pdf_page_boxes_err() } else { pdf_unreadable() }),
+    }
+    std.sys.Fs.write(path, out) catch { std.sys.IoError { kind, path: p } => return .Err(io_error(kind, p)) }
+    .Ok(())
+}
+
+priv fn pdf_unreadable() -> SumiError {
+    e_host("cannot set page boxes or date: the PDF Inkscape wrote has an unexpected structure")
+}
+
+priv fn span_bytes(main: [u8], doc: pdf.Doc, sp: pdf.ByteSpan) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    pdf.push_span(mut b, main, doc.arena.pool(), doc.objstm_pool.view_of(), sp)
+    b
+}
+
+priv fn span_text(main: [u8], doc: pdf.Doc, sp: pdf.ByteSpan) -> str { std.text.from_utf8_lossy(span_bytes(main, doc, sp).view_of()) }
+
+/// A name as PDF writes it, with `#xx` for delimiters and bytes outside printable ASCII.
+priv fn emit_name(mut out: std.bytes.Bytes, name: [u8]) {
+    out.push_byte('/')
+    for c in name {
+        let plain: bool = c > 32 && c < 127 && c != '#' && c != '/' && c != '%' && c != '(' && c != ')' && c != '<' && c != '>' && c != '[' && c != ']' && c != '{' && c != '}'
+        if plain { out.push_byte(c) } else { out.push_byte('#'); out.push_hex(c.to_u64(), 2, std.enc.Case.Lower) }
+    }
+}
+
+/// The value `id` written back as PDF; strings go out in hex form, so no escape needs care. None for streams.
+priv fn emit_value(mut out: std.bytes.Bytes, main: [u8], doc: pdf.Doc, id: pdf.ObjId, depth: u64) -> Option<()> {
+    if depth > 32 { return .None }
+    match pdf.arena_get(doc.arena, id) {
+        .Null => { out.push_str("null") },
+        .Bool(v) => { out.push_str(if v { "true" } else { "false" }) },
+        .Int(n) => { out.push_i64(n) },
+        .Real(sp) => { out.push_bytes(span_bytes(main, doc, sp).view_of()) },
+        .Str(sp) => { out.push_byte('<'); out.push_str(std.enc.hex_str(span_bytes(main, doc, sp).view_of())); out.push_byte('>') },
+        .Name(sp) => { emit_name(mut out, span_bytes(main, doc, sp).view_of()) },
+        .Array { start, len } => {
+            out.push_byte('[')
+            for k in 0..len.to_u64() {
+                out.push_byte(' ')
+                emit_value(mut out, main, doc, doc.arena.items()[start.to_u64() + k], depth + 1)?
+            }
+            out.push_str(" ]")
+        },
+        .Dict { .. } => { emit_dict(mut out, main, doc, id, [], "", depth)? },
+        .Ref { num, gen } => { out.push_str("${num} ${gen} R") },
+        .Stream { .. } => { return .None },
+    }
+    .Some(())
+}
+
+/// Dictionary `id` without the keys in `skip`, with `extra` added before its end.
+priv fn emit_dict(mut out: std.bytes.Bytes, main: [u8], doc: pdf.Doc, id: pdf.ObjId, skip: Vec<str>, extra: str, depth: u64) -> Option<()> {
+    let .Dict { start, len } = pdf.arena_get(doc.arena, id) else { return .None }
+    out.push_str("<<")
+    for k in 0..len.to_u64() {
+        let e: pdf.DictEntry = doc.arena.entries()[start.to_u64() + k]
+        let key = span_bytes(main, doc, e.key)
+        if skip.contains(std.text.from_utf8_lossy(key.view_of())) { continue }
+        out.push_str("\n   ")
+        emit_name(mut out, key.view_of())
+        out.push_byte(' ')
+        emit_value(mut out, main, doc, e.val, depth + 1)?
+    }
+    out.push_str("\n${extra}>>")
+    .Some(())
+}
+
+priv fn number_of(main: [u8], doc: pdf.Doc, id: pdf.ObjId) -> Option<f64> {
+    match pdf.arena_get(doc.arena, id) {
+        .Int(n) => .Some(n.to_f64()),
+        .Real(sp) => (try std.num.parse_f64(span_text(main, doc, sp))).ok(),
+        _ => .None,
+    }
+}
+
+priv fn pdf_resolved(main: [u8], mut doc: pdf.Doc, id: pdf.ObjId) -> Option<pdf.ObjId> { (try pdf.resolve_obj(main, mut doc, id)).ok() }
+
+priv fn pdf_entry(main: [u8], mut doc: pdf.Doc, dict: pdf.ObjId, key: str) -> Option<pdf.ObjId> {
+    let k: [u8] = key
+    let v: pdf.ObjId = pdf.dict_get(main, doc.arena, doc.objstm_pool.view_of(), dict, k)?
+    pdf_resolved(main, mut doc, v)
+}
+
+/// `v` rounded to four decimals, written without an exponent.
+priv fn pdf_num(v: f64) -> str {
+    let out: str = ""
+    out.push_f64_trimmed(v, 4)
+    if out == "-0" { "0" } else { out }
+}
+
+priv fn pdf_box(b: [f64; 4]) -> str { "[ ${pdf_num(b[0])} ${pdf_num(b[1])} ${pdf_num(b[2])} ${pdf_num(b[3])} ]" }
+
+priv fn push_text(mut out: Vec<u8>, s: str) {
+    let b: [u8] = s
+    for i in 0..b.len() { out.push(b[i]) }
+}
+
+/// None when the PDF cannot be read, or (with `misfit` set) when the boxes do not lie inside a page.
+priv fn pdf_update(data: Vec<u8>, boxes: Option<PdfBoxes>, date: Option<str>, sizes: Vec<[f64; 2]>, mut misfit: Vec<bool>) -> Option<Vec<u8>> {
+    let main: [u8] = data.view_of()
+    let doc: pdf.Doc = (try pdf.parse_doc(main)).ok()?
+    // The update's cross-reference stream must extend one of the same kind.
+    if !doc.has_xref_stream { return .None }
+    let sx: [u8] = "startxref"
+    let at: u64 = std.bytes.rfind(main, sx)?
+    let tail: str = (try std.bytes.to_str(main[at + 9..main.len()])).ok()?
+    let previous: u64 = (try std.num.parse_u64(std.text.split_whitespace(tail)[0])).ok()?
+    let size: u64 = doc.declared_size
+    if size >= 1000000 { return .None }
+    let root: u32 = doc.root_ref?.0
+    let info: Option<u32> = match doc.info_ref { .Some(r) => .Some(r.0), .None => .None }
+
+    let out: Vec<u8> = data.clone()
+    let offsets: Vec<(u64, u64)> = []
+    if date is .Some(dt) {
+        let number: u32 = info?
+        let id: pdf.ObjId = (try pdf.get_obj(main, mut doc, number)).ok()?
+        let old: pdf.ObjId = pdf_entry(main, mut doc, id, "CreationDate")?
+        if !(pdf.arena_get(doc.arena, old) is .Str(_)) { return .None }
+        let o = std.bytes.Bytes.new()
+        emit_dict(mut o, main, doc, id, ["CreationDate"], "   /CreationDate (${dt})\n", 0)?
+        out.push(10)
+        offsets.push((number.to_u64(), out.len()))
+        push_text(mut out, "${number} 0 obj\n")
+        for c in o.view_of() { out.push(c) }
+        push_text(mut out, "\nendobj")
+    }
+    let pages: Vec<pdf.PageInfo> = if boxes is .Some(_) || sizes.len() > 0 { (try pdf.collect_pages(main, mut doc)).ok()? } else { [] }
+    let use_sizes: bool = sizes.len() == pages.len()
+    for i in 0..pages.len() {
+        let page: pdf.PageInfo = pages[i]
+        if page.gen != 0 { return .None }
+        let id: pdf.ObjId = (try pdf.get_obj(main, mut doc, page.obj_num)).ok()?
+        let mid: pdf.ObjId = match pdf_entry(main, mut doc, id, "MediaBox") { .Some(m) => m, .None => pdf_resolved(main, mut doc, page.inh_mediabox?)? }
+        let .Array { start, len } = pdf.arena_get(doc.arena, mid) else { return .None }
+        if len != 4 { return .None }
+        let media: Vec<f64> = []
+        for k in 0..4u64 { media.push(number_of(main, doc, doc.arena.items()[start.to_u64() + k])?) }
+        let skip: Vec<str> = []
+        let extra = std.text.Builder.new()
+        if use_sizes {
+            let w: f64 = sizes[i][0]
+            let h: f64 = sizes[i][1]
+            let o0: f64 = media[2] - media[0] - w
+            let o1: f64 = media[3] - media[1] - h
+            if o0 >= -BOX_TOLERANCE && o0 < 1.0 && o1 >= -BOX_TOLERANCE && o1 < 1.0 {
+                // Inkscape draws from the top left corner.
+                media[2] = media[0] + w
+                media[1] = media[3] - h
+                skip.push("MediaBox")
+                extra.push_str("   /MediaBox ${pdf_box([media[0], media[1], media[2], media[3]])}\n")
+            }
+        }
+        if boxes is .Some(b) {
+            let (trim, bleed): ([f64; 4], [f64; 4]) = match pdf_page_boxes(media, b) { .Some(x) => x, .None => { misfit.push(true); return .None } }
+            skip.push("TrimBox")
+            skip.push("BleedBox")
+            extra.push_str("   /TrimBox ${pdf_box(trim)}\n   /BleedBox ${pdf_box(bleed)}\n")
+        }
+        let o = std.bytes.Bytes.new()
+        emit_dict(mut o, main, doc, id, skip, extra.finish(), 0)?
+        out.push(10)
+        offsets.push((page.obj_num.to_u64(), out.len()))
+        push_text(mut out, "${page.obj_num} 0 obj\n")
+        for c in o.view_of() { out.push(c) }
+        push_text(mut out, "\nendobj")
+    }
+    out.push(10)
+    let xref_at: u64 = out.len()
+    offsets.push((size, xref_at))
+    offsets.sort()
+    let index = std.text.Builder.new()
+    let entries: Vec<u8> = []
+    for e in offsets {
+        index.push_str("${e.0} 1 ")
+        entries.push(1)
+        let a: u64 = e.1
+        entries.push(((a >> 24) & 255).to_u8())
+        entries.push(((a >> 16) & 255).to_u8())
+        entries.push(((a >> 8) & 255).to_u8())
+        entries.push((a & 255).to_u8())
+        entries.push(0)
+        entries.push(0)
+    }
+    let info_ref: str = match info { .Some(i) => " /Info ${i} 0 R", .None => "" }
+    push_text(mut out, "${size} 0 obj\n<< /Type /XRef /Size ${size + 1} /Index [ ${index.finish()}] /W [1 4 2] /Root ${root} 0 R${info_ref} /Prev ${previous} /Length ${entries.len()} >>\nstream\n")
+    for b in entries { out.push(b) }
+    push_text(mut out, "\nendstream\nendobj\nstartxref\n${xref_at}\n%%EOF\n")
+    .Some(out)
+}
+
+priv fn pdf_page_boxes_err() -> SumiError {
+    e_validation("the trim box and its bleed must lie inside the page")
+        .hint("Make the page the finished size plus bleed on every side.")
+}
+
+priv fn pdf_box_inside(b: [f64; 4], m: Vec<f64>) -> [f64; 4] {
+    [std.num.max(b[0], m[0]), std.num.max(b[1], m[1]), std.num.min(b[2], m[2]), std.num.min(b[3], m[3])]
+}
+
+/// PDF coordinates (origin bottom left) of the trim and bleed boxes on a page; None when they do not lie inside it.
+priv fn pdf_page_boxes(media: Vec<f64>, boxes: PdfBoxes) -> Option<([f64; 4], [f64; 4])> {
+    let (left, bottom, right, top): (f64, f64, f64, f64) = (media[0], media[1], media[2], media[3])
+    let bleed: f64 = boxes.bleed * POINTS_PER_PX
+    let trim: [f64; 4] = match boxes.trim {
+        .Some(t) => {
+            let (x, y, w, h): (f64, f64, f64, f64) = (t[0] * POINTS_PER_PX, t[1] * POINTS_PER_PX, t[2] * POINTS_PER_PX, t[3] * POINTS_PER_PX)
+            [left + x, top - y - h, left + x + w, top - y]
+        },
+        .None => [left + bleed, bottom + bleed, right - bleed, top - bleed],
+    }
+    let o: [f64; 4] = [trim[0] - bleed, trim[1] - bleed, trim[2] + bleed, trim[3] + bleed]
+    if o[0] < left - BOX_TOLERANCE || o[1] < bottom - BOX_TOLERANCE || o[2] > right + BOX_TOLERANCE || o[3] > top + BOX_TOLERANCE
+        || trim[0] >= trim[2] || trim[1] >= trim[3] { return .None }
+    .Some((pdf_box_inside(trim, media), pdf_box_inside(o, media)))
+}
+
+test "pdf dates" {
+    assert(parse_pdf_date("2026-12-20") == .Some("D:20261220120000Z"))
+    assert(parse_pdf_date("2024-02-29T09:30") == .Some("D:20240229093000Z"))
+    assert(parse_pdf_date("2026-03-14T09:30:05-05:30") == .Some("D:20260314093005-05'30'"))
+    assert(civil_days(0) == (1970, 1, 1))
+    assert(civil_days(20512) == (2026, 2, 28))
+    for bad in ["", "today", "2026-02-29", "2026-13-01", "2026-1-1", "20260101", "2026-01-01T25:00", "2026-01-01T10:00+1", "2026-01-01)/X(", "2026-01-01T10:00é"] {
+        assert(parse_pdf_date(bad) is .None)
+    }
+    assert(pdf_num(612.0) == "612")
+    assert(pdf_num(-0.00001) == "0")
+    assert(pdf_num(8.50004) == "8.5")
+}

@@ -1,0 +1,220 @@
+namespace sumi
+
+priv shareable extern service CSys {
+    fn statvfs(path: std.ffi.CStr, mut out: [u8]) -> i32 = "statvfs"
+    fn statfs(path: std.ffi.CStr, mut out: [u8]) -> i32 = "statfs"
+}
+
+/// chmod through a descriptor: std has fchmod, not chmod.
+pub fn set_mode(path: str, mode: u32) -> bool needs { std.os.Libc } {
+    let fd: std.os.Fd = try { std.os.open(path, std.os.O_RDONLY | std.os.O_CLOEXEC, 0u32)? } catch {
+        std.os.Errno { .. } => try { std.os.open(path, 1i32 | std.os.O_CLOEXEC, 0u32)? } catch { std.os.Errno { .. } => return false }
+    }
+    let raw: i32 = std.os.into_raw(move fd)
+    let ok: bool = try { std.os.fchmod(raw, mode & 0o7777)?; true } catch { std.os.Errno { .. } => false }
+    std.os.close_quiet(std.os.from_raw(raw))
+    ok
+}
+
+/// Whether we may write to an existing file.
+pub fn writable(path: str) -> bool needs { std.os.Libc } {
+    let d: std.os.DirFd = std.os.DirFd.open_dir(parent_dir(path)) catch { std.os.Errno { .. } => return false }
+    let ok: bool = d.access_bytes(std.bytes.of_str(file_name(path)).view_of(), 2i32)
+    d.close_quiet()
+    ok
+}
+
+/// Remove an empty directory; false otherwise.
+pub fn remove_dir(path: str) -> bool needs { std.os.Libc } {
+    try { std.os.rmdir(path)?; true } catch { std.os.Errno { .. } => false }
+}
+
+pub fn hard_link(from: str, to: str) -> bool needs { std.os.Libc } {
+    try { std.os.link(from, to)?; true } catch { std.os.Errno { .. } => false }
+}
+
+pub const SIGKILL: i32 = 9
+pub const SIGTERM: i32 = 15
+
+pub fn uid() -> u32 { std.os.current_euid() ?? 0u32 }
+
+pub fn kill_pid(pid: u64) needs { std.sys.ProcSys } {
+    if pid == 0 { return }
+    let _r: i32 = std.sys.ProcSys.kill(pid.to_i32(), SIGKILL)
+}
+
+/// Every process the daemon started, as the memory guard stops a host.
+pub fn stop_children() needs { std.sys.Fs, std.os.Libc, std.sys.ProcSys } {
+    for k in descendants(current_pid()) { kill_pid(k) }
+}
+
+/// `leader` must not have been reaped yet.
+pub fn kill_group(leader: u64) needs { std.sys.ProcSys } {
+    if leader == 0 { return }
+    let _r: i32 = std.sys.ProcSys.kill(0 - leader.to_i32(), SIGKILL)
+}
+
+pub fn signal_pid(pid: u64, sig: i32) -> bool needs { std.sys.ProcSys } {
+    pid > 0 && std.sys.ProcSys.kill(pid.to_i32(), sig) == 0
+}
+
+/// Whether a process with this number exists.
+pub fn pid_alive(pid: u64) -> bool needs { std.sys.ProcSys } {
+    pid > 0 && std.sys.ProcSys.kill(pid.to_i32(), 0) == 0
+}
+
+/// Total and free (for unprivileged users) bytes of the disk an existing `path` is on.
+pub fn disk_space(path: str) -> Option<(u64, u64)> needs { CSys, std.os.Libc, std.sys.ProcSys } {
+    let buf: [u8; 256] = [0; 256]
+    let r: i32 = provide { std.mem.Arena } {
+        let c: std.ffi.CStr = std.ffi.CStr.from_str(path) catch { std.Malformed { .. } => return .None }
+        CSys.statvfs(c, mut buf)
+    }
+    if r != 0 { return .None }
+    // glibc x86-64/aarch64: f_bsize, f_frsize, f_blocks, f_bfree, f_bavail as 8-byte fields.
+    let unit: u64 = std.bytes.load_u64_le(buf, 8)
+    .Some((std.bytes.load_u64_le(buf, 16) * unit, std.bytes.load_u64_le(buf, 32) * unit))
+}
+
+/// Whether the file system of `dir` lives in memory.
+pub fn fs_in_memory(dir: str) -> bool needs { CSys, std.os.Libc, std.sys.ProcSys } {
+    let buf: [u8; 256] = [0; 256]
+    let r: i32 = provide { std.mem.Arena } {
+        let c: std.ffi.CStr = std.ffi.CStr.from_str(dir) catch { std.Malformed { .. } => return false }
+        CSys.statfs(c, mut buf)
+    }
+    if r != 0 { return false }
+    let t: u64 = std.bytes.load_u64_le(buf, 0)
+    t == 0x0102_1994 || t == 0x8584_58f6
+}
+
+/// Whether files under `path` (or its nearest existing parent) occupy memory instead of disk.
+pub fn memory_backed(path: str) -> bool needs { CSys, std.sys.Fs, std.os.Libc, std.sys.ProcSys } {
+    let p: str = path.clone()
+    loop {
+        if exists(p) { return fs_in_memory(p) }
+        let up: str = parent_dir(p)
+        if up.len() == 0 || up == p { return false }
+        p = up
+    }
+}
+
+/// Total and available memory of the machine.
+pub fn machine_memory() -> (u64, u64) needs { std.sys.Fs } {
+    let t: str = read_text("/proc/meminfo") ?? ""
+    let total: u64 = meminfo_field(t, "MemTotal:") ?? 18446744073709551615
+    (total, meminfo_field(t, "MemAvailable:") ?? total)
+}
+
+priv fn meminfo_field(t: str, key: str) -> Option<u64> {
+    for l in t.lines() {
+        if l.starts_with(key) {
+            let rest: str = std.text.strip_prefix(l, key) ?? ""
+            let words: Vec<str> = std.text.split_whitespace(rest)
+            if words.len() > 0 {
+                let kb: u64 = std.text.parse_u64(words[0]) ?? 0
+                return .Some(kb * 1024)
+            }
+        }
+    }
+    .None
+}
+
+/// Sum of some fields of /proc/PID/status, in bytes.
+priv fn status_bytes(pid: u64, keys: Vec<str>) -> u64 needs { std.sys.Fs } {
+    let t: str = read_text("/proc/${pid}/status") ?? ""
+    let sum: u64 = 0
+    for l in t.lines() {
+        let parts: Vec<str> = std.text.splitn(l, ":", 2)
+        if parts.len() == 2 {
+            let hit: bool = false
+            for k in keys { if k == parts[0] { hit = true } }
+            if hit {
+                let words: Vec<str> = std.text.split_whitespace(parts[1])
+                if words.len() > 0 { sum += std.text.parse_u64(words[0]) ?? 0 }
+            }
+        }
+    }
+    sum * 1024
+}
+
+/// Memory that only ending the process would free.
+pub fn process_use(pid: u64) -> u64 needs { std.sys.Fs } { status_bytes(pid, ["RssAnon", "RssShmem"]) }
+
+/// Everything `root` started, directly or not.
+pub fn descendants(root: u64) -> Vec<u64> needs { std.sys.Fs } {
+    let out: Vec<u64> = []
+    let next: Vec<u64> = [root]
+    while (try next.pop()).ok() is .Some(pid) {
+        let tasks: Vec<std.sys.DirEntry> = std.sys.Fs.list("/proc/${pid}/task") catch { std.sys.IoError { .. } => [] }
+        for t in tasks {
+            let kids: str = read_text("/proc/${pid}/task/${t.name}/children") ?? ""
+            for k in std.text.split_whitespace(kids) {
+                let n: u64 = std.text.parse_u64(k) ?? 0
+                if n > 0 {
+                    out.push(n)
+                    next.push(n)
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A process and everything it started.
+pub fn tree_use(root: u64) -> u64 needs { std.sys.Fs } {
+    let sum: u64 = process_use(root)
+    for k in descendants(root) { sum += process_use(k) }
+    sum
+}
+
+/// Should the kernel ever have to choose, it takes sumi's hosts and not the user's programs.
+pub fn volunteer(pid: u64) needs { std.sys.Fs } {
+    std.sys.Fs.write("/proc/${pid}/oom_score_adj", std.bytes.of_str("900")) catch { std.sys.IoError { .. } => {} }
+}
+
+/// Create `dir` for us alone, or accept one that already is.
+pub fn private_dir(dir: str) -> bool needs { std.sys.Fs, CSys, std.os.Libc, std.sys.ProcSys } {
+    if !exists(dir) {
+        let up: str = parent_dir(dir)
+        if up.len() > 0 && !exists(up) { std.sys.Fs.make_dir_all(up) catch { std.sys.IoError { .. } => {} } }
+        std.sys.Fs.create_dir_mode(dir, 0o700) catch { std.sys.IoError { .. } => {} }
+    }
+    let st: std.sys.Stat = std.sys.Fs.lstat(dir) catch { std.sys.IoError { .. } => return false }
+    st.kind is std.sys.FileKind.Dir && (st.mode.to_u32() & 0o022) == 0 && owner_is_me(dir)
+}
+
+priv fn owner_is_me(dir: str) -> bool needs { std.sys.Fs, CSys, std.os.Libc, std.sys.ProcSys } {
+    // Stat carries no owner: /proc/self/status names our uid, and a directory we may chmod is ours.
+    let t: str = read_text("/proc/self/status") ?? ""
+    let me: u32 = uid()
+    for l in t.lines() {
+        if l.starts_with("Uid:") {
+            let w: Vec<str> = std.text.split_whitespace(l)
+            if w.len() > 1 { return (std.text.parse_u64(w[1]) ?? 0) == me.to_u64() && can_chmod(dir) }
+        }
+    }
+    false
+}
+
+priv fn can_chmod(dir: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let st: std.sys.Stat = std.sys.Fs.lstat(dir) catch { std.sys.IoError { .. } => return false }
+    set_mode(dir, st.mode.to_u32())
+}
+
+/// Where every session of this user can be found, whatever its runtime directory.
+pub fn session_base() -> str needs { std.sys.Env, std.sys.Fs, CSys, std.os.Libc, std.sys.ProcSys } {
+    match std.sys.Env.var("XDG_RUNTIME_DIR") {
+        .Some(d) if d.len() > 0 => if is_dir(d) { d } else { "/tmp/sumi-${uid()}" },
+        _ => "/tmp/sumi-${uid()}",
+    }
+}
+
+/// Our own cgroup (v2) path, e.g. `/user.slice/.../foo.scope`.
+pub fn own_cgroup() -> Option<str> needs { std.sys.Fs } {
+    let t: str = read_text("/proc/self/cgroup") ?? ""
+    for l in t.lines() {
+        if l.starts_with("0::") { return .Some(std.text.strip_prefix(l, "0::") ?? "") }
+    }
+    .None
+}

@@ -1,0 +1,432 @@
+namespace sumi
+
+pub const MAX_SOCKET_PATH: u64 = 100
+
+pub struct Layout {
+    pub root: str
+}
+
+pub fn layout_from_env() -> Layout needs { std.sys.Env } {
+    match std.sys.Env.var("SUMI_RUNTIME_DIR") {
+        .Some(d) if d.len() > 0 => Layout { root: d },
+        _ => Layout { root: "${std.sys.Env.var("HOME") ?? "/tmp"}/.sumi" },
+    }
+}
+
+pub fn Layout.sessions_dir(l: Layout) -> str { "${l.root}/sessions" }
+pub fn Layout.session_dir(l: Layout, n: str) -> str { "${l.root}/sessions/${n}" }
+pub fn Layout.socket_path(l: Layout, n: str) -> str { "${l.session_dir(n)}/daemon.sock" }
+pub fn Layout.pid_path(l: Layout, n: str) -> str { "${l.session_dir(n)}/daemon.pid" }
+pub fn Layout.lock_path(l: Layout, n: str) -> str { "${l.session_dir(n)}/daemon.lock" }
+pub fn Layout.log_path(l: Layout, n: str) -> str { "${l.session_dir(n)}/daemon.log" }
+pub fn Layout.manifest_path(l: Layout, n: str) -> str { "${l.session_dir(n)}/manifest.json" }
+/// The answer a daemon left for the round it ended itself.
+pub fn Layout.ended_path(l: Layout, n: str) -> str { "${l.session_dir(n)}/ended.json" }
+pub fn Layout.previews_dir(l: Layout, n: str) -> str { "${l.session_dir(n)}/previews" }
+pub fn Layout.history_dir(l: Layout, n: str) -> str { "${l.session_dir(n)}/history" }
+pub fn Layout.scratch_dir(l: Layout, n: str) -> str { "${l.session_dir(n)}/scratch" }
+pub fn Layout.gimp_profile_dir(l: Layout, n: str) -> str { "${l.session_dir(n)}/gimp-profile" }
+pub fn Layout.checkpoint_path(l: Layout, n: str, kind: str) -> str { "${l.session_dir(n)}/checkpoint.${doc_ext(kind)}" }
+
+/// The file type a backend's checkpoints and kept snapshots are written in.
+pub fn doc_ext(kind: str) -> str { if kind == "inkscape" { "svg" } else { "xcf" } }
+pub fn Layout.gimp_profile_seed(l: Layout) -> str { "${l.root}/gimp-profile-seed" }
+pub fn Layout.bridge_dir(l: Layout, build: str) -> str { "${l.root}/bridge/${build}" }
+pub fn Layout.host_tmp(l: Layout, n: str) -> str { "${l.session_dir(n)}/host-tmp" }
+
+/// The next free `unrestored-N.EXT` beside the checkpoint. Nothing deletes these.
+pub fn Layout.unrestored_path(l: Layout, n: str, ckpt: str) -> str needs { std.sys.Fs } {
+    let ext: str = extension(ckpt)
+    let k: u64 = 1
+    loop {
+        let p: str = "${l.session_dir(n)}/unrestored-${k}.${ext}"
+        if !exists(p) { return p }
+        k += 1
+    }
+}
+
+/// The data directory hosts are given, with a link to the user's own fonts.
+pub fn Layout.host_data_home(l: Layout) -> Result<str, SumiError> needs { std.sys.Fs, std.sys.Env } {
+    let dir: str = "${l.root}/host-data"
+    mkdirs(dir)?
+    let own: Option<str> = match std.sys.Env.var("XDG_DATA_HOME") {
+        .Some(d) if d.len() > 0 => .Some(d),
+        _ => match std.sys.Env.var("HOME") { .Some(h) => .Some("${h}/.local/share"), .None => .None },
+    }
+    let link: str = "${dir}/fonts"
+    if own is .Some(o) {
+        let fonts: str = "${o}/fonts"
+        let linked: bool = try { std.sys.Fs.lstat(link)?; true } catch { std.sys.IoError { .. } => false }
+        if is_dir(fonts) && !linked {
+            std.sys.Fs.symlink(fonts, link) catch { std.sys.IoError { kind, path } => return .Err(io_error(kind, path)) }
+        }
+    }
+    .Ok(dir)
+}
+
+/// Names of every session directory with a manifest, sorted.
+pub fn Layout.list_sessions(l: Layout) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let es: Vec<std.sys.DirEntry> = std.sys.Fs.list(l.sessions_dir()) catch { std.sys.IoError { .. } => return out }
+    for e in es {
+        if is_file("${l.sessions_dir()}/${e.name}/manifest.json") { out.push(e.name.clone()) }
+    }
+    out.sort()
+    out
+}
+
+/// 1-64 chars of [A-Za-z0-9_.-], not starting with '.' or '-'.
+pub fn validate_session_name(name: str) -> Result<(), SumiError> {
+    let ok: bool = name.len() > 0 && name.len() <= 64 && !name.starts_with(".") && !name.starts_with("-")
+    let good: bool = ok
+    for c in std.bytes.of_str(name).view_of() {
+        let alnum: bool = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+        if !(alnum || c == '_' || c == '-' || c == '.') { good = false }
+    }
+    if good { return .Ok(()) }
+    .Err(e_validation("invalid session name '${name}': use 1-64 characters from A-Z a-z 0-9 _ - . (not starting with . or -)"))
+}
+
+/// Inode and modification time in nanoseconds of a regular file.
+pub fn file_id(p: str) -> Option<(u64, u64)> needs { std.sys.Fs } {
+    let st: std.sys.Stat = std.sys.Fs.stat(p) catch { std.sys.IoError { .. } => return .None }
+    if !(st.kind is std.sys.FileKind.File) { return .None }
+    let ns: i64 = st.modified.ns
+    .Some((st.inode, if ns < 0 { 0 } else { ns.to_u64() }))
+}
+
+pub fn stamp_json(s: Option<(u64, u64)>) -> std.json.Value {
+    match s { .Some(t) => jlist([ju(t.0), ju(t.1)]), .None => jnull() }
+}
+
+pub fn stamp_of(v: std.json.Value) -> Option<(u64, u64)> {
+    let items: Vec<std.json.Value> = jitems(v)
+    if items.len() != 2 { return .None }
+    match (items[0].as_u64(), items[1].as_u64()) {
+        (.Some(a), .Some(b)) => .Some((a, b)),
+        _ => .None,
+    }
+}
+
+pub struct NewDocument {
+    pub width: f64
+    pub height: f64
+    pub background: Option<str> = .None
+    pub resolution: Option<f64> = .None
+    pub mode: Option<str> = .None
+    pub units: Option<str> = .None
+}
+
+pub fn NewDocument.to_json(d: NewDocument) -> std.json.Value {
+    let o = std.json.object()
+    o.push("width", jf(d.width))
+    o.push("height", jf(d.height))
+    o.push("background", jopt_str(d.background))
+    o.push("resolution", match d.resolution { .Some(r) => jf(r), .None => jnull() })
+    o.push("mode", jopt_str(d.mode))
+    o.push("units", jopt_str(d.units))
+    o.finish()
+}
+
+pub fn NewDocument.from_json(v: std.json.Value) -> NewDocument {
+    NewDocument {
+        width: jget_f64(v, "width") ?? 0.0,
+        height: jget_f64(v, "height") ?? 0.0,
+        background: jget_str(v, "background"),
+        resolution: jget_f64(v, "resolution"),
+        mode: jget_str(v, "mode"),
+        units: jget_str(v, "units"),
+    }
+}
+
+pub struct SavedFile {
+    pub path: str
+    pub round: u64
+    pub rev: u64 = 0
+    pub stamp: Option<(u64, u64)> = .None
+}
+
+pub fn saved_file_new(path: str, round: u64, rev: u64) -> SavedFile needs { std.sys.Fs } {
+    SavedFile { path: path.clone(), round, rev, stamp: file_id(path) }
+}
+
+/// Nobody has written to it since.
+pub fn SavedFile.unchanged(s: SavedFile) -> bool needs { std.sys.Fs } {
+    match (s.stamp, file_id(s.path)) {
+        (.Some(a), .Some(b)) => a.0 == b.0 && a.1 == b.1,
+        _ => false,
+    }
+}
+
+pub fn SavedFile.to_json(s: SavedFile) -> std.json.Value {
+    let o = std.json.object()
+    o.push("path", jstr(s.path))
+    o.push("round", ju(s.round))
+    o.push("rev", ju(s.rev))
+    o.push("stamp", stamp_json(s.stamp))
+    o.finish()
+}
+
+pub fn SavedFile.from_json(v: std.json.Value) -> SavedFile {
+    SavedFile {
+        path: jget_str(v, "path") ?? "",
+        round: jget_u64(v, "round") ?? 0,
+        rev: jget_u64(v, "rev") ?? 0,
+        stamp: stamp_of(jat(v, "stamp")),
+    }
+}
+
+pub struct NextCheckpoint {
+    pub stamp: Option<(u64, u64)>
+    pub round: u64
+    pub rev: u64
+    pub dirty: bool
+}
+
+pub struct KeptSnapshot {
+    pub name: str
+    pub round: u64
+    pub created_unix_ms: u64
+    pub bytes: u64
+    pub file: Option<str> = .None
+    pub state: Option<u64> = .None
+}
+
+pub fn KeptSnapshot.to_json(k: KeptSnapshot) -> std.json.Value {
+    let o = std.json.object()
+    o.push("name", jstr(k.name))
+    o.push("round", ju(k.round))
+    o.push("created_unix_ms", ju(k.created_unix_ms))
+    o.push("bytes", ju(k.bytes))
+    o.push("file", jopt_str(k.file))
+    if k.state is .Some(s) { o.push("state", ju(s)) }
+    o.finish()
+}
+
+pub fn KeptSnapshot.from_json(v: std.json.Value) -> KeptSnapshot {
+    KeptSnapshot {
+        name: jget_str(v, "name") ?? "",
+        round: jget_u64(v, "round") ?? 0,
+        created_unix_ms: jget_u64(v, "created_unix_ms") ?? 0,
+        bytes: jget_u64(v, "bytes") ?? 0,
+        file: jget_str(v, "file"),
+        state: jget_u64(v, "state"),
+    }
+}
+
+pub struct Checkpoint {
+    pub path: str
+    pub round: u64
+    pub rev: u64
+    pub dirty: bool
+}
+
+/// `manifest.json`, rewritten atomically by the daemon. Field order is 0.4.1's.
+pub struct Manifest {
+    pub name: str
+    pub state: str = "running"
+    pub pid: Option<u64> = .None
+    pub protocol: u64 = 1
+    pub build: str = "sumi 0.5.0"
+    pub backend: Option<str> = .None
+    pub doc_path: Option<str> = .None
+    pub dirty: bool = false
+    pub round: u64 = 0
+    pub checkpoint: Option<str> = .None
+    pub checkpoint_round: Option<u64> = .None
+    pub checkpoint_dirty: Option<bool> = .None
+    pub saved: Option<SavedFile> = .None
+    pub created_as: Option<(NewDocument, u64)> = .None
+    pub document: bool = false
+    pub rev: u64 = 0
+    pub checkpoint_rev: u64 = 0
+    pub next: Option<NextCheckpoint> = .None
+    pub named: Vec<KeptSnapshot> = []
+    pub notice: Option<SumiError> = .None
+    /// Which client made each round (by rev) since the last checkpoint, by rev.
+    pub round_clients: Vec<(u64, str)> = []
+    pub owed: Option<(SumiError, Vec<str>)> = .None
+    pub done: Option<str> = .None
+    pub unrestored: bool = false
+    pub reproducible: bool = false
+    pub created_unix_ms: u64 = 0
+    pub last_used_unix_ms: u64 = 0
+}
+
+pub fn Manifest.to_json(m: Manifest) -> std.json.Value {
+    let o = std.json.object()
+    o.push("name", jstr(m.name))
+    o.push("state", jstr(m.state))
+    o.push("pid", jopt_u(m.pid))
+    o.push("protocol", ju(m.protocol))
+    o.push("build", jstr(m.build))
+    o.push("backend", jopt_str(m.backend))
+    o.push("doc_path", jopt_str(m.doc_path))
+    o.push("dirty", jbool(m.dirty))
+    o.push("round", ju(m.round))
+    o.push("checkpoint", jopt_str(m.checkpoint))
+    o.push("checkpoint_round", jopt_u(m.checkpoint_round))
+    o.push("checkpoint_dirty", match m.checkpoint_dirty { .Some(b) => jbool(b), .None => jnull() })
+    o.push("saved", match m.saved { .Some(s) => s.to_json(), .None => jnull() })
+    o.push("created_as", match m.created_as { .Some(c) => jlist([c.0.to_json(), ju(c.1)]), .None => jnull() })
+    o.push("document", jbool(m.document))
+    o.push("rev", ju(m.rev))
+    o.push("checkpoint_rev", ju(m.checkpoint_rev))
+    o.push("next", match m.next {
+        .Some(n) => {
+            let x = std.json.object()
+            x.push("stamp", stamp_json(n.stamp))
+            x.push("round", ju(n.round))
+            x.push("rev", ju(n.rev))
+            x.push("dirty", jbool(n.dirty))
+            x.finish()
+        },
+        .None => jnull(),
+    })
+    let named: Vec<std.json.Value> = []
+    for k in m.named { named.push(k.to_json()) }
+    o.push("named", jlist(named))
+    o.push("notice", match m.notice { .Some(e) => e.to_json(), .None => jnull() })
+    if m.round_clients.len() > 0 {
+        let rc = std.json.object()
+        for p in m.round_clients { rc.push("${p.0}", jstr(p.1)) }
+        o.push("round_clients", rc.finish())
+    }
+    if m.owed is .Some(w) { o.push("owed", jlist([w.0.to_json(), jstrs(w.1.clone())])) }
+    o.push("done", jopt_str(m.done))
+    o.push("unrestored", jbool(m.unrestored))
+    o.push("reproducible", jbool(m.reproducible))
+    o.push("created_unix_ms", ju(m.created_unix_ms))
+    o.push("last_used_unix_ms", ju(m.last_used_unix_ms))
+    o.finish()
+}
+
+pub fn Manifest.from_json(v: std.json.Value) -> Manifest {
+    let named: Vec<KeptSnapshot> = []
+    for x in jitems(jat(v, "named")) { named.push(KeptSnapshot.from_json(x)) }
+    let rc: Vec<(u64, str)> = []
+    for k in jkeys(jat(v, "round_clients")) {
+        let n: u64 = std.text.parse_u64(k) ?? 0
+        rc.push((n, jget_str(jat(v, "round_clients"), k) ?? ""))
+    }
+    let created: Option<(NewDocument, u64)> = {
+        let items: Vec<std.json.Value> = jitems(jat(v, "created_as"))
+        if items.len() == 2 { .Some((NewDocument.from_json(items[0]), items[1].as_u64() ?? 0)) } else { .None }
+    }
+    let owed: Option<(SumiError, Vec<str>)> = {
+        let items: Vec<std.json.Value> = jitems(jat(v, "owed"))
+        if items.len() == 2 {
+            let names: Vec<str> = []
+            for s in jitems(items[1]) { if s.as_str() is .Some(t) { names.push(t) } }
+            .Some((SumiError.from_json(items[0]), names))
+        } else { .None }
+    }
+    let next: Option<NextCheckpoint> = match jget(v, "next") {
+        .Some(n) if jis_obj(n) => .Some(NextCheckpoint {
+            stamp: stamp_of(jat(n, "stamp")),
+            round: jget_u64(n, "round") ?? 0,
+            rev: jget_u64(n, "rev") ?? 0,
+            dirty: jflag(n, "dirty", false),
+        }),
+        _ => .None,
+    }
+    Manifest {
+        name: jget_str(v, "name") ?? "",
+        state: jget_str(v, "state") ?? "stopped",
+        pid: jget_u64(v, "pid"),
+        protocol: jget_u64(v, "protocol") ?? 1,
+        build: jget_str(v, "build") ?? "",
+        backend: jget_str(v, "backend"),
+        doc_path: jget_str(v, "doc_path"),
+        dirty: jflag(v, "dirty", false),
+        round: jget_u64(v, "round") ?? 0,
+        checkpoint: jget_str(v, "checkpoint"),
+        checkpoint_round: jget_u64(v, "checkpoint_round"),
+        checkpoint_dirty: jget_bool(v, "checkpoint_dirty"),
+        saved: match jget(v, "saved") { .Some(s) if jis_obj(s) => .Some(SavedFile.from_json(s)), _ => .None },
+        created_as: created,
+        document: jflag(v, "document", false),
+        rev: jget_u64(v, "rev") ?? 0,
+        checkpoint_rev: jget_u64(v, "checkpoint_rev") ?? 0,
+        next: next,
+        named: named,
+        notice: match jget(v, "notice") { .Some(e) if jis_obj(e) => .Some(SumiError.from_json(e)), _ => .None },
+        round_clients: rc,
+        owed: owed,
+        done: jget_str(v, "done"),
+        unrestored: jflag(v, "unrestored", false),
+        reproducible: jflag(v, "reproducible", false),
+        created_unix_ms: jget_u64(v, "created_unix_ms") ?? 0,
+        last_used_unix_ms: jget_u64(v, "last_used_unix_ms") ?? 0,
+    }
+}
+
+pub fn read_manifest(path: str) -> Result<Manifest, SumiError> needs { std.sys.Fs } {
+    let t: str = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind, path: p } => return .Err(io_error(kind, p)),
+        std.Malformed { .. } => return .Err(e_io("${path}: invalid UTF-8")),
+    }
+    let .Some(v) = jparse(t) else { return .Err(e_io("${path}: invalid manifest JSON")) }
+    let m: Manifest = Manifest.from_json(v)
+    if m.rev == 0 && m.checkpoint is .Some(_) {
+        m.rev = m.round
+        m.document = true
+        m.checkpoint_rev = m.checkpoint_round ?? m.round
+    }
+    .Ok(m)
+}
+
+pub fn Manifest.write_atomic(m: Manifest, path: str) -> Result<(), SumiError> needs { std.sys.Fs } {
+    let tmp: str = "${std.text.strip_suffix(path, ".json") ?? path}.json.tmp"
+    let text: str = std.json.encode_pretty(m.to_json())
+    std.sys.Fs.write(tmp, std.bytes.of_str(text)) catch { std.sys.IoError { kind, path: p } => return .Err(io_error(kind, p)) }
+    std.sys.Fs.rename(tmp, path) catch { std.sys.IoError { kind, path: p } => return .Err(io_error(kind, p)) }
+    .Ok(())
+}
+
+/// The checkpoint that is there, also when its writer died right after putting it in place.
+pub fn Manifest.checkpoint_now(m: Manifest) -> Option<Checkpoint> needs { std.sys.Fs } {
+    let .Some(path) = m.checkpoint else { return .None }
+    if !is_file(path) { return .None }
+    let at: Option<(u64, u64)> = file_id(path)
+    if m.next is .Some(n) {
+        let same: bool = match (n.stamp, at) { (.Some(a), .Some(b)) => a.0 == b.0 && a.1 == b.1, (.None, .None) => true, _ => false }
+        if same { return .Some(Checkpoint { path: path.clone(), round: n.round, rev: n.rev, dirty: n.dirty }) }
+    }
+    .Some(Checkpoint {
+        path: path.clone(),
+        round: m.checkpoint_round ?? m.round,
+        rev: m.checkpoint_rev,
+        dirty: m.checkpoint_dirty ?? m.dirty,
+    })
+}
+
+/// The file that holds a state of the document, unless somebody changed it.
+pub fn Manifest.saved_file(m: Manifest) -> Option<SavedFile> needs { std.sys.Fs } {
+    if !m.document { return .None }
+    match m.saved {
+        .Some(s) => if s.unchanged() { .Some(s.clone()) } else { .None },
+        .None => .None,
+    }
+}
+
+pub fn Manifest.recoverable(m: Manifest) -> bool needs { std.sys.Fs } {
+    m.checkpoint_now() is .Some(_) || m.saved_file() is .Some(_)
+}
+
+pub fn Manifest.concerns(m: Manifest) -> bool needs { std.sys.Fs } {
+    m.document || m.notice is .Some(_) || m.recoverable()
+}
+
+/// Rounds that nothing on disk holds, when a daemon died without having been able to say so.
+pub fn Manifest.untold_loss(m: Manifest) -> u64 needs { std.sys.Fs } {
+    if !m.document || m.state != "running" { return 0 }
+    let best: Option<u64> = .None
+    if m.checkpoint_now() is .Some(c) { best = .Some(c.rev) }
+    if m.saved_file() is .Some(f) { best = .Some(std.num.max(best ?? 0, f.rev)) }
+    if m.created_as is .Some(c) { best = .Some(std.num.max(best ?? 0, c.1)) }
+    match best {
+        .Some(rev) => if m.rev > rev { m.rev - rev } else { 0 },
+        .None => std.num.max(m.round, 1),
+    }
+}

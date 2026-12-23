@@ -1,0 +1,249 @@
+namespace sumi
+
+// render.preview, image.stats and image.compare on decoded RGBA8.
+
+priv fn image_caps() -> image.Caps { image.Caps { max_pixels: image.MAX_RASTER_PIXELS } }
+
+priv fn image_error(path: str, e: image.Error) -> SumiError {
+    match e {
+        .Unsupported => e_unsupported("cannot decode ${path}: unsupported image format").hint("PNG and JPEG are supported; convert the image to PNG"),
+        .PixelLimit { w, h } => e_resource("${path}: ${w}x${h} is too large to decode").hint("Images of up to ${image.MAX_RASTER_PIXELS} pixels can be read: use a smaller copy."),
+        .Malformed => e_validation("not a readable image: ${path}: malformed data"),
+    }
+}
+
+priv fn read_image_bytes(path: str) -> Result<Vec<u8>, SumiError> needs { std.sys.Fs } {
+    let b: Vec<u8> = std.sys.Fs.read(path) catch {
+        std.sys.IoError { kind, path: p } => {
+            if kind is std.sys.IoKind.NotFound { return .Err(e_not_found("no such file: ${path}")) }
+            return .Err(e_io("${p}: ${io_kind_text(kind)}"))
+        }
+    }
+    .Ok(b)
+}
+
+pub fn load_rgba(path: str) -> Result<image.Image, SumiError> needs { std.sys.Fs } {
+    let b: Vec<u8> = read_image_bytes(path)?
+    let img: image.Image = image.decode(b.view_of(), image_caps()) catch { e => return .Err(image_error(path, e)) }
+    .Ok(img)
+}
+
+/// Bytes it takes to decode the file, and to hold it as 8-bit RGBA. Reads only the header.
+pub fn decoded_size(path: str) -> Result<(u64, u64), SumiError> needs { std.sys.Fs } {
+    let b: Vec<u8> = read_image_bytes(path)?
+    // The memory check comes first, so the header is read without the decoder's pixel limit.
+    let h: image.Header = image.inspect(b.view_of(), image.Caps { max_pixels: 0xffff_ffff_ffff_ffffu64 }) catch { e => return .Err(image_error(path, e)) }
+    let px: u64 = h.w.to_u64() * h.h.to_u64()
+    let deep: u64 = if h.format is image.Format.Png && png_is_16bit(b) { 2 } else { 1 }
+    .Ok((px * h.channels.to_u64() * deep, px * 4))
+}
+
+/// The most pixels image.compare's inputs may have: its side-by-side picture is three times as wide,
+/// and no picture here may have more than `image.MAX_RASTER_PIXELS`.
+pub const COMPARE_MAX_PIXELS: u64 = image.MAX_RASTER_PIXELS / 3
+
+/// image.compare of `a` fits that limit; told before anything is decoded.
+pub fn compare_fits(a: str) -> Result<(), SumiError> needs { std.sys.Fs } {
+    let b: Vec<u8> = read_image_bytes(a)?
+    let h: image.Header = image.inspect(b.view_of(), image.Caps { max_pixels: 0xffff_ffff_ffff_ffffu64 }) catch { e => return .Err(image_error(a, e)) }
+    let px: u64 = h.w.to_u64() * h.h.to_u64()
+    if px <= COMPARE_MAX_PIXELS { return .Ok(()) }
+    let side: u64 = (COMPARE_MAX_PIXELS.to_f64().sqrt()).floor().to_u64()
+    .Err(e_resource("image.compare takes images of at most ${COMPARE_MAX_PIXELS} pixels (its side-by-side picture has three times as many); ${a} is ${h.w}x${h.h}, ${px} pixels")
+        .hint("Compare smaller copies or crops: up to ${COMPARE_MAX_PIXELS} pixels, e.g. ${side}x${side}.")
+        .detail("max_pixels", ju(COMPARE_MAX_PIXELS)).detail("pixels", ju(px)))
+}
+
+priv fn png_is_16bit(b: Vec<u8>) -> bool { b.len() > 24 && b[24] == 16u8 }
+
+/// `save_png` for a round's own large pictures: a stop does not wait for the encode.
+pub fn save_png_in_round(move img: image.Image, path: str) -> Result<(), SumiError> needs { std.sys.Fs, Tick } {
+    let bytes: Vec<u8> = match Tick.encode_png(img) {
+        .Ok(b) => b,
+        .Err(e) => return .Err(if e.code == "STOPPED" { e } else { e_io("${path}: cannot encode PNG") }),
+    }
+    std.sys.Fs.write(path, bytes) catch { std.sys.IoError { kind, path: p } => return .Err(e_io("${p}: ${io_kind_text(kind)}")) }
+    .Ok(())
+}
+
+pub fn save_png(img: image.Image, path: str) -> Result<(), SumiError> needs { std.sys.Fs } {
+    let bytes: Vec<u8> = image.png_encode(img) catch { _ => return .Err(e_io("${path}: cannot encode PNG")) }
+    std.sys.Fs.write(path, bytes) catch { std.sys.IoError { kind, path: p } => return .Err(e_io("${p}: ${io_kind_text(kind)}")) }
+    .Ok(())
+}
+
+/// Clamp a region to the image; floored at the origin and ceiled at the far edge.
+pub fn region_bounds(r: std.json.Value, width: u64, height: u64) -> Result<(u64, u64, u64, u64), SumiError> {
+    let w: f64 = width.to_f64()
+    let h: f64 = height.to_f64()
+    let rx: f64 = jget_f64(r, "x") ?? 0.0
+    let ry: f64 = jget_f64(r, "y") ?? 0.0
+    let x0: f64 = clamp_f(rx.floor(), 0.0, w)
+    let y0: f64 = clamp_f(ry.floor(), 0.0, h)
+    let x1: f64 = clamp_f((rx + (jget_f64(r, "width") ?? 0.0)).ceil(), 0.0, w)
+    let y1: f64 = clamp_f((ry + (jget_f64(r, "height") ?? 0.0)).ceil(), 0.0, h)
+    if x1 <= x0 || y1 <= y0 { return .Err(e_validation("region is empty or lies outside the image")) }
+    .Ok((x0.to_u64(), y0.to_u64(), (x1 - x0).to_u64(), (y1 - y0).to_u64()))
+}
+
+/// Long native work stops between pieces once its round has been told to end; the round's
+/// answer then says why (run_job).
+pub fn heard_stop() -> Result<(), SumiError> needs { Tick } {
+    if Tick.stopped() != STOP_NONE { return .Err(err("STOPPED", "the round was told to stop")) }
+    .Ok(())
+}
+
+pub fn clamp_f(x: f64, lo: f64, hi: f64) -> f64 { if x < lo { lo } else if x > hi { hi } else { x } }
+
+/// width, height, mean_luma, mean_alpha, clipped_pct, blank of a PNG/JPEG; region in pixels.
+pub fn image_stats(path: str, area: Option<std.json.Value>) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, Tick } {
+    let img: image.Image = load_rgba(path)?
+    heard_stop()?
+    let iw: u64 = img.w.to_u64()
+    let b: (u64, u64, u64, u64) = match area { .Some(r) => region_bounds(r, iw, img.h.to_u64())?, .None => (0, 0, iw, img.h.to_u64()) }
+    let count: f64 = b.2.to_f64() * b.3.to_f64()
+    let px: Vec<u8> = img.pixels
+    let f0: u64 = (b.1 * iw + b.0) * 4
+    let luma: f64 = 0.0
+    let alpha: f64 = 0.0
+    let opaque: u64 = 0
+    let clipped: u64 = 0
+    let blank: bool = true
+    for y in b.1..(b.1 + b.3) {
+        if y & 255 == 0 { heard_stop()? }
+        for x in b.0..(b.0 + b.2) {
+            let i: u64 = (y * iw + x) * 4
+            let r: u8 = px[i]
+            let g: u8 = px[i + 1]
+            let bl: u8 = px[i + 2]
+            let a: u8 = px[i + 3]
+            luma += (0.2126 * r.to_f64() + 0.7152 * g.to_f64() + 0.0722 * bl.to_f64()) * (a.to_f64() / 255.0)
+            alpha += a.to_f64()
+            if a == 255u8 {
+                opaque += 1
+                if r == 0u8 || r == 255u8 || g == 0u8 || g == 255u8 || bl == 0u8 || bl == 255u8 { clipped += 1 }
+            }
+            if blank && (r != px[f0] || g != px[f0 + 1] || bl != px[f0 + 2] || a != px[f0 + 3]) { blank = false }
+        }
+    }
+    let o = std.json.object()
+    o.push("width", ju(b.2))
+    o.push("height", ju(b.3))
+    o.push("mean_luma", jf(luma / count))
+    o.push("mean_alpha", jf(alpha / count))
+    o.push("clipped_pct", jf(if opaque == 0 { 0.0 } else { clipped.to_f64() / opaque.to_f64() * 100.0 }))
+    o.push("blank", jbool(blank))
+    .Ok(o.finish())
+}
+
+priv fn abs_diff(a: u8, b: u8) -> u64 { if a > b { (a - b).to_u64() } else { (b - a).to_u64() } }
+
+/// Compare `a` with `b` (b resized to a's size if needed); write the difference and a | b | diff.
+pub fn image_compare(a: str, b: str, diff_out: str, side_out: str, threshold: u64) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, Tick } {
+    let ia: image.Image = load_rgba(a)?
+    heard_stop()?
+    let ib0: image.Image = load_rgba(b)?
+    heard_stop()?
+    let w: u64 = ia.w.to_u64()
+    let h: u64 = ia.h.to_u64()
+    let resized: bool = ib0.w != ia.w || ib0.h != ia.h
+    let ib: image.Image = if resized {
+        image.resample(ib0, ia.w, ia.h, image.Filter.Bilinear) catch { e => return .Err(image_error(b, e)) }
+    } else { ib0 }
+    heard_stop()?
+    let n: u64 = w * h
+    let diff: Vec<u8> = Vec.filled(n * 4, 0u8)
+    let sum_sq: f64 = 0.0
+    let changed: u64 = 0
+    for i in 0..n {
+        if i & 0xfffff == 0 { heard_stop()? }
+        let worst: u64 = 0
+        for c in 0..4 {
+            let d: u64 = abs_diff(ia.pixels[i * 4 + c], ib.pixels[i * 4 + c])
+            sum_sq += (d * d).to_f64()
+            worst = std.num.max(worst, d)
+            if c < 3 { diff[i * 4 + c] = std.num.min(d * 4, 255).to_u8() }
+        }
+        diff[i * 4 + 3] = 255u8
+        if worst > threshold { changed += 1 }
+    }
+    let pixels: f64 = n.to_f64()
+    let rmse: f64 = (sum_sq / (pixels * 4.0)).sqrt()
+    let psnr: f64 = if rmse == 0.0 { 999.0 } else { 20.0 * (255.0 / rmse).log10() }
+    let side: Vec<u8> = Vec.filled(n * 12, 0u8)
+    for y in 0..h {
+        if y & 255 == 0 { heard_stop()? }
+        let row: u64 = y * w * 4
+        let out: u64 = y * w * 12
+        for k in 0..(w * 4) {
+            side[out + k] = ia.pixels[row + k]
+            side[out + w * 4 + k] = ib.pixels[row + k]
+            side[out + w * 8 + k] = diff[row + k]
+        }
+    }
+    save_png_in_round(image.Image { w: ia.w, h: ia.h, pixels: diff }, diff_out)?
+    heard_stop()?
+    save_png_in_round(image.Image { w: ia.w * 3, h: ia.h, pixels: side }, side_out)?
+    let o = std.json.object()
+    o.push("rmse", jf(rmse))
+    o.push("psnr", jf(psnr))
+    o.push("changed_pct", jf(changed.to_f64() / pixels * 100.0))
+    o.push("diff_path", jstr(diff_out))
+    o.push("path", jstr(side_out))
+    o.push("resized", jbool(resized))
+    .Ok(o.finish())
+}
+
+/// Write a copy of `src` whose longest side is at most `max_size` as PNG; returns its size.
+pub fn downscale_png(src: str, dst: str, max_size: u64) -> Result<(u64, u64), SumiError> needs { std.sys.Fs } {
+    if max_size == 0 { return .Err(e_validation("max_size must be at least 1")) }
+    let img: image.Image = load_rgba(src)?
+    let w: u64 = img.w.to_u64()
+    let h: u64 = img.h.to_u64()
+    let longest: u64 = std.num.max(w, h)
+    if longest <= max_size {
+        save_png(img, dst)?
+        return .Ok((w, h))
+    }
+    let scale: f64 = max_size.to_f64() / longest.to_f64()
+    let nw: u64 = std.num.max((w.to_f64() * scale).round().to_u64(), 1)
+    let nh: u64 = std.num.max((h.to_f64() * scale).round().to_u64(), 1)
+    let small: image.Image = image.resize(img, nw.to_u32(), nh.to_u32()) catch { e => return .Err(image_error(src, e)) }
+    save_png(small, dst)?
+    .Ok((nw, nh))
+}
+
+priv const JPEG_QUALITY: u32 = 85
+
+/// A picture to show a client: at most `max_side`, as PNG, or as JPEG when `lossy` allows it, the
+/// picture is opaque and the JPEG is less than half the size (photographs; drawings stay PNG).
+pub fn image_attachment(path: str, max_side: u64, lossy: bool) -> Result<(Vec<u8>, str), SumiError> needs { std.sys.Fs } {
+    let img: image.Image = load_rgba(path)?
+    let side: u64 = std.num.max(max_side, 1)
+    let w: u64 = img.w.to_u64()
+    let h: u64 = img.h.to_u64()
+    let longest: u64 = std.num.max(w, h)
+    if longest > side {
+        let scale: f64 = side.to_f64() / longest.to_f64()
+        let nw: u64 = std.num.max((w.to_f64() * scale).round().to_u64(), 1)
+        let nh: u64 = std.num.max((h.to_f64() * scale).round().to_u64(), 1)
+        img = image.resize(img, nw.to_u32(), nh.to_u32()) catch { e => return .Err(image_error(path, e)) }
+    }
+    let png: Vec<u8> = image.png_encode(img) catch { e => return .Err(image_error(path, e)) }
+    if lossy {
+        let opaque: bool = true
+        let i: u64 = 3
+        while i < img.pixels.len() {
+            if img.pixels[i] != 255u8 {
+                opaque = false
+                break
+            }
+            i += 4
+        }
+        if opaque {
+            let jpeg: Vec<u8> = image.jpeg_encode_420(img, JPEG_QUALITY) catch { e => return .Err(image_error(path, e)) }
+            if jpeg.len() * 2 < png.len() { return .Ok((jpeg, "image/jpeg")) }
+        }
+    }
+    .Ok((png, "image/png"))
+}

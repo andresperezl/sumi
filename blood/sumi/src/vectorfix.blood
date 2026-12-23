@@ -1,0 +1,398 @@
+namespace sumi
+
+// Rewrites of the scratch copy around what Inkscape's PDF, EPS and PS output gets wrong. The
+// document is never changed.
+
+priv const RASTER: str = "sumi-raster-mask"
+priv const VF_GRAPHICS: [str; 14] = ["g", "a", "svg", "use", "image", "text", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "flowRoot"]
+priv const VF_INSIDE: [str; 5] = ["clipPath", "mask", "pattern", "marker", "text"]
+
+pub struct VectorFixed {
+    /// The copy to export, when anything had to change.
+    pub text: Option<str> = .None
+    pub warnings: Vec<std.json.Value> = []
+    /// Bytes of bitmap the masks cost at 96 dpi: cairo keeps them all until the file is written.
+    pub mask_bytes: f64 = 0.0
+    pub masks: Vec<str> = []
+}
+
+/// What the rasterised masks are confined to.
+pub struct VectorFrame {
+    pub meta: svgdom.Meta
+    /// Visual bounds in page pixels by id.
+    pub boxes: Map<str, [f64; 4]>
+}
+
+priv fn vf_root(d: svgdom.Dom) -> u64 {
+    for k in d.nodes[0].kids { if d.nodes[k].kind == svgdom.ELEMENT { return k } }
+    svgdom.NONE
+}
+
+priv fn vf_local(d: svgdom.Dom, e: u64) -> str { svgdom.local_name(d, e) }
+
+priv fn in_graphics(n: str) -> bool {
+    for x in VF_GRAPHICS { if x == n { return true } }
+    false
+}
+
+/// Bounds in page pixels, with room for antialiasing.
+priv fn VectorFrame.px(f: VectorFrame, d: svgdom.Dom, e: u64) -> Option<[f64; 4]> {
+    let id: str = svgdom.attr(d, e, "id")?
+    let b: [f64; 4] = (try f.boxes.get(id)).ok()?
+    let mx: f64 = 2.0 + b[2] * 0.02
+    let my: f64 = 2.0 + b[3] * 0.02
+    .Some([b[0] - mx, b[1] - my, b[0] + b[2] + mx, b[1] + b[3] + my])
+}
+
+/// The same box in the user space of the element's parent, or None when it cannot be told.
+priv fn VectorFrame.user_area(f: VectorFrame, d: svgdom.Dom, e: u64) -> Option<[f64; 4]> {
+    let b: [f64; 4] = f.px(d, e)?
+    let (ux, uy): (f64, f64) = f.meta.units_per_px()
+    if (ux / uy - 1.0).abs() > 1e-3 { return .None }
+    let root: u64 = vf_root(d)
+    let t: svg.Transform = svg.tf_identity()
+    let up: Vec<u64> = svgdom.ancestors(d, e)
+    for i in 1..up.len() {
+        let a: u64 = up[i]
+        if a == root { break }
+        let name: str = vf_local(d, a)
+        if !(name == "g" || name == "a" || name == "switch") { return .None }
+        if svgdom.attr(d, a, "style") is .Some(s) { if s.contains("transform") { return .None } }
+        if svgdom.attr(d, a, "transform") is .Some(tv) {
+            t = svg.tf_mul(func_transform(parse_transform(tv)?), t)
+        }
+    }
+    if svgdom.attr(d, root, "transform") is .Some(_) { return .None }
+    let m: [f64; 6] = [t.a, t.b, t.c, t.d, t.e, t.f]
+    let det: f64 = m[0] * m[3] - m[1] * m[2]
+    if !det.is_finite() || det.abs() < 1e-12 { return .None }
+    let (ox, oy): (f64, f64) = if f.meta.has_view_box { (f.meta.view_box[0], f.meta.view_box[1]) } else { (0.0, 0.0) }
+    let r: [f64; 4] = [1.7976931348623157e308, 1.7976931348623157e308, -1.7976931348623157e308, -1.7976931348623157e308]
+    let corners: [[f64; 2]; 4] = [[b[0], b[1]], [b[2], b[1]], [b[0], b[3]], [b[2], b[3]]]
+    for c in corners {
+        let x0: f64 = ox + c[0] * ux - m[4]
+        let y0: f64 = oy + c[1] * uy - m[5]
+        let x: f64 = (m[3] * x0 - m[2] * y0) / det
+        let y: f64 = (m[0] * y0 - m[1] * x0) / det
+        r = [std.num.min(r[0], x), std.num.min(r[1], y), std.num.max(r[2], x), std.num.max(r[3], y)]
+    }
+    for v in r { if !v.is_finite() { return .None } }
+    .Some(r)
+}
+
+priv fn VectorFrame.bytes(f: VectorFrame, svg: str, d: svgdom.Dom, e: u64, confined: bool) -> f64 {
+    let (w, h): (f64, f64) = (f.meta.width_px, f.meta.height_px)
+    let b: [f64; 4] = if confined { f.px(d, e) ?? [0.0, 0.0, w, h] } else { [0.0, 0.0, w, h] }
+    if svg.contains("inkscape:page") { return (b[2] - b[0]) * (b[3] - b[1]) * 4.0 }
+    std.num.max(std.num.min(b[2], w) - std.num.max(b[0], 0.0), 0.0) * std.num.max(std.num.min(b[3], h) - std.num.max(b[1], 0.0), 0.0) * 4.0
+}
+
+priv fn href_of(svg: str, d: svgdom.Dom, e: u64) -> Option<str> {
+    for s in svgdom.attr_spans(svg, d, e) {
+        if s.name == "href" || s.name.ends_with(":href") { return .Some(s.value.clone()) }
+    }
+    .None
+}
+
+/// Elements to rasterise as a whole. Inkscape draws masks at 72 ppi otherwise, and applies the
+/// opacity of a group twice when something in it is filtered, which includes our own rasterising.
+priv fn raster_targets(svg: str, d: svgdom.Dom, sheet: Sheet) -> Vec<u64> {
+    let all: Vec<u64> = svgdom.elements(d)
+    let special: Set<u64> = Set.new()
+    for e in all { if sheet.has(d, e, "filter") || sheet.has(d, e, "mask") { special.insert(e) } }
+    let found: Vec<u64> = []
+    if special.len() == 0 { return found }
+    let by_id: Map<str, u64> = Map.new()
+    for e in all {
+        if svgdom.attr(d, e, "id") is .Some(id) { if !by_id.contains(id) { by_id.insert(id.clone(), e) } }
+    }
+    // What something special is in, also by way of <use>.
+    let holders: Set<u64> = Set.new()
+    let grown: bool = true
+    while grown {
+        grown = false
+        for e in all {
+            let used: bool = false
+            if vf_local(d, e) == "use" {
+                if href_of(svg, d, e) is .Some(h) {
+                    let t: str = h.trim().clone()
+                    if t.starts_with("#") {
+                        if (try by_id.get(t[1..t.len()].clone())).ok() is .Some(target) {
+                            used = special.contains(target) || holders.contains(target)
+                        }
+                    }
+                }
+            }
+            if special.contains(e) || used {
+                let up: Vec<u64> = svgdom.ancestors(d, e)
+                for i in 1..up.len() {
+                    if !holders.contains(up[i]) { holders.insert(up[i]); grown = true }
+                }
+                if used && !holders.contains(e) { holders.insert(e); grown = true }
+            }
+        }
+    }
+    let root: u64 = vf_root(d)
+    for e in all {
+        if !in_graphics(vf_local(d, e)) || e == root { continue }
+        let masked: bool = sheet.has(d, e, "mask")
+        let faint: bool = holders.contains(e) && sheet.opacity(d, e) is .Some(_) && !sheet.has(d, e, "filter")
+        if !masked && !faint { continue }
+        let inside: bool = false
+        let up: Vec<u64> = svgdom.ancestors(d, e)
+        for i in 1..up.len() {
+            let a: u64 = up[i]
+            let an: str = vf_local(d, a)
+            for x in VF_INSIDE { if x == an { inside = true } }
+            if sheet.has(d, a, "filter") || sheet.has(d, a, "mask") || found.contains(a) { inside = true }
+        }
+        if !inside { found.push(e) }
+    }
+    found
+}
+
+/// The document with an id on every element to rasterise, or None when there is none.
+pub fn name_rasterised(svg: str) -> Result<Option<str>, SumiError> needs { Tick } {
+    if !svg.contains("mask") && !svg.contains("filter") { return .Ok(.None) }
+    let d: svgdom.Dom = parse_checked(svg)?
+    let sheet0: Sheet = read_sheet(d)
+    if Tick.stopped() != 0 { return .Err(e_stopped(Tick.stopped())) }
+    let found: Vec<u64> = raster_targets(svg, d, sheet0)
+    if found.len() == 0 { return .Ok(.None) }
+    let lacking: Vec<u64> = []
+    for e in found { if svgdom.attr(d, e, "id") is .None { lacking.push(e) } }
+    if lacking.len() == 0 { return .Ok(.Some(svg.clone())) }
+    let named: str = svgdom.assign_ids(svg, lacking) catch { svgdom.DomError.Bad { message } => return .Err(e_validation(message)), svgdom.DomError.Stopped { reason } => return .Err(e_stopped(reason)) }
+    .Ok(.Some(named))
+}
+
+/// The value of property `name` as set on the element itself (style beats attribute).
+priv fn own_property(d: svgdom.Dom, e: u64, name: str) -> Option<str> {
+    if svgdom.attr(d, e, "style") is .Some(s) {
+        let decls: Vec<str> = std.text.split(s, ";")
+        let i: u64 = decls.len()
+        while i > 0 {
+            i -= 1
+            if (try std.text.split_once(decls[i], ":")).ok() is .Some(p) {
+                if p.before.trim() == name { return .Some(p.after.trim().clone()) }
+            }
+        }
+    }
+    svgdom.attr(d, e, name)
+}
+
+/// The attribute without a namespace prefix, with its place.
+priv fn plain_span(svg: str, d: svgdom.Dom, e: u64, name: str) -> Option<svgdom.AttrSpan> {
+    for s in svgdom.attr_spans(svg, d, e) { if s.name == name { return .Some(s.clone()) } }
+    .None
+}
+
+/// The value range of a span: inside the quotes.
+priv fn span_value(svg: str, s: svgdom.AttrSpan) -> (u64, u64) {
+    let v: [u8] = svg
+    let i: u64 = s.start
+    while i < s.end && v[i] != '"' && v[i] != '\'' { i += 1 }
+    (i + 1, s.end - 1)
+}
+
+priv fn vf_number(v: str) -> Option<f64> {
+    let t: str = v.trim().clone()
+    let n: str = if t.ends_with("px") { t[0..t.len() - 2].clone() } else { t }
+    (try std.num.parse_f64(n)).ok()
+}
+
+/// The element's name as written, prefix included.
+pub fn tag_as_written(svg: str, d: svgdom.Dom, e: u64) -> str {
+    let v: [u8] = svg
+    let a: u64 = d.nodes[e].at + 1
+    let z: u64 = a
+    while z < v.len() && !(v[z] == ' ' || v[z] == '\t' || v[z] == '\n' || v[z] == '\r' || v[z] == '/' || v[z] == '>') { z += 1 }
+    svg[a..z].clone()
+}
+
+/// Puts groups around elements.
+priv struct Wrapper {
+    /// Elements that are exported by id.
+    ids: Vec<str>
+    named: Set<str>
+    /// End tags, which go before whatever starts at the same place.
+    ends: Vec<svgdom.Edit>
+}
+
+priv fn Wrapper.wrap(mut w: Wrapper, svg: str, d: svgdom.Dom, e: u64, attrs: str, mut edits: Vec<svgdom.Edit>) {
+    let (start, end): (u64, u64) = svgdom.elem_range(d, e)
+    let tag: str = tag_as_written(svg, d, e)
+    let prefix: str = match (try tag.find(":")).ok() { .Some(i) => tag[0..i + 1].clone(), .None => "" }
+    let name: str = ""
+    // Whoever asks for the element by id has to get the group too.
+    if plain_span(svg, d, e, "id") is .Some(id) {
+        let asked: bool = w.ids.contains(id.value) || svg.contains("href=\"#${id.value}\"") || svg.contains("href='#${id.value}'")
+        if asked && !w.named.contains(id.value) {
+            w.named.insert(id.value.clone())
+            edits.push(svgdom.Edit { start: id.start, end: id.end, with: "" })
+            name = "id=\"${svgdom.xml_escape(id.value)}\" "
+        }
+    }
+    edits.push(svgdom.Edit { start, end: start, with: "<${prefix}g ${name}${attrs}>" })
+    w.ends.push(svgdom.Edit { start: end, end, with: "</${prefix}g>" })
+}
+
+/// Give the element itself full opacity, whatever rules say.
+pub fn make_opaque(svg: str, d: svgdom.Dom, e: u64, mut edits: Vec<svgdom.Edit>) {
+    let opaque: str = "opacity:1 !important"
+    match plain_span(svg, d, e, "style") {
+        .Some(a) => {
+            let (_vs, ve): (u64, u64) = span_value(svg, a)
+            edits.push(svgdom.Edit { start: ve, end: ve, with: ";${opaque}" })
+        },
+        .None => {
+            let at: u64 = d.nodes[e].at + 1 + tag_as_written(svg, d, e).len()
+            edits.push(svgdom.Edit { start: at, end: at, with: " style=\"${opaque}\"" })
+        },
+    }
+}
+
+priv fn move_into_transform(svg: str, d: svgdom.Dom, e: u64, x: f64, y: f64, mut edits: Vec<svgdom.Edit>) {
+    let old: Option<svgdom.AttrSpan> = plain_span(svg, d, e, "transform")
+    let before: str = match old { .Some(a) => a.value.clone(), .None => "" }
+    let value: str = svgdom.xml_escape("${before} translate(${num_plain(x)} ${num_plain(y)})")
+    let new: str = "transform=\"${value}\""
+    if old is .Some(a) {
+        let (vs, ve): (u64, u64) = span_value(svg, a)
+        edits.push(svgdom.Edit { start: vs, end: ve, with: value })
+        new = ""
+    }
+    for k in ["x", "y"] {
+        if plain_span(svg, d, e, k) is .Some(a) {
+            edits.push(svgdom.Edit { start: a.start, end: a.end, with: new })
+            new = ""
+        }
+    }
+}
+
+priv fn vf_warning(code: str, ids: Vec<str>, message: str) -> std.json.Value {
+    let w = std.json.object()
+    w.push("code", jstr(code))
+    w.push("ids", jstrs(ids))
+    w.push("message", jstr(message))
+    w.finish()
+}
+
+/// `paged`: the output is a PDF with one page per `inkscape:page`; otherwise those are ignored.
+pub fn vector_fix(svg: str, paged: bool, ids: Vec<str>, frame: Option<VectorFrame>) -> Result<VectorFixed, SumiError> needs { Tick } {
+    let filtered: bool = svg.contains("filter")
+    let out = VectorFixed {}
+    if !svg.contains("opacity") && !filtered && frame is .None && !svg.contains(":page") { return .Ok(out) }
+    let d: svgdom.Dom = parse_checked(svg)?
+    let edits: Vec<svgdom.Edit> = []
+    let sheet: Sheet = read_sheet(d)
+    if Tick.stopped() != 0 { return .Err(e_stopped(Tick.stopped())) }
+    let w = Wrapper { ids: ids.clone(), named: Set.new(), ends: [] }
+    let tspans: Vec<str> = []
+    let doubled: Vec<str> = []
+    let ignored: bool = false
+    let unfixed: bool = sheet.unsure
+    let lost: Vec<str> = []
+    if frame is .Some(f) {
+        if (try std.text.rfind(svg, "</")).ok() is .Some(end) {
+            let filters = std.text.Builder.new()
+            let largest: f64 = 0.0
+            let targets: Vec<u64> = raster_targets(svg, d, sheet)
+            for i in 0..targets.len() {
+                let n: u64 = targets[i]
+                let area: Option<[f64; 4]> = f.user_area(d, n)
+                let bytes: f64 = f.bytes(svg, d, n, area is .Some(_))
+                out.mask_bytes += bytes
+                largest = std.num.max(largest, bytes)
+                if svgdom.attr(d, n, "id") is .Some(id) { out.masks.push(id.clone()) }
+                let r: [f64; 4] = area ?? [-1e5, -1e5, 1e5, 1e5]
+                filters.push_str("<filter xmlns=\"http://www.w3.org/2000/svg\" id=\"${RASTER}${i}\" filterUnits=\"userSpaceOnUse\" x=\"${num_plain(r[0])}\" y=\"${num_plain(r[1])}\" width=\"${num_plain(r[2] - r[0])}\" height=\"${num_plain(r[3] - r[1])}\" color-interpolation-filters=\"sRGB\"><feOffset dx=\"0\" dy=\"0\"/></filter>")
+                w.wrap(svg, d, n, "filter=\"url(#${RASTER}${i})\"", mut edits)
+            }
+            // Measured: the one being drawn exists about four times over.
+            out.mask_bytes += 4.0 * largest
+            edits.push(svgdom.Edit { start: end, end, with: filters.finish() })
+        }
+    }
+    for n in svgdom.elements(d) {
+        let name: str = vf_local(d, n)
+        if name == "text" {
+            if sheet.opacity(d, n) is .Some(o) {
+                if o.positional {
+                    unfixed = true
+                    if svgdom.attr(d, n, "id") is .Some(id) { doubled.push(id.clone()) }
+                } else {
+                    make_opaque(svg, d, n, mut edits)
+                    w.wrap(svg, d, n, "style=\"opacity:${num_plain(o.value)}\"", mut edits)
+                }
+            }
+        }
+        // It has no effect in browsers and in Inkscape's own rendering, only in cairo's PDF.
+        if (name == "tspan" || name == "textPath") && sheet.opacity(d, n) is .Some(_) {
+            make_opaque(svg, d, n, mut edits)
+            ignored = true
+            let up: Vec<u64> = svgdom.ancestors(d, n)
+            let done: bool = false
+            for a in up {
+                if !done && vf_local(d, a) == "text" {
+                    done = true
+                    if svgdom.attr(d, a, "id") is .Some(id) { tspans.push(id.clone()) }
+                }
+            }
+        }
+        if name == "page" && pdf_is_inkscape_page(d, n) {
+            if !paged {
+                let (s, e): (u64, u64) = svgdom.elem_range(d, n)
+                edits.push(svgdom.Edit { start: s, end: e, with: "" })
+            } else {
+                match (plain_span(svg, d, n, "x"), plain_span(svg, d, n, "y")) {
+                    (.Some(x), .Some(y)) => {
+                        if vf_number(x.value) == .Some(0.0) && vf_number(y.value) == .Some(0.0) {
+                            // Inkscape gives a page at the origin the size of the whole canvas.
+                            let (vs, ve): (u64, u64) = span_value(svg, x)
+                            edits.push(svgdom.Edit { start: vs, end: ve, with: "0.000001" })
+                        }
+                    },
+                    _ => {},
+                }
+            }
+        }
+        if name == "use" && filtered {
+            let xs: Option<svgdom.AttrSpan> = plain_span(svg, d, n, "x")
+            let ys: Option<svgdom.AttrSpan> = plain_span(svg, d, n, "y")
+            if xs is .Some(_) || ys is .Some(_) {
+                let dx: Option<f64> = match xs { .Some(a) => vf_number(a.value), .None => .Some(0.0) }
+                let dy: Option<f64> = match ys { .Some(a) => vf_number(a.value), .None => .Some(0.0) }
+                match (dx, dy) {
+                    (.Some(x), .Some(y)) => {
+                        if !(x == 0.0 && y == 0.0) {
+                            let clipped: bool = match own_property(d, n, "clip-path") { .Some(v) => v != "none", .None => false }
+                            // clip-path and mask on the use would move with its transform.
+                            if !clipped && !sheet.has(d, n, "mask") {
+                                move_into_transform(svg, d, n, x, y, mut edits)
+                            } else if svgdom.attr(d, n, "id") is .Some(id) { lost.push(id.clone()) }
+                        }
+                    },
+                    _ => { if svgdom.attr(d, n, "id") is .Some(id) { lost.push(id.clone()) } },
+                }
+            }
+        }
+    }
+    if ignored {
+        let uniq: Vec<str> = []
+        for t in tspans { if uniq.len() == 0 || uniq[uniq.len() - 1] != t { uniq.push(t.clone()) } }
+        out.warnings.push(vf_warning("ignored_opacity", uniq, "opacity on a tspan has no effect, here as in previews and browsers; use fill-opacity and stroke-opacity."))
+    }
+    if unfixed {
+        out.warnings.push(vf_warning("pdf_opacity", doubled, "opacity that a <style> rule with >, +, ~, :first-child, @media or another unusual selector sets on text comes out twice as strong in PDF, EPS and PS; set it on the element or by class, or use fill-opacity."))
+    }
+    if lost.len() > 0 {
+        out.warnings.push(vf_warning("pdf_dropped_content", lost, "Inkscape omits filtered content inside a <use> placed with x/y from PDF, EPS and PS; place it with transform=\"translate(x y)\"."))
+    }
+    if edits.len() > 0 {
+        let all: Vec<svgdom.Edit> = w.ends.clone()
+        for e in edits { all.push(e.clone()) }
+        out.text = .Some(svgdom.apply_edits(svg, all))
+    }
+    .Ok(out)
+}

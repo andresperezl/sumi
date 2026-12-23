@@ -1,0 +1,496 @@
+namespace sumi
+
+pub const GIMP_OPEN_EXTENSIONS: [str; 13] = ["xcf", "xcf.gz", "png", "jpg", "jpeg", "webp", "tif", "tiff", "bmp", "gif", "psd", "ora", "exr"]
+
+/// "gimp" or "inkscape" from a file name; "" when neither opens it.
+pub fn backend_for_path(path: str) -> str {
+    let name: str = ascii_lower(file_name(path))
+    if name.ends_with(".svg") || name.ends_with(".svgz") { return "inkscape" }
+    for e in GIMP_OPEN_EXTENSIONS { if name.ends_with(".${e}") { return "gimp" } }
+    ""
+}
+
+/// The backend's settings, fixed for the daemon's life.
+pub struct BackendEnv {
+    pub layout: Layout
+    pub session: str
+    pub session_dir: str
+    pub gimp_binary: str
+    pub inkscape_binary: str = "/usr/bin/inkscape"
+    pub potrace_binary: str = "/usr/bin/potrace"
+    pub startup_timeout_ms: u64 = 60000
+    pub op_timeout_ms: u64 = 300000
+    pub host_tmp: str
+}
+
+pub fn backend_env(l: Layout, session: str) -> BackendEnv needs { std.sys.Env, std.sys.Fs, CSys, std.os.Libc, std.sys.ProcSys } {
+    BackendEnv {
+        layout: l.clone(),
+        session: session.clone(),
+        session_dir: l.session_dir(session),
+        gimp_binary: match std.sys.Env.var("SUMI_GIMP_BINARY") { .Some(b) if b.len() > 0 => b, _ => "/usr/bin/gimp-console" },
+        inkscape_binary: match std.sys.Env.var("SUMI_INKSCAPE_BINARY") { .Some(b) if b.len() > 0 => b, _ => "/usr/bin/inkscape" },
+        potrace_binary: match std.sys.Env.var("SUMI_POTRACE_BINARY") { .Some(b) if b.len() > 0 => b, _ => "/usr/bin/potrace" },
+        host_tmp: host_tmp_dir(l, session),
+    }
+}
+
+pub fn bridge_build_id() -> str {
+    let h: u64 = std.hash.FNV_BASIS
+    for f in bridge_files() {
+        for part in [f.0.clone(), f.1.clone()] {
+            h = std.hash.fnv1a_from(std.hash.fnv1a_from(h, std.bytes.of_str(part).view_of()), [0xffu8])
+        }
+    }
+    hex16(h)
+}
+
+/// Write the bridge files for this build once, atomically.
+pub fn materialize_bridge(env: BackendEnv) -> Result<str, SumiError> needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    let dir: str = env.layout.bridge_dir(bridge_build_id())
+    if is_file("${dir}/.complete") { return .Ok(dir) }
+    let parent: str = parent_dir(dir)
+    mkdirs(parent)?
+    let tmp: str = "${parent}/.tmp-${current_pid()}-${now_ns()}"
+    let ok: bool = true
+    for f in bridge_files() {
+        let p: str = "${tmp}/${f.0}"
+        if mkdirs(parent_dir(p)) is .Err(_) { ok = false }
+        std.sys.Fs.write(p, std.bytes.of_str(f.1)) catch { std.sys.IoError { .. } => { ok = false } }
+    }
+    std.sys.Fs.write("${tmp}/.complete", []) catch { std.sys.IoError { .. } => { ok = false } }
+    if !ok {
+        std.sys.Fs.remove_tree(tmp) catch { std.sys.IoError { .. } => {} }
+        return .Err(e_io("cannot write the GIMP bridge files into ${tmp}"))
+    }
+    let moved: bool = try { std.sys.Fs.rename(tmp, dir)?; true } catch { std.sys.IoError { .. } => false }
+    if !moved {
+        std.sys.Fs.remove_tree(tmp) catch { std.sys.IoError { .. } => {} }
+        if !is_file("${dir}/.complete") {
+            std.sys.Fs.remove_tree(dir) catch { std.sys.IoError { .. } => {} }
+            return .Err(e_io("cannot install the GIMP bridge files into ${dir}"))
+        }
+    }
+    .Ok(dir)
+}
+
+priv fn skipped_in_profile(name: str) -> bool { name == "tmp" || name == "CrashLog" || name.ends_with(".lock") }
+
+/// Copy a directory tree, links as links.
+pub fn copy_tree(from: str, to: str) -> Result<(), SumiError> needs { std.sys.Fs } {
+    mkdirs(to)?
+    let es: Vec<std.sys.DirEntry> = std.sys.Fs.list(from) catch { std.sys.IoError { kind, path } => return .Err(io_error(kind, path)) }
+    for e in es {
+        if skipped_in_profile(e.name) { continue }
+        let src: str = "${from}/${e.name}"
+        let dst: str = "${to}/${e.name}"
+        let st: std.sys.Stat = std.sys.Fs.lstat(src) catch { std.sys.IoError { kind, path } => return .Err(io_error(kind, path)) }
+        match st.kind {
+            .Dir => copy_tree(src, dst)?,
+            .Symlink => {
+                let t: str = std.sys.Fs.read_link(src) catch { std.sys.IoError { kind, path } => return .Err(io_error(kind, path)) }
+                std.sys.Fs.symlink(t, dst) catch { std.sys.IoError { kind, path } => return .Err(io_error(kind, path)) }
+            },
+            _ => {
+                let _n: u64 = std.sys.Fs.copy_file(src, dst) catch { std.sys.IoError { kind, path } => return .Err(io_error(kind, path)) }
+            },
+        }
+    }
+    .Ok(())
+}
+
+/// The profile seed, warmed by one GIMP start under a lock; true when this call made it.
+pub fn ensure_seed(env: BackendEnv, p: MemoryPolicy, mut g: GuardState, bridge_dir: str) -> Result<(str, bool), SumiError> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Unix, std.sys.Net, std.os.Libc, CSys, Tick } {
+    let l: Layout = env.layout
+    let seed: str = l.gimp_profile_seed()
+    if is_dir(seed) { return .Ok((seed, false)) }
+    mkdirs(l.root)?
+    let lock_path: str = "${l.root}/gimp-profile-seed.lock"
+    let fd: std.os.Fd = std.sys.Fs.open(lock_path, std.sys.OpenHow.ReadWriteCreate) catch { std.sys.IoError { kind, path } => return .Err(io_error(kind, path)) }
+    let deadline: u64 = std.sys.Clock.now() + env.startup_timeout_ms * 1000000
+    loop {
+        let got: bool = try { std.sys.Fs.lock(fd, std.os.FlockMode.ExclusiveNonBlocking)?; true } catch { std.sys.IoError { .. } => false }
+        if got { break }
+        if std.sys.Clock.now() >= deadline {
+            std.sys.Fs.close_quiet(move fd)
+            return .Err(e_host_unavailable("timed out waiting for the GIMP profile seed lock ${lock_path}"))
+        }
+        Tick.tick()
+        std.sys.Clock.sleep(std.time.millis(50))
+    }
+    let r: Result<(str, bool), SumiError> = make_seed(env, p, mut g, bridge_dir)
+    std.sys.Fs.close_quiet(move fd)
+    r
+}
+
+priv fn make_seed(env: BackendEnv, p: MemoryPolicy, mut g: GuardState, bridge_dir: str) -> Result<(str, bool), SumiError> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Unix, std.sys.Net, std.os.Libc, CSys, Tick } {
+    let l: Layout = env.layout
+    let seed: str = l.gimp_profile_seed()
+    if is_dir(seed) { return .Ok((seed, false)) }
+    let tmp: str = "${l.root}/gimp-profile-seed.tmp"
+    std.sys.Fs.remove_tree(tmp) catch { std.sys.IoError { .. } => {} }
+    mkdirs(tmp)?
+    let launched: Result<Host, SumiError> = host_launch(LaunchSpec {
+        reproducible: false, binary: env.gimp_binary.clone(), bridge_dir: bridge_dir.clone(), profile: tmp.clone(),
+        sock: "${l.root}/gimp-seed.sock", log: "${l.root}/gimp-seed.log", startup_timeout_ms: env.startup_timeout_ms,
+        host_tmp: "${l.root}/gimp-seed-tmp", data_home: l.host_data_home()?, scoped: p.scoped(), session_limit: p.session_limit,
+    })
+    let h: Host = match launched {
+        .Ok(h) => h,
+        .Err(e) => {
+            std.sys.Fs.remove_tree(tmp) catch { std.sys.IoError { .. } => {} }
+            return .Err(e)
+        },
+    }
+    h.shutdown(mut g, 5000)
+    std.sys.Fs.remove_tree("${l.root}/gimp-seed-tmp") catch { std.sys.IoError { .. } => {} }
+    let es: Vec<std.sys.DirEntry> = std.sys.Fs.list(tmp) catch { std.sys.IoError { .. } => [] }
+    for e in es {
+        if skipped_in_profile(e.name) {
+            let q: str = "${tmp}/${e.name}"
+            std.sys.Fs.remove_tree(q) catch { std.sys.IoError { .. } => remove_quiet(q) }
+        }
+    }
+    std.sys.Fs.rename(tmp, seed) catch { std.sys.IoError { kind, path } => return .Err(io_error(kind, path)) }
+    .Ok((seed, true))
+}
+
+pub fn install_profile(seed: str, dest: str, tile_cache: Option<u64>) -> Result<(), SumiError> needs { std.sys.Fs } {
+    if exists(dest) { std.sys.Fs.remove_tree(dest) catch { std.sys.IoError { kind, path } => return .Err(io_error(kind, path)) } }
+    if copy_tree(seed, dest) is .Err(e) {
+        return .Err(e_io("cannot copy the GIMP profile ${seed} to ${dest}: ${e.message}"))
+    }
+    if tile_cache is .Some(bytes) { append_text("${dest}/gimprc", "\n(tile-cache-size ${bytes / 1024}k)\n") }
+    .Ok(())
+}
+
+/// "xcf.gz", "jpg" for .jpeg, else the extension; None without one.
+pub fn format_of(path: Option<str>) -> Option<str> {
+    let .Some(p) = path else { return .None }
+    let name: str = ascii_lower(file_name(p))
+    if name.ends_with(".xcf.gz") { return .Some("xcf.gz") }
+    let ext: str = extension(name)
+    if ext.len() == 0 { return .None }
+    .Some(if ext == "jpeg" { "jpg" } else { ext })
+}
+
+pub fn strip_nulls(v: std.json.Value) -> std.json.Value {
+    if !jis_obj(v) { return v.clone() }
+    let o = std.json.object()
+    for k in jkeys(v) {
+        let x: std.json.Value = jat(v, k)
+        if !x.is_null() { o.push(k, strip_nulls(x)) }
+    }
+    o.finish()
+}
+
+pub fn meta_path(ckpt: str) -> str { "${ckpt}.meta.json" }
+
+/// Sibling name for writing a checkpoint that keeps its .xcf / .xcf.gz suffix.
+pub fn part_path(path: str) -> str {
+    let name: str = file_name(path)
+    let low: str = ascii_lower(name)
+    let part: str = if low.ends_with(".xcf.gz") { ".${name}.part.xcf.gz" } else if low.ends_with(".xcf") { ".${name}.part.xcf" } else { return path.clone() }
+    "${parent_dir(path)}/${part}"
+}
+
+/// A number written as serde writes `whole`: integral values without `.0`.
+pub fn whole(v: std.json.Value) -> std.json.Value {
+    match v.as_f64() { .Some(x) => if x.trunc() == x && x.abs() < 9e15 { ji(x.to_i64()) } else { jf(x) }, .None => v.clone() }
+}
+
+/// DocInfo in 0.4.1's field order, with sumi's path and format.
+pub fn doc_info_from(v: std.json.Value, doc_path: Option<str>) -> Result<std.json.Value, SumiError> {
+    if !jis_obj(v) || jget_str(v, "backend") is .None { return .Err(e_host("bridge returned a malformed DocInfo: ${short(v)}")) }
+    let o = std.json.object()
+    o.push("backend", jat(v, "backend"))
+    o.push("path", jopt_str(doc_path))
+    o.push("format", jopt_str(format_of(doc_path)))
+    o.push("width", whole(jat(v, "width")))
+    o.push("height", whole(jat(v, "height")))
+    o.push("units", jat(v, "units"))
+    o.push("resolution", match jget_f64(v, "resolution") { .Some(r) => jf(r), .None => jnull() })
+    o.push("items", jat(v, "items"))
+    let extra: std.json.Value = jat(v, "extra")
+    if !extra.is_null() { o.push("extra", extra) }
+    let warnings: std.json.Value = jat(v, "warnings")
+    if jitems(warnings).len() > 0 { o.push("warnings", warnings) }
+    .Ok(o.finish())
+}
+
+/// A supervised gimp-console process running the Python bridge.
+pub struct Gimp {
+    pub env: BackendEnv
+    pub host: Option<Host> = .None
+    /// not_started, running, crashed, stopped
+    pub state: str = "not_started"
+    pub died: Option<SumiError> = .None
+    pub version: Option<str> = .None
+    pub pid: Option<u64> = .None
+    pub doc_path: Option<str> = .None
+    pub reproducible: bool = false
+}
+
+pub fn Gimp.log(g: Gimp, line: str) needs { std.sys.Fs } {
+    append_text("${g.env.session_dir}/daemon.log", "[sumi-gimp] ${line}\n")
+}
+
+pub fn Gimp.drop_host(mut b: Gimp, mut g: GuardState, state: str) needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    let taken: Option<Host> = std.mem.replace(mut b.host, .None)
+    if taken is .Some(h) {
+        if state == "stopped" { h.shutdown(mut g, 5000) } else { h.kill_group() }
+    }
+    b.pid = .None
+    b.state = state.clone()
+    std.sys.Fs.remove_tree(b.env.host_tmp) catch { std.sys.IoError { .. } => {} }
+}
+
+pub fn Gimp.is_alive(mut b: Gimp) -> bool needs { std.sys.ProcSys } {
+    let taken: Option<Host> = std.mem.replace(mut b.host, .None)
+    match taken {
+        .Some(h) => {
+            let alive: bool = h.poll_alive()
+            b.host = .Some(h)
+            alive
+        },
+        .None => false,
+    }
+}
+
+pub fn Gimp.request(mut b: Gimp, mut g: GuardState, op: str, params: std.json.Value, timeout_ms: u64) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    let usable: bool = match b.host { .Some(h) => !h.dead, .None => false }
+    if !usable {
+        return .Err(if b.state == "crashed" {
+            b.died.clone() ?? e_host_crashed("GIMP is not running (it died earlier); the session must recover it")
+        } else { e_host_unavailable("GIMP has not been started for this session") })
+    }
+    let has: bool = match b.host {
+        .Some(h) => {
+            let f: bool = false
+            for o in h.ops { if o == op { f = true } }
+            f
+        },
+        .None => false,
+    }
+    if !has { return .Err(e_unsupported("bridge has no handler for ${op}")) }
+    let taken: Option<Host> = std.mem.replace(mut b.host, .None)
+    let r: Result<std.json.Value, SumiError> = match taken {
+        .Some(h) => {
+            let x: Result<std.json.Value, SumiError> = h.request(mut g, op, params, timeout_ms)
+            b.host = .Some(h)
+            x
+        },
+        .None => .Err(e_host_crashed("GIMP is not running")),
+    }
+    let dead: bool = match b.host { .Some(h) => h.dead, .None => true }
+    if dead {
+        b.host = .None
+        b.pid = .None
+        b.state = "crashed"
+        b.died = match r {
+            .Err(e) => .Some(SumiError { message: std.text.replace(e.message, "while running ${op}", "after the last command had finished"), ..e.clone() }),
+            .Ok(_) => .None,
+        }
+    }
+    r
+}
+
+pub fn Gimp.op(mut b: Gimp, mut g: GuardState, op: str, params: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    b.request(mut g, op, params, b.env.op_timeout_ms)
+}
+
+pub fn Gimp.start_host(mut b: Gimp, p: MemoryPolicy, mut g: GuardState) -> Result<(), SumiError> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Unix, std.sys.Net, std.os.Libc, CSys, Tick } {
+    mkdirs(b.env.session_dir)?
+    let bridge_dir: str = materialize_bridge(b.env)?
+    let seed: (str, bool) = ensure_seed(b.env, p, mut g, bridge_dir)?
+    let profile: str = b.env.layout.gimp_profile_dir(b.env.session)
+    install_profile(seed.0, profile, p.tile_cache(mut g))?
+    let h: Host = host_launch(LaunchSpec {
+        reproducible: b.reproducible, binary: b.env.gimp_binary.clone(), bridge_dir, profile,
+        sock: "${b.env.session_dir}/bridge.sock", log: "${b.env.session_dir}/gimp.log",
+        startup_timeout_ms: b.env.startup_timeout_ms, host_tmp: b.env.host_tmp.clone(),
+        data_home: b.env.layout.host_data_home()?, doc_limit: p.document_limit(b.env.host_tmp),
+        scoped: p.scoped(), session_limit: p.session_limit,
+    })?
+    if h.load_errors is .Some(errs) {
+        h.kill_group()
+        return .Err(e_host_unavailable("the GIMP bridge failed to import some of its modules").detail("load_errors", errs))
+    }
+    if !h.gimp_version.starts_with("3.2") { b.log("warning: GIMP ${h.gimp_version} is not the tested 3.2 series") }
+    b.version = .Some(h.gimp_version.clone())
+    b.pid = .Some(h.pid())
+    b.host = .Some(h)
+    b.state = "running"
+    .Ok(())
+}
+
+pub fn Gimp.start(mut b: Gimp, p: MemoryPolicy, mut g: GuardState) -> Result<(), SumiError> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Unix, std.sys.Net, std.os.Libc, CSys, Tick } {
+    if b.is_alive() { return .Ok(()) }
+    b.drop_host(mut g, "not_started")
+    b.doc_path = .None
+    b.start_host(p, mut g)
+}
+
+pub fn Gimp.shutdown(mut b: Gimp, mut g: GuardState) needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    b.drop_host(mut g, "stopped")
+    b.doc_path = .None
+}
+
+pub fn Gimp.recover(mut b: Gimp, p: MemoryPolicy, mut g: GuardState, ckpt: Option<str>) -> Result<Option<std.json.Value>, SumiError> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Unix, std.sys.Net, std.os.Libc, CSys, Tick } {
+    b.drop_host(mut g, "not_started")
+    b.doc_path = .None
+    b.start_host(p, mut g)?
+    let .Some(cp) = ckpt else { return .Ok(.None) }
+    if !is_file(cp) { return .Ok(.None) }
+    let doc_path: Option<str> = match read_text(meta_path(cp)) { .Some(t) => match jparse(t) { .Some(v) => jget_str(v, "doc_path"), .None => .None }, .None => .None }
+    let o = std.json.object()
+    o.push("path", jstr(cp))
+    let v: std.json.Value = b.op(mut g, "_doc.open", o.finish())?
+    b.doc_path = doc_path
+    .Ok(.Some(doc_info_from(v, b.doc_path)?))
+}
+
+pub fn Gimp.new_document(mut b: Gimp, mut g: GuardState, req: NewDocument) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    let params: std.json.Value = strip_nulls(jremove(req.to_json(), "units"))
+    let v: std.json.Value = b.op(mut g, "_doc.new", params)?
+    b.doc_path = .None
+    doc_info_from(v, .None)
+}
+
+pub fn Gimp.open(mut b: Gimp, mut g: GuardState, path: str, strict: bool) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    let o = std.json.object()
+    o.push("path", jstr(path))
+    o.push("strict", jbool(strict))
+    let v: std.json.Value = b.op(mut g, "_doc.open", o.finish())?
+    b.doc_path = .Some(path.clone())
+    doc_info_from(v, b.doc_path)
+}
+
+pub fn Gimp.doc_info(mut b: Gimp, mut g: GuardState) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    let v: std.json.Value = b.op(mut g, "_doc.info", jempty())?
+    doc_info_from(v, b.doc_path)
+}
+
+/// (path, bytes)
+pub fn Gimp.save(mut b: Gimp, mut g: GuardState, path: str) -> Result<u64, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    let o = std.json.object()
+    o.push("path", jstr(path))
+    let v: std.json.Value = b.op(mut g, "_doc.save", o.finish())?
+    b.doc_path = .Some(path.clone())
+    .Ok(jget_u64(v, "bytes") ?? 0)
+}
+
+/// The bridge's export answer as ExportResult fields: path, bytes, width, height, location, warnings.
+pub fn Gimp.export(mut b: Gimp, mut g: GuardState, path: str, format: str, options: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    let o = std.json.object()
+    o.push("path", jstr(path))
+    o.push("format", jstr(format))
+    o.push("options", if options.is_null() { jempty() } else { options.clone() })
+    let v: std.json.Value = b.op(mut g, "_doc.export", o.finish())?
+    let bytes: u64 = jget_u64(v, "bytes") ?? 0
+    if jget_bool(options, "animate") == .Some(true) {
+        gif_optimize(path)?
+        bytes = file_len(path)
+    }
+    let r = std.json.object()
+    r.push("path", jstr(path))
+    r.push("bytes", ju(bytes))
+    r.push("bytes_before", jnull())
+    r.push("width", jopt_u(jget_u64(v, "width")))
+    r.push("height", jopt_u(jget_u64(v, "height")))
+    if jget_str(v, "location") is .Some(l) { r.push("location", jstr(l)) }
+    let w: std.json.Value = jat(v, "warnings")
+    if jitems(w).len() > 0 { r.push("warnings", w) }
+    .Ok(r.finish())
+}
+
+/// (width, height) of the preview written to `path`.
+pub fn Gimp.preview(mut b: Gimp, mut g: GuardState, path: str, max_size: u64, area: Option<std.json.Value>, background: Option<str>, apart: bool) -> Result<(u64, u64), SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    let o = std.json.object()
+    o.push("path", jstr(path))
+    o.push("max_size", ju(max_size))
+    if area is .Some(r) { o.push("region", r.clone()) }
+    if background is .Some(bg) { o.push("background", jstr(bg)) }
+    o.push("apart", jbool(apart))
+    let v: std.json.Value = b.op(mut g, "_doc.preview", o.finish())?
+    let .Some(w) = jget_u64(v, "width") else { return .Err(e_host("preview result lacks 'width'")) }
+    let .Some(h) = jget_u64(v, "height") else { return .Err(e_host("preview result lacks 'height'")) }
+    .Ok((w, h))
+}
+
+pub fn Gimp.inspect(mut b: Gimp, mut g: GuardState, params: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    b.op(mut g, "_doc.inspect", params)
+}
+
+priv fn id_params(id: u64) -> std.json.Value {
+    let o = std.json.object()
+    o.push("id", ju(id))
+    o.finish()
+}
+
+pub fn Gimp.snapshot_take(mut b: Gimp, mut g: GuardState, id: u64) -> Result<(), SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    let _v: std.json.Value = b.op(mut g, "_snapshot.take", id_params(id))?
+    .Ok(())
+}
+
+pub fn Gimp.snapshot_restore(mut b: Gimp, mut g: GuardState, id: u64) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    let v: std.json.Value = b.op(mut g, "_snapshot.restore", id_params(id))?
+    doc_info_from(v, b.doc_path)
+}
+
+pub fn Gimp.snapshot_drop(mut b: Gimp, mut g: GuardState, id: u64) -> Result<(), SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    let _v: std.json.Value = b.op(mut g, "_snapshot.drop", id_params(id))?
+    .Ok(())
+}
+
+pub fn Gimp.snapshot_write(mut b: Gimp, mut g: GuardState, id: u64, path: str) -> Result<(), SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    let part: str = part_path(path)
+    let p: std.json.Value = jset(id_params(id), "path", jstr(part))
+    let _v: std.json.Value = b.op(mut g, "_snapshot.write", p)?
+    std.sys.Fs.rename(part, path) catch { std.sys.IoError { kind, path: q } => return .Err(io_error(kind, q)) }
+    .Ok(())
+}
+
+pub fn Gimp.snapshot_load(mut b: Gimp, mut g: GuardState, id: u64, path: str) -> Result<(), SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    let _v: std.json.Value = b.op(mut g, "_snapshot.load", jset(id_params(id), "path", jstr(path)))?
+    .Ok(())
+}
+
+/// undo_bytes, document_bytes, width, height[, layers]
+pub fn Gimp.weight(mut b: Gimp, mut g: GuardState) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    b.op(mut g, "_doc.weight", jempty())
+}
+
+pub fn Gimp.checkpoint_write(mut b: Gimp, mut g: GuardState, path: str) -> Result<(), SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    let part: str = part_path(path)
+    remove_quiet(part)
+    let o = std.json.object()
+    o.push("path", jstr(part))
+    let _v: std.json.Value = b.op(mut g, "_doc.save", o.finish())?
+    if part != path { std.sys.Fs.rename(part, path) catch { std.sys.IoError { kind, path: q } => return .Err(io_error(kind, q)) } }
+    let meta: str = meta_path(path)
+    let m = std.json.object()
+    m.push("doc_path", jopt_str(b.doc_path))
+    std.sys.Fs.write("${meta}.tmp", std.bytes.of_str(m.finish().encode())) catch { std.sys.IoError { kind, path: q } => return .Err(io_error(kind, q)) }
+    std.sys.Fs.rename("${meta}.tmp", meta) catch { std.sys.IoError { kind, path: q } => return .Err(io_error(kind, q)) }
+    .Ok(())
+}
+
+/// A gimp.* command; `deadline_ns` is the script's, if one runs.
+pub fn Gimp.call(mut b: Gimp, mut g: GuardState, cmd: str, params: std.json.Value, deadline_ns: Option<u64>) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    if !cmd.starts_with("gimp.") && !cmd.starts_with("_debug.") { return .Err(e_unsupported("${cmd} is not a gimp command")) }
+    let timeout_ms: u64 = match deadline_ns {
+        .Some(d) => {
+            let now: u64 = std.sys.Clock.now()
+            if d <= now { return .Err(e_timeout("the script deadline passed before ${cmd} could run")) }
+            std.num.max((d - now) / 1000000, 1)
+        },
+        .None => b.env.op_timeout_ms,
+    }
+    let v: std.json.Value = b.request(mut g, cmd, params, timeout_ms)?
+    if jeq(v, "backend", "gimp") && jhas(v, "path") && jhas(v, "format") {
+        v = jset(v, "path", jopt_str(b.doc_path))
+        v = jset(v, "format", jopt_str(format_of(b.doc_path)))
+    }
+    .Ok(v)
+}

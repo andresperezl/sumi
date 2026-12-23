@@ -1,0 +1,58 @@
+namespace sumi
+
+// Canaries: each fails the day a Psychoscript fault the documentation works around is fixed upstream.
+
+priv layer CanaryHost: ps.Host {
+    fn call(name: str, _args: Vec<ps.Value>) -> ps.Return { ps.Return.Fail { failure: ps.failure("HostFailure", "no ${name}") } }
+    fn decide(_d: ps.Decision) -> ps.Verdict { ps.Verdict.Allow }
+    fn derive(_d: ps.Derivation) -> ps.Derived { ps.Derived.Allow }
+    fn resolve(ns: str, _path: Vec<str>) -> ps.Resolved { ps.Resolved.Missing { failure: ps.failure("NotFound", "no ${ns}") } }
+    fn module(name: str) -> ps.ModuleSource { ps.ModuleSource.Missing { failure: ps.failure("ModuleNotFound", "no module ${name}") } }
+    fn fetch(_req: ps.FetchRequest) -> ps.FetchResponse { ps.FetchResponse.Unhandled }
+}
+
+/// How a run ended and how long it took.
+priv fn canary_run(code: str, heap: u64) -> (str, u64) needs { std.sys.Clock } {
+    let spec: ps.RunSpec = ps.run_spec_default()
+    spec.limits.timeout_ms = .Some(30000)
+    spec.limits.max_heap_bytes = .Some(heap)
+    let t0: u64 = std.sys.Clock.now()
+    let o: ps.Outcome = provide { CanaryHost, ps.InternalSecrets } { ps.run_pure(spec, ps.Script { name: "canary.js", code: code.clone() }) }
+    let ms: u64 = (std.sys.Clock.now() - t0) / 1000000
+    let how: str = match o.result {
+        ps.RunResult.Done { .. } => "done",
+        ps.RunResult.Failed { error } => error.kind.clone(),
+    }
+    (how, ms)
+}
+
+priv fn canary_hwm() -> u64 needs { std.sys.Fs } {
+    let t: str = read_text("/proc/self/status") ?? ""
+    for l in std.text.split(t, "\n") {
+        if l.starts_with("VmHWM:") {
+            let kb: u64 = 0
+            for b in std.bytes.of_str(l) { if b >= 48u8 && b <= 57u8 { kb = kb * 10 + (b - 48u8).to_u64() } }
+            return kb * 1024
+        }
+    }
+    0
+}
+
+priv fn canary_plus(n: u64) -> str { "let s = ''; for (let i = 0; i < ${n}; i++) s += 'abc<春'; return s.length" }
+
+priv fn canary_join(n: u64) -> str { "const a = []; for (let i = 0; i < ${n}; i++) a.push('abc<春'); return a.join('').length" }
+
+// The test's own process: its peak grows by what += holds; join needs a few MiB.
+test "Psychoscript open candidate: += onto text beyond ASCII is still quadratic (the skill advises join)" {
+    let heap: u64 = 512 * 1048576
+    let r: (bool, str) = provide { std.sys.Host } {
+        let j: (str, u64) = canary_run(canary_join(4000), heap)
+        let before: u64 = canary_hwm()
+        let p: (str, u64) = canary_run(canary_plus(4000), heap)
+        let grew: u64 = sat_sub(canary_hwm(), before) / 1048576
+        let seen: str = "+= ${p.0} in ${p.1} ms and +${grew} MiB, join ${j.0} in ${j.1} ms"
+        if j.0 != "done" || p.0 != "done" { std.r#test.fail_msg("the canary did not run: ${seen}") }
+        (p.1 > 20 * std.num.max(j.1, 1) || grew > 64, seen)
+    }
+    if !r.0 { std.r#test.fail_msg("+= onto text beyond ASCII is no longer quadratic: take the `+=` advice out of the skill and the candidate out of blood/patches/psychoscript/README.md (${r.1})") }
+}

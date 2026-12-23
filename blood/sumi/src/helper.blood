@@ -1,0 +1,56 @@
+namespace sumi
+
+/// How a helper program (fc-list, fc-match) ended.
+pub enum HelperEnd {
+    /// It exited; `cut` when its output passed the limit and it was killed for it.
+    Done { ok: bool, stdout: str, cut: bool }
+    TimedOut
+    Stopped { reason: u8 }
+    NotRun { why: str }
+}
+
+/// Runs a short helper with no input. It leads a process group of its own, and it and its group
+/// are killed when `timeout_ms` passes, when its output passes `max_out` or when the round is stopped.
+pub fn run_helper(program: str, args: Vec<str>, env: Vec<str>, timeout_ms: u64, max_out: u64) -> HelperEnd needs { std.sys.Process, std.sys.ProcSys, std.sys.Clock, Tick } {
+    let until: u64 = std.sys.Clock.now() + timeout_ms * 1_000_000
+    let cmd = std.sys.Command {
+        program: program.clone(), args: args.clone(), cwd: "/", env: .Some(env.clone()),
+        stdout: std.sys.Stream.Capture, stderr: std.sys.Stream.Null, timeout_ns: 0,
+    }
+    let opts = std.sys.SpawnOptions { stdin: std.sys.StdinMode.Null, stdout: std.sys.Stream.Capture, stderr: std.sys.Stream.Null, own_group: true, reset_sigpipe: true }
+    let c: std.sys.IoChild = std.sys.spawn_io(cmd, opts) catch {
+        std.sys.IoError { kind, .. } => return .NotRun { why: io_kind_text(kind) }
+    }
+    let pid: u64 = c.pid().to_u64()
+    let out = std.bytes.Bytes.new()
+    let out_done: bool = false
+    let end: HelperEnd = .TimedOut
+    loop {
+        let r: u8 = Tick.stopped()
+        if r != STOP_NONE { end = .Stopped { reason: r }; break }
+        if std.sys.Clock.now() >= until { end = .TimedOut; break }
+        if !out_done {
+            match (try c.read_stdout_within(mut out, 10_000_000u64)) {
+                .Ok(n) => if n == 0 { out_done = true },
+                .Err(std.sys.IoError { kind, .. }) => if !(kind is std.sys.IoKind.TimedOut || kind is std.sys.IoKind.WouldBlock) { out_done = true },
+            }
+            if out.len() > max_out {
+                end = .Done { ok: true, stdout: std.text.from_utf8_lossy(out.view_of()[0..max_out]), cut: true }
+                break
+            }
+        }
+        if out_done {
+            match (try c.wait_within(10_000_000u64)) {
+                .Ok(.Some(x)) => {
+                    end = .Done { ok: x is std.sys.Exit.Code { code: 0u8 }, stdout: std.text.from_utf8_lossy(out.view_of()), cut: false }
+                    break
+                },
+                .Ok(.None) => {},
+                .Err(std.sys.IoError { kind, .. }) => { end = .NotRun { why: "waiting for it: ${io_kind_text(kind)}" }; break },
+            }
+        }
+    }
+    kill_group(pid)
+    std.sys.IoChild.abort(move c)
+    end
+}

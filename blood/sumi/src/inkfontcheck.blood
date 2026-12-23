@@ -1,0 +1,579 @@
+namespace sumi
+
+// A `font-family` that is not installed is replaced without a word. Found by parsing alone, with a
+// small cascade: style attribute, simple stylesheet selectors, presentation attribute.
+
+priv const MAX_FONT_IDS: u64 = 20
+priv const MAX_STACKS: u64 = 10
+priv const MAX_RULES: u64 = 2000
+priv const MAX_GLYPHS: u64 = 12
+priv const MATCH_TIMEOUT_MS: u64 = 3000
+priv const GENERIC: [str; 18] = ["serif", "sans-serif", "sans", "monospace", "mono", "cursive", "fantasy", "system-ui", "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded", "math", "emoji", "fangsong", "inherit", "initial", "unset"]
+
+/// One requested stack that is not drawn as asked.
+pub struct FontMiss {
+    pub stack: str
+    pub family: str
+    pub drawn: Option<str> = .None
+    /// Ids naming where it was declared.
+    pub ids: Vec<str> = []
+    /// Ids of the texts using it, their ancestors and descendants.
+    pub related: Vec<str> = []
+    /// `glyph_fallback`: the characters and what draws each (None: not known).
+    pub glyphs: bool = false
+    pub weight: u64 = 400
+    pub style: str = "normal"
+    pub chars: Vec<u32> = []
+    pub by: Vec<Option<str>> = []
+}
+
+pub fn FontMiss.hit(m: FontMiss, only: Option<Vec<str>>) -> bool {
+    match only {
+        .None => true,
+        .Some(ids) => {
+            for i in ids { if m.related.contains(i) { return true } }
+            false
+        },
+    }
+}
+
+priv fn font_warning(code: str, ids: Vec<str>, message: str) -> std.json.Value {
+    let w = std.json.object()
+    w.push("code", jstr(code))
+    w.push("ids", jstrs(ids))
+    w.push("message", jstr(message))
+    w.finish()
+}
+
+priv fn hex_code(c: u32) -> str {
+    let digits: str = "0123456789ABCDEF"
+    let out: Vec<str> = []
+    let n: u32 = c
+    while n > 0 || out.len() < 4 {
+        let k: u64 = (n % 16).to_u64()
+        out.push(digits[k..k + 1].clone())
+        n = n / 16
+    }
+    let s = std.text.Builder.new()
+    s.push_str("U+")
+    let i: u64 = out.len()
+    while i > 0 { i -= 1; s.push_str(out[i]) }
+    s.finish()
+}
+
+pub fn FontMiss.warning(m: FontMiss, named: bool) -> std.json.Value {
+    let ids: Vec<str> = if named { m.ids.clone() } else { [] }
+    if m.glyphs { return m.fallback_warning(ids) }
+    let drawn: str = match m.drawn { .Some(d) => "drawn with '${d}'", .None => "which font is drawn instead could not be found out; it is asked again next time" }
+    let stack: str = if m.stack == m.family { "" } else { " (in '${m.stack}')" }
+    font_warning("missing_font", ids, "font-family '${m.family}'${stack} is not installed: ${drawn}. inkscape.font.list shows what is.")
+}
+
+priv fn FontMiss.fallback_warning(m: FontMiss, ids: Vec<str>) -> std.json.Value {
+    let families: Vec<Option<str>> = []
+    let groups: Vec<Vec<u32>> = []
+    for i in 0..m.chars.len() {
+        let at: Option<u64> = .None
+        for k in 0..families.len() { if at is .None && families[k] == m.by[i] { at = .Some(k) } }
+        match at {
+            .Some(k) => groups[k].push(m.chars[i]),
+            .None => { families.push(m.by[i].clone()); groups.push([m.chars[i]]) },
+        }
+    }
+    let list: Vec<str> = []
+    for k in 0..families.len() {
+        let shown = std.text.Builder.new()
+        let codes: Vec<str> = []
+        for c in groups[k] { shown.push_str(std.text.from_scalar(c)); codes.push(hex_code(c)) }
+        let by: str = match families[k] { .Some(f) => "'${f}'", .None => "a font not found out this time, asked again next time" }
+        list.push("'${shown.finish()}' (${std.text.join(codes, " ")}) by ${by}")
+    }
+    let more: str = if m.chars.len() >= MAX_GLYPHS { ", and maybe more" } else { "" }
+    font_warning("glyph_fallback", ids, "'${m.family}' (weight ${m.weight}, ${m.style}) has no glyph for some characters, so fontconfig draws them with other fonts: ${std.text.join(list, "; ")}${more}. Pick a family that has them, or list one after it in font-family.")
+}
+
+// ---- a small cascade
+
+priv struct Compound {
+    pub tag: Option<str> = .None
+    pub ids: Vec<str> = []
+    pub classes: Vec<str> = []
+    /// Reached from the compound before it with `>`.
+    pub child: bool = false
+}
+
+priv struct Rule {
+    pub selector: Vec<Compound>
+    pub body: str
+}
+
+priv fn next_mark(s: str, from: u64) -> u64 {
+    let v: [u8] = s
+    let i: u64 = from
+    while i < v.len() && v[i] != '.' && v[i] != '#' { i += 1 }
+    i
+}
+
+priv fn compound(s: str) -> Option<Compound> {
+    for bad in ["[", ":", "+", "~", "\\", "("] { if s.contains(bad) { return .None } }
+    let c: Compound = Compound {}
+    let at: u64 = next_mark(s, 0)
+    if at > 0 && s[0..at] != "*" { c.tag = .Some(s[0..at].clone()) }
+    let i: u64 = at
+    while i < s.len() {
+        let end: u64 = next_mark(s, i + 1)
+        let part: str = s[i + 1..end].clone()
+        if s[i..i + 1] == "." { c.classes.push(part) } else { c.ids.push(part) }
+        i = end
+    }
+    .Some(c)
+}
+
+/// Style rules outside at-rules; `css` has no comments.
+priv fn css_rules(css: str) -> Vec<Rule> {
+    let out: Vec<Rule> = []
+    let v: [u8] = css
+    let rest: u64 = 0
+    loop {
+        let open: u64 = rest
+        while open < v.len() && v[open] != '{' { open += 1 }
+        if open >= v.len() { return out }
+        let depth: u64 = 0
+        let close: u64 = open
+        let found: bool = false
+        while close < v.len() {
+            if v[close] == '{' { depth += 1 }
+            if v[close] == '}' { depth -= 1 }
+            if depth == 0 { found = true; break }
+            close += 1
+        }
+        if !found { return out }
+        let head: str = css[rest..open].clone()
+        let segs: Vec<str> = std.text.split(head, ";")
+        let prelude: str = std.text.trim(segs[segs.len() - 1])
+        let body: str = css[open + 1..close].clone()
+        rest = close + 1
+        if prelude.starts_with("@") || (!body.contains("font") && !body.contains("fill")) { continue }
+        for selector in std.text.split(prelude, ",") {
+            let parts: Vec<Compound> = []
+            let child: bool = false
+            let ok: bool = true
+            for token in std.text.split_whitespace(std.text.replace(selector, ">", " > ")) {
+                if token == ">" { child = true; continue }
+                match compound(token) {
+                    .Some(c) => {
+                        c.child = child
+                        child = false
+                        parts.push(c)
+                    },
+                    .None => { ok = false },
+                }
+            }
+            if ok && parts.len() > 0 && out.len() < MAX_RULES { out.push(Rule { selector: parts, body: body.clone() }) }
+        }
+    }
+    out
+}
+
+priv fn is_compound(d: svgdom.Dom, e: u64, c: Compound) -> bool {
+    if c.tag is .Some(t) { if svgdom.local_name(d, e) != t { return false } }
+    for i in c.ids { if svgdom.attr(d, e, "id") != .Some(i.clone()) { return false } }
+    for k in c.classes {
+        let .Some(v) = svgdom.attr(d, e, "class") else { return false }
+        if !std.text.split_whitespace(v).contains(k) { return false }
+    }
+    true
+}
+
+/// Whether `e` matches the first `n` compounds of `sel`.
+priv fn sel_matches(d: svgdom.Dom, e: u64, sel: Vec<Compound>, n: u64) -> bool {
+    if n == 0 { return true }
+    let last: Compound = sel[n - 1].clone()
+    if !is_compound(d, e, last) { return false }
+    if n == 1 { return true }
+    let up: Vec<u64> = svgdom.ancestors(d, e)
+    if last.child { return up.len() > 1 && sel_matches(d, up[1], sel, n - 1) }
+    for i in 1..up.len() { if sel_matches(d, up[i], sel, n - 1) { return true } }
+    false
+}
+
+priv fn is_digit_start(w: str) -> bool {
+    if w.len() == 0 { return false }
+    let c: u8 = std.bytes.of_str(w)[0]
+    (c >= '0' && c <= '9') || c == '.'
+}
+
+priv fn all_digits(w: str) -> bool {
+    for c in std.bytes.of_str(w) { if c < '0' || c > '9' { return false } }
+    true
+}
+
+priv fn strip_important(v: str) -> str {
+    let s: str = std.text.trim(v)
+    while s.ends_with("!important") { s = s[0..s.len() - 10].clone() }
+    std.text.trim(s)
+}
+
+/// The last value `declarations` give `property`; `font` sets the family too.
+priv fn declared(declarations: str, property: str) -> Option<str> {
+    let found: Option<str> = .None
+    for decl in std.text.split(declarations, ";") {
+        let kv: Vec<str> = std.text.split(decl, ":")
+        if kv.len() < 2 { continue }
+        let k: str = ascii_lower(std.text.trim(kv[0]))
+        let v: str = strip_important(decl[kv[0].len() + 1..decl.len()])
+        if k == property {
+            found = .Some(v)
+        } else if (property == "font-weight" || property == "font-style") && k == "font" {
+            // keywords and numbers before the size
+            let last: Option<str> = .None
+            for w in std.text.split_whitespace(v) {
+                if is_digit_start(w) && !(w.len() == 3 && all_digits(w)) { break }
+                let keep: bool = if property == "font-style" { w == "italic" || w == "oblique" || w == "normal" } else { w != "italic" && w != "oblique" && w != "small-caps" }
+                if keep { last = .Some(w.clone()) }
+            }
+            if last is .Some(_) { found = last }
+        } else if property == "font-family" && k == "font" {
+            // the family follows the size
+            let words: Vec<str> = std.text.split_whitespace(v)
+            let at: Option<u64> = .None
+            for i in 0..words.len() { if at is .None && is_digit_start(words[i]) { at = .Some(i) } }
+            if at is .Some(i) {
+                let rest: Vec<str> = []
+                for j in i + 1..words.len() { rest.push(words[j].clone()) }
+                if rest.len() > 0 { found = .Some(std.text.join(rest, " ")) }
+            }
+        }
+    }
+    found
+}
+
+priv fn own_value(d: svgdom.Dom, e: u64, rules: Vec<Rule>, property: str) -> Option<str> {
+    let v: Option<str> = match svgdom.attr(d, e, "style") { .Some(s) => declared(s, property), .None => .None }
+    if v is .None {
+        let best: Option<str> = .None
+        let key: (u64, u64, u64) = (0, 0, 0)
+        for r in rules {
+            if !sel_matches(d, e, r.selector, r.selector.len()) { continue }
+            let .Some(value) = declared(r.body, property) else { continue }
+            let w: (u64, u64, u64) = (0, 0, 0)
+            for c in r.selector { w = (w.0 + c.ids.len(), w.1 + c.classes.len(), w.2 + if c.tag is .Some(_) { 1 } else { 0 }) }
+            // Later rules win ties.
+            let wins: bool = best is .None || w.0 > key.0 || (w.0 == key.0 && (w.1 > key.1 || (w.1 == key.1 && w.2 >= key.2)))
+            if wins { best = .Some(value); key = w }
+        }
+        v = best
+    }
+    if v is .None { v = svgdom.attr(d, e, property) }
+    match v { .Some(x) if x != "inherit" => .Some(x), _ => .None }
+}
+
+/// (declaring element, value) as inherited by `e`.
+priv fn inherited_value(d: svgdom.Dom, e: u64, rules: Vec<Rule>, property: str) -> Option<(u64, str)> {
+    for a in svgdom.ancestors(d, e) { if own_value(d, a, rules, property) is .Some(v) { return .Some((a, v)) } }
+    .None
+}
+
+priv fn painted(d: svgdom.Dom, e: u64, rules: Vec<Rule>) -> bool {
+    let vis: Option<(u64, str)> = inherited_value(d, e, rules, "visibility")
+    if vis is .Some(x) { if x.1 == "hidden" { return false } }
+    let fill: Option<(u64, str)> = inherited_value(d, e, rules, "fill")
+    let fill_none: bool = match fill { .Some(x) => x.1 == "none", .None => false }
+    let stroke: bool = match inherited_value(d, e, rules, "stroke") { .Some(x) => x.1 != "none", .None => false }
+    !fill_none || stroke
+}
+
+priv fn trim_quotes(s: str) -> str {
+    let a: u64 = 0
+    let z: u64 = s.len()
+    let v: [u8] = s
+    while a < z && (v[a] == '\'' || v[a] == '"') { a += 1 }
+    while z > a && (v[z - 1] == '\'' || v[z - 1] == '"') { z -= 1 }
+    s[a..z].clone()
+}
+
+priv fn stack_names(stack: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for f in std.text.split(stack, ",") {
+        let n: str = std.text.trim(trim_quotes(std.text.trim(f)))
+        if n.len() > 0 { out.push(n) }
+    }
+    out
+}
+
+priv fn is_generic(f: str) -> bool {
+    let l: str = ascii_lower(f)
+    for g in GENERIC { if g == l { return true } }
+    false
+}
+
+/// The family that was asked for and will not be drawn, if `stack` has one.
+priv fn absent(stack: Vec<str>, installed: Map<str, bool>) -> Option<str> {
+    if stack.len() == 0 { return .None }
+    let first: str = stack[0].clone()
+    // a later family named on purpose and installed is what the author settled for
+    if is_generic(first) { return .None }
+    for f in stack { if !is_generic(f) && installed.contains(ascii_lower(f)) { return .None } }
+    .Some(first)
+}
+
+/// fontconfig's answer for the stack, from the `fc-match` beside fc-list (sumi's own
+/// `sumi-fc-list` has `sumi-fc-match`).
+priv fn Inkscape.fc_match(b: Inkscape, stack: Vec<str>, extra: str, sorted: bool) -> Option<str> needs { std.sys.Process, Tick, std.sys.Clock, std.sys.ProcSys } {
+    let slash: u64 = (try std.text.rfind(b.fc_list, "/")).ok() ?? return .None
+    let name: str = b.fc_list[slash + 1..b.fc_list.len()].clone()
+    let stem: str = match (try std.text.rfind(name, ".")).ok() { .Some(k) if k > 0 => name[0..k].clone(), _ => name.clone() }
+    let own: bool = ascii_lower(stem) == "sumi-fc-list"
+    let binary: str = "${b.fc_list[0..slash + 1]}${if own { "sumi-fc-match" } else { "fc-match" }}"
+    if !binary.starts_with("/") { return .None }
+    // the names come from the document: escape what fontconfig's pattern syntax would read
+    let pattern: Vec<str> = []
+    for f in stack {
+        if pattern.len() == 8 { break }
+        let out = std.text.Builder.new()
+        let i: u64 = 0
+        let n: u64 = 0
+        while i < f.len() && n < 100 {
+            let dc: std.text.Decoded = std.text.decode_char(f, i)
+            let ch: str = f[i..i + dc.len].clone()
+            i += dc.len
+            if dc.c < 32 || (dc.c >= 0x7f && dc.c <= 0x9f) { continue }
+            n += 1
+            if ch == "\\" || ch == "-" || ch == ":" || ch == "," { out.push_str("\\") }
+            out.push_str(ch)
+        }
+        pattern.push(out.finish())
+    }
+    let args: Vec<str> = ["--format", "%{family[0]}\n"]
+    if sorted { args.push("-s") }
+    args.push("--")
+    args.push("${std.text.join(pattern, ",")}${extra}")
+    let limit: u64 = if sorted { 200_000 } else { 200 }
+    // a stop ends the round at its next look; the check just goes without this answer
+    let kept: str = match run_helper(binary, args, b.fc_env, MATCH_TIMEOUT_MS, limit) {
+        .Done { ok: _, stdout, cut: true } => match (try std.text.rfind(stdout, "\n")).ok() { .Some(k) => stdout[0..k + 1].clone(), .None => return .None },
+        .Done { ok: true, stdout, cut: false } => stdout,
+        _ => return .None,
+    }
+    if kept.len() == 0 { .None } else { .Some(kept) }
+}
+
+/// What fontconfig makes of the stack.
+priv fn Inkscape.substitute(mut b: Inkscape, stack: Vec<str>) -> Option<str> needs { std.sys.Process, Tick, std.sys.Clock, std.sys.ProcSys } {
+    let key: str = std.text.join(stack, "\n")
+    if b.font_matches.contains(key) { return b.font_matches.get_cloned(key) }
+    let got: str = b.fc_match(stack, "", false)?
+    let first: str = std.text.split(got, "\n")[0].clone()
+    b.font_matches.insert(key, first.clone())
+    .Some(first)
+}
+
+/// Every family fontconfig would try for the stack in order, then the rest of the system's.
+priv fn Inkscape.font_order(mut b: Inkscape, stack: Vec<str>, weight: u64, style: str) -> Option<Vec<str>> needs { std.sys.Process, Tick, std.sys.Clock, std.sys.ProcSys } {
+    let key: str = "${std.text.join(stack, "\n")}|${weight}|${style}"
+    // an answer is kept for the session; a lookup that did not answer is tried again next time
+    if b.font_orders.contains(key) { return b.font_orders.get_cloned(key) }
+    let slant: u64 = if style == "italic" { 100 } else if style == "oblique" { 110 } else { 0 }
+    let got: str = b.fc_match(stack, ":weight=${fc_weight(weight)}:slant=${slant}", true)?
+    let families: Vec<str> = []
+    for l in std.text.split(got, "\n") { if l.len() > 0 && !families.contains(l) { families.push(l.clone()) } }
+    b.font_orders.insert(key, families.clone())
+    .Some(families)
+}
+
+priv fn weight_of(value: Option<str>) -> u64 {
+    let .Some(v0) = value else { return 400 }
+    let v: str = std.text.trim(v0)
+    if v == "bold" || v == "bolder" { return 700 }
+    if v == "lighter" { return 300 }
+    match (try std.num.parse_f64(v)).ok() {
+        .Some(w) => std.num.min(std.num.max(w, 1.0), 1000.0).to_u64(),
+        .None => 400,
+    }
+}
+
+priv fn has_ancestor_named(d: svgdom.Dom, e: u64, name: str) -> bool {
+    for a in svgdom.ancestors(d, e) { if svgdom.local_name(d, a) == name { return true } }
+    false
+}
+
+priv fn first_id(d: svgdom.Dom, e: u64) -> Option<str> {
+    for a in svgdom.ancestors(d, e) { if svgdom.attr(d, a, "id") is .Some(i) { return .Some(i.clone()) } }
+    .None
+}
+
+priv fn note_where(mut m: FontMiss, id: Option<str>, d: svgdom.Dom, text: u64) {
+    if id is .Some(i) { if m.ids.len() < MAX_FONT_IDS && !m.ids.contains(i) { m.ids.push(i.clone()) } }
+    for a in svgdom.ancestors(d, text) { if svgdom.attr(d, a, "id") is .Some(i) { if !m.related.contains(i) { m.related.push(i.clone()) } } }
+    let below: Vec<u64> = svgdom.subtree_elements(d, text)
+    for k in 1..below.len() { if svgdom.attr(d, below[k], "id") is .Some(i) { if !m.related.contains(i) { m.related.push(i.clone()) } } }
+}
+
+/// Characters of the element's own text that its family does not have and a font outside the
+/// stack draws. When the author listed a generic family to fall back on, they asked for it and
+/// nothing is said.
+priv fn Inkscape.glyph_fallback(mut b: Inkscape, faces: Vec<Face>, installed: Map<str, bool>, rules: Vec<Rule>, d: svgdom.Dom, from: u64, text: u64, e: u64, stack: Vec<str>, mut out: Vec<FontMiss>) needs { std.sys.Process, Tick, std.sys.Clock, std.sys.ProcSys } {
+    for f in stack { if is_generic(f) { return } }
+    if has_ancestor_named(d, e, "defs") { return }
+    let weight: u64 = weight_of(match inherited_value(d, e, rules, "font-weight") { .Some(x) => .Some(x.1), .None => .None })
+    let style: str = match inherited_value(d, e, rules, "font-style") {
+        .Some(x) if x.1 == "italic" => "italic",
+        .Some(x) if x.1 == "oblique" => "oblique",
+        _ => "normal",
+    }
+    let named: Vec<str> = []
+    for f in stack { if installed.contains(ascii_lower(f)) { named.push(f.clone()) } }
+    if named.len() == 0 { return }
+    let chosen: Vec<Face> = []
+    for f in named { if pick_face(faces, f, weight, style) is .Some(i) { chosen.push(faces[i].clone()) } }
+    let lacking: Vec<u32> = []
+    let s: str = own_chars(d, e)
+    let i: u64 = 0
+    while i < s.len() {
+        let dc: std.text.Decoded = std.text.decode_char(s, i)
+        let c: u32 = dc.c
+        i += dc.len
+        let emoji: bool = c >= 0x1f000 && c <= 0x1faff
+        if font_ignorable(c) || emoji || lacking.contains(c) || lacking.len() >= MAX_GLYPHS { continue }
+        let has: bool = false
+        for f in chosen { if f.has(c) { has = true } }
+        if !has { lacking.push(c) }
+    }
+    if lacking.len() == 0 { return }
+    let order: Option<Vec<str>> = b.font_order(stack, weight, style)
+    let lower_named: Vec<str> = []
+    for n in named { lower_named.push(ascii_lower(n)) }
+    let chars: Vec<u32> = []
+    let by: Vec<Option<str>> = []
+    for c in lacking {
+        let found: Option<Face> = .None
+        let family: Option<str> = .None
+        if order is .Some(o) {
+            for f in o {
+                if found is .Some(_) { break }
+                if lower_named.contains(ascii_lower(f)) { continue }
+                if pick_face(faces, f, weight, style) is .Some(k) { if faces[k].has(c) { found = .Some(faces[k].clone()); family = .Some(f.clone()) } }
+            }
+        }
+        match found {
+            // a colour font draws it: `invisible_glyphs` has that
+            .Some(face) => if !face.color { chars.push(c); by.push(family) },
+            // nothing draws it as such: not this warning's business
+            .None => if order is .None { chars.push(c); by.push(.None) },
+        }
+    }
+    if chars.len() == 0 { return }
+    let joined: str = "${std.text.join(stack, ", ")}|${weight}|${style}"
+    let at: Option<u64> = .None
+    for k in 0..out.len() { if at is .None && out[k].stack == joined { at = .Some(k) } }
+    let k: u64 = match at {
+        .Some(k) => k,
+        .None => {
+            if out.len() >= MAX_STACKS { return }
+            out.push(FontMiss { stack: joined, family: named[0].clone(), glyphs: true, weight, style })
+            out.len() - 1
+        },
+    }
+    for j in 0..chars.len() {
+        if out[k].chars.len() < MAX_GLYPHS && !out[k].chars.contains(chars[j]) {
+            out[k].chars.push(chars[j])
+            out[k].by.push(by[j].clone())
+        }
+    }
+    let id: Option<str> = match first_id(d, e) { .Some(i) => .Some(i), .None => svgdom.attr(d, from, "id") }
+    note_where(mut out[k], id, d, text)
+}
+
+priv fn strip_comments(css: str) -> str {
+    let out = std.text.Builder.new()
+    let rest: str = css.clone()
+    loop {
+        let .Some(at) = (try rest.find("/*")).ok() else { break }
+        out.push_str(rest[0..at])
+        let after: str = rest[at + 2..rest.len()].clone()
+        rest = match (try after.find("*/")).ok() { .Some(k) => after[k + 2..after.len()].clone(), .None => "" }
+    }
+    out.push_str(rest)
+    out.finish()
+}
+
+/// Stacks of the drawn text of `d` that will be substituted. Empty without a font listing.
+pub fn Inkscape.missing_fonts(mut b: Inkscape, d: svgdom.Dom) -> Vec<FontMiss> needs { std.sys.Process, Tick, std.sys.Clock, std.sys.ProcSys } {
+    let sheets: Vec<str> = []
+    for e in svgdom.elements(d) { if svgdom.local_name(d, e) == "style" { sheets.push(own_chars(d, e)) } }
+    let css: str = strip_comments(std.text.join(sheets, "\n"))
+    let mentions: bool = css.contains("font")
+    if !mentions {
+        for e in svgdom.elements(d) {
+            if svgdom.attr(d, e, "font-family") is .Some(_) { mentions = true; break }
+            if svgdom.attr(d, e, "style") is .Some(s) { if s.contains("font") { mentions = true; break } }
+        }
+    }
+    if !mentions { return [] }
+    let faces: Vec<Face> = match b.installed_fonts() { .Ok(f) => f, .Err(_) => return [] }
+    let installed: Map<str, bool> = Map.new()
+    for f in faces { for n in f.families { installed.insert(ascii_lower(n), true) } }
+    let rules: Vec<Rule> = css_rules(css)
+    let out: Vec<FontMiss> = []
+    let seen: Map<u64, bool> = Map.new()
+    let all: Vec<u64> = []
+    tc_walk(d, 0, mut all)
+    for n in all {
+        if !is_chars(d, n) { continue }
+        let e: u64 = d.nodes[n].parent
+        if e == svgdom.NONE || d.nodes[e].kind != svgdom.ELEMENT { continue }
+        let text: u64 = svgdom.NONE
+        for a in svgdom.ancestors(d, e) { if text == svgdom.NONE && is_text_el(d, a) { text = a } }
+        if text == svgdom.NONE { continue }
+        let tag: str = svgdom.local_name(d, e)
+        if std.text.trim(d.nodes[n].data).len() == 0 || tag == "title" || tag == "desc" || seen.contains(e) || display_hidden(d, e) { continue }
+        seen.insert(e, true)
+        let .Some(found) = inherited_value(d, e, rules, "font-family") else { continue }
+        let from: u64 = found.0
+        let stack: Vec<str> = stack_names(found.1)
+        let .Some(family) = absent(stack, installed) else {
+            if painted(d, e, rules) { b.glyph_fallback(faces, installed, rules, d, from, text, e, stack, mut out) }
+            continue
+        }
+        if !painted(d, e, rules) { continue }
+        let joined: str = std.text.join(stack, ", ")
+        let at: Option<u64> = .None
+        for k in 0..out.len() { if at is .None && out[k].stack == joined { at = .Some(k) } }
+        let k: u64 = match at {
+            .Some(k) => k,
+            .None => {
+                if out.len() >= MAX_STACKS { continue }
+                out.push(FontMiss { stack: joined, family, drawn: b.substitute(stack) })
+                out.len() - 1
+            },
+        }
+        let id: Option<str> = match svgdom.attr(d, from, "id") { .Some(i) => .Some(i), .None => svgdom.attr(d, text, "id") }
+        note_where(mut out[k], id, d, text)
+    }
+    out
+}
+
+priv fn absent_of(s: str) -> Option<str> {
+    let installed: Map<str, bool> = Map.new()
+    installed.insert("noto sans", true)
+    installed.insert("liberation mono", true)
+    absent(stack_names(s), installed)
+}
+
+test "only a family that was asked for and is not drawn counts" {
+    assert(absent_of("Inter, sans-serif") == .Some("Inter"))
+    assert(absent_of("'Inter'") == .Some("Inter"))
+    for fine in ["sans-serif", "Sans", "noto sans", "Inter, 'Noto Sans', serif", "monospace, Inter"] { assert(absent_of(fine) is .None) }
+}
+
+test "stylesheets, attributes and inheritance decide the family" {
+    let d: svgdom.Dom = try { svgdom.dom_parse("<svg xmlns=\"http://www.w3.org/2000/svg\" font-family=\"A\"><g class=\"x y\" style=\"font: bold 12px/1.2 B, serif\"><text id=\"t\">a</text></g><g id=\"g\"><text class=\"c\">b</text></g></svg>")? } catch { _ => { assert(false); return } }
+    let rules: Vec<Rule> = css_rules("g > text.c { font-family: C } @media print { text { font-family: D } } #g .c{font-family:'E'}")
+    let got: Vec<str> = []
+    for e in svgdom.elements(d) { if svgdom.local_name(d, e) == "text" { got.push(match inherited_value(d, e, rules, "font-family") { .Some(x) => x.1.clone(), .None => "?" }) } }
+    assert(got == ["B, serif", "'E'"])
+    assert(declared("font: italic bold 12px serif", "font-weight") == .Some("bold"))
+    assert(declared("font: italic 300 12px serif", "font-style") == .Some("italic"))
+    assert(weight_of(.Some("300")) == 300 && weight_of(.Some("bolder")) == 700)
+    assert(hex_code(0xe9) == "U+00E9" && hex_code(0x1f319) == "U+1F319")
+}

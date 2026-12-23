@@ -1,0 +1,106 @@
+namespace sumi
+
+/// The host of a session's document: GIMP or Inkscape, by the document's kind.
+pub struct Backend {
+    pub ink_kind: bool = false
+    pub gimp: Gimp
+    pub ink: Inkscape
+}
+
+pub fn backend_new(env: BackendEnv, kind: str, reproducible: bool) -> Backend {
+    Backend { ink_kind: kind == "inkscape", gimp: Gimp { env: env.clone(), reproducible }, ink: Inkscape { env: env.clone(), reproducible } }
+}
+
+pub fn Backend.is_alive(mut b: Backend) -> bool needs { std.sys.ProcSys } { if b.ink_kind { b.ink.is_alive() } else { b.gimp.is_alive() } }
+pub fn Backend.binary(b: Backend) -> str { if b.ink_kind { b.ink.env.inkscape_binary.clone() } else { b.gimp.env.gimp_binary.clone() } }
+pub fn Backend.pid(b: Backend) -> Option<u64> { if b.ink_kind { b.ink.pid } else { b.gimp.pid } }
+pub fn Backend.version(b: Backend) -> Option<str> { if b.ink_kind { b.ink.version.clone() } else { b.gimp.version.clone() } }
+pub fn Backend.doc_path(b: Backend) -> Option<str> { if b.ink_kind { b.ink.doc_path.clone() } else { b.gimp.doc_path.clone() } }
+pub fn Backend.set_doc_path(mut b: Backend, p: Option<str>) { if b.ink_kind { b.ink.doc_path = p.clone() } else { b.gimp.doc_path = p.clone() } }
+pub fn Backend.set_reproducible(mut b: Backend, on: bool) { b.gimp.reproducible = on; b.ink.reproducible = on }
+
+pub fn Backend.start(mut b: Backend, p: MemoryPolicy, mut g: GuardState) -> Result<(), SumiError> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Unix, std.sys.Net, std.os.Libc, CSys, Tick } {
+    if b.ink_kind { b.ink.start(p, mut g) } else { b.gimp.start(p, mut g) }
+}
+
+pub fn Backend.shutdown(mut b: Backend, mut g: GuardState) needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    if b.ink_kind { b.ink.shutdown(mut g) } else { b.gimp.shutdown(mut g) }
+}
+
+pub fn Backend.recover(mut b: Backend, p: MemoryPolicy, mut g: GuardState, ckpt: Option<str>) -> Result<Option<std.json.Value>, SumiError> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Unix, std.sys.Net, std.os.Libc, CSys, Tick } {
+    if b.ink_kind { b.ink.recover(p, mut g, ckpt) } else { b.gimp.recover(p, mut g, ckpt) }
+}
+
+pub fn Backend.new_document(mut b: Backend, mut g: GuardState, req: NewDocument) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    if b.ink_kind { b.ink.new_document(mut g, req) } else { b.gimp.new_document(mut g, req) }
+}
+
+pub fn Backend.open(mut b: Backend, mut g: GuardState, path: str, strict: bool) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    if b.ink_kind { b.ink.open(mut g, path, strict) } else { b.gimp.open(mut g, path, strict) }
+}
+
+pub fn Backend.doc_info(mut b: Backend, mut g: GuardState) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    if b.ink_kind { b.ink.doc_info(mut g) } else { b.gimp.doc_info(mut g) }
+}
+
+pub fn Backend.save(mut b: Backend, mut g: GuardState, path: str) -> Result<u64, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    if b.ink_kind { b.ink.save(mut g, path) } else { b.gimp.save(mut g, path) }
+}
+
+pub fn Backend.export(mut b: Backend, mut g: GuardState, path: str, format: str, options: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    if b.ink_kind { b.ink.export(mut g, path, format, options) } else { b.gimp.export(mut g, path, format, options) }
+}
+
+/// `page` is for Inkscape documents only.
+pub fn Backend.preview(mut b: Backend, mut g: GuardState, path: str, max_size: u64, area: Option<std.json.Value>, page: Option<u64>, background: Option<str>, apart: bool) -> Result<PreviewOut, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    if b.ink_kind { return b.ink.preview(mut g, path, max_size, area, page, background, apart) }
+    let (width, height): (u64, u64) = b.gimp.preview(mut g, path, max_size, area, background, apart)?
+    .Ok(PreviewOut { width, height })
+}
+
+/// Warnings cheap enough after every round (a parse of the document), only when they differ
+/// from those returned last.
+pub fn Backend.round_warnings(mut b: Backend) -> Vec<std.json.Value> needs { std.sys.Fs, std.sys.Process, Tick, std.sys.Clock, std.sys.ProcSys } {
+    if b.ink_kind { b.ink.round_warnings() } else { [] }
+}
+
+/// Every warning a whole-document preview would give now, leaving what round_warnings reports next.
+pub fn Backend.check_warnings(mut b: Backend) -> Result<Vec<std.json.Value>, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    if b.ink_kind { b.ink.check_warnings() } else { .Ok([]) }
+}
+
+pub fn Backend.inspect(mut b: Backend, mut g: GuardState, params: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    if b.ink_kind { b.ink.inspect(mut g, params) } else { b.gimp.inspect(mut g, params) }
+}
+
+pub fn Backend.snapshot_take(mut b: Backend, mut g: GuardState, id: u64) -> Result<(), SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    if b.ink_kind { b.ink.snapshot_take(mut g, id) } else { b.gimp.snapshot_take(mut g, id) }
+}
+
+pub fn Backend.snapshot_restore(mut b: Backend, mut g: GuardState, id: u64) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    if b.ink_kind { b.ink.snapshot_restore(mut g, id) } else { b.gimp.snapshot_restore(mut g, id) }
+}
+
+pub fn Backend.snapshot_drop(mut b: Backend, mut g: GuardState, id: u64) -> Result<(), SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    if b.ink_kind { b.ink.snapshot_drop(mut g, id) } else { b.gimp.snapshot_drop(mut g, id) }
+}
+
+pub fn Backend.snapshot_write(mut b: Backend, mut g: GuardState, id: u64, path: str) -> Result<(), SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    if b.ink_kind { b.ink.snapshot_write(mut g, id, path) } else { b.gimp.snapshot_write(mut g, id, path) }
+}
+
+pub fn Backend.snapshot_load(mut b: Backend, mut g: GuardState, id: u64, path: str) -> Result<(), SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    if b.ink_kind { b.ink.snapshot_load(mut g, id, path) } else { b.gimp.snapshot_load(mut g, id, path) }
+}
+
+pub fn Backend.weight(mut b: Backend, mut g: GuardState) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    if b.ink_kind { b.ink.weight(mut g) } else { b.gimp.weight(mut g) }
+}
+
+pub fn Backend.checkpoint_write(mut b: Backend, mut g: GuardState, path: str) -> Result<(), SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    if b.ink_kind { b.ink.checkpoint_write(mut g, path) } else { b.gimp.checkpoint_write(mut g, path) }
+}
+
+pub fn Backend.call(mut b: Backend, mut g: GuardState, cmd: str, params: std.json.Value, deadline_ns: Option<u64>) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    if b.ink_kind { b.ink.call(mut g, cmd, params, deadline_ns) } else { b.gimp.call(mut g, cmd, params, deadline_ns) }
+}

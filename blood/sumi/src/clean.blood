@@ -1,0 +1,1005 @@
+namespace sumi
+
+// `doc.export clean`: rewrite an SVG without editor data, unused ids and excess digits, keeping
+// what it renders. The parsed tree is copied, pruned and printed again.
+
+priv const CLEAN_SVG_NS: str = "http://www.w3.org/2000/svg"
+priv const CLEAN_MAX_DEPTH: u64 = 256
+priv const C_EL: u8 = 1
+priv const C_TEXT: u8 = 3
+priv const C_PI: u8 = 7
+
+pub struct CleanOptions {
+    pub precision: u64
+    pub keep_ids: bool
+    /// Only the chosen elements were exported: what they do not use goes too.
+    pub isolated: bool
+}
+
+priv struct CAttr {
+    qname: str
+    /// Namespace URI.
+    ns: Option<str>
+    name: str
+    value: str
+}
+
+priv struct CDecl {
+    prefix: Option<str>
+    uri: str
+}
+
+priv struct CNode {
+    kind: u8
+    qname: str = ""
+    ns: Option<str> = .None
+    name: str = ""
+    /// Declarations made here.
+    decls: Vec<CDecl> = []
+    attrs: Vec<CAttr> = []
+    kids: Vec<u64> = []
+    /// A text node's text, or a processing instruction as written.
+    text: str = ""
+}
+
+priv struct CTree {
+    n: Vec<CNode> = []
+}
+
+priv fn CTree.is_svg(t: CTree, e: u64) -> bool {
+    match t.n[e].ns { .Some(n) => n == CLEAN_SVG_NS, .None => true }
+}
+
+priv fn CTree.attr(t: CTree, e: u64, name: str) -> Option<str> {
+    for a in t.n[e].attrs { if a.ns is .None && a.name == name { return .Some(a.value.clone()) } }
+    .None
+}
+
+priv fn CTree.elements(t: CTree, e: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for k in t.n[e].kids { if t.n[k].kind == C_EL { out.push(k) } }
+    out
+}
+
+/// `e` and every element inside it, in document order.
+priv fn CTree.subtree(t: CTree, e: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let stack: Vec<u64> = [e]
+    while stack.len() > 0 {
+        let n: u64 = stack[stack.len() - 1]
+        stack.truncate(stack.len() - 1)
+        out.push(n)
+        let kids: Vec<u64> = t.elements(n)
+        let i: u64 = kids.len()
+        while i > 0 { i -= 1; stack.push(kids[i]) }
+    }
+    out
+}
+
+priv fn CTree.text_of(t: CTree, e: u64) -> str {
+    let b = std.text.Builder.new()
+    for k in t.n[e].kids { if t.n[k].kind == C_TEXT { b.push_str(t.n[k].text) } }
+    b.finish()
+}
+
+priv fn is_editor(ns: str) -> bool { ns.contains("inkscape.org/namespaces") || ns.contains("sodipodi") }
+
+priv fn ns_is_editor(ns: Option<str>) -> bool { match ns { .Some(n) => is_editor(n), .None => false } }
+
+priv fn split_qname(q: str) -> (str, str) {
+    match (try std.text.split_once(q, ":")).ok() {
+        .Some(p) => (p.before.clone(), p.after.clone()),
+        .None => ("", q.clone()),
+    }
+}
+
+/// The default namespace in scope at `e`; None when there is none.
+priv fn default_ns(d: svgdom.Dom, e: u64) -> Option<str> {
+    let n: u64 = e
+    while n != svgdom.NONE && d.nodes[n].kind == svgdom.ELEMENT {
+        if svgdom.attr(d, n, "xmlns") is .Some(v) { return if v.len() > 0 { .Some(v) } else { .None } }
+        n = d.nodes[n].parent
+    }
+    .None
+}
+
+priv fn scope_ns(d: svgdom.Dom, e: u64, prefix: Option<str>) -> str {
+    if e == svgdom.NONE || d.nodes[e].kind != svgdom.ELEMENT { return "" }
+    match prefix {
+        .Some(p) => svgdom.prefix_ns(d, e, p) ?? "",
+        .None => default_ns(d, e) ?? "",
+    }
+}
+
+priv fn clean_read(d: svgdom.Dom, e: u64, mut t: CTree) -> u64 needs { Tick } {
+    let qname: str = d.nodes[e].name.clone()
+    let (prefix, local): (str, str) = split_qname(qname)
+    let ns: Option<str> = if prefix.len() > 0 { svgdom.prefix_ns(d, e, prefix) } else { default_ns(d, e) }
+    let parent: u64 = d.nodes[e].parent
+    let decls: Vec<CDecl> = []
+    let attrs: Vec<CAttr> = []
+    for i in 0..d.nodes[e].anames.len() {
+        let an: str = d.nodes[e].anames[i].clone()
+        let av: str = d.nodes[e].avals[i].clone()
+        if an == "xmlns" || an.starts_with("xmlns:") {
+            let p: Option<str> = if an == "xmlns" { .None } else { .Some(an[6..an.len()].clone()) }
+            if p == .Some("xml") { continue }
+            // xmlns="" undoes an inherited default namespace, and is kept only then.
+            if scope_ns(d, parent, p) == av { continue }
+            decls.push(CDecl { prefix: p, uri: av })
+            continue
+        }
+        let (ap, al): (str, str) = split_qname(an)
+        let ans: Option<str> = if ap.len() > 0 { svgdom.prefix_ns(d, e, ap) } else { .None }
+        attrs.push(CAttr { qname: an, ns: ans, name: al, value: av })
+    }
+    let id: u64 = t.n.len()
+    t.n.push(CNode { kind: C_EL, qname, ns, name: local, decls, attrs })
+    let kids: Vec<u64> = []
+    for k in d.nodes[e].kids {
+        let kind: u8 = d.nodes[k].kind
+        if kind == svgdom.ELEMENT {
+            // a stop: clean_svg drops the half-read tree
+            if Tick.stopped() != 0 { break }
+            kids.push(clean_read(d, k, mut t))
+        } else if kind == svgdom.TEXT || kind == svgdom.CDATA {
+            kids.push(t.n.len())
+            t.n.push(CNode { kind: C_TEXT, text: d.nodes[k].data.clone() })
+        } else if kind == svgdom.PI {
+            let v: str = d.nodes[k].data.clone()
+            kids.push(t.n.len())
+            t.n.push(CNode { kind: C_PI, text: if v.len() > 0 { "<?${d.nodes[k].name} ${v}?>" } else { "<?${d.nodes[k].name}?>" } })
+        }
+    }
+    t.n[id].kids = kids
+    id
+}
+
+// ---- what the document depends on
+
+priv struct Facts {
+    /// Text of the `<style>` elements, CSS escapes decoded, lower case.
+    css: str = ""
+    /// Elements may be looked up by id from code or a stylesheet we cannot see.
+    opaque_ids: bool = false
+    /// Selectors that depend on which siblings and children exist.
+    structural_css: bool = false
+}
+
+priv fn clean_hex(b: u8) -> Option<u32> {
+    if b >= 48 && b <= 57 { return .Some((b - 48).to_u32()) }
+    if b >= 97 && b <= 102 { return .Some((b - 87).to_u32()) }
+    if b >= 65 && b <= 70 { return .Some((b - 55).to_u32()) }
+    .None
+}
+
+priv fn facts(t: CTree, root: u64, pis: Vec<str>) -> Facts needs { Tick } {
+    let f = Facts {}
+    let css = std.text.Builder.new()
+    for e in t.subtree(root) {
+        if Tick.stopped() != 0 { break }
+        if t.n[e].name == "style" {
+            css.push_str(ascii_lower(css_unescape(t.text_of(e))))
+            css.push_str("\n")
+        }
+        if t.n[e].name == "script" { f.opaque_ids = true }
+        for a in t.n[e].attrs { if a.ns is .None && a.name.starts_with("on") { f.opaque_ids = true } }
+    }
+    f.css = css.finish()
+    let c: str = f.css.clone()
+    for p in pis { if p.starts_with("<?xml-stylesheet") { f.opaque_ids = true } }
+    if c.contains("[id") || c.contains("@import") { f.opaque_ids = true }
+    f.structural_css = c.contains("~") || c.contains(":nth") || c.contains(":first") || c.contains(":last") || c.contains(":only") || c.contains(":empty")
+    for s in std.text.split(c, "{") {
+        let parts: Vec<str> = std.text.split(s, "}")
+        if parts[parts.len() - 1].contains("+") { f.structural_css = true }
+    }
+    f
+}
+
+priv fn ref_part(c: u8) -> bool {
+    c >= 128 || (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == '-' || c == '_' || c == '.' || c == ':'
+}
+
+/// Every `#name` (and longer forms of it) in `s`: `url(#a)`, `href="#a"`, `#a.cls { }`.
+priv fn hash_refs(s: str, mut out: Vec<str>) {
+    let v: [u8] = s
+    for i in 0..v.len() {
+        if v[i] != '#' { continue }
+        let from: u64 = i + 1
+        let end: u64 = from
+        while end < v.len() && ref_part(v[end]) { end += 1 }
+        for j in from..end { if v[j] == '.' || v[j] == ':' { out.push(s[from..j].clone()) } }
+        out.push(s[from..end].clone())
+        // ids with unusual characters, as a whole url() or href
+        let near: u64 = std.num.min(v.len(), from + 256)
+        while near > from && near < v.len() && v[near] >= 128 && v[near] < 192 { near -= 1 }
+        let window: str = s[from..near].clone()
+        for close in [")", "\")", "')"] {
+            if (try window.find(close)).ok() is .Some(k) { out.push(s[from..from + k].clone()) }
+        }
+    }
+}
+
+priv fn add_refs(value: str, mut out: Vec<str>) {
+    if value.starts_with("data:") { return }
+    let decoded: str = css_unescape(value)
+    hash_refs(decoded, mut out)
+    let tr: str = decoded.trim().clone()
+    if tr.starts_with("#") { out.push(tr[1..tr.len()].clone()) }
+    if decoded.contains("%") { hash_refs(std.text.from_utf8_lossy(percent_decode_lenient(decoded).view_of()), mut out) }
+}
+
+priv const ARIA_REFS: [str; 8] = ["aria-labelledby", "aria-describedby", "aria-controls", "aria-owns", "aria-flowto", "aria-details", "aria-errormessage", "aria-activedescendant"]
+
+priv fn references_of(t: CTree, e: u64, mut out: Vec<str>) {
+    for a in t.n[e].attrs {
+        if a.name == "d" || a.name == "points" { continue }
+        add_refs(a.value, mut out)
+        let aria: bool = false
+        for x in ARIA_REFS { if x == a.name { aria = true } }
+        if aria {
+            for w in std.text.split_whitespace(a.value) { out.push(w.clone()) }
+        } else if a.name == "begin" || a.name == "end" {
+            // SMIL syncbase values: `id.click+1s; other.end`
+            for part0 in std.text.split(a.value, ";") {
+                let part: str = part0.trim().clone()
+                let pb: [u8] = part
+                for i in 0..pb.len() { if pb[i] == '.' { out.push(part[0..i].clone().replace("\\", "")) } }
+            }
+        }
+    }
+    if t.n[e].name == "style" { add_refs(t.text_of(e), mut out) }
+}
+
+priv fn to_set(v: Vec<str>) -> Set<str> {
+    let s: Set<str> = Set.new()
+    for x in v { s.insert(x.clone()) }
+    s
+}
+
+priv fn references(t: CTree, root: u64) -> Set<str> needs { Tick } {
+    let out: Vec<str> = []
+    for e in t.subtree(root) {
+        if Tick.stopped() != 0 { break }
+        references_of(t, e, mut out)
+    }
+    to_set(out)
+}
+
+priv fn any_id_referenced(t: CTree, e: u64, used: Set<str>) -> bool {
+    for k in t.subtree(e) { if t.attr(k, "id") is .Some(i) { if used.contains(i) { return true } } }
+    false
+}
+
+// ---- pruning
+
+/// Inkscape writes the two with slightly different rounding.
+priv fn same_place(origin: [Option<str>; 2], t: CTree, line: u64) -> bool {
+    let keys: [str; 2] = ["x", "y"]
+    for i in 0..2u64 {
+        let a: Option<Vec<f64>> = match origin[i] { .Some(v) => clean_numbers(v), .None => .None }
+        let b: Option<Vec<f64>> = match t.attr(line, keys[i]) { .Some(v) => clean_numbers(v), .None => .None }
+        match (a, b) {
+            (.Some(x), .Some(y)) => {
+                if x.len() != y.len() { return false }
+                for k in 0..x.len() { if (x[k] - y[k]).abs() >= 0.01 { return false } }
+            },
+            (.None, .None) => {},
+            _ => return false,
+        }
+    }
+    true
+}
+
+priv fn strip_editor_attrs(mut t: CTree, e: u64, f: Facts) needs { Tick } {
+    if Tick.stopped() != 0 { return }
+    let c: str = f.css.clone()
+    let keep_attrs: bool = c.contains("inkscape:") || c.contains("inkscape|") || c.contains("sodipodi:") || c.contains("sodipodi|")
+    let origin: [Option<str>; 2] = [t.attr(e, "x"), t.attr(e, "y")]
+    let preceded: bool = false
+    for k in t.elements(e) {
+        // Inkscape places such a line by its role, not its x/y; only a first line that
+        // repeats the text's position is safe without it.
+        let needs_role: bool = preceded || !same_place(origin, t, k)
+        preceded = true
+        if !keep_attrs {
+            let kept: Vec<CAttr> = []
+            for a in t.n[k].attrs {
+                let keep: bool = !ns_is_editor(a.ns) || (needs_role && a.name == "role" && a.value == "line")
+                    // text layout that Inkscape applies on load
+                    || a.name == "linespacing" || a.name == "layoutOptions"
+                if keep { kept.push(a.clone()) }
+            }
+            t.n[k].attrs = kept
+        }
+        strip_editor_attrs(mut t, k, f)
+    }
+}
+
+priv fn is_editor_data(t: CTree, e: u64) -> bool {
+    ns_is_editor(t.n[e].ns) || (t.is_svg(e) && t.n[e].name == "metadata")
+}
+
+/// References made by what stays when editor data is removed.
+priv fn references_outside_editor_data(t: CTree, e: u64, mut out: Vec<str>) needs { Tick } {
+    if Tick.stopped() != 0 { return }
+    references_of(t, e, mut out)
+    for c in t.elements(e) { if !is_editor_data(t, c) { references_outside_editor_data(t, c, mut out) } }
+}
+
+priv fn strip_editor_elements(mut t: CTree, e: u64, used: Set<str>) needs { Tick } {
+    if Tick.stopped() != 0 { return }
+    let kept: Vec<u64> = []
+    for c in t.n[e].kids {
+        if t.n[c].kind != C_EL || !is_editor_data(t, c) || any_id_referenced(t, c, used) { kept.push(c) }
+    }
+    t.n[e].kids = kept
+    for c in t.elements(e) { strip_editor_elements(mut t, c, used) }
+}
+
+priv fn prune_empty(mut t: CTree, e: u64, f: Facts, opts: CleanOptions, used: Set<str>) -> bool needs { Tick } {
+    if Tick.stopped() != 0 { return false }
+    let changed: bool = false
+    for c in t.elements(e) { if prune_empty(mut t, c, f, opts, used) { changed = true } }
+    if f.structural_css || t.n[e].name == "switch" { return changed }
+    let before: u64 = t.n[e].kids.len()
+    let kept: Vec<u64> = []
+    for c in t.n[e].kids {
+        if t.n[c].kind != C_EL || !t.is_svg(c) || !(t.n[c].name == "g" || t.n[c].name == "defs") { kept.push(c); continue }
+        let empty: bool = true
+        for k in t.n[c].kids { if !(t.n[k].kind == C_TEXT && t.n[k].text.trim().len() == 0) { empty = false } }
+        let id_kept: bool = match t.attr(c, "id") { .Some(i) => opts.keep_ids || f.opaque_ids || used.contains(i), .None => false }
+        // a filter paints even without content; ARIA makes an empty group meaningful
+        let paints: bool = false
+        let labelled: bool = false
+        if t.n[c].name == "g" {
+            if f.css.contains("filter") { paints = true }
+            for a in t.n[c].attrs { if a.name == "filter" || (a.name == "style" && a.value.contains("filter")) { paints = true } }
+        }
+        for a in t.n[c].attrs { if a.name == "role" || a.name.starts_with("aria-") { labelled = true } }
+        if !empty || id_kept || paints || labelled { kept.push(c) }
+    }
+    t.n[e].kids = kept
+    changed || t.n[e].kids.len() != before
+}
+
+priv const BY_REFERENCE: [str; 8] = ["linearGradient", "radialGradient", "meshgradient", "pattern", "clipPath", "mask", "marker", "filter"]
+priv const GLOBAL_ELEMENTS: [str; 7] = ["style", "script", "font", "font-face", "title", "desc", "set"]
+
+/// Elements that are drawn only where something refers to them, and anything in `defs`.
+priv fn removable(t: CTree, e: u64, in_defs: bool, isolated: bool) -> bool {
+    let name: str = t.n[e].name.clone()
+    let by_reference: bool = false
+    for x in BY_REFERENCE { if x == name { by_reference = true } }
+    // symbols and views are a library for others, unless only some elements were exported
+    let public: bool = name == "symbol" || name == "view"
+    // these work without being referred to by id
+    let global: bool = name.starts_with("animate")
+    for x in GLOBAL_ELEMENTS { if x == name { global = true } }
+    t.is_svg(e) && !global && (if public { isolated } else { in_defs || by_reference })
+}
+
+/// The removable elements in document order, and what keeps each alive.
+priv struct Definitions {
+    parent: Vec<Option<u64>> = []
+    /// How many removable elements each contains.
+    inside: Vec<u64> = []
+    refs: Vec<Vec<str>> = []
+    /// Which of them (None: none) hold each id.
+    ids: Map<str, Vec<Option<u64>>> = Map.new()
+    anchored: Vec<u64> = []
+    root_refs: Vec<str> = []
+}
+
+priv fn Definitions.collect(mut df: Definitions, t: CTree, e: u64, owner: Option<u64>, opts: CleanOptions) needs { Tick } {
+    if Tick.stopped() != 0 { return }
+    let refs: Vec<str> = []
+    if opts.isolated && t.n[e].name == "style" {
+        // a selector naming an id does not draw it
+        let parts: Vec<str> = std.text.split(t.text_of(e), "{")
+        for i in 1..parts.len() { add_refs(std.text.split(parts[i], "}")[0], mut refs) }
+    } else {
+        references_of(t, e, mut refs)
+    }
+    match owner {
+        .Some(n) => { for r in refs { df.refs[n].push(r.clone()) } },
+        .None => { for r in refs { df.root_refs.push(r.clone()) } },
+    }
+    if t.attr(e, "id") is .Some(id) {
+        let held: Vec<Option<u64>> = (try df.ids.get(id)).ok() ?? []
+        held.push(owner)
+        df.ids.insert(id.clone(), held)
+    }
+    if owner is .Some(n) {
+        let name: str = t.n[e].name.clone()
+        if (opts.keep_ids && t.attr(e, "id") is .Some(_)) || name == "style" || name == "script" || name == "font" || name == "font-face" {
+            df.anchored.push(n)
+        }
+    }
+    let in_defs: bool = t.is_svg(e) && t.n[e].name == "defs"
+    for c in t.elements(e) {
+        if removable(t, c, in_defs, opts.isolated) {
+            let n: u64 = df.parent.len()
+            df.parent.push(owner)
+            df.inside.push(0)
+            df.refs.push([])
+            df.collect(t, c, .Some(n), opts)
+            df.inside[n] = df.parent.len() - n - 1
+        } else {
+            df.collect(t, c, owner, opts)
+        }
+    }
+}
+
+/// Reachability from what is always drawn, so that cycles and chains among the dead go too.
+priv fn Definitions.alive(df: Definitions) -> Vec<bool> {
+    let alive: Vec<bool> = []
+    for _i in 0..df.parent.len() { alive.push(false) }
+    let queue: Vec<str> = df.root_refs.clone()
+    let marked: Vec<u64> = df.anchored.clone()
+    loop {
+        while marked.len() > 0 {
+            let n: u64 = marked[marked.len() - 1]
+            marked.truncate(marked.len() - 1)
+            while !alive[n] {
+                alive[n] = true
+                for r in df.refs[n] { queue.push(r.clone()) }
+                let .Some(up) = df.parent[n] else { break }
+                n = up
+            }
+        }
+        if queue.len() == 0 { break }
+        let id: str = queue[queue.len() - 1].clone()
+        queue.truncate(queue.len() - 1)
+        if (try df.ids.get(id)).ok() is .Some(held) {
+            for h in held { if h is .Some(k) { marked.push(k) } }
+        }
+    }
+    alive
+}
+
+priv fn sweep(mut t: CTree, e: u64, isolated: bool, alive: Vec<bool>, inside: Vec<u64>, at0: u64) -> (bool, u64) needs { Tick } {
+    if Tick.stopped() != 0 { return (false, at0) }
+    let in_defs: bool = t.is_svg(e) && t.n[e].name == "defs"
+    let changed: bool = false
+    let at: u64 = at0
+    let kept: Vec<u64> = []
+    for c in t.n[e].kids.clone() {
+        if t.n[c].kind != C_EL { kept.push(c); continue }
+        if removable(t, c, in_defs, isolated) {
+            let n: u64 = at
+            at += 1
+            if !alive[n] {
+                at += inside[n]
+                changed = true
+                continue
+            }
+        }
+        let (ch, next): (bool, u64) = sweep(mut t, c, isolated, alive, inside, at)
+        at = next
+        if ch { changed = true }
+        kept.push(c)
+    }
+    t.n[e].kids = kept
+    (changed, at)
+}
+
+priv fn prune_dead(mut t: CTree, root: u64, opts: CleanOptions) -> bool needs { Tick } {
+    let df = Definitions {}
+    df.collect(t, root, .None, opts)
+    let alive: Vec<bool> = df.alive()
+    sweep(mut t, root, opts.isolated, alive, df.inside, 0).0
+}
+
+/// What the document offers a selector.
+priv struct Names {
+    tags: Set<str>
+    classes: Set<str>
+    ids: Set<str>
+}
+
+priv fn is_combinator(c: u8) -> bool { c == 32 || c == 9 || c == 10 || c == 13 || c == 12 || c == '>' || c == '+' || c == '~' }
+
+/// False only when some part asks for a type, class or id that nothing has.
+priv fn Names.may_match(nm: Names, selector: str) -> bool {
+    if selector.contains("(") || selector.contains("[") || selector.contains("\"") || selector.contains("'") || selector.contains("|") { return true }
+    let v: [u8] = selector
+    let start: u64 = 0
+    for i in 0..v.len() + 1 {
+        if i < v.len() && !is_combinator(v[i]) { continue }
+        let compound0: str = selector[start..i].clone()
+        start = i + 1
+        let compound: str = std.text.split(compound0, ":")[0].clone()
+        let kind: u8 = ' '
+        let rest: str = compound
+        loop {
+            let rb: [u8] = rest
+            let end: u64 = 0
+            while end < rb.len() && rb[end] != '.' && rb[end] != '#' { end += 1 }
+            let name: str = rest[0..end].clone()
+            let found: bool = name.len() == 0 || (if kind == '.' { nm.classes.contains(name) } else if kind == '#' { nm.ids.contains(name) } else { name == "*" || nm.tags.contains(name) })
+            if !found { return false }
+            if end >= rb.len() { break }
+            kind = rb[end]
+            rest = rest[end + 1..rest.len()].clone()
+        }
+    }
+    true
+}
+
+/// `css` without the rules that cannot match; None to leave it as written.
+priv fn used_rules(css: str, nm: Names) -> Option<str> {
+    let plain = std.text.Builder.new()
+    let rest: str = css.clone()
+    while (try rest.find("/*")).ok() is .Some(at) {
+        plain.push_str(rest[0..at])
+        let after: str = rest[at + 2..rest.len()].clone()
+        let p: std.text.Pair = (try std.text.split_once(after, "*/")).ok()?
+        rest = p.after.clone()
+    }
+    plain.push_str(rest)
+    let text: str = plain.finish()
+    if text.contains("@") || text.contains("\\") { return .None }
+    let out = std.text.Builder.new()
+    let dropped: bool = false
+    let r: str = text
+    while r.trim().len() > 0 {
+        let a: std.text.Pair = (try std.text.split_once(r, "{")).ok()?
+        let b: std.text.Pair = (try std.text.split_once(a.after, "}")).ok()?
+        let prelude: str = a.before.clone()
+        let body: str = b.before.clone()
+        // braces inside strings or nested blocks would cut this wrongly
+        let quotes: u64 = 0
+        let bb: [u8] = body
+        for i in 0..bb.len() { if bb[i] == '"' { quotes += 1 } }
+        if body.contains("{") || quotes % 2 != 0 { return .None }
+        let any: bool = false
+        for s in std.text.split(prelude, ",") { if nm.may_match(s.trim()) { any = true } }
+        if any {
+            out.push_str(prelude)
+            out.push_str("{")
+            out.push_str(body)
+            out.push_str("}")
+        } else {
+            dropped = true
+        }
+        r = b.after.clone()
+    }
+    if dropped { .Some(out.finish().trim().clone()) } else { .None }
+}
+
+priv fn prune_css_in(mut t: CTree, e: u64, nm: Names) -> bool needs { Tick } {
+    if Tick.stopped() != 0 { return false }
+    let changed: bool = false
+    let kept: Vec<u64> = []
+    for c in t.n[e].kids.clone() {
+        if t.n[c].kind != C_EL { kept.push(c); continue }
+        if t.n[c].name != "style" {
+            if prune_css_in(mut t, c, nm) { changed = true }
+            kept.push(c)
+            continue
+        }
+        let .Some(css) = used_rules(t.text_of(c), nm) else { kept.push(c); continue }
+        changed = true
+        let keep: bool = css.len() > 0
+        let k: u64 = t.n.len()
+        t.n.push(CNode { kind: C_TEXT, text: css })
+        t.n[c].kids = [k]
+        if keep { kept.push(c) }
+    }
+    t.n[e].kids = kept
+    changed
+}
+
+priv fn prune_css(mut t: CTree, root: u64) -> bool needs { Tick } {
+    let nm = Names { tags: Set.new(), classes: Set.new(), ids: Set.new() }
+    for e in t.subtree(root) {
+        nm.tags.insert(t.n[e].name.clone())
+        if t.attr(e, "class") is .Some(c) { for w in std.text.split_whitespace(c) { nm.classes.insert(w.clone()) } }
+        if t.attr(e, "id") is .Some(i) { nm.ids.insert(i.clone()) }
+    }
+    prune_css_in(mut t, root, nm)
+}
+
+priv fn strip_ids(mut t: CTree, e: u64, used: Set<str>) needs { Tick } {
+    if Tick.stopped() != 0 { return }
+    // symbols and views exist to be referenced, often from other files
+    let name: str = t.n[e].name.clone()
+    if !(name == "symbol" || name == "view") {
+        let kept: Vec<CAttr> = []
+        for a in t.n[e].attrs { if !(a.ns is .None && a.name == "id" && !used.contains(a.value)) { kept.push(a.clone()) } }
+        t.n[e].attrs = kept
+    }
+    for c in t.elements(e) { strip_ids(mut t, c, used) }
+}
+
+// ---- how much elements are magnified
+
+priv struct Scales {
+    /// Largest scale at which a referenced element is drawn.
+    by_id: Map<str, f64>
+    canvas: f64
+    /// The last pass raised a scale.
+    grew: bool = false
+}
+
+priv fn view_box_side(t: CTree, e: u64) -> Option<f64> {
+    let v: Vec<f64> = clean_numbers(t.attr(e, "viewBox")?)?
+    if v.len() == 4 && v[2] > 0.0 && v[3] > 0.0 { .Some(std.num.max(v[2], v[3])) } else { .None }
+}
+
+/// (scale of the parent space, scale of the element's own coordinates)
+priv fn Scales.of(sc: Scales, t: CTree, e: u64, parent: f64, root: bool) -> (f64, f64) {
+    let outer: f64 = parent
+    if t.attr(e, "id") is .Some(i) { if (try sc.by_id.get(i)).ok() is .Some(s) { outer = std.num.max(s, parent) } }
+    let s: f64 = outer
+    for name in ["transform", "gradientTransform", "patternTransform"] {
+        if t.attr(e, name) is .Some(v) {
+            s = s * (match parse_transform(v) { .Some(l) => func_stretch(l), .None => 1000.0 })
+        }
+    }
+    if !root { if view_box_side(t, e) is .Some(side) { s = s * std.num.max(sc.canvas / side, 1.0) } }
+    let n: str = t.n[e].name.clone()
+    // coordinates are fractions of a bounding box of unknown size
+    if n == "clipPath" && t.attr(e, "clipPathUnits") == .Some("objectBoundingBox") { s = s * 1000.0 }
+    else if n == "mask" && t.attr(e, "maskContentUnits") == .Some("objectBoundingBox") { s = s * 1000.0 }
+    else if n == "pattern" && t.attr(e, "patternContentUnits") == .Some("objectBoundingBox") { s = s * 1000.0 }
+    else if n == "filter" { s = s * 1000.0 }
+    else if n == "marker" && t.attr(e, "markerUnits") != .Some("userSpaceOnUse") { s = s * 10.0 }
+    (outer, std.num.min(std.num.max(s, 1e-6), 1e9))
+}
+
+priv fn Scales.collect(mut sc: Scales, t: CTree, e: u64, parent: f64, root: bool) needs { Tick } {
+    if Tick.stopped() != 0 { return }
+    let (_o, s): (f64, f64) = sc.of(t, e, parent, root)
+    let refs: Vec<str> = []
+    references_of(t, e, mut refs)
+    for r in refs {
+        let slot: Option<f64> = (try sc.by_id.get(r)).ok()
+        if slot is .None || s > (slot ?? 0.0) { sc.grew = true }
+        sc.by_id.insert(r.clone(), std.num.max(slot ?? 0.0, s))
+    }
+    for c in t.elements(e) { sc.collect(t, c, s, false) }
+}
+
+// ---- noise filters
+
+/// Turbulence and displacement noise comes out differently when the shape under it moves at all,
+/// so what such a filter draws keeps its numbers.
+priv struct Noise {
+    filters: Set<str>
+    /// A stylesheet applies filters, so any element may be one of them.
+    anywhere: bool
+    /// Ids instantiated by filtered `use` elements.
+    reused: Set<str>
+}
+
+priv fn find_noise(t: CTree, root: u64, f: Facts) -> Noise {
+    let filters: Set<str> = Set.new()
+    // filters can take their primitives from another through href
+    for _round in 0..3u64 {
+        let before: u64 = filters.len()
+        for e in t.subtree(root) {
+            let inherits: bool = false
+            for a in t.n[e].attrs {
+                if a.name == "href" && a.value.starts_with("#") && filters.contains(a.value[1..a.value.len()].clone()) { inherits = true }
+            }
+            if t.n[e].name != "filter" { continue }
+            let turbulent: bool = false
+            for c in t.elements(e) { if t.n[c].name == "feTurbulence" { turbulent = true } }
+            if inherits || turbulent { if t.attr(e, "id") is .Some(id) { filters.insert(id.clone()) } }
+        }
+        if filters.len() == before { break }
+    }
+    let anywhere: bool = filters.len() > 0 && f.css.contains("filter")
+    let noise = Noise { filters, anywhere, reused: Set.new() }
+    // without noise filters nothing is covered, so nothing is reused
+    if noise.filters.len() == 0 { return noise }
+    // what a filtered `use` instantiates is filtered too
+    for _round in 0..3u64 {
+        let reused: Vec<str> = []
+        for e in t.subtree(root) {
+            if noise.covers(t, e) {
+                for k in t.subtree(e) { if t.n[k].name == "use" { references_of(t, k, mut reused) } }
+            }
+        }
+        noise.reused = to_set(reused)
+    }
+    noise
+}
+
+priv fn Noise.covers(nz: Noise, t: CTree, e: u64) -> bool {
+    if nz.anywhere { return true }
+    if nz.filters.len() == 0 && nz.reused.len() == 0 { return false }
+    let refs: Vec<str> = []
+    for a in t.n[e].attrs { if a.name == "filter" || a.name == "style" { add_refs(a.value, mut refs) } }
+    for r in refs { if nz.filters.contains(r) { return true } }
+    match t.attr(e, "id") { .Some(i) => nz.reused.contains(i), .None => false }
+}
+
+/// Whether `e` or anything inside it is drawn through such a filter.
+priv fn Noise.within(nz: Noise, t: CTree, e: u64) -> bool {
+    if nz.filters.len() == 0 { return false }
+    if nz.covers(t, e) { return true }
+    for c in t.elements(e) { if nz.within(t, c) { return true } }
+    false
+}
+
+// ---- numbers
+
+/// Attributes that are a length in user units, or a list of them.
+priv const POSITION_ATTRS: [str; 21] = ["x", "y", "width", "height", "cx", "cy", "r", "rx", "ry", "x1", "y1", "x2", "y2", "fx", "fy", "fr", "dx", "dy", "stroke-width", "stroke-dasharray", "stroke-dashoffset"]
+/// Rounding these to zero would make something vanish.
+priv const SIZE_ATTRS: [str; 7] = ["width", "height", "r", "rx", "ry", "stroke-width", "stroke-dasharray"]
+priv const FACTOR_ATTRS: [str; 7] = ["offset", "opacity", "fill-opacity", "stroke-opacity", "stop-opacity", "flood-opacity", "rotate"]
+priv const LENGTH_UNITS: [str; 9] = ["%", "px", "pt", "pc", "mm", "cm", "in", "em", "ex"]
+
+priv fn with_unit(s: str) -> Option<(f64, str)> {
+    let at: u64 = s.len()
+    let found: bool = false
+    for u in LENGTH_UNITS { if !found && s.ends_with(u) { at = s.len() - u.len(); found = true } }
+    let head: str = s[0..at].clone()
+    let v: Vec<f64> = clean_numbers(head)?
+    if v.len() == 1 && !head.contains(",") { .Some((v[0], s[at..s.len()].clone())) } else { .None }
+}
+
+/// A list of lengths; `g` is None for factors, which keep significant digits.
+priv fn lengths(value: str, g: Option<Grid>, size: bool, digits: u64) -> Option<str> {
+    let tokens: Vec<str> = []
+    for t in std.text.split_whitespace(value.replace(",", " ")) { if t.len() > 0 { tokens.push(t.clone()) } }
+    if tokens.len() == 0 { return .None }
+    let out: Vec<str> = []
+    for t in tokens {
+        let (v, unit): (f64, str) = with_unit(t)?
+        let n: str = match g {
+            .Some(gr) if unit.len() == 0 || unit == "px" => {
+                let x: str = gr.fmt(v)?
+                if size && x == "0" && v != 0.0 { sig(v, digits)? } else { x }
+            },
+            _ => sig(v, digits)?,
+        }
+        out.push("${n}${unit}")
+    }
+    .Some(std.text.join(out, " "))
+}
+
+priv fn is_position_attr(n: str) -> bool { for x in POSITION_ATTRS { if x == n { return true } }; false }
+priv fn is_size_attr(n: str) -> bool { for x in SIZE_ATTRS { if x == n { return true } }; false }
+priv fn is_factor_attr(n: str) -> bool { for x in FACTOR_ATTRS { if x == n { return true } }; false }
+
+priv fn in_list(name: str, l: Vec<str>) -> bool {
+    for x in l { if x == name { return true } }
+    false
+}
+
+priv fn grid_for(precision: u64, s: f64) -> Grid {
+    // one more decimal for every factor of ten beyond a doubling
+    let extra: f64 = std.num.max(((s / 2.0).log10() - 1e-3).ceil(), 0.0)
+    grid(precision + extra.to_u64())
+}
+
+priv fn root_number_list(value: str) -> str {
+    let out: Vec<str> = []
+    for tok in std.text.split_whitespace(value) {
+        let tb: [u8] = tok
+        let at: u64 = 0
+        while at < tb.len() && ((tb[at] >= 48 && tb[at] <= 57) || tb[at] == '.' || tb[at] == '-' || tb[at] == '+' || tb[at] == ',') { at += 1 }
+        let parts: Vec<str> = []
+        for p in std.text.split(tok[0..at].clone(), ",") { parts.push(trim_zeros(p)) }
+        out.push("${std.text.join(parts, ",")}${tok[at..tok.len()]}")
+    }
+    std.text.join(out, " ")
+}
+
+priv fn round_numbers(mut t: CTree, e: u64, sc: Scales, opts: CleanOptions, nz: Noise, parent: f64, root: bool) needs { Tick } {
+    if Tick.stopped() != 0 { return }
+    let (outer, own): (f64, f64) = sc.of(t, e, parent, root)
+    let precision: u64 = opts.precision
+    let digits: u64 = precision + 4
+    let name: str = t.n[e].name.clone()
+    // foreign content and SVG fonts have their own coordinate systems
+    // filter regions set the pixel grid the effect is computed on
+    if !t.is_svg(e) || name == "foreignObject" || name == "font" || name == "filter" || nz.covers(t, e) { return }
+    let moves_noise: bool = nz.within(t, e)
+    // bounding-box fractions and filter parameters are not positions
+    let fractional: bool = name == "linearGradient" || name == "radialGradient" || name == "pattern" || name == "mask" || name == "marker"
+    let geometry: bool = !(name == "style" || name == "script")
+    if geometry {
+        for i in 0..t.n[e].attrs.len() {
+            let a: CAttr = t.n[e].attrs[i].clone()
+            if a.ns is .Some(_) { continue }
+            let an: str = a.name.clone()
+            if moves_noise && an == "transform" { continue }
+            let new: Option<str> = if root && (an == "x" || an == "y" || an == "width" || an == "height" || an == "viewBox") {
+                .Some(root_number_list(a.value))
+            } else if an == "d" {
+                clean_path(a.value, grid_for(precision, own), digits)
+            } else if an == "points" {
+                clean_points(a.value, grid_for(precision, own))
+            } else if an == "transform" || an == "gradientTransform" || an == "patternTransform" {
+                match parse_transform(a.value) { .Some(l) => clean_transform(l, grid_for(precision, outer), digits), .None => .None }
+            } else if is_factor_attr(an) {
+                lengths(a.value, .None, false, digits)
+            } else if is_position_attr(an) {
+                lengths(a.value, if fractional { .None } else { .Some(grid_for(precision, own)) }, is_size_attr(an), digits)
+            } else { .None }
+            if new is .Some(v) { t.n[e].attrs[i].value = v }
+        }
+    }
+    for c in t.elements(e) { round_numbers(mut t, c, sc, opts, nz, own, false) }
+}
+
+// ---- printing
+
+priv fn clean_escape(s: str, attr: bool, mut out: std.text.Builder) {
+    let b = std.bytes.Bytes.new()
+    if attr { xml.escape_attr(mut b, s) } else { xml.escape_text(mut b, s) }
+    out.push_str(std.text.from_utf8_lossy(b.view_of()))
+}
+
+priv const DROPPABLE_NS: [str; 6] = ["http://www.w3.org/2000/svg", "http://www.w3.org/1999/xlink", "http://purl.org/dc/elements/1.1/", "http://creativecommons.org/ns#", "http://web.resource.org/cc/", "http://www.w3.org/1999/02/22-rdf-syntax-ns#"]
+
+/// Declarations that may go once nothing is written with their prefix.
+priv fn droppable(uri: str) -> bool {
+    if is_editor(uri) { return true }
+    for x in DROPPABLE_NS { if x == uri { return true } }
+    false
+}
+
+priv fn prefix_used(t: CTree, root: u64, prefix: str) -> bool {
+    let tag: str = "${prefix}:"
+    for e in t.subtree(root) {
+        if t.n[e].qname.starts_with(tag) { return true }
+        for a in t.n[e].attrs { if a.qname.starts_with(tag) || a.value.starts_with(tag) { return true } }
+        if t.n[e].name == "style" && t.text_of(e).contains("${prefix}|") { return true }
+    }
+    false
+}
+
+priv const PRESERVING: [str; 14] = ["text", "tspan", "textPath", "tref", "altGlyph", "title", "desc", "style", "script", "foreignObject", "flowRoot", "flowPara", "flowDiv", "flowSpan"]
+
+priv fn clean_print(t: CTree, e: u64, root: u64, preserve0: bool, mut out: std.text.Builder) needs { Tick } {
+    if Tick.stopped() != 0 { return }
+    out.push_str("<")
+    out.push_str(t.n[e].qname)
+    for dc in t.n[e].decls {
+        match dc.prefix {
+            .Some(p) => {
+                if droppable(dc.uri) && !prefix_used(t, root, p) { continue }
+                out.push_str(" xmlns:${p}=\"")
+            },
+            .None => out.push_str(" xmlns=\""),
+        }
+        clean_escape(dc.uri, true, mut out)
+        out.push_str("\"")
+    }
+    for a in t.n[e].attrs {
+        out.push_str(" ")
+        out.push_str(a.qname)
+        out.push_str("=\"")
+        clean_escape(a.value, true, mut out)
+        out.push_str("\"")
+    }
+    // whitespace is content inside text and foreign elements only
+    let name: str = t.n[e].name.clone()
+    let preserve: bool = preserve0 || !t.is_svg(e)
+    for x in PRESERVING { if x == name { preserve = true } }
+    let body = std.text.Builder.new()
+    for c in t.n[e].kids {
+        let k: u8 = t.n[c].kind
+        if k == C_EL {
+            clean_print(t, c, root, preserve, mut body)
+        } else if k == C_PI {
+            body.push_str(t.n[c].text)
+        } else {
+            let tx: str = t.n[c].text.clone()
+            if !preserve && tx.trim().len() == 0 { continue }
+            if (name == "style" || name == "script") && (tx.contains("<") || tx.contains(">") || tx.contains("&")) && !tx.contains("]]>") {
+                body.push_str("<![CDATA[${tx}]]>")
+            } else {
+                clean_escape(tx, false, mut body)
+            }
+        }
+    }
+    let b: str = body.finish()
+    if b.len() == 0 {
+        out.push_str("/>")
+    } else {
+        out.push_str(">")
+        out.push_str(b)
+        out.push_str("</")
+        out.push_str(t.n[e].qname)
+        out.push_str(">")
+    }
+}
+
+/// The CANCELLED error once a stop came: the passes return early on one and leave a half-done tree.
+priv fn stop_here() -> Result<(), SumiError> needs { Tick } {
+    let r: u8 = Tick.stopped()
+    if r != 0 { return .Err(e_stopped(r)) }
+    .Ok(())
+}
+
+pub fn clean_svg(text: str, opts: CleanOptions) -> Result<str, SumiError> needs { Tick } {
+    let d: svgdom.Dom = parse_checked(text)?
+    // the passes below recurse
+    // elements come in document order, so a parent's depth is known before its children's
+    let depth: Vec<u64> = std.Vec.filled(d.nodes.len(), 0u64)
+    for e in svgdom.elements(d) {
+        let p: u64 = d.nodes[e].parent
+        depth[e] = if p != svgdom.NONE && d.nodes[p].kind == svgdom.ELEMENT { depth[p] + 1 } else { 1 }
+        if depth[e] >= CLEAN_MAX_DEPTH {
+            return .Err(e_validation("elements nest more than ${CLEAN_MAX_DEPTH} deep: export without clean"))
+        }
+    }
+    let droot: u64 = svgdom.NONE
+    let pis: Vec<str> = []
+    for k in d.nodes[0].kids {
+        if d.nodes[k].kind == svgdom.ELEMENT && droot == svgdom.NONE { droot = k }
+        if d.nodes[k].kind == svgdom.PI { pis.push("<?${d.nodes[k].name} ${d.nodes[k].data}?>") }
+    }
+    if droot == svgdom.NONE { return .Err(e_validation("the document has no root element")) }
+    let t = CTree {}
+    let root: u64 = clean_read(d, droot, mut t)
+    stop_here()?
+    let f: Facts = facts(t, root, pis)
+
+    // editor attributes go first, so what only they referenced does not count
+    strip_editor_attrs(mut t, root, f)
+    // Inkscape picks its handling of the line roles that stay by the version that wrote them
+    let roles: bool = false
+    for e in t.subtree(root) { for a in t.n[e].attrs { if a.name == "role" && ns_is_editor(a.ns) { roles = true } } }
+    // Inkscape's plain SVG adds the version, its own SVG does not; it means nothing either way
+    let kept: Vec<CAttr> = []
+    for a in t.n[root].attrs {
+        if a.ns is .None && a.name == "version" && (a.value == "1.0" || a.value == "1.1") { continue }
+        if f.css.contains("inkscape:") || !ns_is_editor(a.ns) || (roles && a.name == "version" && a.qname.starts_with("inkscape:")) { kept.push(a.clone()) }
+    }
+    stop_here()?
+    t.n[root].attrs = kept
+    if !f.structural_css {
+        let used: Vec<str> = []
+        references_outside_editor_data(t, root, mut used)
+        strip_editor_elements(mut t, root, to_set(used))
+    }
+    stop_here()?
+    // dropping an empty element can orphan what it referenced
+    let used: Set<str> = Set.new()
+    loop {
+        let changed: bool = opts.isolated && !f.opaque_ids && prune_css(mut t, root)
+        if !f.opaque_ids && !f.structural_css { if prune_dead(mut t, root, opts) { changed = true } }
+        used = references(t, root)
+        if prune_empty(mut t, root, f, opts, used) { changed = true }
+        if !changed { break }
+    }
+    // the last pass changed nothing, so its references are the tree's
+    if !opts.keep_ids && !f.opaque_ids { strip_ids(mut t, root, used) }
+
+    stop_here()?
+    let canvas: f64 = view_box_side(t, root) ?? 1000.0
+    let sc = Scales { by_id: Map.new(), canvas }
+    let start: f64 = std.num.max(10.0 / canvas, 1.0)
+    if f.css.contains("transform") { start = start * 100.0 }
+    // references chain (use -> symbol -> gradient)
+    for _i in 0..4u64 {
+        sc.grew = false
+        sc.collect(t, root, start, true)
+        // a pass that raised nothing is the last one with any effect
+        if !sc.grew { break }
+    }
+    let nz: Noise = find_noise(t, root, f)
+    stop_here()?
+    round_numbers(mut t, root, sc, opts, nz, start, true)
+
+    stop_here()?
+    let out = std.text.Builder.new()
+    for p in pis {
+        out.push_str(p)
+        out.push_str("\n")
+    }
+    clean_print(t, root, root, false, mut out)
+    out.push_str("\n")
+    stop_here()?
+    .Ok(out.finish())
+}

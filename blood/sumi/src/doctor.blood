@@ -1,0 +1,162 @@
+namespace sumi
+
+// `sumi doctor`: whether the hosts and the runtime directory are there.
+
+/// The binary named by `var`, else where the host installs it.
+pub fn default_binary(var: str) -> str needs { std.sys.Env } {
+    if std.sys.Env.var(var) is .Some(p) { return p }
+    match var {
+        "SUMI_GIMP_BINARY" => "/usr/bin/gimp-console",
+        "SUMI_INKSCAPE_BINARY" => "/usr/bin/inkscape",
+        "SUMI_POTRACE_BINARY" => "/usr/bin/potrace",
+        "SUMI_FC_LIST_BINARY" => "/usr/bin/fc-list",
+        _ => var.clone(),
+    }
+}
+
+/// This process's environment with `extra` set over it.
+priv fn env_plus(extra: Vec<str>) -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = []
+    for kv in std.sys.Env.vars() {
+        let clash: bool = false
+        for e in extra { if e.starts_with("${kv.0}=") { clash = true } }
+        if !clash { out.push("${kv.0}=${kv.1}") }
+    }
+    for e in extra { out.push(e.clone()) }
+    out
+}
+
+/// The first line `bin --version` prints, run so that it leaves nothing behind.
+priv fn version_of(bin: str) -> Result<str, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.os.Libc } {
+    // Inkscape writes a profile even for --version; one of its own keeps the check from leaving anything.
+    let scratch: str = "${std.sys.Env.var("TMPDIR") ?? "/tmp"}/sumi-doctor-${current_pid()}"
+    let found: Result<str, str> = version_in(bin, scratch)
+    std.sys.Fs.remove_tree(scratch) catch { std.sys.IoError { .. } => {} }
+    found
+}
+
+priv fn version_in(bin: str, scratch: str) -> Result<str, str> needs { std.sys.Env, std.sys.Process, std.sys.ProcSys } {
+    let cmd = std.sys.Command {
+        program: bin.clone(), args: ["--version"], cwd: "",
+        env: .Some(env_plus(["INKSCAPE_PROFILE_DIR=${scratch}/profile", "XDG_DATA_HOME=${scratch}/data", "DBUS_SESSION_BUS_ADDRESS=disabled:"])),
+        stdout: std.sys.Stream.Capture, stderr: std.sys.Stream.Null,
+        timeout_ns: 1_000_000_000,
+    }
+    let out: str = try {
+        let o: std.sys.Output = std.sys.Process.run(cmd)?
+        o.stdout.clone()
+    } catch {
+        std.sys.Nonzero { output, .. } => output.stdout.clone(),
+        std.sys.IoError { kind, .. } => {
+            if kind is std.sys.IoKind.TimedOut { return .Err("${bin} --version did not answer within 1 s") }
+            return .Err("${bin}: ${io_kind_text(kind)}")
+        },
+    }
+    let lines: Vec<str> = out.lines()
+    if lines.len() == 0 || lines[0].len() == 0 { return .Err("${bin} printed no version") }
+    .Ok(lines[0].clone())
+}
+
+priv fn check(name: str, ok: bool, detail: str) -> std.json.Value {
+    let o = std.json.object()
+    o.push("name", jstr(name))
+    o.push("ok", jbool(ok))
+    o.push("detail", jstr(detail))
+    o.finish()
+}
+
+priv fn optional_check(name: str, ok: bool, detail: str) -> std.json.Value {
+    let o = std.json.object()
+    o.push("name", jstr(name))
+    o.push("ok", jbool(ok))
+    o.push("optional", jbool(true))
+    o.push("detail", jstr(detail))
+    o.finish()
+}
+
+priv fn host_check(name: str, bin: str, expect: str) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.os.Libc } {
+    match version_of(bin) {
+        .Ok(line) => {
+            let ver: str = ""
+            for w in std.text.split_whitespace(line) {
+                if ver.len() == 0 && w.len() > 0 && w.byte(0) >= '0' && w.byte(0) <= '9' { ver = w.clone() }
+            }
+            let note: str = if ver.starts_with(expect) { "" } else { " (expected ${expect}.x)" }
+            check(name, true, "${bin} - ${line}${note}")
+        },
+        .Err(e) => check(name, false, e),
+    }
+}
+
+priv fn potrace_check(bin: str) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.os.Libc } {
+    match version_of(bin) {
+        .Ok(line) if line.starts_with("potrace 1.") => optional_check("potrace", true, "${bin} - ${line} (inkscape.trace available)"),
+        .Ok(line) => optional_check("potrace", false, "${bin} is not potrace 1.x (${line}); inkscape.trace is unavailable"),
+        .Err(e) => optional_check("potrace", false, "${e}; inkscape.trace is unavailable (install potrace, e.g. `pacman -S potrace`, `apt install potrace` or `brew install potrace`, or set SUMI_POTRACE_BINARY)"),
+    }
+}
+
+/// How much room there is; warnings are advice and do not fail the check.
+priv fn memory_check(rt: Layout) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, CSys, std.sys.Unix, std.sys.Clock, std.os.Libc } {
+    let m: MemoryPolicy = policy_from_env()
+    let room: Room = m.tightest()
+    let swap: str = host_tmp_dir(rt, "doctor")
+    let detail: str = "${human_size(room.available)} of ${human_size(room.limit)} available (${if room.capped { "a limit sumi runs under" } else { "this machine" }})"
+    if m.guarded() {
+        detail.push("; sumi stops a step of its own before less than ${human_size(room.reserve)} is left (kernel backstop: ${m.backstop()})")
+    }
+    if m.session_limit is .Some(l) { detail.push("; a session may use ${human_size(l)}") }
+    let up: str = parent_dir(swap)
+    let disk: Option<Volume> = volume_of(if up.len() > 0 { up } else { swap.clone() })
+    if disk is .Some(v) {
+        detail.push("; GIMP swap files go to ${v.dir}, ${human_size(v.free)} of ${human_size(v.total)} free there")
+        detail.push(" (at least ${human_size(m.disk_headroom())} needed)")
+    }
+    let o = std.json.object()
+    o.push("name", jstr("memory"))
+    o.push("ok", jbool(true))
+    o.push("optional", jbool(true))
+    o.push("detail", jstr(detail))
+    o.push("available_bytes", ju(room.available))
+    o.push("limit_bytes", ju(room.limit))
+    o.push("reserve_bytes", ju(room.reserve))
+    o.push("limit_is", jstr(if room.capped { "cgroup" } else { "machine" }))
+    o.push("disk", match disk { .Some(v) => v.info(), .None => jnull() })
+    o.push("open_sessions", ju(open_sessions()))
+    o.push("warnings", jstrs(memory_warnings(m, rt, swap)))
+    o.finish()
+}
+
+priv fn fc_list_check(bin: str) -> std.json.Value needs { std.sys.Fs } {
+    // fc-list prints its version on stderr, so only the file is checked.
+    let ok: bool = bin.starts_with("/") && is_file(bin)
+    let detail: str = if ok {
+        "${bin} (inkscape.font.list and text warnings available)"
+    } else {
+        "${bin} is not there; inkscape.font.list is unavailable (install fontconfig or set SUMI_FC_LIST_BINARY)"
+    }
+    optional_check("fc-list", ok, detail)
+}
+
+/// The report and whether every required check passed.
+pub fn doctor(rt: Layout) -> (std.json.Value, bool) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.os.Libc, CSys, std.sys.Unix, std.sys.Clock } {
+    let runtime: std.json.Value = match mkdirs(rt.sessions_dir()) {
+        .Ok(()) => check("runtime", true, rt.root),
+        .Err(e) => check("runtime", false, "${rt.root}: ${e.message}"),
+    }
+    let checks: Vec<std.json.Value> = [
+        runtime,
+        host_check("gimp", default_binary("SUMI_GIMP_BINARY"), "3.2"),
+        host_check("inkscape", default_binary("SUMI_INKSCAPE_BINARY"), "1.4"),
+        potrace_check(default_binary("SUMI_POTRACE_BINARY")),
+        memory_check(rt),
+        fc_list_check(default_binary("SUMI_FC_LIST_BINARY")),
+    ]
+    // Optional checks back single features, so their absence does not fail the check.
+    let ok: bool = true
+    for c in checks { if !jis_true(c, "ok") && !jis_true(c, "optional") { ok = false } }
+    let o = std.json.object()
+    o.push("ok", jbool(ok))
+    o.push("checks", jlist(checks))
+    (o.finish(), ok)
+}

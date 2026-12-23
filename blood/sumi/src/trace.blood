@@ -1,0 +1,997 @@
+namespace sumi
+
+// inkscape.trace: a PNG or JPEG becomes filled <path> elements. sumi decodes and thresholds the
+// image to a 1-bit bitmap it writes itself and pipes it to the fixed potrace binary; only the `d`
+// of potrace's answer is read back (a strict tokenizer re-emits it in the target box), so no agent
+// text reaches the command line and no potrace markup reaches the document.
+
+priv const TRACE_MAX_SIDE: u32 = 65535u32
+/// Held per pixel while decoding: RGBA, RGBA again, and one value.
+priv const TRACE_BYTES_PER_PIXEL: u64 = 9
+priv const TRACE_MAX_LEVELS: u64 = 8
+/// Bytes read from potrace's stdout before the run is declared runaway.
+priv const TRACE_MAX_OUT: u64 = 48u64 << 20u64
+/// Bytes of `d` accepted per traced level.
+priv const TRACE_MAX_PATH: u64 = 16u64 << 20u64
+priv const TRACE_MAX_STDERR: u64 = 16u64 << 10u64
+priv const TRACE_MAX_TIME_MS: u64 = 60000
+priv const TRACE_SVG_NS: str = "http://www.w3.org/2000/svg"
+
+priv struct TraceLevel {
+    threshold: f64
+    color: Option<(str, f64)> = .None
+    opacity: Option<f64> = .None
+}
+
+priv struct TraceOpts {
+    path: str
+    levels: Vec<TraceLevel>
+    alpha_source: bool
+    /// Blend translucent pixels in linear light; None: as the file says.
+    linear: Option<bool>
+    invert: bool
+    turdsize: u64
+    alphamax: f64
+    opttolerance: f64
+    optimize: bool
+    color: (str, f64)
+    id: Option<str>
+    parent: Option<str>
+    x: f64
+    y: f64
+    width: Option<f64>
+    height: Option<f64>
+}
+
+// ---- parameters
+
+priv fn tnum(p: std.json.Value, key: str) -> Result<Option<f64>, SumiError> {
+    match jget(p, key) {
+        .None => .Ok(.None),
+        .Some(v) if v.is_null() => .Ok(.None),
+        .Some(v) => match v.as_f64() {
+            .Some(n) if n.is_finite() => .Ok(.Some(n)),
+            _ => .Err(e_validation("'${key}' must be a number")),
+        },
+    }
+}
+
+priv fn in_range(key: str, v: f64, lo: f64, hi: f64) -> Result<f64, SumiError> {
+    if v >= lo && v <= hi { return .Ok(v) }
+    .Err(e_validation("'${key}' is ${svgdom.fmt_num(v)}, expected ${svgdom.fmt_num(lo)} to ${svgdom.fmt_num(hi)}"))
+}
+
+priv fn trace_colour(key: str, v: std.json.Value) -> Result<(str, f64), SumiError> {
+    let .Some(s) = v.as_str() else { return .Err(e_validation("'${key}' must be a colour string")) }
+    let l: str = std.text.ascii_lower_str(s.trim())
+    if l == "none" || l == "transparent" { return .Err(e_validation("'${key}': ${s} would trace invisible paths")) }
+    match parse_color(s) {
+        .Some(c) => .Ok(c),
+        .None => .Err(e_validation("'${key}': '${s}' is not a colour").hint("Use #rgb, #rrggbb, rgb(r, g, b) or a basic colour name (black, red, navy, ...).")),
+    }
+}
+
+priv fn trace_id_ok(id: str) -> bool {
+    let b: [u8] = id
+    if b.len() == 0 || b.len() > 128 { return false }
+    let f: u8 = b[0]
+    if !((f >= 'a' && f <= 'z') || (f >= 'A' && f <= 'Z') || f == '_') { return false }
+    for c in b {
+        let ok: bool = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.'
+        if !ok { return false }
+    }
+    true
+}
+
+priv fn trace_dim(p: std.json.Value, key: str) -> Result<Option<f64>, SumiError> {
+    match tnum(p, key)? {
+        .Some(v) if v <= 0.0 || v > 1e9 => .Err(e_validation("'${key}' must be greater than 0 and at most 1e9")),
+        other => .Ok(other),
+    }
+}
+
+priv fn trace_opts(p: std.json.Value) -> Result<TraceOpts, SumiError> {
+    let .Some(path) = jget_str(p, "path") else { return .Err(e_validation("'path' is required")) }
+    let threshold: Option<f64> = tnum(p, "threshold")?
+    let levels: Vec<TraceLevel> = []
+    let given: Option<std.json.Value> = match jget(p, "levels") { .Some(v) if !v.is_null() => .Some(v), _ => .None }
+    match given {
+        .None => levels.push(TraceLevel { threshold: in_range("threshold", threshold ?? 0.5, 0.0, 1.0)? }),
+        .Some(v) => {
+            if threshold is .Some(_) { return .Err(e_validation("give either threshold or levels, not both")) }
+            let arr: Vec<std.json.Value> = match v { std.json.Value.List { .. } => jitems(v), _ => [] }
+            if arr.len() < 1 || arr.len() > TRACE_MAX_LEVELS { return .Err(e_validation("'levels' needs 1 to ${TRACE_MAX_LEVELS} entries")) }
+            for i in 0..arr.len() {
+                let l: std.json.Value = arr[i].clone()
+                let .Some(t) = tnum(l, "threshold")? else { return .Err(e_validation("levels[${i}].threshold is required")) }
+                let lv = TraceLevel { threshold: in_range("levels[${i}].threshold", t, 0.0, 1.0)? }
+                match jget(l, "color") {
+                    .Some(c) if !c.is_null() => lv.color = .Some(trace_colour("levels[${i}].color", c)?),
+                    _ => {},
+                }
+                if tnum(l, "opacity")? is .Some(o) { lv.opacity = .Some(in_range("levels[${i}].opacity", o, 0.0, 1.0)?) }
+                levels.push(lv)
+            }
+        },
+    }
+    let source: str = jget_str(p, "source") ?? "luma"
+    if source != "luma" && source != "alpha" { return .Err(e_validation("'source' is '${source}', expected luma or alpha")) }
+    let linear: Option<bool> = match jget_str(p, "alpha_blend") {
+        .None => .None,
+        .Some(v) if v == "auto" => .None,
+        .Some(v) if v == "linear" => .Some(true),
+        .Some(v) if v == "srgb" => .Some(false),
+        .Some(v) => return .Err(e_validation("'alpha_blend' is '${v}', expected auto, linear or srgb")),
+    }
+    let turdsize: u64 = match jget(p, "turdsize") {
+        .None => 2,
+        .Some(v) if v.is_null() => 2,
+        .Some(v) => match v.as_u64() {
+            .Some(n) if n <= 1_000_000 => n,
+            _ => return .Err(e_validation("'turdsize' must be an integer 0 to 1000000")),
+        },
+    }
+    let id: Option<str> = match jget(p, "id") {
+        .None => .None,
+        .Some(v) if v.is_null() => .None,
+        .Some(v) => match v.as_str() {
+            .Some(s) if trace_id_ok(s) => .Some(s),
+            _ => return .Err(e_validation("'id' must start with a letter or _ and use only letters, digits, _ - . (at most 128)")),
+        },
+    }
+    let color: (str, f64) = match jget(p, "color") {
+        .Some(c) if !c.is_null() => trace_colour("color", c)?,
+        _ => ("#000000", 1.0),
+    }
+    let parent: Option<str> = jget_str(p, "parent")
+    .Ok(TraceOpts {
+        path,
+        levels,
+        alpha_source: source == "alpha",
+        linear,
+        invert: jget_bool(p, "invert") ?? false,
+        turdsize,
+        alphamax: in_range("alphamax", tnum(p, "alphamax")? ?? 1.0, 0.0, 1.3334)?,
+        opttolerance: in_range("opttolerance", tnum(p, "opttolerance")? ?? 0.2, 0.0, 10.0)?,
+        optimize: jget_bool(p, "optimize_curves") ?? true,
+        color,
+        id,
+        parent,
+        x: in_range("x", tnum(p, "x")? ?? 0.0, -1e9, 1e9)?,
+        y: in_range("y", tnum(p, "y")? ?? 0.0, -1e9, 1e9)?,
+        width: trace_dim(p, "width")?,
+        height: trace_dim(p, "height")?,
+    })
+}
+
+// ---- image
+
+priv struct Ink {
+    width: u64
+    height: u64
+    /// Per pixel, 0 = most ink (black or opaque), 255 = none (white or transparent).
+    value: Vec<u8>
+    /// How translucent pixels were put on white, if there are any.
+    blend: Option<str> = .None
+}
+
+/// GIMP shows translucent pixels blended in linear light, where SVG and browsers do it in sRGB;
+/// sumi's GIMP exports say so in a text chunk.
+priv fn tagged_linear(png: [u8]) -> bool {
+    let want: str = "sumi:alpha\u{0}linear"
+    let w: [u8] = want
+    let at: u64 = 8
+    while at + 8 <= png.len() {
+        let len: u64 = (png[at].to_u64() << 24u64) | (png[at + 1].to_u64() << 16u64) | (png[at + 2].to_u64() << 8u64) | png[at + 3].to_u64()
+        let kind: str = std.text.from_utf8_lossy(png[at + 4..at + 8])
+        if at + 8 + len > png.len() { return false }
+        if kind == "IDAT" { return false }
+        if kind == "tEXt" && len == w.len() {
+            let same: bool = true
+            for i in 0..len { if png[at + 8 + i] != w[i] { same = false } }
+            if same { return true }
+        }
+        at = at + 12 + len
+    }
+    false
+}
+
+priv fn read_trace_file(path: str, room: u64) -> Result<Vec<u8>, SumiError> needs { std.sys.Fs } {
+    // A FIFO or device must not hang the daemon; the type is checked on the open file, not on the name.
+    let fd: std.os.Fd = std.sys.Fs.open(path, std.sys.OpenHow.ReadNonBlock) catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is std.sys.IoKind.NotFound { return .Err(e_not_found("${path}: not found")) }
+            return .Err(e_io("${path}: ${io_kind_text(kind)}"))
+        }
+    }
+    let st: std.sys.Stat = std.sys.Fs.stat_fd(fd) catch {
+        std.sys.IoError { kind, .. } => { std.sys.Fs.close_quiet(move fd); return .Err(e_io("${path}: ${io_kind_text(kind)}")) }
+    }
+    if !(st.kind is std.sys.FileKind.File) { std.sys.Fs.close_quiet(move fd); return .Err(e_validation("${path} is not a regular file")) }
+    if st.len > room { std.sys.Fs.close_quiet(move fd); return .Err(e_resource("${path} is larger than ${room >> 20u64} MiB")) }
+    let got = std.bytes.Bytes.with_capacity(st.len)
+    let failed: Option<std.sys.IoKind> = .None
+    loop {
+        let n: u64 = std.sys.Fs.read_some(fd, mut got) catch { std.sys.IoError { kind, .. } => { failed = .Some(kind); break } }
+        if n == 0 || got.len() > room { break }
+    }
+    std.sys.Fs.close_quiet(move fd)
+    if failed is .Some(k) { return .Err(e_io("${path}: ${io_kind_text(k)}")) }
+    if got.len() > room { return .Err(e_resource("${path} is larger than ${room >> 20u64} MiB")) }
+    .Ok(got.into_vec())
+}
+
+priv fn trace_decode(path: str, alpha_source: bool, linear: Option<bool>) -> Result<Ink, SumiError> needs { std.sys.Fs, Tick } {
+    let room: u64 = machine_memory().0 / 4
+    let max_pixels: u64 = room / TRACE_BYTES_PER_PIXEL
+    let bytes: Vec<u8> = read_trace_file(path, room)?
+    let hint: str = "inkscape.trace reads PNG and JPEG files; export other formats to PNG first (gimp doc.export)."
+    let h: image.Header = image.inspect(bytes.view_of(), image.Caps { max_pixels: 0xffff_ffff_ffff_ffffu64 }) catch {
+        _ => return .Err(e_validation("${path} cannot be traced: it is not a readable PNG or JPEG file").hint(hint))
+    }
+    if !(h.format is image.Format.Png || h.format is image.Format.Jpeg) {
+        return .Err(e_validation("${path} cannot be traced: it is not a PNG or JPEG file").hint(hint))
+    }
+    let w: u64 = h.w.to_u64()
+    let hh: u64 = h.h.to_u64()
+    if w == 0 || hh == 0 || h.w > TRACE_MAX_SIDE || h.h > TRACE_MAX_SIDE || w * hh > max_pixels {
+        return .Err(e_resource("the image is ${w}x${hh} pixels; the limit is ${TRACE_MAX_SIDE} on a side and, with this machine's memory, ${max_pixels / 1_000_000} megapixels")
+            .hint("Scale the image down first (gimp.image.scale), tracing does not need more than the detail you want to keep."))
+    }
+    let img: image.Image = image.decode(bytes.view_of(), image.Caps { max_pixels }) catch {
+        _ => return .Err(e_validation("${path} cannot be traced: its image data cannot be decoded").hint(hint))
+    }
+    let lin: bool = linear ?? tagged_linear(bytes.view_of())
+    let light: Vec<f32> = []
+    for v in 0..256 {
+        let x: f32 = v.to_f32() / 255.0f32
+        light.push(if x <= 0.04045f32 { x / 12.92f32 } else { ((x + 0.055f32) / 1.055f32).pow(2.4f32) })
+    }
+    let n: u64 = w * hh
+    let value: Vec<u8> = std.Vec.zeroed_u8(n)
+    let translucent: bool = false
+    let px: [u8] = img.pixels.view_of()
+    for i in 0..n {
+        if (i & 0xffff) == 0 && Tick.stopped() != 0 { return .Err(e_stopped(Tick.stopped())) }
+        let a8: u8 = px[i * 4 + 3]
+        let a: f32 = a8.to_f32() / 255.0f32
+        if alpha_source {
+            value[i] = (255.0f32 * (1.0f32 - a)).round().to_u8()
+            continue
+        }
+        if a8 != 0 && a8 != 255 { translucent = true }
+        let sum: f32 = 0.0f32
+        for c in 0..3 {
+            let k: f32 = if c == 0 { 0.2126f32 } else if c == 1 { 0.7152f32 } else { 0.0722f32 }
+            let ch: u8 = px[i * 4 + c]
+            let on_white: f32 = if lin && a8 < 255 { srgb_encode(light[ch.to_u64()] * a + 1.0f32 - a) } else { ch.to_f32() * a + 255.0f32 * (1.0f32 - a) }
+            sum = sum + k * on_white
+        }
+        let r: f32 = sum.round()
+        value[i] = (if r < 0.0f32 { 0.0f32 } else if r > 255.0f32 { 255.0f32 } else { r }).to_u8()
+    }
+    .Ok(Ink { width: w, height: hh, value, blend: if translucent { .Some(if lin { "linear" } else { "srgb" }) } else { .None } })
+}
+
+priv fn srgb_encode(v: f32) -> f32 {
+    255.0f32 * (if v <= 0.0031308f32 { v * 12.92f32 } else { 1.055f32 * v.pow(1.0f32 / 2.4f32) - 0.055f32 })
+}
+
+priv fn tone(v: u64) -> std.json.Value { jf((v.to_f64() / 255.0 * 1e3).round() / 1e3) }
+
+/// Darkest, median and lightest value (0 black .. 1 white), so thresholds can be chosen to fit.
+priv fn tones(ink: Ink) -> std.json.Value {
+    let hist: Vec<u64> = std.Vec.filled(256, 0u64)
+    for v in ink.value { hist[v.to_u64()] += 1 }
+    let lo: u64 = 0
+    while lo < 255 && hist[lo] == 0 { lo += 1 }
+    if hist[lo] == 0 { lo = 0 }
+    let hi: u64 = 255
+    while hi > 0 && hist[hi] == 0 { hi -= 1 }
+    let half: u64 = ink.value.len() / 2
+    let seen: u64 = 0
+    let mid: u64 = 0
+    for k in 0..256 {
+        seen += hist[k]
+        if seen > half { mid = k; break }
+    }
+    let o = std.json.object()
+    o.push("min", tone(lo))
+    o.push("median", tone(mid))
+    o.push("max", tone(hi))
+    o.finish()
+}
+
+/// Packed PBM (P4) of the pixels that are ink at `threshold`, and how many there are.
+priv fn trace_bitmap(ink: Ink, threshold: f64, invert: bool) -> (Vec<u8>, u64) {
+    let cut: f64 = threshold * 255.0
+    let row: u64 = (ink.width + 7) / 8
+    let head: str = "P4\n${ink.width} ${ink.height}\n"
+    let hb: [u8] = head
+    let out: Vec<u8> = std.Vec.zeroed_u8(hb.len() + row * ink.height)
+    for i in 0..hb.len() { out[i] = hb[i] }
+    let count: u64 = 0
+    for y in 0..ink.height {
+        let start: u64 = hb.len() + y * row
+        for x in 0..ink.width {
+            let v: u8 = ink.value[y * ink.width + x]
+            if (v.to_f64() < cut) != invert {
+                out[start + x / 8] = out[start + x / 8] | (0x80u8 >> (x % 8).to_u8())
+                count += 1
+            }
+        }
+    }
+    (out, count)
+}
+
+// ---- potrace
+
+priv struct Potrace {
+    binary: str
+    version: str
+}
+
+priv fn potrace_missing(binary: str, why: str) -> SumiError {
+    e_host_unavailable("inkscape.trace needs potrace, which is not usable: ${why}")
+        .hint("Install potrace 1.16 (`pacman -S potrace`, `apt install potrace`, `brew install potrace`) or point SUMI_POTRACE_BINARY at it; `sumi doctor` reports the state. Nothing else in sumi needs it.")
+        .detail("binary", jstr(binary))
+}
+
+/// The configured binary, checked once: absolute, a regular executable file, `potrace 1.x`.
+priv fn potrace_locate(binary: str) -> Result<Potrace, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, Tick } {
+    if !binary.starts_with("/") { return .Err(potrace_missing(binary, "${binary} is not an absolute path")) }
+    let st: std.sys.Stat = std.sys.Fs.stat(binary) catch { std.sys.IoError { kind, .. } => return .Err(potrace_missing(binary, "${binary}: ${io_kind_text(kind)}")) }
+    if !(st.kind is std.sys.FileKind.File) || (st.mode & 0o111u16) == 0u16 { return .Err(potrace_missing(binary, "${binary} is not an executable file")) }
+    let out: str = match run_helper(binary, ["--version"], ["LC_ALL=C"], 1000, 4096) {
+        .Done { stdout, .. } => stdout,
+        .TimedOut => return .Err(potrace_missing(binary, "${binary} --version did not answer within 1 s")),
+        .Stopped { reason } => return .Err(e_stopped(reason)),
+        .NotRun { why } => return .Err(potrace_missing(binary, "${binary}: ${why}")),
+    }
+    let lines: Vec<str> = out.lines()
+    let line: str = if lines.len() > 0 { lines[0].trim() } else { "" }
+    if !line.starts_with("potrace 1.") {
+        return .Err(potrace_missing(binary, "${binary} answered '${first_chars(line, 80)}' to --version, expected 'potrace 1.x'"))
+    }
+    .Ok(Potrace { binary: binary.clone(), version: first_chars(line, 200) })
+}
+
+/// `x` with four decimals, as potrace's command line takes it.
+priv fn fixed4(x: f64) -> str {
+    let n: u64 = (x * 10000.0).round().to_u64()
+    let frac: str = std.text.show(n % 10000)
+    "${n / 10000}.${std.text.repeat("0", 4 - frac.len())}${frac}"
+}
+
+/// Fixed arguments plus numbers that were validated to be finite and in range.
+priv fn potrace_args(o: TraceOpts) -> Vec<str> {
+    let a: Vec<str> = ["-b", "svg", "--flat", "-u", "100", "-t", std.text.show(o.turdsize), "-a", fixed4(o.alphamax), "-O", fixed4(o.opttolerance)]
+    if !o.optimize { a.push("-n") }
+    a.push("-o")
+    a.push("-")
+    a
+}
+
+priv fn trace_timeout(pid: Option<u64>) -> SumiError {
+    let e: SumiError = e_timeout("potrace did not finish in time and was killed (the document is unchanged)")
+        .hint("Trace a smaller image, raise turdsize, or set optimize_curves false.")
+        .detail("reason", jstr("timeout"))
+    match pid { .Some(p) => e.detail("pid", ju(p)), .None => e }
+}
+
+priv fn exit_text(x: std.sys.Exit) -> str {
+    match x {
+        std.sys.Exit.Code { code } => "exit status: ${code}",
+        std.sys.Exit.Signal { number } => "signal: ${number}",
+        std.sys.Exit.Unknown => "unknown status",
+    }
+}
+
+priv const PRLIMIT: str = "/usr/bin/prlimit"
+
+/// Runs potrace on `bitmap` (stdin) and returns its stdout. The child leads a process group of its
+/// own with no environment, under CPU-time and address-space limits, in the daemon's host scope (or
+/// dying with it); it and its group are killed on timeout, on runaway output and on a stop.
+priv fn potrace_run(pt: Potrace, o: TraceOpts, bitmap: Vec<u8>, until: u64, cwd: str, p: MemoryPolicy) -> Result<str, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    let now: u64 = std.sys.Clock.now()
+    if now >= until { return .Err(trace_timeout(.None)) }
+    let cpu: u64 = (until - now) / 1_000_000_000 + 2
+    let limited: Vec<str> = ["--cpu=${cpu}", "--as=${machine_memory().0}", "--", pt.binary.clone()]
+    for a in potrace_args(o) { limited.push(a.clone()) }
+    let host: HostCommand = if is_file(PRLIMIT) { host_command(PRLIMIT, limited, "potrace", p.scoped(), p.session_limit) } else { host_command(pt.binary, potrace_args(o), "potrace", p.scoped(), p.session_limit) }
+    let cmd = std.sys.Command {
+        program: host.program.clone(), args: host.args.clone(), cwd: cwd.clone(), env: .Some(["LC_ALL=C"]),
+        stdout: std.sys.Stream.Capture, stderr: std.sys.Stream.Capture, timeout_ns: 0,
+    }
+    let opts = std.sys.SpawnOptions { stdin: std.sys.StdinMode.Pipe, stdout: std.sys.Stream.Capture, stderr: std.sys.Stream.Capture, own_group: true, reset_sigpipe: true }
+    let c: std.sys.IoChild = std.sys.spawn_io(cmd, opts) catch {
+        std.sys.IoError { kind, .. } => return .Err(e_host_unavailable("cannot start ${pt.binary} (through ${host.program}): ${io_kind_text(kind)}").hint("Check SUMI_POTRACE_BINARY and `sumi doctor`."))
+    }
+    let pid: u64 = c.pid().to_u64()
+    // potrace reads the whole bitmap before it writes anything; one that exits early breaks the pipe
+    c.write_all(bitmap.view_of()) catch { std.sys.IoError { .. } => {} }
+    c.close_stdin()
+    let out = std.bytes.Bytes.new()
+    let err = std.bytes.Bytes.new()
+    let failure: Option<SumiError> = .None
+    let status: Option<std.sys.Exit> = .None
+    let out_done: bool = false
+    let err_done: bool = false
+    loop {
+        let r: u8 = Tick.stopped()
+        if r != 0 { failure = .Some(e_stopped(r)); break }
+        if std.sys.Clock.now() >= until { failure = .Some(trace_timeout(.Some(pid))); break }
+        if !out_done {
+            match (try c.read_stdout_within(mut out, 20_000_000u64)) {
+                .Ok(n) => if n == 0 { out_done = true },
+                .Err(std.sys.IoError { kind, .. }) => if !(kind is std.sys.IoKind.TimedOut || kind is std.sys.IoKind.WouldBlock) { out_done = true },
+            }
+            if out.len() > TRACE_MAX_OUT {
+                failure = .Some(e_resource("potrace produced more than ${TRACE_MAX_OUT >> 20u64} MiB of output and was killed").hint("Raise turdsize or trace a smaller image."))
+                break
+            }
+        }
+        if !err_done {
+            let more = std.bytes.Bytes.new()
+            match (try c.read_stderr_within(mut more, 1_000_000u64)) {
+                .Ok(n) => if n == 0 { err_done = true },
+                .Err(std.sys.IoError { kind, .. }) => if !(kind is std.sys.IoKind.TimedOut || kind is std.sys.IoKind.WouldBlock) { err_done = true },
+            }
+            if err.len() < TRACE_MAX_STDERR { err.push_bytes(more.view_of()) }
+        }
+        if out_done {
+            match (try c.wait_within(20_000_000u64)) {
+                .Ok(.Some(x)) => { status = .Some(x); break },
+                .Ok(.None) => {},
+                .Err(std.sys.IoError { kind, .. }) => { failure = .Some(e_host("waiting for potrace: ${io_kind_text(kind)}")); break },
+            }
+        }
+    }
+    // whatever potrace left behind in its group goes with it
+    kill_group(pid)
+    std.sys.IoChild.abort(move c)
+    if failure is .Some(f) { return .Err(f) }
+    let .Some(x) = status else { return .Err(e_host("potrace exited but could not be reaped")) }
+    if !(x is std.sys.Exit.Code { code: 0u8 }) {
+        let note = std.text.Builder.new()
+        let k: u64 = 0
+        for ch in std.text.from_utf8_lossy(err.view_of()).chars() {
+            if k >= 400 { break }
+            let cp: u32 = ch
+            if cp >= 32u32 || cp == 10u32 { note.push_char(ch); k += 1 }
+        }
+        let said: str = note.finish()
+        let why: str = if said.trim().len() > 0 { ": ${said.trim()}" } else { "" }
+        return .Err(e_host("potrace failed (${exit_text(x)})${why}").detail("host_message", jstr(said)))
+    }
+    .Ok(std.text.from_utf8_lossy(out.view_of()))
+}
+
+// ---- potrace output
+
+priv struct Traced {
+    d: str
+    subpaths: u64
+    nodes: u64
+}
+
+priv struct Placement {
+    /// Image pixels to user units.
+    kx: f64
+    ky: f64
+    x: f64
+    y: f64
+    decimals: u64
+}
+
+priv fn bad_output(why: str) -> SumiError { e_host("unexpected potrace output: ${why}") }
+
+priv fn two_nums(v: str) -> Option<(f64, f64)> {
+    let parts: Vec<str> = std.text.split(v, ",")
+    if parts.len() != 2 { return .None }
+    let a: f64 = std.num.parse_f64(parts[0].trim()) catch { _ => return .None }
+    let b: f64 = std.num.parse_f64(parts[1].trim()) catch { _ => return .None }
+    if !a.is_finite() || !b.is_finite() { return .None }
+    .Some((a, b))
+}
+
+/// `translate(a,b) scale(c,d)` and nothing else.
+priv fn trace_transform(s0: str) -> Option<[f64; 4]> {
+    let s: str = s0.trim()
+    let rest: str = strip_prefix(s, "translate(")?
+    let close: u64 = std.text.find(rest, ")") catch { _ => return .None }
+    let t: str = rest[0..close].clone()
+    let rest2: str = strip_prefix(rest[close + 1..rest.len()].trim(), "scale(")?
+    let close2: u64 = std.text.find(rest2, ")") catch { _ => return .None }
+    let sc: str = rest2[0..close2].clone()
+    if rest2[close2 + 1..rest2.len()].trim().len() != 0 { return .None }
+    let (tx, ty): (f64, f64) = two_nums(t)?
+    let (sx, sy): (f64, f64) = two_nums(sc)?
+    .Some([tx, ty, sx, sy])
+}
+
+priv struct Tok {
+    s: str
+    i: u64 = 0
+}
+
+priv fn tok_ws(c: u8) -> bool { c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 12u8 || c == ',' }
+priv fn tok_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+priv fn Tok.skip(mut t: Tok) {
+    let b: [u8] = t.s
+    while t.i < b.len() && tok_ws(b[t.i]) { t.i += 1 }
+}
+
+priv fn Tok.command(mut t: Tok) -> Option<u8> {
+    t.skip()
+    let b: [u8] = t.s
+    if t.i >= b.len() { return .None }
+    let c: u8 = b[t.i]
+    if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') { t.i += 1; return .Some(c) }
+    .None
+}
+
+priv fn Tok.number(mut t: Tok) -> Option<f64> {
+    t.skip()
+    let b: [u8] = t.s
+    let start: u64 = t.i
+    if t.i < b.len() && (b[t.i] == '-' || b[t.i] == '+') { t.i += 1 }
+    let digits: u64 = 0
+    while t.i < b.len() && tok_digit(b[t.i]) { t.i += 1; digits += 1 }
+    if t.i < b.len() && b[t.i] == '.' {
+        t.i += 1
+        while t.i < b.len() && tok_digit(b[t.i]) { t.i += 1; digits += 1 }
+    }
+    if digits == 0 { t.i = start; return .None }
+    let v: f64 = std.num.parse_f64(t.s[start..t.i].clone()) catch { _ => return .None }
+    if v.is_finite() && v.abs() < 1e12 { .Some(v) } else { .None }
+}
+
+priv fn Tok.more_numbers(mut t: Tok) -> bool {
+    t.skip()
+    let b: [u8] = t.s
+    t.i < b.len() && (tok_digit(b[t.i]) || b[t.i] == '-' || b[t.i] == '+' || b[t.i] == '.')
+}
+
+priv fn Tok.done(mut t: Tok) -> bool {
+    t.skip()
+    t.i >= t.s.len()
+}
+
+priv fn fmt_fixed(n: i64, decimals: u64) -> str {
+    if decimals == 0 { return std.text.show(n) }
+    let neg: bool = n < 0
+    let abs: u64 = if neg { (0 - n).to_u64() } else { n.to_u64() }
+    let scale: u64 = 1
+    for _k in 0..decimals { scale = scale * 10 }
+    let int: u64 = abs / scale
+    let frac: u64 = abs % scale
+    let out = std.text.Builder.new()
+    if neg { out.push_str("-") }
+    if frac == 0 {
+        out.push_str(std.text.show(int))
+    } else {
+        let f: str = std.text.show(frac)
+        let padded: str = "${std.text.repeat("0", decimals - f.len())}${f}"
+        let b: [u8] = padded
+        let end: u64 = b.len()
+        while end > 0 && b[end - 1] == '0' { end -= 1 }
+        if int != 0 { out.push_str(std.text.show(int)) }
+        out.push_str(".")
+        out.push_str(padded[0..end].clone())
+    }
+    out.finish()
+}
+
+priv struct Emitter {
+    pl: Placement
+    aff: [f64; 4]
+    last_cmd: u8 = 0u8
+    /// Whether a number was just written (the next one needs a separator).
+    sep: bool = false
+    last: (i64, i64)
+}
+
+/// Potrace units to rounded integer user units.
+priv fn Emitter.user(em: Emitter, px: f64, py: f64) -> (i64, i64) {
+    let ten: f64 = 10.0
+    let pow: f64 = ten.pow(em.pl.decimals.to_f64())
+    let ux: f64 = em.pl.x + (em.aff[0] + em.aff[2] * px) * em.pl.kx
+    let uy: f64 = em.pl.y + (em.aff[1] + em.aff[3] * py) * em.pl.ky
+    ((ux * pow).round().to_i64(), (uy * pow).round().to_i64())
+}
+
+/// A number, separated from the previous one only where the syntax needs it.
+priv fn Emitter.number(mut em: Emitter, mut out: std.text.Builder, n: i64) {
+    let s: str = fmt_fixed(n, em.pl.decimals)
+    if em.sep && !s.starts_with("-") { out.push_str(" ") }
+    out.push_str(s)
+    em.sep = true
+}
+
+/// One segment: `M` takes absolute numbers, `l` and `c` take every point relative to where the
+/// segment starts (the end of the previous one).
+priv fn Emitter.command(mut em: Emitter, mut out: std.text.Builder, cmd: u8, pts: Vec<(f64, f64)>) {
+    if cmd != em.last_cmd {
+        out.push_byte(cmd)
+        em.sep = false
+    }
+    em.last_cmd = cmd
+    let from: (i64, i64) = if cmd == 'M' { (0, 0) } else { em.last }
+    for p in pts {
+        let (ix, iy): (i64, i64) = em.user(p.0, p.1)
+        em.number(mut out, ix - from.0)
+        em.number(mut out, iy - from.1)
+        em.last = (ix, iy)
+    }
+}
+
+priv fn Emitter.close(mut em: Emitter, mut out: std.text.Builder, start: (f64, f64)) {
+    out.push_str("z")
+    em.last_cmd = 'z'
+    em.sep = false
+    em.last = em.user(start.0, start.1)
+}
+
+/// Re-emits potrace's path (M, L, C, Z in either case) as one relative path in the target box.
+/// Every number is rounded once as an absolute position and differenced, so rounding never
+/// accumulates along a long path.
+priv fn convert_path(d: str, aff: [f64; 4], pl: Placement) -> Result<Traced, SumiError> {
+    let t = Tok { s: d.clone() }
+    let em = Emitter { pl: pl.clone(), aff, last: (0, 0) }
+    let out = std.text.Builder.with_capacity(d.len())
+    let cur: (f64, f64) = (0.0, 0.0)
+    let start: (f64, f64) = cur
+    let subpaths: u64 = 0
+    let nodes: u64 = 0
+    let open: bool = false
+    let failure: Option<SumiError> = .None
+    while failure is .None && !t.done() {
+        let .Some(c) = t.command() else { failure = .Some(bad_output("path data does not start with a command")); break }
+        let upper: u8 = if c >= 'a' { c - 32u8 } else { c }
+        let rel: bool = c >= 'a'
+        if upper == 'Z' {
+            if !open { failure = .Some(bad_output("z without a subpath")); break }
+            em.close(mut out, start)
+            cur = start
+            open = false
+            continue
+        }
+        let per: u64 = if upper == 'M' || upper == 'L' { 1 } else if upper == 'C' { 3 } else {
+            failure = .Some(bad_output("path command '${std.text.from_utf8_lossy([upper])}'"))
+            break
+        }
+        let first: bool = true
+        while failure is .None && (first || t.more_numbers()) {
+            let pts: Vec<(f64, f64)> = []
+            for _k in 0..per {
+                let a: Option<f64> = t.number()
+                let b: Option<f64> = t.number()
+                match (a, b) {
+                    (.Some(x), .Some(y)) => pts.push(if rel { (cur.0 + x, cur.1 + y) } else { (x, y) }),
+                    _ => { failure = .Some(bad_output("a coordinate is missing or malformed")); break },
+                }
+            }
+            if failure is .Some(_) { break }
+            if upper == 'M' && first {
+                start = pts[0]
+                subpaths += 1
+                open = true
+                em.last_cmd = 0u8
+                em.command(mut out, 'M', pts.clone())
+                em.last_cmd = 0u8
+            } else {
+                // pairs after the first of a moveto are implicit linetos
+                if !open { failure = .Some(bad_output("a segment before any moveto")); break }
+                em.command(mut out, if upper == 'C' { 'c' } else { 'l' }, pts.clone())
+                nodes += 1
+            }
+            cur = pts[per - 1]
+            first = false
+            if out.len() > TRACE_MAX_PATH {
+                failure = .Some(e_resource("the traced path is larger than ${TRACE_MAX_PATH >> 20u64} MiB").hint("Raise turdsize, use a lower threshold or scale the image down."))
+            }
+        }
+    }
+    let text: str = out.finish()
+    if failure is .Some(f) { return .Err(f) }
+    if subpaths == 0 { return .Err(bad_output("the path is empty")) }
+    .Ok(Traced { d: text, subpaths, nodes })
+}
+
+/// Takes the single `<path d>` and its group's transform out of potrace's SVG; everything else in
+/// the answer is dropped unread. None when potrace traced nothing (every shape was below
+/// turdsize): it answers `d=""`.
+priv fn trace_extract(svg: str, width: u64, height: u64, pl: Placement) -> Result<Option<Traced>, SumiError> {
+    let d: svgdom.Dom = svgdom.dom_parse(svg) catch {
+        svgdom.DomError.Bad { message } => return .Err(bad_output(message)),
+        svgdom.DomError.Stopped { .. } => return .Err(bad_output("the parse was stopped")),
+    }
+    if d.nodes.len() > 1000 { return .Err(bad_output("more than 1000 nodes")) }
+    let root: u64 = svgdom.NONE
+    for k in d.nodes[0].kids { if root == svgdom.NONE && d.nodes[k].kind == svgdom.ELEMENT { root = k } }
+    if root == svgdom.NONE || svgdom.local_name(d, root) != "svg" { return .Err(bad_output("the root is not <svg>")) }
+    let vb: Vec<f64> = []
+    for part in std.text.split_whitespace(svgdom.attr(d, root, "viewBox") ?? "") {
+        if (try std.num.parse_f64(part)).ok() is .Some(v) { vb.push(v) }
+    }
+    if vb.len() != 4 || vb[0] != 0.0 || vb[1] != 0.0 || (vb[2] - width.to_f64()).abs() > 0.01 || (vb[3] - height.to_f64()).abs() > 0.01 {
+        return .Err(bad_output("its viewBox is not the ${width}x${height} bitmap"))
+    }
+    let paths: Vec<u64> = []
+    for e in svgdom.elements(d) { if svgdom.local_name(d, e) == "path" { paths.push(e) } }
+    if paths.len() == 0 { return .Ok(.None) }
+    if paths.len() != 1 { return .Err(bad_output("${paths.len()} paths, expected 1")) }
+    let p: u64 = paths[0]
+    let .Some(dd) = svgdom.attr(d, p, "d") else { return .Err(bad_output("a path without d")) }
+    if dd.trim().len() == 0 { return .Ok(.None) }
+    let parent: u64 = d.nodes[p].parent
+    let tf: Option<str> = if parent != svgdom.NONE && d.nodes[parent].kind == svgdom.ELEMENT { svgdom.attr(d, parent, "transform") } else { .None }
+    let aff: [f64; 4] = match tf { .Some(s) => match trace_transform(s) { .Some(a) => a, .None => [0.0, 0.0, 0.0, 0.0] }, .None => [0.0, 0.0, 0.0, 0.0] }
+    if aff[2] == 0.0 && aff[3] == 0.0 { return .Err(bad_output("the path group's transform is not translate(..) scale(..)")) }
+    if aff[2] <= 0.0 || aff[3] >= 0.0 || (aff[2] + aff[3]).abs() > 1e-9 || aff[0] != 0.0 || (aff[1] - height.to_f64()).abs() > 0.01 {
+        return .Err(bad_output("the transform does not map the bitmap upright"))
+    }
+    .Ok(.Some(convert_path(dd, aff, pl)?))
+}
+
+// ---- the command
+
+priv fn trace_default_ns(d: svgdom.Dom, e: u64) -> Option<str> {
+    let n: u64 = e
+    while n != svgdom.NONE && d.nodes[n].kind == svgdom.ELEMENT {
+        if svgdom.attr(d, n, "xmlns") is .Some(v) { return if v.len() > 0 { .Some(v) } else { .None } }
+        n = d.nodes[n].parent
+    }
+    .None
+}
+
+priv fn trace_elem_ns(d: svgdom.Dom, e: u64) -> Option<str> {
+    let name: str = d.nodes[e].name.clone()
+    let parts: Vec<str> = std.text.split(name, ":")
+    if parts.len() == 2 { svgdom.prefix_ns(d, e, parts[0]) } else { trace_default_ns(d, e) }
+}
+
+/// The nearest prefix bound to the SVG namespace at `e` that is not rebound closer in.
+priv fn trace_svg_prefix(d: svgdom.Dom, e: u64) -> Option<str> {
+    let n: u64 = e
+    while n != svgdom.NONE && d.nodes[n].kind == svgdom.ELEMENT {
+        for i in 0..d.nodes[n].anames.len() {
+            let an: str = d.nodes[n].anames[i].clone()
+            if an.starts_with("xmlns:") && d.nodes[n].avals[i] == TRACE_SVG_NS {
+                let p: str = an[6..an.len()].clone()
+                if svgdom.prefix_ns(d, e, p) == .Some(TRACE_SVG_NS) { return .Some(p) }
+            }
+        }
+        n = d.nodes[n].parent
+    }
+    .None
+}
+
+priv fn trace_ids(base: str, n: u64) -> Vec<str> {
+    if n == 1 { return [base.clone()] }
+    let out: Vec<str> = []
+    for i in 1..n + 1 { out.push("${base}-${i}") }
+    out
+}
+
+/// Appends `elements` (each one line) as the last children of `parent`, in the document's own
+/// namespace spelling.
+priv fn insert_children(text: str, d: svgdom.Dom, parent: u64, elements: Vec<str>) -> Result<str, SumiError> {
+    let default_svg: bool = trace_default_ns(d, parent) == .Some(TRACE_SVG_NS)
+    let prefix: Option<str> = if default_svg { .None } else { trace_svg_prefix(d, parent) }
+    let (rs, re): (u64, u64) = svgdom.elem_range(d, parent)
+    if rs == svgdom.NONE || re == svgdom.NONE || re > text.len() { return .Err(e_internal("the parent element has no place in the document's text")) }
+    let slice: str = text[rs..re].clone()
+    let tb: [u8] = text
+    let line_start: u64 = rs
+    while line_start > 0 && tb[line_start - 1] != '\n' { line_start -= 1 }
+    let lead: str = text[line_start..rs].clone()
+    let indent: str = if lead.trim().len() == 0 { lead } else { "" }
+    let body = std.text.Builder.new()
+    for el in elements {
+        let adapted: str = if default_svg { el.clone() } else {
+            match prefix {
+                .Some(p) => "<${p}:path${el[5..el.len()]}",
+                .None => "<path xmlns=\"${TRACE_SVG_NS}\"${el[5..el.len()]}",
+            }
+        }
+        body.push_str("\n${indent}  ${adapted}")
+    }
+    let inner: str = body.finish()
+    if d.nodes[parent].kids.len() == 0 && slice.ends_with("/>") {
+        let sb: [u8] = slice
+        let tag_end: u64 = 1
+        while tag_end < sb.len() && !(sb[tag_end] == ' ' || sb[tag_end] == '\t' || sb[tag_end] == '\n' || sb[tag_end] == '\r' || sb[tag_end] == '/' || sb[tag_end] == '>') { tag_end += 1 }
+        let qname: str = slice[1..tag_end].clone()
+        let head: str = std.text.trim_end(slice[0..slice.len() - 2].clone())
+        return .Ok("${text[0..rs]}${head}>${inner}\n${indent}</${qname}>${text[re..text.len()]}")
+    }
+    let close_rel: u64 = std.text.rfind(slice, "</") catch { _ => return .Err(e_internal("parent element has no closing tag")) }
+    let close: u64 = rs + close_rel
+    let at: u64 = close
+    while at > rs && (tb[at - 1] == ' ' || tb[at - 1] == '\t' || tb[at - 1] == '\n' || tb[at - 1] == '\r') { at -= 1 }
+    .Ok("${text[0..at]}${inner}${text[at..text.len()]}")
+}
+
+priv struct Done {
+    level: u64
+    count: u64
+    traced: Traced
+}
+
+pub fn Inkscape.trace(mut b: Inkscape, params: std.json.Value, deadline_ns: Option<u64>) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    let o: TraceOpts = trace_opts(params)?
+    let text: str = b.text.clone()
+    let d: svgdom.Dom = parse_checked(text)?
+
+    // The parent and the ids are checked before any work is done.
+    let parent: u64 = svgdom.NONE
+    match o.parent {
+        .None => { for k in d.nodes[0].kids { if parent == svgdom.NONE && d.nodes[k].kind == svgdom.ELEMENT { parent = k } } },
+        .Some(id) => {
+            for e in svgdom.elements(d) { if parent == svgdom.NONE && svgdom.attr(d, e, "id") == .Some(id.clone()) { parent = e } }
+            if parent == svgdom.NONE { return .Err(e_not_found("no element with id '${id}' to put the trace in")) }
+        },
+    }
+    if parent == svgdom.NONE { return .Err(e_state("no document is open")) }
+    let pname: str = svgdom.local_name(d, parent)
+    if trace_elem_ns(d, parent) != .Some(TRACE_SVG_NS) || !(pname == "svg" || pname == "g" || pname == "a" || pname == "symbol") {
+        return .Err(e_validation("parent '${o.parent ?? "(root)"}' is <${pname}>; use an <svg>, <g>, <a> or <symbol>"))
+    }
+    let used: Map<str, bool> = svgdom.all_ids(d)
+    let n_levels: u64 = o.levels.len()
+    let ids: Vec<str> = []
+    match o.id {
+        .Some(base) => {
+            ids = trace_ids(base, n_levels)
+            for i in ids {
+                if used.contains(i) {
+                    return .Err(e_validation("duplicate id '${i}': an element with that id is already in the document")
+                        .hint("Pick another id, or leave id out to get a free one.").detail("duplicate_ids", jstrs([i.clone()])))
+                }
+            }
+        },
+        .None => {
+            let n: u64 = 1
+            loop {
+                let base: str = if n == 1 { "trace" } else { "trace${n}" }
+                let cand: Vec<str> = trace_ids(base, n_levels)
+                let free: bool = true
+                for i in cand { if used.contains(i) { free = false } }
+                if free { ids = cand; break }
+                n += 1
+            }
+        },
+    }
+
+    let pt: Potrace = potrace_locate(b.env.potrace_binary)?
+    let ink: Ink = trace_decode(o.path, o.alpha_source, o.linear)?
+
+    // Placement: pixels to the box in the parent's user units.
+    let iw: f64 = ink.width.to_f64()
+    let ih: f64 = ink.height.to_f64()
+    let (bw, bh): (f64, f64) = match (o.width, o.height) {
+        (.Some(w), .Some(h)) => (w, h),
+        (.Some(w), .None) => (w, w * ih / iw),
+        (.None, .Some(h)) => (h * iw / ih, h),
+        (.None, .None) => (iw, ih),
+    }
+    let kx: f64 = bw / iw
+    let ky: f64 = bh / ih
+    // coordinates to 1/20 of an image pixel: finer only adds bytes
+    let dec: f64 = std.num.max((0.0 - (0.05 * std.num.min(kx, ky)).log10()).ceil(), 0.0)
+    let pl = Placement { kx, ky, x: o.x, y: o.y, decimals: std.num.min(dec.to_u64(), 9) }
+
+    let cwd: str = match b.scratch_dir() { .Ok(s) => s, .Err(_) => "/" }
+    let until: u64 = std.sys.Clock.now() + std.num.min(b.env.op_timeout_ms, TRACE_MAX_TIME_MS) * 1_000_000
+    if deadline_ns is .Some(dl) { until = std.num.min(until, dl) }
+
+    let total: f64 = (ink.width * ink.height).to_f64()
+    let done: Vec<Done> = []
+    let skipped: Vec<std.json.Value> = []
+    for i in 0..n_levels {
+        let l: TraceLevel = o.levels[i].clone()
+        let (bits, count): (Vec<u8>, u64) = trace_bitmap(ink, l.threshold, o.invert)
+        if count == 0 {
+            let s = std.json.object()
+            s.push("threshold", jf(l.threshold))
+            s.push("reason", jstr("no ink at this threshold"))
+            skipped.push(s.finish())
+            continue
+        }
+        let svg: str = potrace_run(pt, o, bits, until, cwd, b.policy)?
+        match trace_extract(svg, ink.width, ink.height, pl)? {
+            .Some(t) => done.push(Done { level: i, count, traced: t }),
+            .None => {
+                let s = std.json.object()
+                s.push("threshold", jf(l.threshold))
+                s.push("reason", jstr("every shape at this threshold is smaller than turdsize"))
+                skipped.push(s.finish())
+            },
+        }
+    }
+    if done.len() == 0 {
+        let lo: u64 = 255
+        let hi: u64 = 0
+        for v in ink.value { lo = std.num.min(lo, v.to_u64()); hi = std.num.max(hi, v.to_u64()) }
+        if ink.value.len() == 0 { lo = 0 }
+        let small: bool = false
+        for s in skipped { if (jget_str(s, "reason") ?? "").contains("turdsize") { small = true } }
+        let hint: str = if small { "Every shape is smaller than turdsize: lower turdsize." }
+            else if o.invert { "With invert, ink is the light pixels: lower the threshold, or drop invert." }
+            else { "Raise the threshold (ink is darker than it), or set invert to trace light pixels or source to alpha to trace opacity." }
+        let range = std.json.object()
+        range.push("min", jf(lo.to_f64() / 255.0))
+        range.push("max", jf(hi.to_f64() / 255.0))
+        range.push("note", jstr("0 is black (or opaque with source alpha), 1 is white (or transparent)"))
+        return .Err(e_validation("there is no ink to trace at the requested threshold").detail("skipped", jlist(skipped)).hint(hint).detail("image_value_range", range.finish()))
+    }
+    // largest ink area first (it is the bottom of the stack)
+    let order: Vec<u64> = []
+    for k in 0..done.len() { order.push(k) }
+    for a in 1..order.len() {
+        let j: u64 = a
+        while j > 0 {
+            let x: Done = done[order[j - 1]].clone()
+            let y: Done = done[order[j]].clone()
+            if y.count > x.count || (y.count == x.count && y.level < x.level) {
+                let t: u64 = order[j - 1]
+                order[j - 1] = order[j]
+                order[j] = t
+                j -= 1
+            } else { break }
+        }
+    }
+
+    let n: u64 = done.len()
+    let items: Vec<std.json.Value> = []
+    let elements: Vec<str> = []
+    let ids_out: Vec<str> = []
+    for rank in 0..n {
+        let dn: Done = done[order[rank]].clone()
+        let l: TraceLevel = o.levels[dn.level].clone()
+        let (hex, calpha): (str, f64) = l.color ?? o.color.clone()
+        let step: f64 = 1.0 / (n - rank).to_f64()
+        let op0: f64 = (l.opacity ?? (if n_levels > 1 { step } else { 1.0 })) * calpha
+        let op1: f64 = if op0 < 0.0 { 0.0 } else if op0 > 1.0 { 1.0 } else { op0 }
+        let opacity: f64 = (op1 * 1e4).round() / 1e4
+        let id: str = ids[dn.level].clone()
+        let el: str = "<path id=\"${svgdom.xml_escape(id)}\" d=\"${dn.traced.d}\" fill=\"${hex}\""
+        if opacity < 1.0 { el = "${el} fill-opacity=\"${svgdom.fmt_num(opacity)}\"" }
+        elements.push("${el}/>")
+        ids_out.push(id.clone())
+        let it = std.json.object()
+        it.push("id", jstr(id))
+        it.push("threshold", jf(l.threshold))
+        it.push("fill", jstr(hex))
+        it.push("opacity", jf(opacity))
+        it.push("coverage", jf((dn.count.to_f64() / total * 1e4).round() / 1e4))
+        it.push("subpaths", ju(dn.traced.subpaths))
+        it.push("nodes", ju(dn.traced.nodes))
+        it.push("bytes", ju(dn.traced.d.len()))
+        items.push(it.finish())
+    }
+
+    let new_text: str = insert_children(text, d, parent, elements)?
+    b.commit_text(new_text, false)?
+    let im = std.json.object()
+    im.push("width", ju(ink.width))
+    im.push("height", ju(ink.height))
+    im.push("tones", tones(ink))
+    if ink.blend is .Some(bl) { im.push("alpha_blend", jstr(bl)) }
+    let bx = std.json.object()
+    bx.push("x", jf(o.x))
+    bx.push("y", jf(o.y))
+    bx.push("width", jf(bw))
+    bx.push("height", jf(bh))
+    let out = std.json.object()
+    out.push("ids", jstrs(ids_out))
+    out.push("items", jlist(items))
+    out.push("skipped", jlist(skipped))
+    out.push("box", bx.finish())
+    out.push("image", im.finish())
+    out.push("potrace", jstr(pt.version))
+    .Ok(out.finish())
+}

@@ -1,0 +1,9 @@
+/// `sumi`: the session daemon (GIMP; scripts on Psychoscript) and the command line that talks to it.
+Package {
+    name: "sumi"
+    src: "src"
+    entry: "sumi.main"
+    caps: [.Fs, .Clock, .Env, .Process, .Net, .Stdio, .Tty, .Random, .Scheduler]
+    ffi: Ffi { symbols: ["kill", "getuid", "statvfs", "statfs", "chmod", "access", "rmdir", "link"], linux: Link { c_sources: ["c/fmod_compat.c"] } }
+    deps: [Dep { name: "psychoscript", caps: [] }, Dep { name: "image", source: .Blood, caps: [] }, Dep { name: "jsonrpc", source: .Blood, caps: [] }, Dep { name: "color", source: .Blood, caps: [] }, Dep { name: "svg", source: .Blood, caps: [] }, Dep { name: "pdf", source: .Blood, caps: [] }, Dep { name: "xml", source: .Blood, caps: [] }, Dep { name: "svgdom", caps: [] }, Dep { name: "refs", caps: [] }]
+}

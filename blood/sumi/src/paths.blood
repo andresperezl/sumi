@@ -1,0 +1,117 @@
+namespace sumi
+
+// Path confinement for every `x-sumi-path` param and for the script `fs` API. Symlinks are
+// resolved before the containment check, so a link inside root that points outside is refused.
+
+/// unrestricted (top level: absolute paths), rooted (script.run with root), denied (without).
+pub struct Confine {
+    pub kind: str = "unrestricted"
+    pub root: str = ""
+    pub read_only: Vec<str> = []
+}
+
+pub fn confine_rooted(root: str, read_only: Vec<str>) -> Result<Confine, SumiError> needs { std.sys.Fs } {
+    let real: str = std.sys.Fs.resolve(root) catch { std.sys.IoError { kind, .. } => return .Err(e_not_found("script root ${root}: ${io_kind_text(kind)}")) }
+    if !exists(real) { return .Err(e_not_found("script root ${root}: No such file or directory (os error 2)")) }
+    if !is_dir(real) { return .Err(e_validation("script root ${root} is not a directory")) }
+    let ro: Vec<str> = []
+    for p in read_only {
+        let r: str = std.sys.Fs.resolve(p) catch { std.sys.IoError { kind, .. } => return .Err(e_not_found("module path ${p}: ${io_kind_text(kind)}")) }
+        ro.push(r)
+    }
+    .Ok(Confine { kind: "rooted", root: real, read_only: ro })
+}
+
+pub fn confine_denied() -> Confine { Confine { kind: "denied" } }
+
+/// Whether `p` is `dir` or under it.
+pub fn inside(p: str, dir: str) -> bool {
+    if p == dir { return true }
+    let d: str = if dir.ends_with("/") { dir.clone() } else { "${dir}/" }
+    p.starts_with(d)
+}
+
+/// Resolve the longest existing ancestor (following symlinks) and append the rest.
+priv fn resolve_existing_prefix(p: str) -> Result<str, SumiError> needs { std.sys.Fs } {
+    let existing: str = p.clone()
+    let rest: Vec<str> = []
+    loop {
+        let got: Option<str> = try { .Some(std.sys.Fs.resolve(existing)?) } catch { std.sys.IoError { .. } => .None }
+        if got is .Some(real) {
+            let out: str = real.clone()
+            let i: u64 = rest.len()
+            while i > 0 {
+                i -= 1
+                out = if out.ends_with("/") { "${out}${rest[i]}" } else { "${out}/${rest[i]}" }
+            }
+            return .Ok(out)
+        }
+        if existing == "/" || existing.len() == 0 { return .Err(e_io("cannot resolve ${p}")) }
+        rest.push(file_name(existing))
+        existing = parent_dir(existing)
+        if existing.len() == 0 { existing = "/" }
+    }
+}
+
+/// `access` is "read" or "write".
+pub fn Confine.resolve(c: Confine, raw: str, access: str) -> Result<str, SumiError> needs { std.sys.Fs } {
+    if raw.len() == 0 || std.text.contains(raw, "\u{0}") { return .Err(e_validation("path is empty or contains NUL")) }
+    match c.kind {
+        "denied" => .Err(e_permission("path '${raw}' refused: this script.run has no root")
+            .hint("Pass root (an absolute directory) to script.run to allow file access.")),
+        "unrestricted" => {
+            if !raw.starts_with("/") {
+                return .Err(e_validation("path '${raw}' must be absolute")
+                    .hint("The CLI and MCP server absolutize paths; raw socket clients must send absolute paths."))
+            }
+            .Ok(std.path.normalize(raw))
+        },
+        _ => {
+            let joined: str = if raw.starts_with("/") { raw.clone() } else { "${c.root}/${raw}" }
+            let real: str = resolve_existing_prefix(std.path.normalize(joined))?
+            if inside(real, c.root) { return .Ok(real) }
+            if access == "read" { for r in c.read_only { if inside(real, r) { return .Ok(real) } } }
+            .Err(e_permission("path '${raw}' resolves to ${real} which is outside the script root ${c.root}"))
+        },
+    }
+}
+
+/// Resolve every `x-sumi-path` string (including inside arrays and nested objects).
+pub fn confine_params(schema: std.json.Value, params: std.json.Value, c: Confine) -> Result<std.json.Value, SumiError> needs { std.sys.Fs } {
+    confine_walk(schema, params, c, "params")
+}
+
+priv fn confine_walk(schema: std.json.Value, v: std.json.Value, c: Confine, at: str) -> Result<std.json.Value, SumiError> needs { std.sys.Fs } {
+    if jget_str(schema, "x-sumi-path") is .Some(access) {
+        if access == "read" || access == "write" {
+            if v.as_str() is .Some(s) {
+                let real: str = match c.resolve(s, access) {
+                    .Ok(r) => r,
+                    .Err(e) => return .Err(SumiError { message: "${at}: ${e.message}", ..e }),
+                }
+                return .Ok(jstr(real))
+            }
+            return .Ok(v.clone())
+        }
+    }
+    let out: std.json.Value = v.clone()
+    let props: std.json.Value = jat(schema, "properties")
+    if jis_obj(props) && jis_obj(v) {
+        for k in jkeys(props) {
+            if jget(v, k) is .Some(child) {
+                out = jset(out, k, confine_walk(jat(props, k), child, c, "${at}.${k}")?)
+            }
+        }
+    }
+    let items: std.json.Value = jat(schema, "items")
+    if !items.is_null() && v is std.json.Value.List { .. } {
+        let arr: Vec<std.json.Value> = []
+        let i: u64 = 0
+        for e in jitems(v) {
+            arr.push(confine_walk(items, e, c, "${at}[${i}]")?)
+            i += 1
+        }
+        out = jlist(arr)
+    }
+    .Ok(out)
+}
