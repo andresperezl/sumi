@@ -1,1 +1,0 @@
-{"name":"texts/help/inkscape.action.run","from":"sumi CMD --help","result":{"exit":"0","text":"inkscape.action.run actions:[str] -> {output,warnings}\nRun a sequence of allowlisted Inkscape actions\ne.g. {\"actions\":[\"select-by-id:a,b\",\"path-exclusion\",\"select-clear\"]}  (Raw action sequence)\nMore: sumi describe inkscape.action.run --full; sumi guide\n"}}

@@ -1,1 +1,0 @@
-{"name":"texts/help/inkscape.path.simplify","from":"sumi CMD --help","result":{"exit":"0","text":"inkscape.path.simplify ids:[str] -> {ids,removed}\nReduce path nodes (Inkscape's default threshold)\nMore: sumi describe inkscape.path.simplify --full; sumi guide\n"}}

@@ -1,1 +1,0 @@
-{"name":"commands/doctor/invalid","from":"sumi doctor","result":{"exit":"2","out":{"ok":false,"error":{"code":"VALIDATION_ERROR","message":"unknown parameter '--nosuch' for doctor; known: none","fix_hint":"Run `sumi describe doctor`.","retryable":false}},"stderr":"error: VALIDATION_ERROR: unknown parameter '--nosuch' for doctor; known: none\nfix: Run `sumi describe doctor`.\n"}}

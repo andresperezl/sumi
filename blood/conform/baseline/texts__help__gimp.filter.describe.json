@@ -1,1 +1,0 @@
-{"name":"texts/help/gimp.filter.describe","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.filter.describe op:str -> {op,description,properties,resizes_with_defaults}\nShow a GEGL operation's properties\nMore: sumi describe gimp.filter.describe --full; sumi guide\n"}}

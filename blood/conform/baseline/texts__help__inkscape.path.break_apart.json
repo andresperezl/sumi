@@ -1,1 +1,0 @@
-{"name":"texts/help/inkscape.path.break_apart","from":"sumi CMD --help","result":{"exit":"0","text":"inkscape.path.break_apart ids:[str] -> {ids,removed}\nSplit paths into their subpaths\nMore: sumi describe inkscape.path.break_apart --full; sumi guide\n"}}

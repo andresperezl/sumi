@@ -1,1 +1,0 @@
-{"name":"texts/help/gimp.layer.mask","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.layer.mask layer:str action:add|apply|discard init=\"white\" -> {layer}\nAdd, apply or discard a layer mask\nMore: sumi describe gimp.layer.mask --full; sumi guide\n"}}

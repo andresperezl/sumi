@@ -1,1 +1,0 @@
-{"name":"texts/help/inkscape.object.distribute","from":"sumi CMD --help","result":{"exit":"0","text":"inkscape.object.distribute ids:[str] mode:str -> {ids,removed}\nDistribute elements evenly\nMore: sumi describe inkscape.object.distribute --full; sumi guide\n"}}

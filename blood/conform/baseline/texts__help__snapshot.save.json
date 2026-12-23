@@ -1,1 +1,0 @@
-{"name":"texts/help/snapshot.save","from":"sumi CMD --help","result":{"exit":"0","text":"snapshot.save name:str overwrite=false -> {name,round}\nKeep the current document state under a name\nMore: sumi describe snapshot.save --full; sumi guide\n"}}

@@ -1,1 +1,0 @@
-{"name":"texts/help/gimp.pixels.write","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.pixels.write layer:str x:int y:int width:int height:int data:str -> {layer}\nWrite raw RGBA8 pixels into a region\nMore: sumi describe gimp.pixels.write --full; sumi guide\n"}}

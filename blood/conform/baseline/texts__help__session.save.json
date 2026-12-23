@@ -1,1 +1,0 @@
-{"name":"texts/help/session.save","from":"sumi CMD --help","result":{"exit":"0","text":"session.save path?:str overwrite=false -> {path,bytes,doc}\nWrite the document in its native format (GIMP .xcf/.xcf.gz, Inkscape .svg)\ne.g. {}  (Save to the current path (native format only))\nMore: sumi describe session.save --full; sumi guide\n"}}

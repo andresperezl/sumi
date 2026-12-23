@@ -1,1 +1,0 @@
-{"name":"texts/help/gimp.select.alpha","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.select.alpha layer:str op=\"replace\" -> {empty,bounds}\nSelect a layer's opaque pixels\nMore: sumi describe gimp.select.alpha --full; sumi guide\n"}}

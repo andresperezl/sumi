@@ -1,1 +1,0 @@
-{"name":"texts/help/gimp.pixels.read","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.pixels.read x:int y:int width:int height:int layer?:str -> {width,height,format,data}\nRead raw RGBA8 pixels of a region\nMore: sumi describe gimp.pixels.read --full; sumi guide\n"}}

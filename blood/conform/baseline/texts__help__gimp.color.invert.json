@@ -1,1 +1,0 @@
-{"name":"texts/help/gimp.color.invert","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.color.invert layer:str linear=false -> {layer}\nInvert colours\nMore: sumi describe gimp.color.invert --full; sumi guide\n"}}

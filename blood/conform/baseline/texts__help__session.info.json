@@ -1,1 +1,0 @@
-{"name":"texts/help/session.info","from":"sumi CMD --help","result":{"exit":"0","text":"session.info  -> {session,daemon_pid,protocol,build,backend,host,...}\nDescribe the session: backend, document, dirty state, rounds, snapshots\nMore: sumi describe session.info --full; sumi guide\n"}}

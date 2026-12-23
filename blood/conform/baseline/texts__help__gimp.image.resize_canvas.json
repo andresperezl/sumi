@@ -1,1 +1,0 @@
-{"name":"texts/help/gimp.image.resize_canvas","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.image.resize_canvas width:int height:int offset_x=0 offset_y=0 layers=\"image_sized\" -> {backend,path,format,width,height,units,...}\nChange the canvas size without scaling content\nMore: sumi describe gimp.image.resize_canvas --full; sumi guide\n"}}

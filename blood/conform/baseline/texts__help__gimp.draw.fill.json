@@ -1,1 +1,0 @@
-{"name":"texts/help/gimp.draw.fill","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.draw.fill layer:str color?:str pattern?:str fill=\"color\" opacity=100 mode=\"normal\" target=\"layer\" -> {layer}\nFill the selection (or the whole layer) with a colour or pattern\nMore: sumi describe gimp.draw.fill --full; sumi guide\n"}}

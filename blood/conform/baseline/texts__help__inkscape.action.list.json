@@ -1,1 +1,0 @@
-{"name":"texts/help/inkscape.action.list","from":"sumi CMD --help","result":{"exit":"0","text":"inkscape.action.list query?:str allowed_only=true -> {actions}\nList Inkscape actions and whether inkscape.action.run allows them\nMore: sumi describe inkscape.action.list --full; sumi guide\n"}}

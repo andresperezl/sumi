@@ -622,7 +622,7 @@ priv fn compare(a_dir: str, b_dir: str, ignore_file: str) -> u8 needs { std.sys.
             .Some(v) => fold(v),
             .None => { differing += 1u64; say("${f}: missing in B\n"); continue },
         }
-        // A chosen 0.5.0 answer beside the baseline replaces 0.4.1's for its fields.
+        // A chosen 0.5.0 answer in expected/ beside A_DIR replaces 0.4.1's for its fields.
         let wanted: std.json.Value = match read_json("${a_dir}/../expected/${f}") {
             .Some(x) => match with_expected(a, x) {
                 .Ok(v) => v,

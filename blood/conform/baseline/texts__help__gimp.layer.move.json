@@ -1,1 +1,0 @@
-{"name":"texts/help/gimp.layer.move","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.layer.move layer:str position:int parent?:str|null -> {layer}\nMove a layer in the stack or into/out of a group\nMore: sumi describe gimp.layer.move --full; sumi guide\n"}}

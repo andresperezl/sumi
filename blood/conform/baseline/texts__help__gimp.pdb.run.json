@@ -1,1 +1,0 @@
-{"name":"texts/help/gimp.pdb.run","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.pdb.run procedure:str args={} -> {values}\nRun an allowed GIMP procedure\ne.g. {\"procedure\":\"gimp-drawable-levels-stretch\",\"args\":{\"drawable\":\"Background\"}}  (Auto-stretch levels)\nMore: sumi describe gimp.pdb.run --full; sumi guide\n"}}

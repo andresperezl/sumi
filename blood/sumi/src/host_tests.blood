@@ -43,7 +43,8 @@ test "a host that says nothing is still looked at while it is waited on" {
             let r: Result<str, ReadFail> = h.read_line(started + 1_000_000_000)
             assert r is .Err(ReadFail.Timeout)
             let g: GuardState = Tick.disarm() ?? GuardState {}
-            if g.cache < 8 { std.r#test.fail_msg("only ${g.cache} ticks in 1 s") }
+            // About 10 at a 100 ms wait; a busy two-core machine wakes late, so 3 shows it keeps ticking.
+            if g.cache < 3 { std.r#test.fail_msg("only ${g.cache} ticks in 1 s") }
         }
         h.kill_group()
         std.os.close_quiet(std.os.from_raw(c))
@@ -64,11 +65,15 @@ test "a host's pages count for the session and the limit above it is a room" {
         if !found { std.r#test.fail_msg("child ${p.pid} not among ${kids.len()} descendants") }
         let used: u64 = tree_use(current_pid())
         if used < 200 << 20 { std.r#test.fail_msg("tree uses only ${used}") }
+        // Under a cgroup limit (a systemd unit or scope) each limit is a room after the machine; with
+        // none (a container at its cgroup root, an SSH login) the machine is the only one.
         let cs: Vec<Cap> = caps()
-        if cs.len() == 0 { std.r#test.fail_msg("no cap seen from ${own_cgroup() ?? "?"}") }
         let pol: MemoryPolicy = policy_from_env()
         let rooms: Vec<Room> = pol.rooms()
-        if rooms.len() < 2 { std.r#test.fail_msg("only ${rooms.len()} rooms") }
+        if rooms.len() != cs.len() + 1 { std.r#test.fail_msg("${rooms.len()} rooms for ${cs.len()} caps seen from ${own_cgroup() ?? "?"}") }
+        assert !rooms[0].capped && rooms[0].limit == machine_memory().0
+        for i in 0..cs.len() { assert rooms[i + 1].capped && rooms[i + 1].limit == cs[i].limit }
+        if cs.len() == 0 { assert !pol.tightest().capped && pol.undo_limit_is() == "machine" }
         let h: Host = Host { proc: p, pending: std.bytes.Bytes.new(), log: "${dir}/log" }
         h.kill_group()
         std.sys.Fs.remove_tree(dir) catch { _ => {} }

@@ -1,1 +1,0 @@
-{"name":"texts/help/session.ping","from":"sumi CMD --help","result":{"exit":"0","text":"session.ping  -> {pong,protocol,build}\nCheck the daemon answers\nMore: sumi describe session.ping --full; sumi guide\n"}}

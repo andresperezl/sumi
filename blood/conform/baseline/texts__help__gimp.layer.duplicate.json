@@ -1,1 +1,0 @@
-{"name":"texts/help/gimp.layer.duplicate","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.layer.duplicate layer:str name?:str -> {layer}\nCopy a layer above itself\nMore: sumi describe gimp.layer.duplicate --full; sumi guide\n"}}

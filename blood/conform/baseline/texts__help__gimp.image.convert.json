@@ -1,1 +1,0 @@
-{"name":"texts/help/gimp.image.convert","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.image.convert mode?:rgb|gray|indexed profile?:srgb colors=256 dither=\"none\" -> {backend,path,format,width,height,units,...}\nChange the colour mode, or convert to sRGB\nMore: sumi describe gimp.image.convert --full; sumi guide\n"}}

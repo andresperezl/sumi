@@ -1,1 +1,0 @@
-{"name":"texts/help/gimp.image.flatten","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.image.flatten background?:str keep_alpha=false -> {layer}\nMerge all layers into one, removing alpha\nMore: sumi describe gimp.image.flatten --full; sumi guide\n"}}

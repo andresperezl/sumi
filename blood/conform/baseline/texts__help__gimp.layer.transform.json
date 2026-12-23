@@ -1,1 +1,0 @@
-{"name":"texts/help/gimp.layer.transform","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.layer.transform layer:str rotate?:num flip?:horizontal|vertical matrix?:[num] center?:[num] interpolation=\"cubic\" clip=\"adjust\" -> {layer}\nRotate, flip or matrix-transform a layer\nMore: sumi describe gimp.layer.transform --full; sumi guide\n"}}

@@ -1,1 +1,0 @@
-{"name":"texts/help/inkscape.object.to_path","from":"sumi CMD --help","result":{"exit":"0","text":"inkscape.object.to_path ids:[str] -> {ids,removed,warnings}\nConvert shapes and text to paths\nMore: sumi describe inkscape.object.to_path --full; sumi guide\n"}}

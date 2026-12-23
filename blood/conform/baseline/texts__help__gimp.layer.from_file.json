@@ -1,1 +1,0 @@
-{"name":"texts/help/gimp.layer.from_file","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.layer.from_file path:str name?:str parent?:str fit=\"none\" x=0 y=0 position=0 -> {layers,groups}\nLoad an image file as new layer(s)\nMore: sumi describe gimp.layer.from_file --full; sumi guide\n"}}

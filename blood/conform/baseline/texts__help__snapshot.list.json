@@ -1,1 +1,0 @@
-{"name":"texts/help/snapshot.list","from":"sumi CMD --help","result":{"exit":"0","text":"snapshot.list  -> {snapshots,undo_depth,undo_bytes}\nList named snapshots and the undo history depth\nMore: sumi describe snapshot.list --full; sumi guide\n"}}

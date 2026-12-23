@@ -1,1 +1,0 @@
-{"name":"texts/help/gimp.select.modify","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.select.modify action:grow|shrink|feather|border|sharpen radius=1 -> {empty,bounds}\nGrow, shrink, feather, border or sharpen the selection\nMore: sumi describe gimp.select.modify --full; sumi guide\n"}}

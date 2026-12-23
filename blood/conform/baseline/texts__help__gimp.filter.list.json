@@ -1,1 +1,0 @@
-{"name":"texts/help/gimp.filter.list","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.filter.list query?:str limit=100 -> {ops,total}\nList the GEGL operations GIMP can apply to a layer\nMore: sumi describe gimp.filter.list --full; sumi guide\n"}}

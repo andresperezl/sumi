@@ -1,1 +1,0 @@
-{"name":"texts/help/session.close","from":"sumi CMD --help","result":{"exit":"0","text":"session.close save=false -> {closed,saved,unrestored}\nStop the session's daemon and host process\nMore: sumi describe session.close --full; sumi guide\n"}}

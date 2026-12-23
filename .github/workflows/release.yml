@@ -1,7 +1,7 @@
 name: release
 
-# A tag vX.Y.Z builds that version for Linux and publishes it (macOS and Windows come back in their own
-# stage). Run by hand (Actions, release, Run workflow) it builds and tests the same files and publishes nothing.
+# A tag vX.Y.Z builds that version for Linux and publishes it. Run by hand (Actions, release, Run workflow) it
+# builds and tests the same files and publishes nothing.
 on:
   push:
     tags: ["v*"]
@@ -46,11 +46,14 @@ jobs:
 
   with-hosts:
     # The same install test with GIMP and Inkscape present: a round in each, and nothing left in the
-    # home but library caches. Arch from a dated snapshot, so the versions do not move under it.
+    # home but library caches. Arch from a dated snapshot, so the versions do not move under it, and the
+    # fonts ci.yml installs.
     needs: release
     runs-on: ubuntu-latest
     timeout-minutes: 60
     container: archlinux:base
+    env:
+      FONTS: ttf-dejavu ttf-liberation noto-fonts noto-fonts-emoji wqy-zenhei
     steps:
       - uses: actions/checkout@v7
 
@@ -63,16 +66,16 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: /var/cache/pacman/pkg
-          key: arch-packages-2026-12-20
+          key: arch-packages-2026-12-20-fonts
 
-      - name: GIMP 3.2 and Inkscape 1.4
+      - name: GIMP 3.2, Inkscape 1.4 and the fonts
         timeout-minutes: 30
         run: |
           echo 'Server = https://archive.archlinux.org/repos/2026/12/20/$repo/os/$arch' > /etc/pacman.d/mirrorlist
           # The archive is one server and slows down a runner that fetches many files at once.
           sed -i 's/^#\?ParallelDownloads.*/ParallelDownloads = 1/' /etc/pacman.conf
           for attempt in 1 2 3 4 5; do
-            pacman -Syu --noconfirm --needed gimp inkscape && break
+            pacman -Syu --noconfirm --needed gimp inkscape $FONTS && break
             [ "$attempt" = 5 ] && { echo "::error::could not fetch the packages from the archive"; exit 1; }
             echo "attempt $attempt failed; again in 60 s"
             sleep 60
@@ -88,46 +91,6 @@ jobs:
           SUMI_TEST_HOSTS: "1"
         run: scripts/test-install.sh dist
 
-  macos:
-    if: false # its own stage: Linux first
-    # The macOS archive, installed with install.sh and drawn in with GIMP and Inkscape through it.
-    runs-on: macos-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Rust 1.100.1, as in the Linux build
-        timeout-minutes: 10
-        run: |
-          rustup toolchain install 1.100.1 --profile minimal
-          echo "RUSTUP_TOOLCHAIN=1.100.1" >> "$GITHUB_ENV"
-
-      - name: Build
-        timeout-minutes: 30
-        run: scripts/build-release.sh dist
-
-      - name: GIMP 3.2 and Inkscape 1.4
-        timeout-minutes: 15
-        run: |
-          brew install --cask gimp inkscape
-          gimp=$(/Applications/GIMP.app/Contents/MacOS/gimp-console --version)
-          inkscape=$(/Applications/Inkscape.app/Contents/MacOS/inkscape --version 2>/dev/null)
-          echo "$gimp"; echo "$inkscape"
-          case "$gimp" in *" 3.2."*) ;; *) echo "::error::not GIMP 3.2.x"; exit 1 ;; esac
-          case "$inkscape" in "Inkscape 1.4."*) ;; *) echo "::error::not Inkscape 1.4.x"; exit 1 ;; esac
-
-      - name: Install, draw in each program, uninstall
-        timeout-minutes: 15
-        env:
-          SUMI_TEST_HOSTS: "1"
-        run: scripts/test-install.sh dist
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: release-macos
-          path: dist/
-          if-no-files-found: error
-
   publish:
     needs: [release, with-hosts]
     runs-on: ubuntu-latest
@@ -139,17 +102,17 @@ jobs:
 
       - uses: actions/download-artifact@v7
         with:
-          pattern: release-*
-          path: parts/
+          name: release-linux
+          path: dist/
 
-      - name: One SHA256SUMS for the archives
+      - name: Every archive has its line in SHA256SUMS and every line its archive
+        working-directory: dist
         run: |
-          mkdir dist
-          mv parts/*/*.tar.gz dist/
-          cat parts/*/SHA256SUMS | tr -d '\r' | sort -k2 -u > dist/SHA256SUMS
-          cat dist/SHA256SUMS
-          [ "$(wc -l < dist/SHA256SUMS)" = "$(ls dist | grep -c -v '^SHA256SUMS$')" ] || { echo "::error::an archive without its line, or a line without its archive"; exit 1; }
-          (cd dist && sha256sum -c SHA256SUMS)
+          tr -d '\r' < SHA256SUMS > SHA256SUMS.new && mv SHA256SUMS.new SHA256SUMS
+          cat SHA256SUMS
+          ls
+          [ "$(awk '{print $2}' SHA256SUMS | sort | tr '\n' ' ')" = "$(ls | grep -v '^SHA256SUMS$' | sort | tr '\n' ' ')" ] || { echo "::error::an archive without its line, or a line without its archive"; exit 1; }
+          sha256sum -c SHA256SUMS
 
       - uses: actions/upload-artifact@v7
         with:

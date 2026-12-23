@@ -1,1 +1,0 @@
-{"name":"texts/help/gimp.image.crop","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.image.crop x:int y:int width:int height:int -> {backend,path,format,width,height,units,...}\nCrop the image to a rectangle\nMore: sumi describe gimp.image.crop --full; sumi guide\n"}}

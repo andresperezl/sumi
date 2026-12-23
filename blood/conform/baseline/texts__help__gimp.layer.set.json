@@ -1,1 +1,0 @@
-{"name":"texts/help/gimp.layer.set","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.layer.set layer:str name?:str opacity?:num mode?:str visible?:bool x?:num y?:num lock_alpha?:bool add_alpha?:bool -> {layer}\nChange layer properties\nMore: sumi describe gimp.layer.set --full; sumi guide\n"}}

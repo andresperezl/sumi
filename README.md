@@ -180,8 +180,10 @@ From `blood/`:
 blood pkg fetch                                                     # once, and after package.lock changes
 blood build sumi.main -o ../target/sumi                             # the sumi binary
 blood test sumi                                                     # unit tests
-SUMI_BIN=$PWD/../target/sumi e2e/run                                # end-to-end tests; need GIMP, Inkscape and potrace
+SUMI_BIN=$PWD/../target/sumi e2e/run                                # end-to-end tests; need GIMP, Inkscape, potrace and ImageMagick
 SUMI_BIN=$PWD/../target/sumi ../scripts/check-docs.sh               # every example in the skill and guide
+blood build conform.main -o ../target/conform                       # the corpus tool, then the corpus against 0.4.1:
+../scripts/conform-pair.sh ../target/sumi ../target/conform         # both recorded here and compared
 ```
 
 The guide and the error list are `blood/sumi/texts/`; after editing them run `python3 blood/sumi/gen_texts.py`. Every

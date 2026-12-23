@@ -1,1 +1,0 @@
-{"name":"texts/help/gimp.color.adjust","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.color.adjust layer:str brightness?:num contrast?:num hue?:num saturation?:num lightness?:num -> {layer}\nBrightness/contrast and hue/saturation/lightness in one call\nMore: sumi describe gimp.color.adjust --full; sumi guide\n"}}

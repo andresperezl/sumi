@@ -1,1 +1,0 @@
-{"name":"texts/help/gimp.select.rect","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.select.rect x:num y:num width:num height:num op=\"replace\" feather=0 -> {empty,bounds}\nSelect a rectangle\nMore: sumi describe gimp.select.rect --full; sumi guide\n"}}

@@ -1,1 +1,0 @@
-{"name":"commands/gimp.filter.list/no-document","from":"sumi gimp.filter.list","setup":[{"exit":"0","out":{"closed":true,"saved":null}},{"exit":"0","out":{"pong":true,"protocol":1,"build":"sumi 0.4.1"}}],"result":{"exit":"0","out":{"ops":["gegl:absolute","gegl:aces-rrt"],"total":146}}}

@@ -1,1 +1,0 @@
-{"name":"texts/help/gimp.select.from_path","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.select.from_path path:str op=\"replace\" -> {empty,bounds}\nSelect the inside of a path\ne.g. {\"path\":\"tri\"}  (Select inside a path made by gimp.path.new)\nMore: sumi describe gimp.select.from_path --full; sumi guide\n"}}

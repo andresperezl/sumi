@@ -1,1 +1,0 @@
-{"name":"texts/help/gimp.pdb.describe","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.pdb.describe procedure:str -> {name,blurb,allowed,arguments,returns}\nShow a GIMP procedure's arguments\nMore: sumi describe gimp.pdb.describe --full; sumi guide\n"}}

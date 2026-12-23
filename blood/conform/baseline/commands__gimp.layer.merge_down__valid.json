@@ -1,1 +1,0 @@
-{"name":"commands/gimp.layer.merge_down/valid","from":"sumi gimp.layer.merge_down","setup":[{"exit":"0","out":{"backend":"gimp","path":null,"format":null,"width":16,"height":16,"units":"px","resolution":72.0,"items":1,"extra":{"base_type":"rgb","precision":"u8-non-linear"}}},{"exit":"0","out":{"layer":"top"}}],"result":{"exit":"0","out":{"layer":"Background"}}}

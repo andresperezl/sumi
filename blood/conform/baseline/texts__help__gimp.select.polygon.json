@@ -1,1 +1,0 @@
-{"name":"texts/help/gimp.select.polygon","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.select.polygon points:[[num]] op=\"replace\" feather=0 -> {empty,bounds}\nSelect a polygon\nMore: sumi describe gimp.select.polygon --full; sumi guide\n"}}

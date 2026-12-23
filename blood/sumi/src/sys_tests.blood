@@ -9,7 +9,13 @@ test "the machine can be read" {
         let m: (u64, u64) = machine_memory()
         assert m.0 > 1000000000 && m.1 < m.0
         assert process_use(current_pid()) > 0
-        assert uid() > 0
+        // The effective uid, as the kernel reports it; 0 when run as root (CI's container).
+        let st: str = read_text("/proc/self/status") ?? ""
+        let euid: str = ""
+        for l in std.text.split(st, "\n") {
+            if l.starts_with("Uid:") { euid = std.text.split(std.text.trim(l[4..l.len()]), "\t")[1].clone() }
+        }
+        assert euid.len() > 0 && "${uid()}" == euid
         assert pid_alive(current_pid())
     }
 }

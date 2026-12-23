@@ -111,8 +111,8 @@ Packages (`blood/`, one Blood workspace):
 | psychoscript | the JavaScript engine, vendored with sumi's patch | `vendor/psychoscript/`, `patches/` |
 
 The GIMP bridge is Python, in `sumi/bridge/`, and is embedded in the binary (`sumi/src/bridge_data.blood`, by
-`sumi/gen_bridge.py`). The guide and the error list are `sumi/texts/` (embedded by `sumi/gen_texts.py`). The conform corpus's
-baseline is 0.4.1's answers, recorded from its release.
+`sumi/gen_bridge.py`). The guide and the error list are `sumi/texts/` (embedded by `sumi/gen_texts.py`). The conform corpus is
+recorded with 0.4.1's release and the new build on the same machine and the two compared (`scripts/conform-pair.sh`).
 
 ## 4. Command surface
 

@@ -1,1 +1,0 @@
-{"name":"texts/help/gimp.path.delete","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.path.delete path:str -> {deleted}\nRemove a path\nMore: sumi describe gimp.path.delete --full; sumi guide\n"}}

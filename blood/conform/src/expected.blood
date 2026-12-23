@@ -2,7 +2,7 @@ namespace conform
 
 // `expected/CASE.json` holds 0.5.0's answer for fields whose content was chosen to differ from 0.4.1's:
 // `{"#why": "DIFFERENCES.md section", "<path>": value, ...}`, a path as compare prints it (`.result.out[1].text`).
-// Compare puts these values into the baseline record, so the fields are still compared.
+// Compare puts these values into 0.4.1's record, so the fields are still compared.
 
 /// One step of a path: a member name or a list index.
 priv enum Step {
@@ -70,7 +70,7 @@ pub fn set_path(record: std.json.Value, path: str, new: std.json.Value) -> Optio
     set_steps(record, steps_of(path)?, 0u64, new)
 }
 
-/// The baseline record with the expected fields put in, or what is wrong with the expected file.
+/// 0.4.1's record with the expected fields put in, or what is wrong with the expected file.
 pub fn with_expected(record: std.json.Value, expected: std.json.Value) -> Result<std.json.Value, str> {
     let std.json.Value.Object { keys, values } = expected else { return .Err("an expected file must be an object") }
     let out: std.json.Value = record.clone()

@@ -1,1 +1,0 @@
-{"name":"texts/help/image.compare","from":"sumi CMD --help","result":{"exit":"0","text":"image.compare a:str b:str out?:str threshold=8 -> {rmse,psnr,changed_pct,diff_path,path,resized}\nCompare two images: rmse, psnr, changed pixels, diff images\nMore: sumi describe image.compare --full; sumi guide\n"}}

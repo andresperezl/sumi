@@ -1,1 +1,0 @@
-{"name":"texts/help/doc.inspect","from":"sumi CMD --help","result":{"exit":"0","text":"doc.inspect root?:str depth=8 limit=500 -> any\nSummarize the document structure\nMore: sumi describe doc.inspect --full; sumi guide\n"}}

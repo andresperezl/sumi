@@ -1,1 +1,0 @@
-{"name":"texts/help/gimp.layer.merge_down","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.layer.merge_down layer:str mode=\"expand\" -> {layer}\nMerge a layer into the one below\nMore: sumi describe gimp.layer.merge_down --full; sumi guide\n"}}
