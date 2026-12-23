@@ -1,0 +1,118 @@
+namespace svgdom
+
+/// The trees of one document while scripts run against it. The daemon keeps the text and its
+/// generation; the tree is parsed from the text the first time a run touches `doc` and kept until
+/// the generation moves on. Trees replaced during a run stay readable until the next run starts,
+/// so reads through stale handles still work.
+pub struct Session {
+    pub dom: Dom
+    pub gen: u64
+    pub ok: bool
+    pub epoch: u64
+    pub olds: Vec<(u64, Dom)>
+}
+
+/// What a host call asks of the daemon besides its answer.
+pub enum Answer {
+    /// Return `ret` to the script.
+    Plain { ret: ps.Return }
+    /// The edits serialize to `text`: check it (`Session.duplicates` reads its tree), store it
+    /// under a new generation, call `Session.committed` with that generation and return true to the
+    /// script. If the daemon refuses the text, it returns its error and the run fails.
+    Flush { text: str }
+}
+
+/// Replaced trees kept within a run, in nodes; the newest is always kept.
+priv const OLD_NODES_MAX: u64 = 200000
+
+/// Ids the current tree gives to more than one element.
+pub fn Session.duplicates(s: Session) -> Vec<str> { duplicate_ids(s.dom) }
+
+pub fn Session.new() -> Session { Session { dom: dom_new(), gen: 0, ok: false, epoch: 0, olds: [] } }
+
+/// Forget the tree (the document was reset, or a run failed or was rolled back).
+pub fn Session.drop(mut s: Session) {
+    s.ok = false
+    s.olds = []
+}
+
+/// A run starts: trees replaced in the last run go, and the arena is compacted when most of it is garbage.
+pub fn Session.begin_run(mut s: Session) {
+    s.olds = []
+    if s.ok && s.dom.nodes.len() > 1024 { compact_if_sparse(mut s.dom) }
+}
+
+/// The daemon stored the flushed text as generation `gen`.
+pub fn Session.committed(mut s: Session, gen: u64) {
+    s.dom.text = s.dom.serialized.clone()
+    s.dom.serialized = ""
+    s.gen = gen
+}
+
+fn val_bool(b: bool) -> ps.Return { ps.Return.Value { value: ps.Value.Bool { value: b } } }
+
+fn validation(message: str) -> ps.Return {
+    ps.Return.Throw {
+        value: ps.Value.Object {
+            keys: ["__sumi", "code", "message", "retryable"],
+            values: [ps.Value.Bool { value: true }, ps.str("VALIDATION_ERROR"), ps.str(message), ps.Value.Bool { value: false }],
+        },
+    }
+}
+
+/// Ids carried by more than one element of `d`, each once, in document order.
+pub fn duplicate_ids(d: Dom) -> Vec<str> {
+    let seen: Set<str> = Set.new()
+    let out: Vec<str> = []
+    for id in dom_ids(d) {
+        if !seen.insert(id.clone()) && !out.contains(id) { out.push(id.clone()) }
+    }
+    out
+}
+
+/// Whether the tree is of generation `gen`; when it is not, `call` needs the document's text.
+pub fn Session.current(s: Session, gen: u64) -> bool { s.ok && s.gen == gen }
+
+/// One `__d_*` host call. `text` and `gen` are the daemon's current document; `text` is read only when
+/// `current(gen)` is false.
+pub fn Session.call(mut s: Session, text: str, gen: u64, name: str, args: Vec<ps.Value>) -> Answer needs { Stop } {
+    let current: bool = s.ok && s.gen == gen
+    if name == "__d_dirty" { return Answer.Plain { ret: val_bool(current && s.dom.dirty) } }
+    if name == "__d_flush" {
+        if !current || !s.dom.dirty { return Answer.Plain { ret: val_bool(false) } }
+        let t: str = dom_serialize_halted(s.dom) catch { DomError.Stopped { reason } => return Answer.Plain { ret: stopped_throw(reason) }, DomError.Bad { message } => return Answer.Plain { ret: validation(message) } }
+        s.dom.dirty = false
+        if !dom_changed(s.dom, t) { return Answer.Plain { ret: val_bool(false) } }
+        s.dom.serialized = t.clone()
+        return Answer.Flush { text: t }
+    }
+    if !current {
+        let fresh: Dom = dom_parse_halted(text) catch { DomError.Bad { message } => return Answer.Plain { ret: validation(message) }, DomError.Stopped { reason } => return Answer.Plain { ret: stopped_throw(reason) } }
+        if s.ok {
+            let old: Dom = std.mem.replace(mut s.dom, fresh)
+            s.olds.push((s.epoch, old))
+            let total: u64 = 0
+            for o in s.olds { total += o.1.nodes.len() }
+            while s.olds.len() > 1 && total > OLD_NODES_MAX {
+                let oldest: u64 = 0
+                for i in 1..s.olds.len() {
+                    if s.olds[i].0 < s.olds[oldest].0 { oldest = i }
+                }
+                total -= s.olds[oldest].1.nodes.len()
+                let _gone: (u64, Dom) = s.olds.swap_remove(oldest) ?? (0, dom_new())
+            }
+        } else {
+            s.dom = fresh
+        }
+        s.gen = gen
+        s.ok = true
+        s.epoch += 1
+    }
+    if name == "__d_root" { return Answer.Plain { ret: ps.Return.Value { value: ps.Value.Array { items: [ps.num(s.epoch.to_f64()), ps.num(0.0)] } } } }
+    let epoch: u64 = if args.len() > 0 { if args[0] is ps.Value.Number { value } { value.to_u64() } else { 0 } } else { 0 }
+    if epoch == s.epoch { return Answer.Plain { ret: dom_dispatch_halted(mut s.dom, name, args) } }
+    for i in 0..s.olds.len() {
+        if s.olds[i].0 == epoch { return Answer.Plain { ret: dom_dispatch_halted(mut s.olds[i].1, name, args) } }
+    }
+    Answer.Plain { ret: ps.Return.Fail { failure: ps.failure("SumiError", text_stale_gone()) } }
+}

@@ -1,0 +1,170 @@
+namespace svgdom
+
+fn t_num(r: ps.Return) -> f64 {
+    if r is ps.Return.Value { value } {
+        if value is ps.Value.Number { value } { return value }
+    }
+    -2.0
+}
+
+fn t_str(r: ps.Return) -> str {
+    if r is ps.Return.Value { value } {
+        if value is ps.Value.Str { value, .. } { return value.clone() }
+    }
+    "<not a string>"
+}
+
+fn t_args(id: f64, rest: Vec<ps.Value>) -> Vec<ps.Value> {
+    let out: Vec<ps.Value> = [ps.num(1.0), ps.num(id)]
+    for v in rest { out.push(v.clone()) }
+    out
+}
+
+fn t_byid(mut d: Dom, want: str) -> f64 { t_num(dom_dispatch(mut d, "__d_byid", t_args(0.0, [ps.str(want)]))) }
+
+fn t_attr(mut d: Dom, id: f64, name: str) -> str { t_str(dom_dispatch(mut d, "__d_attr", t_args(id, [ps.str(name)]))) }
+
+const T_DOC: str = "<?xml version=\"1.0\" encoding=\"utf-8\"?><svg xmlns=\"http://www.w3.org/2000/svg\"><g id=\"g\"><rect id=\"a\" x=\"1\" /><text id=\"t\">a😀b</text></g></svg>"
+
+test "a document in sumi's form serializes back to the same text" {
+    let d: Dom = dom_parse(T_DOC) ?? dom_new()
+    assert dom_serialize(d) == T_DOC
+    assert !dom_changed(d, dom_serialize(d))
+}
+
+test "unclosed elements, stray end tags and duplicate attributes parse as 0.4.1 parses them" {
+    let d: Dom = dom_parse("<svg a=\"1\" a=\"2\"><g><rect></g></b></svg>") ?? dom_new()
+    assert dom_serialize(d) == "<?xml version=\"1.0\" encoding=\"utf-8\"?><svg a=\"1\"><g><rect /></g></svg>"
+}
+
+test "a leading byte order mark is dropped" {
+    let d: Dom = dom_parse("\u{feff}<svg/>") ?? dom_new()
+    assert dom_serialize(d) == "<?xml version=\"1.0\" encoding=\"utf-8\"?><svg />"
+}
+
+test "the id index follows renames and removals" {
+    let d: Dom = dom_parse(T_DOC) ?? dom_new()
+    let a: f64 = t_byid(mut d, "a")
+    assert a >= 0.0
+    assert t_attr(mut d, a, "x") == "1"
+    let _r1: ps.Return = dom_dispatch(mut d, "__d_set", t_args(a, [ps.str("id"), ps.str("b")]))
+    assert t_byid(mut d, "a") == -1.0
+    assert t_byid(mut d, "b") == a
+    let g: f64 = t_byid(mut d, "g")
+    let _r2: ps.Return = dom_dispatch(mut d, "__d_remove", t_args(g, []))
+    assert t_byid(mut d, "b") == -1.0
+    assert t_byid(mut d, "t") == -1.0
+    let _r3: ps.Return = dom_dispatch(mut d, "__d_insert", t_args(0.0, [ps.num(g), ps.num(-1.0)]))
+    assert t_byid(mut d, "b") == a
+}
+
+test "compaction drops detached nodes and keeps the document" {
+    let d: Dom = dom_parse(T_DOC) ?? dom_new()
+    for _i in 0..3000 {
+        let _c: ps.Return = dom_dispatch(mut d, "__d_create", t_args(0.0, [ps.num(0.0), ps.num(1.0), ps.str("rect")]))
+    }
+    let before: str = dom_serialize(d)
+    assert d.nodes.len() > 3000
+    compact_if_sparse(mut d)
+    assert d.nodes.len() < 20
+    assert dom_serialize(d) == before
+    assert t_attr(mut d, t_byid(mut d, "a"), "x") == "1"
+}
+
+test "a session keeps replaced trees within a run up to its limit" {
+    provide { Stop.Never } {
+        let big: str = "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect id=\"a\" x=\"1\"/>${"<rect/>".repeat(70000)}</svg>"
+        let s: Session = Session.new()
+        let gen: u64 = 1
+        s.begin_run()
+        let _r: Answer = s.call(big, gen, "__d_root", [])
+        let first: u64 = s.epoch
+        for _i in 0..4 {
+            gen += 1
+            let _x: Answer = s.call(big, gen, "__d_root", [])
+        }
+        assert s.olds.len() < 4
+        let gone: Answer = s.call(big, gen, "__d_attr", [ps.num(first.to_f64()), ps.num(1.0), ps.str("id")])
+        assert gone is Answer.Plain { ret: ps.Return.Fail { .. } }
+        let kept: Answer = s.call(big, gen, "__d_attr", [ps.num((s.epoch - 1).to_f64()), ps.num(1.0), ps.str("id")])
+        assert kept is Answer.Plain { ret: ps.Return.Value { .. } }
+        s.begin_run()
+        assert s.olds.len() == 0
+    }
+}
+
+priv fn nest_g(n: u64) -> str {
+    let b = std.text.Builder.new()
+    for _ in 0..n { b.push_str("<g>") }
+    for _ in 0..n { b.push_str("</g>") }
+    b.finish()
+}
+
+test "nesting past the limit is refused when parsed and when inserted" {
+    let deep: str = "<svg>${nest_g(500)}</svg>"
+    let refused: str = try { dom_parse(deep)?; "" } catch { DomError.Bad { message } => message.clone(), DomError.Stopped { .. } => "" }
+    assert(refused == "elements are nested 501 levels deep; the limit is 500")
+    let d: Dom = try { dom_parse("<svg>${nest_g(498)}</svg>")? } catch { _ => { assert(false); return } }
+    let last: u64 = 0
+    for i in 0..d.nodes.len() { if d.nodes[i].kind == ELEMENT { last = i } }
+    let a: u64 = add_node(mut d, ELEMENT, "g", "", 0)
+    assert(insert(mut d, last, a, NONE) == "")
+    let b: u64 = add_node(mut d, ELEMENT, "g", "", 0)
+    assert(insert(mut d, a, b, NONE).starts_with("elements would be nested 501 levels deep"))
+}
+
+test "documents must be well-formed with an svg root" {
+    let ns: str = "xmlns=\"http://www.w3.org/2000/svg\""
+    assert(not_well_formed("<svg ${ns}><g><rect/></g></svg>") is .None)
+    assert(not_well_formed("\u{feff}<?xml version=\"1.0\"?>\n<!DOCTYPE svg [<!ENTITY e \"x\">]>\n<svg ${ns} xmlns:i=\"u\"><text i:a=\"&e;\">&amp;&#160;&#xa0;&e;</text></svg>\n") is .None)
+    assert(not_well_formed("<svg ${ns}>\n  <g>\n    <rect/>\n  </svg>") == .Some("the SVG is not well-formed XML at line 4, column 3: the end tag </svg> does not match <g> opened at line 2, column 3"))
+    assert(not_well_formed("hello") == .Some("the SVG is not well-formed XML at line 1, column 1: there is text before the root element (an SVG file starts with <svg or <?xml)"))
+    assert(not_well_formed("") == .Some("the file is empty: it is not an SVG document"))
+    assert(not_well_formed("<html/>") == .Some("the document's root element is <html>, not <svg>: it is not an SVG document"))
+    assert((not_well_formed("<svg ${ns}><text>&nbsp;</text></svg>") ?? "").contains("column 47: the entity &nbsp; is not defined"))
+    assert((not_well_formed("<svg ${ns}><text>a & b</text></svg>") ?? "").contains("'&' starts no entity reference"))
+    assert((not_well_formed("<svg ${ns}/><svg/>") ?? "").contains("a second root element <svg>"))
+    assert((not_well_formed("<svg ${ns}>\n<g>\n<rect/>\n") ?? "").contains("line 2, column 1: <g> is never closed"))
+    assert((not_well_formed("<svg ${ns}><foo:rect/></svg>") ?? "").contains("the prefix 'foo' of <foo:rect> is not declared"))
+    assert((not_well_formed("<svg ${ns}><rect x=\"1\" x=\"2\"/></svg>") ?? "").contains("given twice"))
+    assert(line_col("ab\ncé\nx", 7) == (3, 1) && line_col("ab\ncéd", 6) == (2, 3))
+}
+
+test "a doctype is kept as written" {
+    let src: str = "<?xml version=\"1.0\" encoding=\"utf-8\"?><!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 20010904//EN\"\n\"http://www.w3.org/TR/2001/REC-SVG-20010904/DTD/svg10.dtd\"  ><svg />"
+    let d = dom_parse(src) catch { _ => dom_new() }
+    assert dom_serialize(d) == src
+}
+
+test "one piece of markup larger than 16 MiB opens" {
+    let b = std.text.Builder.new()
+    b.push_str("<svg><path d=\"M0 0")
+    for _i in 0..1600000 { b.push_str(" L12.5 33.25") }
+    b.push_str("\"/></svg>")
+    let t: str = b.finish()
+    assert not_well_formed(t) is .None
+    let d = dom_parse(t) catch { _ => dom_new() }
+    assert dom_serialize(d).len() > 16777216
+}
+
+priv layer Stop.Cancelled: Stop {
+    fn reason() -> u8 { 1u8 }
+}
+
+test "a stop ends parsing, serialising and the script's DOM calls" {
+    let big: str = "<svg xmlns=\"http://www.w3.org/2000/svg\">${"<rect/>".repeat(10000)}</svg>"
+    let d: Dom = dom_parse(big) ?? dom_new()
+    let small: str = "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect/></svg>"
+    provide { Stop.Cancelled } {
+        let parsed: u8 = try { let _p: Dom = dom_parse_halted(big)?; 0u8 } catch { DomError.Stopped { reason } => reason, DomError.Bad { .. } => 9u8 }
+        assert parsed == 1u8
+        let wrote: u8 = try { let _t: str = dom_serialize_halted(d)?; 0u8 } catch { DomError.Stopped { reason } => reason, DomError.Bad { .. } => 9u8 }
+        assert wrote == 1u8
+        // Short work ends before it looks.
+        assert (try { dom_parse_halted(small)?; true } catch { _ => false })
+        let s: Session = Session.new()
+        s.begin_run()
+        let r: Answer = s.call(big, 1, "__d_root", [])
+        assert r is Answer.Plain { ret: ps.Return.Throw { .. } }
+    }
+}

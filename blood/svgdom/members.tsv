@@ -1,0 +1,70 @@
+# The doc members sumi gives scripts (Inkscape sessions).
+# tier: set = named by the skill or docs (a), used by the DOM corpus 20/21 (b), called by core.js or the svg prelude (c),
+#   or by script text in the Rust tests (d); hook = only wrapped by core.js (MUTATORS/SETTERS), never called;
+#   listing = only touched by the 21-dom-members listing cases.
+# member	on	tier	sources	where
+after	rect,text-node	hook	c	c: core.js:100, core.js:95
+append	doc,fragment,rect	set	bc	b: dom/id_index_follows_every_way_an_id_can_change/1; c: core.js:94, core.js:99
+appendChild	attr,doc,fragment,rect,text-node	set	bcd	b: dom/id_index_follows_every_way_an_id_can_change/1, dom/many_dom_runs_do_not_leak_globals_or_state/1, dom/many_dom_runs_do_not_leak_globals_or_state/2, dom/many_dom_runs_do_not_leak_globals_or_state/3, dom/writes_through_stale_handles_throw_and_reads_still_work/1, dom/writes_through_stale_handles_throw_and_reads_still_work/6; c: core.js:94, core.js:99, svg_prelude.js:170, svg_prelude.js:210, svg_prelude.js:223; d: crates/sumi-script/tests/dom.rs:315, crates/sumi-script/tests/dom.rs:328, crates/sumi-script/tests/dom.rs:337
+attributes	rect	listing	b	b: dom-members/collections
+before	rect,text-node	hook	c	c: core.js:100, core.js:95
+childNodes	attr,doc,fragment,rect,text-node	listing	b	b: dom-members/collections
+children	doc,fragment,rect	set	ab	a: skills/sumi/references/svg.md; b: dom-members/collections, dom/svg-helpers/18
+classList	rect	listing	b	b: dom-members/collections
+className	rect	set	bc	b: dom/core/21; c: core.js:98
+cloneNode	attr,doc,fragment,rect,text-node	set	b	b: dom/id_index_follows_every_way_an_id_can_change/1
+createComment	doc	listing	b	b: dom-members/kind/comment
+createDocumentFragment	doc	set	bc	b: dom-members/kind/fragment, dom/id_index_follows_every_way_an_id_can_change/1; c: core.js:472
+createElement	doc	set	d	d: crates/sumi-spec/tests/docs_inline.rs:8
+createElementNS	doc	set	bcd	b: dom-members/kind/created, dom/id_index_follows_every_way_an_id_can_change/1, dom/many_dom_runs_do_not_leak_globals_or_state/1, dom/many_dom_runs_do_not_leak_globals_or_state/2, dom/many_dom_runs_do_not_leak_globals_or_state/3, dom/writes_through_stale_handles_throw_and_reads_still_work/1; c: svg_prelude.js:168, svg_prelude.js:205, svg_prelude.js:220; d: crates/sumi-script/tests/dom.rs:315, crates/sumi-script/tests/dom.rs:328
+documentElement	doc	set	bcd	b: dom-members/kind/svg, dom-members/svg-helpers, dom/core/24, dom/core/9, dom/host_error_from_replace_fails_the_run/1, dom/id_index_follows_every_way_an_id_can_change/1, ... 12 more; c: core.js:467, core.js:468, core.js:470, core.js:471, core.js:72, svg_prelude.js:21; d: crates/sumi-script/tests/dom.rs:282, crates/sumi-script/tests/dom.rs:315, crates/sumi-script/tests/dom.rs:36, crates/sumi-script/tests/globals_and_commands.rs:75
+firstChild	attr,doc,fragment,rect,text-node	set	bc	b: dom-members/kind/text-node; c: core.js:468, core.js:470, svg_prelude.js:206
+firstElementChild	doc,fragment,rect	set	bc	b: dom/id_index_follows_every_way_an_id_can_change/1, dom/writes_through_stale_handles_throw_and_reads_still_work/1, dom/writes_through_stale_handles_throw_and_reads_still_work/2, dom/writes_through_stale_handles_throw_and_reads_still_work/3, dom/writes_through_stale_handles_throw_and_reads_still_work/4, dom/writes_through_stale_handles_throw_and_reads_still_work/5, ... 1 more; c: core.js:64
+getAttribute	rect	set	abcd	a: skills/sumi/references/svg.md; b: dom/commands_without_doc_access_do_not_flush/2, dom/core/21, dom/core/7, dom/core/8, dom/edit_run_replaces_exactly_once_at_the_end/1, dom/edit_run_replaces_exactly_once_at_the_end/2, ... 27 more; c: core.js:44, core.js:55, core.js:68, core.js:84, svg_prelude.js:107, svg_prelude.js:196, ... 8 more; d: crates/sumi-script/tests/dom.rs:18, crates/sumi-script/tests/dom.rs:211, crates/sumi-script/tests/dom.rs:228, crates/sumi-script/tests/dom.rs:248, crates/sumi-script/tests/dom.rs:36, crates/sumi-script/tests/dom.rs:79
+getAttributeNS	rect	set	b	b: dom/core/24
+getAttributeNode	rect	set	bc	b: dom-members/kind/attr, dom/id_index_follows_every_way_an_id_can_change/1; c: core.js:470, core.js:471
+getElementById	doc,fragment	set	bcd	b: dom/core/23; c: svg_prelude.js:39, svg_prelude.js:40; d: crates/sumi-spec/tests/docs_inline.rs:10
+getElementsByTagName	doc,fragment,rect	set	bc	b: dom-members/collections; c: svg_prelude.js:485
+hasAttribute	rect	set	c	c: svg_prelude.js:68
+id	rect	set	abcd	a: skills/sumi/SKILL.md; b: dom/core/5, dom/core/9, dom/id_index_follows_every_way_an_id_can_change/1, dom/read_only_runs_call_replace_zero_times/1, dom/read_only_runs_call_replace_zero_times/2, dom/read_only_runs_call_replace_zero_times/3, ... 9 more; c: core.js:133, core.js:44, core.js:470, core.js:471, core.js:55, core.js:68, ... 3 more; d: crates/sumi-e2e/tests/lifecycle.rs:472, crates/sumi-e2e/tests/losses.rs:120, crates/sumi-script/tests/dom.rs:36, crates/sumi-script/tests/dom.rs:385, crates/sumi-spec/src/specs/session.rs:249
+innerHTML	rect	set	bcd	b: dom/id_index_follows_every_way_an_id_can_change/1; c: core.js:134, core.js:98; d: crates/sumi-e2e/tests/disk.rs:120
+insertAdjacentElement	rect	hook	c	c: core.js:100, core.js:96
+insertAdjacentHTML	rect	set	bc	b: dom/id_index_follows_every_way_an_id_can_change/1; c: core.js:116, core.js:97
+insertAdjacentText	rect	hook	c	c: core.js:97
+insertBefore	attr,doc,fragment,rect,text-node	set	ac	a: skills/sumi/references/svg.md; c: core.js:94, core.js:99
+localName	attr,doc,fragment,rect,text-node	set	bc	b: dom/core/23, dom/core/9, dom/edits_after_a_write_command_are_flushed_at_the_end/3, dom/svg-helpers/1, dom/svg-helpers/16, dom/svg-helpers/17, ... 5 more; c: core.js:44, svg_prelude.js:501
+namespaceURI	rect	set	b	b: dom/core/24, dom/svg-helpers/2, dom/svg-helpers/6
+nextElementSibling	attr,doc,fragment,rect,text-node	set	c	c: core.js:64
+nodeType	attr,doc,fragment,rect,text-node	set	bc	b: dom/core/1; c: core.js:114, core.js:132, core.js:42, core.js:44, core.js:54, core.js:62, ... 2 more
+nodeValue	attr,doc,fragment,rect,text-node	hook	c	c: core.js:98
+normalize	attr,doc,fragment,rect,text-node	hook	c	c: core.js:97
+outerHTML	rect	set	bc	b: dom/core/22, dom/core/24, dom/svg-helpers/17, dom/svg-helpers/19; c: core.js:130, core.js:98
+ownerDocument	attr,doc,fragment,rect,text-node	set	c	c: core.js:42
+parentNode	attr,doc,fragment,rect,text-node	set	bc	b: dom/id_index_follows_every_way_an_id_can_change/1, dom/svg-helpers/16, dom/svg-helpers/2, dom/svg-helpers/3; c: core.js:116, core.js:130, core.js:73, svg_prelude.js:252, svg_prelude.js:253
+prepend	doc,fragment,rect	set	bc	b: dom/id_index_follows_every_way_an_id_can_change/1; c: core.js:94, core.js:99
+previousSibling	attr,doc,fragment,rect,text-node	set	c	c: svg_prelude.js:255
+querySelector	doc,fragment,rect	set	bcd	b: dom-members/collections, dom-members/kind/attr, dom-members/kind/defs, dom-members/kind/g, dom-members/kind/image, dom-members/kind/path, ... 48 more; c: svg_prelude.js:531; d: crates/sumi-script/tests/dom.rs:160, crates/sumi-script/tests/dom.rs:174, crates/sumi-script/tests/dom.rs:18, crates/sumi-script/tests/dom.rs:189, crates/sumi-script/tests/dom.rs:202, crates/sumi-script/tests/dom.rs:211, ... 10 more
+querySelectorAll	doc,fragment,rect	set	bcd	b: dom-members/collections, dom/many_dom_runs_do_not_leak_globals_or_state/1, dom/many_dom_runs_do_not_leak_globals_or_state/2, dom/many_dom_runs_do_not_leak_globals_or_state/3, dom/read_only_runs_call_replace_zero_times/1, dom/read_only_runs_call_replace_zero_times/2, ... 6 more; c: core.js:68, svg_prelude.js:44, svg_prelude.js:534; d: crates/sumi-e2e/tests/cli_inkscape.rs:122, crates/sumi-script/tests/dom.rs:104, crates/sumi-script/tests/dom.rs:107, crates/sumi-script/tests/dom.rs:114, crates/sumi-script/tests/dom.rs:315, crates/sumi-script/tests/dom.rs:36, ... 4 more
+remove	rect,text-node	set	bcd	b: dom/id_index_follows_every_way_an_id_can_change/1, dom/writes_through_stale_handles_throw_and_reads_still_work/4; c: core.js:95, svg_prelude.js:193; d: crates/sumi-e2e/tests/mcp.rs:86
+removeAttribute	rect	set	bc	b: dom/id_index_follows_every_way_an_id_can_change/1; c: core.js:95, svg_prelude.js:119
+removeAttributeNS	rect	hook	c	c: core.js:96
+removeChild	attr,doc,fragment,rect,text-node	hook	c	c: core.js:94
+replaceChild	attr,doc,fragment,rect,text-node	hook	c	c: core.js:94, core.js:99
+replaceChildren	doc,fragment,rect	hook	c	c: core.js:94, core.js:99
+replaceWith	rect,text-node	hook	c	c: core.js:100, core.js:95
+setAttribute	rect	set	abcd	a: skills/sumi/references/svg.md; b: dom-members/stale-error, dom/commands_without_doc_access_do_not_flush/1, dom/commands_without_doc_access_do_not_flush/2, dom/core/15, dom/core/16, dom/core/17, ... 37 more; c: core.js:101, core.js:471, core.js:95, svg_prelude.js:118, svg_prelude.js:131, svg_prelude.js:224, ... 2 more; d: crates/sumi-script/tests/dom.rs:160, crates/sumi-script/tests/dom.rs:174, crates/sumi-script/tests/dom.rs:18, crates/sumi-script/tests/dom.rs:189, crates/sumi-script/tests/dom.rs:202, crates/sumi-script/tests/dom.rs:222, ... 6 more
+setAttributeNS	rect	hook	c	c: core.js:101, core.js:95
+setAttributeNode	rect	hook	c	c: core.js:101, core.js:96
+setAttributeNodeNS	rect	hook	c	c: core.js:101, core.js:96
+style	rect	listing	abcd	a: skills/sumi/SKILL.md, skills/sumi/references/svg.md; b: dom-members/collections, dom/svg-helpers/8, dom/svg-helpers/9; c: svg_prelude.js:447, svg_prelude.js:453; d: crates/sumi-e2e/tests/cli_inkscape.rs:422
+tagName	rect	set	bcd	b: dom/svg-helpers/6; c: svg_prelude.js:501, svg_prelude.js:71, svg_prelude.js:72; d: crates/sumi-script/tests/globals_and_commands.rs:75
+textContent	attr,doc,fragment,rect,text-node	set	abcd	a: skills/sumi/SKILL.md, skills/sumi/references/svg.md; b: dom/core/21, dom/dom_survives_unusual_markup_roundtrip_without_edits/1, dom/dom_survives_unusual_markup_roundtrip_without_edits/2, dom/svg-helpers/17, dom/svg-helpers/18, dom/writes_through_stale_handles_throw_and_reads_still_work/5; c: core.js:98, svg_prelude.js:181, svg_prelude.js:208, svg_prelude.js:222; d: crates/sumi-script/tests/dom.rs:304, crates/sumi-script/tests/dom.rs:336
+toString	attr,doc,fragment,rect,text-node	set	abcd	a: skills/sumi/references/svg.md; b: dom/edit_run_replaces_exactly_once_at_the_end/2, dom/svg-helpers/32, dom/svg-helpers/6, dom/write_command_flushes_before_and_rebinds_after/2, dom/write_command_flushes_before_and_rebinds_after/3; c: core.js:142, svg_prelude.js:549; d: crates/sumi-script/tests/host_roundtrip.rs:100
+toggleAttribute	rect	hook	c	c: core.js:101, core.js:96
+DOMParser.parseFromString	global	set	c	core.js:398 DOMParser class; dom/core/9-11, id-index test
+Attr.name	attr	set	b	Attr from getAttributeNode (id-index test reads .value; name for symmetry)
+Attr.value	attr	set	bc	dom/id_index_follows_every_way_an_id_can_change/1; core.js:132 ownerElement
+Attr.ownerElement	attr	set	c	core.js:132
+Text.textContent	text	set	bc	text nodes in children walks; core.js:466
+collections are Arrays	children, querySelectorAll, getElementsByTagName	set	abc	svg.md body.children.length; prelude Array.prototype.slice.call(querySelectorAll)
+selectors	querySelector(All)	set	abc	agent CSS passes through svg.$/$$: type, #id, .class, [attr], [attr op v], [ns\:attr], *, combinators, comma, :not/:first-child/:last-child/:nth-child

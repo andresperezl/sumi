@@ -1,0 +1,7 @@
+/// `svgdom`: the `doc` of Inkscape sessions. The SVG tree is held in Blood between rounds; `js/` gives
+/// scripts element handles into it, CSS selectors, `style` and `classList`.
+Package {
+    name: "svgdom"
+    src: "src"
+    deps: [Dep { name: "psychoscript", caps: [] }, Dep { name: "xml", source: .Blood, caps: [] }]
+}

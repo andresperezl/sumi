@@ -1,0 +1,5 @@
+namespace svgdom
+
+// Generated from texts.json by gen_texts.py.
+
+pub fn text_stale_gone() -> str { "stale element: it belongs to a document that later inkscape.* commands in this run replaced, and that tree is no longer kept; look the element up again after the command, e.g. svg.byId(id)" }

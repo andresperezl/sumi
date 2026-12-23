@@ -1,0 +1,44 @@
+namespace svgdom
+
+priv fn lb_text(cps: str) -> (str, Vec<u64>) {
+    let b = std.text.Builder.new()
+    let at: Vec<u64> = []
+    for t in std.text.split(cps, " ") {
+        if t.len() == 0 { continue }
+        at.push(b.len())
+        let c: u64 = std.num.parse_u64(t) catch { _ => 0 }
+        b.push_str(std.text.from_scalar(c.to_u32()))
+    }
+    let s: str = b.finish()
+    at.push(s.len())
+    (s, at)
+}
+
+test "line breaks follow Unicode's LineBreakTest.txt" { provide { std.sys.Host } {
+    let data: str = std.sys.Fs.read_text("svgdom/tests/linebreak.txt") catch { _ => "" }
+    assert(data.len() > 0)
+    let bad: u64 = 0
+    let total: u64 = 0
+    for line in std.text.lines(data) {
+        if line.len() == 0 { continue }
+        let parts: Vec<str> = std.text.split(line, ";")
+        let t: (str, Vec<u64>) = lb_text(parts[0])
+        let want: Vec<u64> = []
+        for w in std.text.split(parts[1], " ") { if w.len() > 0 { want.push(t.1[std.num.parse_u64(w) catch { _ => 0 }]) } }
+        total += 1
+        if line_breaks(t.0) != want { bad += 1 }
+    }
+    assert(total > 19000)
+    assert(bad == 0)
+} }
+
+test "pieces keep spaces at their end and Korean words whole" {
+    assert(line_pieces("a\u{200b}b co\u{ad}op") == ["a\u{200b}", "b ", "co\u{ad}", "op"])
+    assert(line_pieces("10\u{a0}km x") == ["10\u{a0}km ", "x"])
+    assert(line_pieces("한국어 텍스트") == ["한국어 ", "텍스트"])
+    for p in line_pieces("春の川。「舟」、百（ひゃく）の声！ちょっと") {
+        assert(!p.ends_with("「") && !p.ends_with("（"))
+        assert(!p.starts_with("ゃ") && !p.starts_with("っ") && !p.starts_with("。") && !p.starts_with("」"))
+    }
+    assert(line_pieces("") == [])
+}

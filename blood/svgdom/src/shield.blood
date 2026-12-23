@@ -1,0 +1,34 @@
+namespace svgdom
+
+priv fn without_digits(id: str) -> str {
+    let v: [u8] = id
+    let n: u64 = v.len()
+    while n > 0 && v[n - 1] >= '0' && v[n - 1] <= '9' { n -= 1 }
+    id[0..n].clone()
+}
+
+/// While loading, Inkscape calls the first unnamed rect `rect1` and then renames a later element that
+/// really has that id, so commands would reach the wrong one. The text with such unnamed elements
+/// named (`rect-1`, …), or None when there are none.
+pub fn shield_ids(text: str) -> Option<str> {
+    let d: Dom = dom_parse(text) catch { _ => return .None }
+    let taken: Map<str, bool> = Map.new()
+    for e in elements(d) {
+        if attr(d, e, "id") is .Some(id) {
+            let base: str = without_digits(id)
+            if base.len() < id.len() { taken.insert(base, true) }
+        }
+    }
+    let unnamed: Vec<u64> = []
+    for e in elements(d) {
+        if attr(d, e, "id") is .None && taken.contains(local_name(d, e)) { unnamed.push(e) }
+    }
+    if unnamed.len() == 0 { return .None }
+    .Some(name_elements(text, d, unnamed, "-"))
+}
+
+test "unnamed elements that Inkscape would name get ids of their own" {
+    let svg: str = "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect/><rect id=\"rect1\"/><circle/></svg>"
+    assert(shield_ids(svg) == .Some("<svg xmlns=\"http://www.w3.org/2000/svg\"><rect id=\"rect-1\"/><rect id=\"rect1\"/><circle/></svg>"))
+    assert(shield_ids("<svg xmlns=\"http://www.w3.org/2000/svg\"><rect/></svg>") is .None)
+}

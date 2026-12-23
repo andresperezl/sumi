@@ -1,0 +1,794 @@
+namespace svgdom
+
+pub enum DomError {
+    Bad { message: str }
+    /// A stop came (`Halt.reason`).
+    Stopped { reason: u8 }
+}
+
+pub const ELEMENT: u8 = 1
+pub const TEXT: u8 = 3
+pub const CDATA: u8 = 4
+pub const PI: u8 = 7
+pub const COMMENT: u8 = 8
+pub const DOCUMENT: u8 = 9
+pub const DOCTYPE: u8 = 10
+pub const FRAGMENT: u8 = 11
+pub const NONE: u64 = 18446744073709551615
+
+pub struct Node {
+    pub kind: u8
+    pub name: str
+    pub data: str
+    pub anames: Vec<str>
+    pub avals: Vec<str>
+    pub kids: Vec<u64>
+    pub parent: u64
+    pub doc: u64
+    /// 0: resolve from xmlns attributes; 1: created with a null namespace; 2: created with `ns`.
+    pub ns_mode: u8
+    pub ns: str
+    /// Properties a script set on this element's handle, so a later run's read can be refused.
+    pub props: Vec<str>
+    /// Where a parsed element's start tag is in the document's text (`<` to past `>`); NONE otherwise.
+    pub at: u64 = NONE
+    pub tag_end: u64 = NONE
+    /// Past the element's end tag (or its empty tag); where an unclosed element's content stops.
+    pub elem_end: u64 = NONE
+}
+
+/// One document tree held by the daemon between rounds. Node 0 is the document; other documents
+/// (from DOMParser) and detached nodes live in the same arena.
+pub struct Dom {
+    pub nodes: Vec<Node>
+    pub dirty: bool
+    pub text: str
+    pub baseline: str
+    pub has_baseline: bool
+    /// id -> attached elements carrying it, built at the first lookup and kept up to date after.
+    pub ids: Map<str, Vec<u64>>
+    pub ids_ok: bool
+    /// The text a flush produced, until the daemon commits it.
+    pub serialized: str
+}
+
+pub fn dom_new() -> Dom { Dom { nodes: [], dirty: false, text: "", baseline: "", has_baseline: false, ids: Map.new(), ids_ok: false, serialized: "" } }
+
+priv fn collect(d: Dom, id: u64, mut out: Vec<u64>) {
+    out.push(id)
+    let kn: u64 = d.nodes[id].kids.len()
+    for j in 0..kn { collect(d, d.nodes[id].kids[j], mut out) }
+}
+
+/// Renumber the document's nodes when detached nodes and other documents make up most of the arena.
+/// Only between runs: handles hold node numbers.
+pub fn compact_if_sparse(mut d: Dom) {
+    let live: Vec<u64> = []
+    collect(d, 0, mut live)
+    if d.nodes.len() <= live.len() * 2 { return }
+    let at: Map<u64, u64> = Map.new()
+    for i in 0..live.len() { at.insert(live[i], i) }
+    let nodes: Vec<Node> = Vec.with_capacity(live.len())
+    for old in live {
+        let n: Node = d.nodes[old].clone()
+        n.parent = if n.parent == NONE { NONE } else { at.lookup(n.parent) ?? NONE }
+        let kids: Vec<u64> = Vec.with_capacity(n.kids.len())
+        for k in n.kids { kids.push(at.lookup(k) ?? NONE) }
+        n.kids = kids
+        n.doc = 0
+        nodes.push(n)
+    }
+    d.nodes = nodes
+    d.ids = Map.new()
+    d.ids_ok = false
+}
+
+priv fn index_put(mut d: Dom, id: str, n: u64) {
+    let cur: Vec<u64> = d.ids.get_cloned(id) ?? []
+    if !cur.contains(n) { cur.push(n) }
+    d.ids.insert(id.clone(), cur)
+}
+
+priv fn index_drop(mut d: Dom, id: str, n: u64) {
+    let .Some(cur) = d.ids.get_cloned(id) else { return }
+    let kept: Vec<u64> = cur.filter { x => x != n }
+    if kept.len() == 0 { let _r: Option<Vec<u64>> = d.ids.remove(id) } else { d.ids.insert(id.clone(), kept) }
+}
+
+/// Add (`add`) or drop the ids of `n` and its descendants.
+priv fn index_subtree(mut d: Dom, n: u64, add: bool) {
+    if !d.ids_ok { return }
+    let es: Vec<u64> = []
+    if d.nodes[n].kind == ELEMENT { es.push(n) }
+    walk_elems(d, n, mut es)
+    for e in es {
+        if attr_of(d, e, "id") is .Some(a) {
+            let v: str = d.nodes[e].avals[a].clone()
+            if add { index_put(mut d, v, e) } else { index_drop(mut d, v, e) }
+        }
+    }
+}
+
+priv fn index_build(mut d: Dom) {
+    d.ids = Map.new()
+    d.ids_ok = true
+    index_subtree(mut d, 0, true)
+}
+
+/// The first element in document order among `cands`.
+priv fn first_in_order(d: Dom, cands: Vec<u64>) -> u64 {
+    if cands.len() == 1 { return cands[0] }
+    let es: Vec<u64> = []
+    walk_elems(d, 0, mut es)
+    for e in es {
+        if cands.contains(e) { return e }
+    }
+    NONE
+}
+
+priv fn add_node(mut d: Dom, kind: u8, name: str, data: str, doc: u64) -> u64 {
+    let id: u64 = d.nodes.len()
+    d.nodes.push(Node { kind, name: name.clone(), data: data.clone(), anames: [], avals: [], kids: [], parent: NONE, doc: if doc == NONE { id } else { doc }, ns_mode: 0, ns: "", props: [] })
+    id
+}
+
+priv fn lossy(b: [u8]) -> str { std.text.from_utf8_lossy(b) }
+
+/// Parse `text` as children of `parent` (a document or fragment).
+priv fn parse_into(mut d: Dom, parent: u64, text: str) needs { Stop } fails { DomError } { parse_at(mut d, parent, text, NONE)? }
+
+/// `base`: where `text` starts in the document's text, for the elements' positions; NONE records none.
+/// The walkers recurse per level: deeper trees would overflow the stack.
+pub const MAX_DEPTH: u64 = 500
+/// How a refusal for nesting starts, so callers can tell it from malformed XML.
+pub const TOO_DEEP: str = "elements are nested"
+
+/// Elements from `n` (itself included when it is one) up to its root.
+priv fn element_depth(d: Dom, n: u64) -> u64 {
+    let k: u64 = 0
+    let a: u64 = n
+    while a != NONE {
+        if d.nodes[a].kind == ELEMENT { k += 1 }
+        a = d.nodes[a].parent
+    }
+    k
+}
+
+/// Elements on the longest path down from `n`, `n` included.
+priv fn element_height(d: Dom, n: u64) -> u64 {
+    let best: u64 = 0
+    let todo: Vec<u64> = [n]
+    let level: Vec<u64> = [0]
+    while todo.len() > 0 {
+        let x: u64 = todo.pop() catch { NotFound => NONE }
+        let above: u64 = level.pop() catch { NotFound => 0 }
+        let here: u64 = above + (if d.nodes[x].kind == ELEMENT { 1 } else { 0 })
+        if here > best { best = here }
+        for k in d.nodes[x].kids { todo.push(k); level.push(here) }
+    }
+    best
+}
+
+priv fn too_deep(levels: u64) -> str { "${TOO_DEEP} ${levels} levels deep; the limit is ${MAX_DEPTH}" }
+
+priv fn parse_at(mut d: Dom, parent: u64, text: str, base: u64) needs { Stop } fails { DomError } {
+    let doc: u64 = d.nodes[parent].doc
+    // The text is already in memory; how big a document may be is the memory check's call.
+    let s = xml.Scanner.with_options(xml.Options { reject_duplicate_attrs: false, max_token_bytes: text.len() + 1 })
+    s.push(text)
+    s.finish()
+    let stack: Vec<u64> = [parent]
+    let above: u64 = element_depth(d, parent)
+    let deepest: u64 = 0
+    let steps: u64 = 0
+    loop {
+        stop_poll(mut steps)?
+        let step: xml.Step = s.next() catch {
+            xml.Error.Malformed { at, .. } => fail DomError.Bad { message: "the SVG is not well-formed XML at byte ${at}" },
+            xml.Error.Truncated { at } => fail DomError.Bad { message: "the SVG is not well-formed XML: truncated at byte ${at}" },
+            xml.Error.TooLarge { at, .. } => fail DomError.Bad { message: "the SVG has a token too large at byte ${at}" },
+            xml.Error.TooManyAttributes { at, .. } => fail DomError.Bad { message: "too many attributes at byte ${at}" },
+            xml.Error.WrongState { at } => fail DomError.Bad { message: "the SVG is not well-formed XML at byte ${at}" },
+        }
+        let .Token { token } = step else { break }
+        let buf: [u8] = s.buffer()
+        let cur: u64 = stack[stack.len() - 1u64]
+        let id: u64 = NONE
+        if token.kind == xml.TokenKind.StartTag || token.kind == xml.TokenKind.EmptyTag {
+            id = add_node(mut d, ELEMENT, lossy(token.qualified(buf)), "", doc)
+            if base != NONE {
+                d.nodes[id].at = base + token.start
+                d.nodes[id].tag_end = base + token.end
+                if token.kind == xml.TokenKind.EmptyTag { d.nodes[id].elem_end = base + token.end }
+            }
+            let it: xml.Attributes = token.attrs(buf)
+            loop {
+                let .Some(a) = it.next(buf) else { break }
+                let an: str = lossy(a.qualified(buf))
+                if attr_of(d, id, an).is_some() { continue }
+                d.nodes[id].anames.push(an)
+                d.nodes[id].avals.push(a.value(buf))
+            }
+        } else if token.kind == xml.TokenKind.EndTag {
+            // Like 0.4.1: an end tag closes the open element it names and any left open inside it; a stray one is dropped.
+            let name: str = lossy(token.qualified(buf))
+            let at: u64 = stack.len()
+            while at > 1u64 {
+                if d.nodes[stack[at - 1u64]].name == name { break }
+                at -= 1u64
+            }
+            if at > 1u64 {
+                while stack.len() >= at {
+                    let closed: u64 = stack.pop() catch { NotFound => NONE }
+                    if base != NONE && closed != NONE { d.nodes[closed].elem_end = base + (if stack.len() + 1 == at { token.end } else { token.start }) }
+                }
+            }
+            continue
+        } else if token.kind == xml.TokenKind.Text {
+            id = add_node(mut d, TEXT, "", xml.decode(token.content(buf)), doc)
+        } else if token.kind == xml.TokenKind.Comment {
+            id = add_node(mut d, COMMENT, "", lossy(token.content(buf)), doc)
+        } else if token.kind == xml.TokenKind.Cdata {
+            id = add_node(mut d, CDATA, "", lossy(token.content(buf)), doc)
+        } else if token.kind == xml.TokenKind.Pi {
+            let target: str = lossy(token.qualified(buf))
+            if target == "xml" || target == "XML" { continue }
+            id = add_node(mut d, PI, target, lossy(token.content(buf)).trim(), doc)
+        } else {
+            // Kept as written, spacing and all.
+            let raw: [u8] = buf[token.start..token.end]
+            id = add_node(mut d, DOCTYPE, "", lossy(raw[2..raw.len() - 1]), doc)
+        }
+        d.nodes[id].parent = cur
+        d.nodes[cur].kids.push(id)
+        if token.kind == xml.TokenKind.StartTag || token.kind == xml.TokenKind.EmptyTag {
+            if above + stack.len() > deepest { deepest = above + stack.len() }
+        }
+        if token.kind == xml.TokenKind.StartTag { stack.push(id) }
+    }
+    if deepest > MAX_DEPTH { fail DomError.Bad { message: too_deep(deepest) } }
+    if base != NONE {
+        for open in stack { if d.nodes[open].kind == ELEMENT { d.nodes[open].elem_end = base + text.len() } }
+    }
+}
+
+pub fn dom_parse(text: str) -> Dom fails { DomError } { provide { Stop.Never } { dom_parse_halted(text)? } }
+
+/// `text` parsed, ending early with `DomError.Stopped` when a stop comes.
+pub fn dom_parse_halted(text: str) -> Dom needs { Stop } fails { DomError } {
+    let d: Dom = dom_new()
+    let root: u64 = add_node(mut d, DOCUMENT, "#document", "", NONE)
+    if text.starts_with("\u{feff}") { parse_at(mut d, root, text[3..text.len()].clone(), 3)? } else { parse_at(mut d, root, text, 0)? }
+    d.text = text.clone()
+    d
+}
+
+// ---- serializer (linkedom's output) ----
+
+priv fn esc(mut out: std.bytes.Bytes, s: str, quot: bool) {
+    let n: u64 = s.len()
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < n {
+        let b: u8 = s.byte(i)
+        let r: str = ""
+        let w: u64 = 1
+        if b == '&' { r = "&amp;" } else if b == '<' { r = "&lt;" } else if b == '>' { r = "&gt;" } else if quot && b == '"' { r = "&quot;" } else if b == 0xc2u8 && i + 1 < n && s.byte(i + 1) == 0xa0u8 {
+            r = "&#160;"
+            w = 2
+        }
+        if r.len() > 0 {
+            out.push_str(s[from..i])
+            out.push_str(r)
+            from = i + w
+        }
+        i += w
+    }
+    out.push_str(s[from..n])
+}
+
+priv fn ser_node(d: Dom, id: u64, mut out: std.bytes.Bytes, mut n: u64) needs { Stop } fails { DomError } {
+    stop_poll(mut n)?
+    let k: u8 = d.nodes[id].kind
+    if k == ELEMENT {
+        out.push_byte('<')
+        out.push_str(d.nodes[id].name)
+        let an: u64 = d.nodes[id].anames.len()
+        for a in 0..an {
+            out.push_byte(' ')
+            out.push_str(d.nodes[id].anames[a])
+            out.push_str("=\"")
+            esc(mut out, d.nodes[id].avals[a], true)
+            out.push_byte('"')
+        }
+        let kn: u64 = d.nodes[id].kids.len()
+        if kn == 0 {
+            out.push_str(" />")
+            return
+        }
+        out.push_byte('>')
+        for j in 0..kn { ser_node(d, d.nodes[id].kids[j], mut out, mut n)? }
+        out.push_str("</")
+        out.push_str(d.nodes[id].name)
+        out.push_byte('>')
+    } else if k == TEXT {
+        esc(mut out, d.nodes[id].data, false)
+    } else if k == COMMENT {
+        out.push_str("<!--")
+        out.push_str(d.nodes[id].data)
+        out.push_str("-->")
+    } else if k == CDATA {
+        out.push_str("<![CDATA[")
+        out.push_str(d.nodes[id].data)
+        out.push_str("]]>")
+    } else if k == DOCTYPE {
+        out.push_str("<!")
+        out.push_str(d.nodes[id].data)
+        out.push_byte('>')
+    } else if k == PI {
+        out.push_str("<?")
+        out.push_str(d.nodes[id].name)
+        if d.nodes[id].data.len() > 0 {
+            out.push_byte(' ')
+            out.push_str(d.nodes[id].data)
+        }
+        out.push_str("?>")
+    } else {
+        if k == DOCUMENT { out.push_str("<?xml version=\"1.0\" encoding=\"utf-8\"?>") }
+        let kn: u64 = d.nodes[id].kids.len()
+        for j in 0..kn { ser_node(d, d.nodes[id].kids[j], mut out, mut n)? }
+    }
+}
+
+priv fn ser_str(d: Dom, id: u64, inner: bool) -> str needs { Stop } fails { DomError } {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let n: u64 = 0
+    if inner {
+        let kn: u64 = d.nodes[id].kids.len()
+        for j in 0..kn { ser_node(d, d.nodes[id].kids[j], mut out, mut n)? }
+    } else {
+        ser_node(d, id, mut out, mut n)?
+    }
+    out.to_str() ?? ""
+}
+
+pub fn dom_serialize(d: Dom) -> str { provide { Stop.Never } { ser_str(d, 0, false) catch { _ => "" } } }
+
+/// The document's text, ending early with `DomError.Stopped` when a stop comes.
+pub fn dom_serialize_halted(d: Dom) -> str needs { Stop } fails { DomError } { ser_str(d, 0, false)? }
+
+/// Did the edits change what the document serializes to?
+pub fn dom_changed(d: Dom, now: str) -> bool {
+    if now == d.text { return false }
+    let base: Dom = dom_parse(d.text) catch { _ => return true }
+    dom_serialize(base) != now
+}
+
+priv fn attr_of(d: Dom, id: u64, name: str) -> Option<u64> {
+    let n: u64 = d.nodes[id].anames.len()
+    for a in 0..n {
+        if d.nodes[id].anames[a] == name { return .Some(a) }
+    }
+    .None
+}
+
+priv fn walk_elems(d: Dom, id: u64, mut out: Vec<u64>) {
+    let kn: u64 = d.nodes[id].kids.len()
+    for j in 0..kn {
+        let k: u64 = d.nodes[id].kids[j]
+        if d.nodes[k].kind == ELEMENT {
+            out.push(k)
+            walk_elems(d, k, mut out)
+        }
+    }
+}
+
+pub fn dom_ids(d: Dom) -> Vec<str> {
+    let es: Vec<u64> = []
+    walk_elems(d, 0, mut es)
+    let out: Vec<str> = []
+    for e in es {
+        if attr_of(d, e, "id") is .Some(a) { out.push(d.nodes[e].avals[a].clone()) }
+    }
+    out
+}
+
+priv fn attached(d: Dom, id: u64) -> bool {
+    let n: u64 = id
+    while n != NONE {
+        if n == 0 { return true }
+        n = d.nodes[n].parent
+    }
+    false
+}
+
+priv fn text_of(d: Dom, id: u64, mut out: std.bytes.Bytes) {
+    let kn: u64 = d.nodes[id].kids.len()
+    for j in 0..kn {
+        let k: u64 = d.nodes[id].kids[j]
+        let kk: u8 = d.nodes[k].kind
+        if kk == TEXT || kk == CDATA { out.push_str(d.nodes[k].data) } else if kk == ELEMENT || kk == FRAGMENT { text_of(d, k, mut out) }
+    }
+}
+
+priv fn detach(mut d: Dom, id: u64) {
+    let p: u64 = d.nodes[id].parent
+    if p == NONE { return }
+    if d.ids_ok && attached(d, id) { index_subtree(mut d, id, false) }
+    let kn: u64 = d.nodes[p].kids.len()
+    let kept: Vec<u64> = Vec.with_capacity(kn)
+    for j in 0..kn {
+        let k: u64 = d.nodes[p].kids[j]
+        if k != id { kept.push(k) }
+    }
+    d.nodes[p].kids = kept
+    d.nodes[id].parent = NONE
+}
+
+priv fn set_doc(mut d: Dom, id: u64, doc: u64) {
+    d.nodes[id].doc = doc
+    let kids: Vec<u64> = d.nodes[id].kids.clone()
+    for k in kids { set_doc(mut d, k, doc) }
+}
+
+/// Insert `n` into `p` before `r` (NONE: at the end). Returns an error message or "".
+priv fn insert(mut d: Dom, p: u64, n: u64, r: u64) -> str {
+    if d.nodes[n].kind == FRAGMENT {
+        let kids: Vec<u64> = d.nodes[n].kids.clone()
+        for k in kids {
+            let m: str = insert(mut d, p, k, r)
+            if m.len() > 0 { return m }
+        }
+        return ""
+    }
+    let a: u64 = p
+    while a != NONE {
+        if a == n { return "HierarchyRequestError: a node cannot contain itself" }
+        a = d.nodes[a].parent
+    }
+    let levels: u64 = element_depth(d, p) + element_height(d, n)
+    if levels > MAX_DEPTH { return "elements would be nested ${levels} levels deep; the limit is ${MAX_DEPTH}: insert it higher up, or remove groups that hold nothing but another group" }
+    let at: u64 = d.nodes[p].kids.len()
+    if r != NONE {
+        let found: bool = for j in 0..d.nodes[p].kids.len() {
+            if d.nodes[p].kids[j] == r {
+                at = j
+                break true
+            }
+        } else { false }
+        if !found { return "NotFoundError: the reference node is not a child of this node" }
+    }
+    let was: bool = attached(d, n)
+    if was || attached(d, p) { d.dirty = true }
+    if d.nodes[n].parent == p {
+        for j in 0..d.nodes[p].kids.len() {
+            if d.nodes[p].kids[j] == n {
+                if j < at { at -= 1 }
+                break
+            }
+        }
+    }
+    detach(mut d, n)
+    let doc: u64 = d.nodes[p].doc
+    if d.nodes[n].doc != doc { set_doc(mut d, n, doc) }
+    if at >= d.nodes[p].kids.len() {
+        d.nodes[p].kids.push(n)
+    } else {
+        let kids: Vec<u64> = d.nodes[p].kids.clone()
+        let out: Vec<u64> = Vec.with_capacity(kids.len() + 1)
+        for j in 0..kids.len() {
+            if j == at { out.push(n) }
+            out.push(kids[j])
+        }
+        d.nodes[p].kids = out
+    }
+    d.nodes[n].parent = p
+    if d.ids_ok && attached(d, p) { index_subtree(mut d, n, true) }
+    ""
+}
+
+priv fn clone_node(mut d: Dom, id: u64, deep: bool) -> u64 {
+    let src: Node = d.nodes[id].clone()
+    let c: u64 = add_node(mut d, src.kind, src.name, src.data, src.doc)
+    d.nodes[c].anames = src.anames.clone()
+    d.nodes[c].avals = src.avals.clone()
+    d.nodes[c].ns_mode = src.ns_mode
+    d.nodes[c].ns = src.ns.clone()
+    if deep {
+        for k in src.kids {
+            let x: u64 = clone_node(mut d, k, true)
+            d.nodes[x].parent = c
+            d.nodes[c].kids.push(x)
+        }
+    }
+    c
+}
+
+// ---- host calls: args[0] is the tree epoch, checked by the caller ----
+
+priv fn anum(args: Vec<ps.Value>, i: u64) -> u64 {
+    if i < args.len() {
+        if args[i] is ps.Value.Number { value } {
+            if value < 0.0 { return NONE }
+            return value.to_u64()
+        }
+    }
+    NONE
+}
+
+priv fn astr(args: Vec<ps.Value>, i: u64) -> str {
+    if i < args.len() {
+        if args[i] is ps.Value.Str { value, utf16 } { return value.clone() }
+        if args[i] is ps.Value.Number { value } { return std.text.show(value) }
+    }
+    ""
+}
+
+priv fn ok(move v: ps.Value) -> ps.Return { ps.Return.Value { value: v } }
+priv fn idv(id: u64) -> ps.Value { if id == NONE { ps.num(-1.0) } else { ps.num(id.to_f64()) } }
+priv fn ids_val(v: Vec<u64>) -> ps.Value {
+    let items: Vec<ps.Value> = Vec.with_capacity(v.len())
+    for x in v { items.push(ps.num(x.to_f64())) }
+    ps.Value.Array { items }
+}
+priv fn msg(m: str) -> ps.Return { if m.len() == 0 { ok(ps.Value.Null) } else { ok(ps.str(m)) } }
+
+priv fn sib(d: Dom, id: u64, dir: i64, elem: bool) -> u64 {
+    let p: u64 = d.nodes[id].parent
+    if p == NONE { return NONE }
+    let kn: u64 = d.nodes[p].kids.len()
+    let at: u64 = NONE
+    for j in 0..kn {
+        if d.nodes[p].kids[j] == id {
+            at = j
+            break
+        }
+    }
+    if at == NONE { return NONE }
+    if dir > 0 {
+        let j: u64 = at + 1
+        while j < kn {
+            let k: u64 = d.nodes[p].kids[j]
+            if !elem || d.nodes[k].kind == ELEMENT { return k }
+            j += 1
+        }
+    } else {
+        let j: u64 = at
+        while j > 0 {
+            j -= 1
+            let k: u64 = d.nodes[p].kids[j]
+            if !elem || d.nodes[k].kind == ELEMENT { return k }
+        }
+    }
+    NONE
+}
+
+priv fn first_kid(d: Dom, id: u64, last: bool, elem: bool) -> u64 {
+    let kn: u64 = d.nodes[id].kids.len()
+    for j in 0..kn {
+        let k: u64 = d.nodes[id].kids[if last { kn - 1 - j } else { j }]
+        if !elem || d.nodes[k].kind == ELEMENT { return k }
+    }
+    NONE
+}
+
+/// One compound selector: optional type, #id, .class and [attr op value]; empty fields match anything.
+priv struct Simple {
+    tag: str
+    id: str
+    cls: str
+    attr: str
+    op: str
+    val: str
+}
+
+priv fn has_token(list: str, t: str) -> bool {
+    for x in list.split(" ") {
+        if x.trim() == t { return true }
+    }
+    false
+}
+
+priv fn simple_match(d: Dom, e: u64, q: Simple) -> bool {
+    if q.tag.len() > 0 && d.nodes[e].name != q.tag { return false }
+    if q.id.len() > 0 {
+        let .Some(a) = attr_of(d, e, "id") else { return false }
+        if d.nodes[e].avals[a] != q.id { return false }
+    }
+    if q.cls.len() > 0 {
+        let .Some(a) = attr_of(d, e, "class") else { return false }
+        if !has_token(d.nodes[e].avals[a].replace("\t", " ").replace("\n", " "), q.cls) { return false }
+    }
+    if q.attr.len() > 0 {
+        let .Some(a) = attr_of(d, e, q.attr) else { return false }
+        let v: str = d.nodes[e].avals[a].clone()
+        if q.op == "=" { return v == q.val }
+        if q.op == "~=" { return has_token(v.replace("\t", " ").replace("\n", " "), q.val) }
+        if q.op == "|=" { return v == q.val || v.starts_with("${q.val}-") }
+        if q.op == "^=" { return q.val.len() > 0 && v.starts_with(q.val) }
+        if q.op == "$=" { return q.val.len() > 0 && v.ends_with(q.val) }
+        if q.op == "*=" { return q.val.len() > 0 && v.contains(q.val) }
+    }
+    true
+}
+
+pub fn dom_dispatch(mut d: Dom, name: str, args: Vec<ps.Value>) -> ps.Return { provide { Stop.Never } { dom_dispatch_halted(mut d, name, args) } }
+
+/// One `__d_*` call; long ones end early, throwing the stop's error into the script.
+pub fn dom_dispatch_halted(mut d: Dom, name: str, args: Vec<ps.Value>) -> ps.Return needs { Stop } {
+    let id: u64 = anum(args, 1)
+    if name != "__d_root" && name != "__d_create" && name != "__d_newdoc" && (id == NONE || id >= d.nodes.len()) {
+        return ps.Return.Fail { failure: ps.failure("HostFailure", "${name}: no node ${id}") }
+    }
+    if name == "__d_root" { return ok(ps.num(0.0)) }
+    if name == "__d_info" {
+        let n: Node = d.nodes[id].clone()
+        let ns: ps.Value = if n.ns_mode == 0 { ps.Value.Undefined } else if n.ns_mode == 1 { ps.Value.Null } else { ps.str(n.ns) }
+        let items: Vec<ps.Value> = [ps.num(n.kind.to_f64()), ps.str(n.name), ns]
+        for p in n.props { items.push(ps.str(p)) }
+        return ok(ps.Value.Array { items })
+    }
+    if name == "__d_props" {
+        let joined: str = astr(args, 2)
+        d.nodes[id].props = if joined.len() == 0 { [] } else { std.text.split(joined, "\u{0}") }
+        return ok(ps.Value.Null)
+    }
+    if name == "__d_kids" { return ok(ids_val(d.nodes[id].kids)) }
+    if name == "__d_nkids" { return ok(ps.num(d.nodes[id].kids.len().to_f64())) }
+    if name == "__d_parent" { return ok(idv(d.nodes[id].parent)) }
+    if name == "__d_doc" { return ok(idv(d.nodes[id].doc)) }
+    if name == "__d_sib" {
+        let dir: i64 = if anum(args, 2) == 1 { 1 } else { -1 }
+        return ok(idv(sib(d, id, dir, anum(args, 3) == 1)))
+    }
+    if name == "__d_first" { return ok(idv(first_kid(d, id, anum(args, 2) == 1, anum(args, 3) == 1))) }
+    if name == "__d_attr" {
+        if attr_of(d, id, astr(args, 2)) is .Some(a) { return ok(ps.str(d.nodes[id].avals[a])) }
+        return ok(ps.Value.Null)
+    }
+    if name == "__d_attrs" {
+        let items: Vec<ps.Value> = []
+        for a in 0..d.nodes[id].anames.len() {
+            items.push(ps.str(d.nodes[id].anames[a]))
+            items.push(ps.str(d.nodes[id].avals[a]))
+        }
+        return ok(ps.Value.Array { items })
+    }
+    if name == "__d_set" {
+        let an: str = astr(args, 2)
+        let av: str = astr(args, 3)
+        let live: bool = attached(d, id)
+        if live { d.dirty = true }
+        if live && d.ids_ok && an == "id" {
+            if attr_of(d, id, "id") is .Some(a) { index_drop(mut d, d.nodes[id].avals[a].clone(), id) }
+            index_put(mut d, av, id)
+        }
+        if attr_of(d, id, an) is .Some(a) { d.nodes[id].avals[a] = av } else {
+            d.nodes[id].anames.insert(0, an) ?? ()
+            d.nodes[id].avals.insert(0, av) ?? ()
+        }
+        return ok(ps.Value.Null)
+    }
+    if name == "__d_rmattr" {
+        if attr_of(d, id, astr(args, 2)) is .Some(a) {
+            if attached(d, id) {
+                d.dirty = true
+                if d.ids_ok && d.nodes[id].anames[a] == "id" { index_drop(mut d, d.nodes[id].avals[a].clone(), id) }
+            }
+            let _n: str = d.nodes[id].anames.remove(a) ?? ""
+            let _v: str = d.nodes[id].avals.remove(a) ?? ""
+        }
+        return ok(ps.Value.Null)
+    }
+    if name == "__d_data" { return ok(ps.str(d.nodes[id].data)) }
+    if name == "__d_setdata" {
+        if attached(d, id) { d.dirty = true }
+        d.nodes[id].data = astr(args, 2)
+        return ok(ps.Value.Null)
+    }
+    if name == "__d_text" {
+        let out: std.bytes.Bytes = std.bytes.Bytes.new()
+        text_of(d, id, mut out)
+        return ok(ps.str(out.to_str() ?? ""))
+    }
+    if name == "__d_settext" {
+        if attached(d, id) { d.dirty = true }
+        let kids: Vec<u64> = d.nodes[id].kids.clone()
+        for k in kids { detach(mut d, k) }
+        let t: str = astr(args, 2)
+        if t.len() > 0 {
+            let x: u64 = add_node(mut d, TEXT, "", t, d.nodes[id].doc)
+            d.nodes[x].parent = id
+            d.nodes[id].kids.push(x)
+        }
+        return ok(ps.Value.Null)
+    }
+    if name == "__d_create" {
+        let doc: u64 = anum(args, 2)
+        let kind: u64 = anum(args, 3)
+        let s: str = astr(args, 4)
+        let x: u64 = if kind == 1 { add_node(mut d, ELEMENT, s, "", doc) } else if kind == 11 { add_node(mut d, FRAGMENT, "#document-fragment", "", doc) } else { add_node(mut d, kind.to_u8(), "", s, doc) }
+        if args.len() > 5u64 {
+            if args[5] is ps.Value.Str { value, utf16 } {
+                d.nodes[x].ns_mode = 2
+                d.nodes[x].ns = value.clone()
+            } else {
+                d.nodes[x].ns_mode = 1
+            }
+        }
+        return ok(idv(x))
+    }
+    if name == "__d_newdoc" {
+        let x: u64 = add_node(mut d, DOCUMENT, "#document", "", NONE)
+        parse_into(mut d, x, astr(args, 2)) catch { DomError.Bad { message } => return ok(ps.str(message)), DomError.Stopped { reason } => return stopped_throw(reason) }
+        return ok(idv(x))
+    }
+    if name == "__d_frag" {
+        let x: u64 = add_node(mut d, FRAGMENT, "#document-fragment", "", d.nodes[id].doc)
+        parse_into(mut d, x, astr(args, 2)) catch { DomError.Bad { message } => return ok(ps.str(message)), DomError.Stopped { reason } => return stopped_throw(reason) }
+        return ok(idv(x))
+    }
+    if name == "__d_insert" { return msg(insert(mut d, id, anum(args, 2), anum(args, 3))) }
+    if name == "__d_remove" {
+        if attached(d, id) { d.dirty = true }
+        detach(mut d, id)
+        return ok(ps.Value.Null)
+    }
+    if name == "__d_clear" {
+        if attached(d, id) { d.dirty = true }
+        let kids: Vec<u64> = d.nodes[id].kids.clone()
+        for k in kids { detach(mut d, k) }
+        return ok(ps.Value.Null)
+    }
+    if name == "__d_clone" { return ok(idv(clone_node(mut d, id, anum(args, 2) == 1))) }
+    if name == "__d_ser" { return ok(ps.str(ser_str(d, id, anum(args, 2) == 1) catch { DomError.Stopped { reason } => return stopped_throw(reason), DomError.Bad { message } => return ok(ps.str(message)) })) }
+    if name == "__d_desc" {
+        let out: Vec<u64> = []
+        walk_elems(d, id, mut out)
+        return ok(ids_val(out))
+    }
+    if name == "__d_byid" {
+        let want: str = astr(args, 2)
+        if id == 0 {
+            if !d.ids_ok { index_build(mut d) }
+            let .Some(cands) = d.ids.get_view(want) else { return ok(ps.num(-1.0)) }
+            return ok(idv(first_in_order(d, cands)))
+        }
+        let es: Vec<u64> = []
+        walk_elems(d, id, mut es)
+        for e in es {
+            if attr_of(d, e, "id") is .Some(a) {
+                if d.nodes[e].avals[a] == want { return ok(idv(e)) }
+            }
+        }
+        return ok(ps.num(-1.0))
+    }
+    if name == "__d_select" {
+        let q: Simple = Simple { tag: astr(args, 3), id: astr(args, 4), cls: astr(args, 5), attr: astr(args, 6), op: astr(args, 7), val: astr(args, 8) }
+        let one: bool = anum(args, 2) == 1
+        if one && q.id.len() > 0 && id == 0 && q.tag.len() + q.cls.len() + q.attr.len() == 0 {
+            if !d.ids_ok { index_build(mut d) }
+            let .Some(cands) = d.ids.get_view(q.id) else { return ok(ps.num(-1.0)) }
+            return ok(idv(first_in_order(d, cands)))
+        }
+        let es: Vec<u64> = []
+        walk_elems(d, id, mut es)
+        let hits: Vec<u64> = []
+        for e in es {
+            if simple_match(d, e, q) {
+                if one { return ok(idv(e)) }
+                hits.push(e)
+            }
+        }
+        if one { return ok(ps.num(-1.0)) }
+        return ok(ids_val(hits))
+    }
+    if name == "__d_attached" { return ok(ps.Value.Bool { value: attached(d, id) }) }
+    ps.Return.Fail { failure: ps.failure("HostFailure", "no dom function ${name}") }
+}
+
+pub const DOM_FNS: Vec<str> = [
+    "__d_root", "__d_info", "__d_kids", "__d_nkids", "__d_parent", "__d_doc", "__d_sib", "__d_first", "__d_attr", "__d_attrs",
+    "__d_set", "__d_rmattr", "__d_data", "__d_setdata", "__d_text", "__d_settext", "__d_create", "__d_newdoc", "__d_frag",
+    "__d_insert", "__d_remove", "__d_clear", "__d_clone", "__d_ser", "__d_desc", "__d_byid", "__d_attached", "__d_flush", "__d_dirty", "__d_props", "__d_select",
+]

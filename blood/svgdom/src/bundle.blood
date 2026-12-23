@@ -1,0 +1,1300 @@
+namespace svgdom
+
+// Generated from js/ by gen_texts.py.
+
+/// The script side of the Inkscape document: evaluated before the core in every run of an Inkscape session.
+pub const BUNDLE_JS: str = r###"{
+// Generated from texts.json by gen_texts.py.
+Object.defineProperty(globalThis, '__svgdomTexts', { value: {"removed": [{"member": "addEventListener", "on": "node", "use": "no event ever fires in a headless document, so there is nothing to call"}, {"member": "removeEventListener", "on": "node", "use": "no event ever fires in a headless document, so there is nothing to call"}, {"member": "dispatchEvent", "on": "node", "use": "no event ever fires in a headless document, so there is nothing to call"}, {"member": "attachShadow", "on": "element", "use": "use ordinary children (SVG files have no shadow trees)"}, {"member": "shadowRoot", "on": "element", "use": "use ordinary children (SVG files have no shadow trees)"}, {"member": "slot", "on": "element", "use": "use ordinary children (SVG files have no shadow trees)"}, {"member": "focus", "on": "element", "use": "a headless document has no focus, so there is nothing to call"}, {"member": "tabIndex", "on": "element", "use": "use el.getAttribute('tabindex')"}, {"member": "nonce", "on": "element", "use": "use el.getAttribute('nonce')"}, {"member": "getBoundingClientRect", "on": "element", "use": "use svg.bbox(el), or inkscape.query({ids: [el.id]})"}, {"member": "innerText", "on": "element", "use": "use el.textContent"}, {"member": "dataset", "on": "element", "use": "use el.getAttribute('data-…') and el.setAttribute('data-…', value)"}, {"member": "compareDocumentPosition", "on": "node", "use": "use a.contains(b), or the order in doc.querySelectorAll('*')"}, {"member": "baseURI", "on": "node", "use": "use sumi.session.info() for the document's path"}, {"member": "toJSON", "on": "node", "use": "use el.outerHTML, or return the values you need (el.id, el.getAttribute(…))"}, {"member": "defaultView", "on": "document", "use": "there is no window, so there is nothing to call"}, {"member": "createEvent", "on": "document", "use": "no event ever fires in a headless document, so there is nothing to call"}, {"member": "createAttribute", "on": "document", "use": "use el.setAttribute(name, value)"}, {"member": "createAttributeNS", "on": "document", "use": "use el.setAttributeNS(ns, name, value)"}, {"member": "createDocumentType", "on": "document", "use": "use doc.doctype (the document keeps its own)"}, {"member": "createNodeIterator", "on": "document", "use": "use root.querySelectorAll('*'), or a walk over childNodes"}, {"member": "createTreeWalker", "on": "document", "use": "use root.querySelectorAll('*'), or a walk over childNodes"}, {"member": "createRange", "on": "document", "use": "use insertAdjacentHTML, insertBefore and remove"}, {"member": "item", "on": "list", "use": "index the array: list[i] (collections here are plain arrays)", "error": "TypeError"}, {"member": "getNamedItem", "on": "attributes", "use": "use el.getAttributeNode(name), or el.getAttribute(name) for the value", "error": "TypeError"}, {"member": "getNamedItemNS", "on": "attributes", "use": "use el.getAttributeNS(ns, name)", "error": "TypeError"}, {"member": "setNamedItem", "on": "attributes", "use": "use el.setAttribute(name, value)", "error": "TypeError"}, {"member": "setNamedItemNS", "on": "attributes", "use": "use el.setAttributeNS(ns, name, value)", "error": "TypeError"}, {"member": "removeNamedItem", "on": "attributes", "use": "use el.removeAttribute(name)", "error": "TypeError"}, {"member": "removeNamedItemNS", "on": "attributes", "use": "use el.removeAttributeNS(ns, name)", "error": "TypeError"}, {"member": "appendData", "on": "text", "use": "use node.data += text", "error": "TypeError"}, {"member": "insertData", "on": "text", "use": "use node.data = node.data.slice(0, i) + text + node.data.slice(i)", "error": "TypeError"}, {"member": "deleteData", "on": "text", "use": "use node.data = node.data.slice(0, i) + node.data.slice(i + n)", "error": "TypeError"}, {"member": "replaceData", "on": "text", "use": "use node.data = node.data.slice(0, i) + text + node.data.slice(i + n)", "error": "TypeError"}, {"member": "substringData", "on": "text", "use": "use node.data.slice(i, i + n)", "error": "TypeError"}, {"member": "wholeText", "on": "text", "use": "use node.data (join the data of neighbouring text nodes yourself)", "error": "TypeError"}], "removed_format": "{member} is not available; {use}", "attr_node_members": ["appendChild", "insertBefore", "removeChild", "replaceChild", "cloneNode", "childNodes", "children", "firstChild", "lastChild", "parentNode", "parentElement", "nextSibling", "previousSibling", "nextElementSibling", "previousElementSibling", "remove", "append", "prepend", "before", "after", "replaceWith", "querySelector", "querySelectorAll", "contains", "hasChildNodes"], "attr_as_node": "attributes are not nodes here: attr.{member} is not available; use attr.ownerElement for the element, and el.getAttribute(attr.name) / el.setAttribute(attr.name, value)", "expando": "el.{member}: properties set on elements do not survive the run; use el.setAttribute('data-{kebab}', value) or a variable", "style_unknown": "el.style.{member} = … was not written: it is not an SVG style property; use el.style.setProperty('{kebab}', value)", "style_assign": "el.style = … is not available; use el.setAttribute('style', '…') or el.style.cssText = '…'", "changed": ["Collections (`children`, `childNodes`, `attributes`, `querySelectorAll`, `getElementsBy*`) are plain arrays: index them with `[i]`. They are snapshots, so query again after edits.", "An attribute (`attributes[i]`, `getAttributeNode`) has `name`, `value` (live), `ownerElement` and `localName`; it is not a Node.", "`documentElement.namespaceURI` is the SVG namespace (0.4.1 said XHTML), and `getAttributeNS` resolves prefixes such as `inkscape:` (0.4.1 returned null).", "`createElement(...).className` is `''` (0.4.1: `null`).", "`el.style.x = v` works for the SVG style properties (fill, stroke, opacity, strokeWidth, fontSize, transform, display, …); any other name goes through `el.style.setProperty(name, value)`.", "Element objects are handles: the same element is the same object within a run, and properties a script sets on one do not survive into the next run.", "A `<!DOCTYPE …>`, with the line break before it, and processing instructions such as `<?xml-stylesheet …?>` are kept as written (0.4.1 wrote a doctype with a public identifier as `<!DOCTYPE >`, mangled one with an internal subset, and dropped processing instructions).", "Within one run, sumi keeps the trees replaced by `inkscape.*` commands only up to a size limit (about 200 000 nodes in total; for small documents, every one). Reading through a handle whose tree is gone throws: stale element: it belongs to a document that later inkscape.* commands in this run replaced, and that tree is no longer kept; look the element up again after the command, e.g. svg.byId(id) (as an `Error`, not a `SumiError`).", "`doc` is one object for the whole run and is always the current document, also after an `inkscape.*` command or `snapshot.restore` replaced it (0.4.1 gave `doc` a new object then, so a copy kept in a variable went stale).", "A command that replaces the document while `doc` has edits not yet written stops the run with: snapshot.restore replaced the document while doc had edits not yet written, so they would be lost and the run was stopped; call snapshot.restore before editing doc, or edit after it.", "`svg.wrap` and `svg.text` with `width` break lines by Unicode's line-breaking rules (UAX #14, strict). Thai, Lao, Khmer and Burmese have no spaces between words, and sumi breaks them only at spaces and zero-width spaces (0.4.1 found word boundaries with ICU's language models): insert U+200B (`'\\u200B'`) where a line may break.", "Nesting is limited to 500 levels, as when a document is opened: an `appendChild` or `insertBefore` that would nest elements deeper throws at once (0.4.1 refused the whole round when it was committed, as PERMISSION_DENIED).", "Opening a file that is not well-formed XML, or whose root is not `<svg>`, fails with VALIDATION_ERROR as in 0.4.1, in sumi's own words: the line and column, what is wrong there, and how to fix it.", "Listing an object's members (`Object.getOwnPropertyNames`, `for…in`, walking its prototypes) does not give linkedom's list, in members, order or prototype: an element is a handle whose members are the ones documented here, and a listing also shows sumi's own read-only `_` names. linkedom's extras outside the DOM are gone: `classList` is a token list, not a `Set` (no `union`, `difference` or `clear`), and `style` is not a `Map` (no `get`, `set`, `entries` or `size`; use `getPropertyValue`, `setProperty` and `cssText`). Use members by name; do not discover them by listing."], "stale_gone": "stale element: it belongs to a document that later inkscape.* commands in this run replaced, and that tree is no longer kept; look the element up again after the command, e.g. svg.byId(id)", "changed_under_edits": "{command} replaced the document while doc had edits not yet written, so they would be lost and the run was stopped; call {command} before editing doc, or edit after it", "backend": [{"title": "Edits that leave unreadable XML", "changed": "A round whose edits leave text that is not well-formed XML (most often a prefixed name such as `sodipodi:namedview` whose `xmlns:` is not declared) fails with VALIDATION_ERROR and names the line, the column and the fault; 0.4.1 refused it as PERMISSION_DENIED (\"document cannot be verified\").", "why": "Nothing is forbidden there: the document is malformed, and the error should say where and how to fix it.", "writes": "declare the namespace on the root first (`svg.root.setAttribute('xmlns:sodipodi', 'http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd')`), or use unprefixed names."}, {"title": "Every CSS colour name works as an export background", "changed": "`doc.export` `background` accepts all 148 CSS named colours in any letter case (0.4.1 knew 25 and refused the rest as VALIDATION_ERROR). An alpha given in `#rgba`, `#rrggbbaa` or `rgba()` is kept to 1/255, so `rgba(0,0,0,0.5)` is opacity 0.502 rather than 0.5.", "why": "sumi uses Blood's colour package rather than a list of its own.", "writes": "any CSS colour name; nothing else changes."}, {"title": "Clean SVG export may write numbers with an exponent", "changed": "With `clean`, a value whose shortest form is written with an exponent comes out that way: `width=\"1e-5\"` and `1.235e-5` in a transform rather than `0.00001` and `0.00001235`. It is the same number and renders the same.", "why": "sumi prints numbers with Blood's shortest-text formatter rather than its own.", "writes": "nothing different; a reader of the file must accept SVG's exponent form, as every SVG reader does."}, {"title": "Tabs, line breaks and carriage returns in attribute values are written as character references", "changed": "Attribute values that sumi writes (styles it moves, ids, `transform` and text attributes it sets) carry tab, LF and CR as `&#9;`, `&#10;` and `&#13;`; 0.4.1 wrote them raw, so a reader turned them into spaces. A clean export also writes `>` and `'` in attribute values as `&gt;` and `&apos;`.", "why": "Raw whitespace in an attribute does not survive reading; the reference keeps the value as it was set. sumi uses Blood's XML escaper.", "writes": "nothing different."}, {"title": "Text warnings group characters by grapheme cluster", "changed": "Warnings that name characters (missing glyphs, colour emoji) take whole grapheme clusters (Unicode UAX #29): an Indic syllable or a Hangul syllable written in jamo is named as one cluster, where 0.4.1 named its characters one by one. Emoji, keycaps and flags are named as before.", "why": "sumi uses Blood's grapheme segmentation rather than its own emoji rules.", "writes": "nothing different."}]} });
+}
+{
+// CSS selectors over DOM handles: compile(selector) gives a test (element, scope) -> bool.
+(function () {
+const ELEMENT = 1, DOCUMENT = 9;
+class SyntaxErr extends Error {
+  constructor(m) { super(m); this.name = 'SyntaxError'; }
+}
+// type, *, #id, .class, [attr], [attr op "v"] (= ~= |= ^= $= *=), ns\:names, descendant, >, +, ~, comma,
+// :not(), :first-child, :last-child, :only-child, :nth-child(an+b), :first-of-type, :last-of-type, :root, :empty
+const selCache = new Map();
+function compile(sel) {
+  const key = String(sel);
+  let m = selCache.get(key);
+  if (m === undefined) { m = parseSelector(key); selCache.set(key, m); }
+  return m;
+}
+function parseSelector(src) {
+  let i = 0;
+  const bad = () => { throw new SyntaxErr("'" + src + "' is not a valid selector"); };
+  const ws = () => { while (i < src.length && /\s/.test(src[i])) i++; };
+  const ident = () => {
+    let s = '';
+    while (i < src.length) {
+      const ch = src[i];
+      if (ch === '\\' && i + 1 < src.length) { s += src[i + 1]; i += 2; continue; }
+      if (/[-\w\u00a0-\uffff]/.test(ch)) { s += ch; i++; continue; }
+      break;
+    }
+    return s;
+  };
+  const value = () => {
+    const q = src[i];
+    if (q === '"' || q === "'") {
+      const e = src.indexOf(q, i + 1);
+      if (e < 0) bad();
+      const v = src.slice(i + 1, e).replace(/\\(.)/g, '$1');
+      i = e + 1;
+      return v;
+    }
+    const v = ident();
+    if (!v) bad();
+    return v;
+  };
+  const compound = () => {
+    const tests = [];
+    if (src[i] === '*') { i++; } else if (i < src.length && /[-\w\\\u00a0-\uffff]/.test(src[i])) {
+      const t = ident();
+      tests.push((e) => e.localName === t);
+    }
+    for (;;) {
+      const ch = src[i];
+      if (ch === '#') { i++; const v = ident(); if (!v) bad(); tests.push((e) => e.getAttribute('id') === v); }
+      else if (ch === '.') { i++; const v = ident(); if (!v) bad(); tests.push((e) => { const c = e.getAttribute('class'); return c !== null && (' ' + c.replace(/\s+/g, ' ') + ' ').indexOf(' ' + v + ' ') >= 0; }); }
+      else if (ch === '[') {
+        i++; ws();
+        const name = ident(); if (!name) bad(); ws();
+        let op = '';
+        if (src[i] === ']') { i++; tests.push((e) => e.hasAttribute(name)); continue; }
+        if (src[i] === '=') { op = '='; i++; } else if ('~|^$*'.indexOf(src[i]) >= 0 && src[i + 1] === '=') { op = src[i] + '='; i += 2; } else bad();
+        ws(); const v = value(); ws();
+        if (src[i] === 'i' || src[i] === 's') { i++; ws(); }
+        if (src[i] !== ']') bad();
+        i++;
+        tests.push((e) => {
+          const a = e.getAttribute(name);
+          if (a === null) return false;
+          switch (op) {
+            case '=': return a === v;
+            case '~=': return a.split(/\s+/).indexOf(v) >= 0;
+            case '|=': return a === v || a.startsWith(v + '-');
+            case '^=': return v !== '' && a.startsWith(v);
+            case '$=': return v !== '' && a.endsWith(v);
+            default: return v !== '' && a.indexOf(v) >= 0;
+          }
+        });
+      } else if (ch === ':') {
+        i++;
+        const name = ident().toLowerCase();
+        let arg = null;
+        if (src[i] === '(') {
+          let depth = 1, j = i + 1;
+          for (; j < src.length && depth; j++) { if (src[j] === '(') depth++; else if (src[j] === ')') depth--; }
+          if (depth) bad();
+          arg = src.slice(i + 1, j - 1).trim();
+          i = j;
+        }
+        tests.push(pseudo(name, arg, bad));
+      } else break;
+    }
+    return tests;
+  };
+  const list = [];
+  for (;;) {
+    ws();
+    const steps = []; // [combinator, tests]
+    let comb = ' ';
+    for (;;) {
+      const tests = compound();
+      if (!tests.length && !(src[i - 1] === '*')) bad();
+      steps.push([comb, tests]);
+      const before = i;
+      ws();
+      if (i >= src.length || src[i] === ',') break;
+      if ('>+~'.indexOf(src[i]) >= 0) { comb = src[i]; i++; ws(); }
+      else if (i > before) comb = ' ';
+      else bad();
+    }
+    list.push(steps);
+    if (src[i] === ',') { i++; continue; }
+    break;
+  }
+  if (i < src.length) bad();
+  const ok = (e, tests) => { for (const t of tests) if (!t(e)) return false; return true; };
+  const match = (e, steps, k, scope) => {
+    if (!ok(e, steps[k][1])) return false;
+    if (k === 0) return true;
+    const comb = steps[k][0];
+    if (comb === '>') { const p = e.parentNode; return !!p && p !== scope && p.nodeType === ELEMENT && match(p, steps, k - 1, scope); }
+    if (comb === ' ') { for (let p = e.parentNode; p && p !== scope && p.nodeType === ELEMENT; p = p.parentNode) if (match(p, steps, k - 1, scope)) return true; return false; }
+    if (comb === '+') { const s = e.previousElementSibling; return !!s && match(s, steps, k - 1, scope); }
+    for (let s = e.previousElementSibling; s; s = s.previousElementSibling) if (match(s, steps, k - 1, scope)) return true;
+    return false;
+  };
+  return (e, scope) => {
+    for (const steps of list) if (match(e, steps, steps.length - 1, scope)) return true;
+    return false;
+  };
+}
+function nth(arg, bad) {
+  const a = arg.replace(/\s+/g, '').toLowerCase();
+  if (a === 'odd') return [2, 1];
+  if (a === 'even') return [2, 0];
+  const m = /^([+-]?\d*)n([+-]\d+)?$/.exec(a);
+  if (m) return [m[1] === '' || m[1] === '+' ? 1 : m[1] === '-' ? -1 : parseInt(m[1], 10), m[2] ? parseInt(m[2], 10) : 0];
+  if (/^[+-]?\d+$/.test(a)) return [0, parseInt(a, 10)];
+  bad();
+}
+function pseudo(name, arg, bad) {
+  const idx = (e, sameType) => { let i = 1; for (let s = e.previousElementSibling; s; s = s.previousElementSibling) if (!sameType || s.localName === e.localName) i++; return i; };
+  const fits = (ab, i) => (ab[0] === 0 ? i === ab[1] : (i - ab[1]) / ab[0] >= 0 && (i - ab[1]) % ab[0] === 0);
+  switch (name) {
+    case 'first-child': return (e) => !e.previousElementSibling;
+    case 'last-child': return (e) => !e.nextElementSibling;
+    case 'only-child': return (e) => !e.previousElementSibling && !e.nextElementSibling;
+    case 'first-of-type': return (e) => idx(e, true) === 1;
+    case 'last-of-type': return (e) => { for (let s = e.nextElementSibling; s; s = s.nextElementSibling) if (s.localName === e.localName) return false; return true; };
+    case 'nth-child': { const ab = nth(arg || '', bad); return (e) => fits(ab, idx(e, false)); }
+    case 'nth-of-type': { const ab = nth(arg || '', bad); return (e) => fits(ab, idx(e, true)); }
+    case 'root': return (e) => e.parentNode && e.parentNode.nodeType === DOCUMENT;
+    case 'empty': return (e) => e._kids.length === 0;
+    case 'not': { const m = compile(arg || ''); return (e) => !m(e, null); }
+    case 'is': case 'where': { const m = compile(arg || ''); return (e) => m(e, null); }
+    case 'has': { const s = arg || ''; compile(s); return (e) => e.querySelector(s) !== null; }
+    default: bad();
+  }
+}
+Object.defineProperty(globalThis, '__compile', { value: compile, enumerable: false });
+})();
+}
+{
+// el.style and el.classList, written onto the style and class attributes the way sumi 0.4.1 (linkedom) writes them.
+(function () {
+const TEXTS = globalThis.__svgdomTexts;
+class SumiError extends Error {
+  constructor(m) { super(m); this.name = 'SumiError'; }
+}
+const fill = (s, vars) => s.replace(/\{(\w+)\}/g, (m, k) => vars[k]);
+const kebab = (n) => String(n).replace(/(([A-Z0-9])([A-Z0-9][a-z]))|(([a-z0-9]+)([A-Z]))/g, '$2$5-$3$6').toLowerCase();
+const camel = (k) => k.replace(/-([a-z])/g, (m, c) => c.toUpperCase());
+
+// The style properties SVG documents use (presentation attributes, text and font properties, SVG 2 geometry).
+const PROPS = [
+  'alignment-baseline', 'baseline-shift', 'clip', 'clip-path', 'clip-rule', 'color', 'color-interpolation',
+  'color-interpolation-filters', 'color-profile', 'color-rendering', 'cursor', 'direction', 'display', 'dominant-baseline',
+  'enable-background', 'fill', 'fill-opacity', 'fill-rule', 'filter', 'flood-color', 'flood-opacity', 'font', 'font-family',
+  'font-feature-settings', 'font-kerning', 'font-size', 'font-size-adjust', 'font-stretch', 'font-style', 'font-variant',
+  'font-variant-caps', 'font-variant-east-asian', 'font-variant-ligatures', 'font-variant-numeric', 'font-variation-settings',
+  'font-weight', 'glyph-orientation-horizontal', 'glyph-orientation-vertical', 'image-rendering', 'inline-size', 'isolation',
+  'kerning', 'letter-spacing', 'lighting-color', 'line-height', 'marker', 'marker-end', 'marker-mid', 'marker-start', 'mask',
+  'mask-type', 'mix-blend-mode', 'opacity', 'overflow', 'paint-order', 'pointer-events', 'shape-inside', 'shape-margin',
+  'shape-padding', 'shape-rendering', 'shape-subtract', 'solid-color', 'solid-opacity', 'stop-color', 'stop-opacity', 'stroke',
+  'stroke-dasharray', 'stroke-dashoffset', 'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit', 'stroke-opacity',
+  'stroke-width', 'text-align', 'text-anchor', 'text-decoration', 'text-decoration-color', 'text-decoration-line',
+  'text-decoration-style', 'text-indent', 'text-orientation', 'text-rendering', 'text-transform', 'transform', 'transform-box',
+  'transform-origin', 'unicode-bidi', 'vector-effect', 'visibility', 'white-space', 'word-spacing', 'writing-mode',
+  'background-color', 'cx', 'cy', 'r', 'rx', 'ry', 'x', 'y', 'width', 'height', 'd',
+];
+const parse = (text) => {
+  const m = new Map();
+  for (const part of text.split(/\s*;\s*/)) {
+    const bits = part.split(':');
+    if (bits.length < 2) continue;
+    const k = bits[0].trim(), v = bits.slice(1).join(':').trim();
+    if (k && v) m.set(k, v);
+  }
+  return m;
+};
+const write = (m) => { const out = []; m.forEach((v, k) => out.push(k + ':' + v)); return out.join(';'); };
+
+// Values a script set keep their type (a number reads back as a number) until the attribute is changed some other way.
+const STATE = new Map(); // element handle -> {text, map}
+class CSSStyle {
+  constructor(el) { Object.defineProperty(this, '_el', { value: el }); }
+  _map() {
+    const cur = this._el.getAttribute('style');
+    let st = STATE.get(this._el);
+    if (st === undefined || st.text !== cur) { st = { text: cur, map: cur === null ? new Map() : parse(cur) }; STATE.set(this._el, st); }
+    return st;
+  }
+  _get(name) { const v = this._map().map.get(kebab(name)); return v === undefined ? '' : v; }
+  _set(name, v) {
+    const st = this._map();
+    if (v === null || v === undefined) st.map.delete(kebab(name)); else st.map.set(kebab(name), v);
+    st.text = write(st.map);
+    this._el.setAttribute('style', st.text);
+  }
+  getPropertyValue(name) { return this._get(name); }
+  setProperty(name, value) { this._set(name, value); }
+  removeProperty(name) { this._set(name, null); }
+  get cssText() { return write(this._map().map); }
+  set cssText(v) { this._el.setAttribute('style', String(v)); }
+  get length() { return this._map().map.size; }
+  item(i) { const k = [...this._map().map.keys()][i]; return k === undefined ? '' : k; }
+  [Symbol.iterator]() { return [...this._map().map.keys()][Symbol.iterator](); }
+  toString() { return this.cssText; }
+}
+for (const k of PROPS) {
+  for (const name of k.indexOf('-') < 0 ? [k] : [camel(k), k]) {
+    Object.defineProperty(CSSStyle.prototype, name, {
+      get() { return this._get(k); },
+      set(v) { this._set(k, v); },
+      configurable: true,
+    });
+  }
+}
+const STYLES = new Map(); // element handle -> CSSStyle
+const styleOf = (el) => { let s = STYLES.get(el); if (s === undefined) { s = new CSSStyle(el); STYLES.set(el, s); } return s; };
+// An unknown name assigned on a style object lands on the object itself; the run fails at its end, naming setProperty.
+function checkStyles() {
+  STYLES.forEach((s) => {
+    for (const k of Object.keys(s)) throw new SumiError(fill(TEXTS.style_unknown, { member: k, kebab: kebab(k) }));
+  });
+}
+
+class TokenList {
+  constructor(el) { Object.defineProperty(this, '_el', { value: el }); }
+  _tokens() {
+    const c = this._el.getAttribute('class');
+    const out = [];
+    if (c) for (const t of c.split(/\s+/)) if (t && out.indexOf(t) < 0) out.push(t);
+    return out;
+  }
+  _write(ts) { this._el.setAttribute('class', ts.join(' ')); }
+  get length() { return this._tokens().length; }
+  get size() { return this.length; }
+  get value() { return this._tokens().join(' '); }
+  item(i) { const t = this._tokens()[i]; return t === undefined ? null : t; }
+  contains(t) { return this._tokens().indexOf(t) >= 0; }
+  has(t) { return this.contains(t); }
+  add(...ts) { const cur = this._tokens(); for (const t of ts) if (t && cur.indexOf(t) < 0) cur.push(t); this._write(cur); }
+  remove(...ts) { this._write(this._tokens().filter((t) => ts.indexOf(t) < 0)); }
+  toggle(...args) {
+    const t = args[0], force = args[1];
+    const cur = this._tokens();
+    if (cur.indexOf(t) >= 0) {
+      if (force) return true;
+      this._write(cur.filter((x) => x !== t));
+      return false;
+    }
+    if (force || args.length === 1) { cur.push(t); this._write(cur); return true; }
+    return false;
+  }
+  replace(a, b) {
+    const cur = this._tokens();
+    const i = cur.indexOf(a);
+    if (i < 0) return false;
+    cur.splice(i, 1);
+    if (cur.indexOf(b) < 0) cur.push(b);
+    this._write(cur);
+    return true;
+  }
+  supports() { return true; }
+  forEach(f, self) { const ts = this._tokens(); for (const t of ts) f.call(self, t, t, this); }
+  keys() { return this._tokens()[Symbol.iterator](); }
+  values() { return this._tokens()[Symbol.iterator](); }
+  entries() { return this._tokens().map((t) => [t, t])[Symbol.iterator](); }
+  [Symbol.iterator]() { return this._tokens()[Symbol.iterator](); }
+  toString() { return this.value; }
+}
+
+Object.defineProperty(globalThis, '__svgdomStyle', { value: { styleOf, TokenList, checkStyles, SumiError, fill, kebab } });
+})();
+}
+{
+// doc for Inkscape sessions: the tree lives in the daemon (dom.blood) and these objects are handles into it.
+(function () {
+const compile = globalThis.__compile;
+const STY = globalThis.__svgdomStyle;
+const TEXTS = globalThis.__svgdomTexts;
+const SumiError = STY.SumiError;
+const ELEMENT = 1, ATTRIBUTE = 2, TEXT = 3, CDATA = 4, PI = 7, COMMENT = 8, DOCUMENT = 9, DOCTYPE = 10, FRAGMENT = 11;
+const XMLNS_NS = 'http://www.w3.org/2000/xmlns/';
+const XML_NS = 'http://www.w3.org/XML/1998/namespace';
+
+class SyntaxErr extends Error {
+  constructor(m) { super(m); this.name = 'SyntaxError'; }
+}
+class StaleError extends Error {
+  constructor(m) { super(m); this.name = 'SumiError'; }
+}
+
+// The current tree's epoch; -1 until a run first touches the document, and again after a command replaced it.
+const T = { epoch: -1 };
+function cur() { if (T.epoch < 0) T.epoch = __d_root()[0]; return T.epoch; }
+const cache = new Map();
+const PROPS0 = new Map(); // handle -> the names an earlier run set on it
+const OWN = ['nodeType', 'localName', 'target', '_e', '_id', '_ns'];
+// Collections are plain arrays; these descriptors make the members they lack throw, filled in below.
+const LIST_PROTO = {};
+const ATTRS_PROTO = {};
+function list(a) { return Object.defineProperties(a, LIST_PROTO); }
+
+function W(e, id) {
+  if (id < 0) return null;
+  if (id === 0 && e === T.epoch) return MAIN;
+  const k = e * 4294967296 + id;
+  let w = cache.get(k);
+  if (w === undefined) {
+    const info = __d_info(e, id);
+    const kind = info[0];
+    w = kind === ELEMENT ? new Element(e, id, info[1]) : kind === DOCUMENT ? new Document(e, id) : kind === FRAGMENT ? new Fragment(e, id) : new CharData(e, id, kind, info[1]);
+    if (info[2] !== undefined) Object.defineProperty(w, '_ns', { value: info[2] });
+    if (info.length > 3) {
+      const names = info.slice(3);
+      PROPS0.set(w, names);
+      for (const name of names) expandoTrap(w, name);
+    }
+    cache.set(k, w);
+  }
+  return w;
+}
+function expandoTrap(w, name) {
+  Object.defineProperty(w, name, {
+    get() { throw new SumiError(STY.fill(TEXTS.expando, { member: name, kebab: STY.kebab(name) })); },
+    set(v) { Object.defineProperty(this, name, { value: v, writable: true, enumerable: true, configurable: true }); },
+    configurable: true,
+  });
+}
+// At the end of a run that keeps its edits: unknown style names fail it, and properties set on handles are kept
+// with their nodes so a later run's read of them can be refused.
+function endRun() {
+  STY.checkStyles();
+  cache.forEach((w) => {
+    if (w._e !== T.epoch) return;
+    const names = Object.keys(w).filter((n) => OWN.indexOf(n) < 0);
+    const before = PROPS0.get(w) || [];
+    if (names.length === before.length && names.every((n, i) => n === before[i])) return;
+    // One string: a spread into a host call costs ~0.6 ms in Psychoscript.
+    __d_props(w._e, w._id, names.join('\u0000'));
+  });
+}
+const isNode = (n) => n !== null && typeof n === 'object' && typeof n._id === 'number';
+function staleThrow(node) {
+  const id = node.nodeType === ELEMENT ? __d_attr(node._e, node._id, 'id') : null;
+  const what = node.nodeType === ELEMENT ? '<' + node.localName + (id ? ' id="' + id + '"' : '') + '>' : 'a node';
+  throw new StaleError('stale element: ' + what + ' belongs to the document before the last inkscape.* command, ' +
+    'which replaced the DOM; writes to it would be lost. Re-find it after the command, e.g. svg.byId(id)');
+}
+
+class Node {
+  constructor(e, id, type) {
+    if (e !== null) Object.defineProperty(this, '_e', { value: e });
+    Object.defineProperty(this, '_id', { value: id });
+    this.nodeType = type;
+  }
+  get ownerDocument() { return this.nodeType === DOCUMENT ? null : W(this._e, __d_doc(this._e, this._id)); }
+  get parentNode() { return W(this._e, __d_parent(this._e, this._id)); }
+  get parentElement() { const p = this.parentNode; return p && p.nodeType === ELEMENT ? p : null; }
+  get childNodes() { const e = this._e; return list(__d_kids(e, this._id).map((k) => W(e, k))); }
+  get _kids() { return this.childNodes; }
+  get children() { const e = this._e; return list(__d_kids(e, this._id).map((k) => W(e, k)).filter((k) => k.nodeType === ELEMENT)); }
+  get childElementCount() { return this.children.length; }
+  get firstChild() { return W(this._e, __d_first(this._e, this._id, 0, 0)); }
+  get lastChild() { return W(this._e, __d_first(this._e, this._id, 1, 0)); }
+  get firstElementChild() { return W(this._e, __d_first(this._e, this._id, 0, 1)); }
+  get lastElementChild() { return W(this._e, __d_first(this._e, this._id, 1, 1)); }
+  get nextSibling() { return W(this._e, __d_sib(this._e, this._id, 1, 0)); }
+  get previousSibling() { return W(this._e, __d_sib(this._e, this._id, 0, 0)); }
+  get nextElementSibling() { return W(this._e, __d_sib(this._e, this._id, 1, 1)); }
+  get previousElementSibling() { return W(this._e, __d_sib(this._e, this._id, 0, 1)); }
+  get textContent() {
+    const t = this.nodeType;
+    if (t === DOCUMENT || t === FRAGMENT) return null;
+    if (t === ELEMENT) return __d_text(this._e, this._id);
+    return __d_data(this._e, this._id);
+  }
+  set textContent(v) {
+    this._write();
+    const s = v === null || v === undefined ? '' : String(v);
+    if (this.nodeType === ELEMENT || this.nodeType === FRAGMENT || this.nodeType === DOCUMENT) __d_settext(this._e, this._id, s);
+    else __d_setdata(this._e, this._id, s);
+  }
+  get nodeValue() { return this.nodeType === ELEMENT || this.nodeType === DOCUMENT || this.nodeType === FRAGMENT ? null : __d_data(this._e, this._id); }
+  set nodeValue(v) { if (this.nodeValue !== null) { this._write(); __d_setdata(this._e, this._id, String(v)); } }
+  _write() { if (this._e !== cur()) staleThrow(this); }
+  _insert(n, ref) {
+    if (!isNode(n)) throw new TypeError('the argument is not a Node');
+    this._write();
+    if (n._e !== cur()) staleThrow(n);
+    const r = __d_insert(this._e, this._id, n._id, ref === null || ref === undefined ? -1 : ref._id);
+    if (r !== null) throw new Error(r);
+    return n;
+  }
+  appendChild(n) { return this._insert(n, null); }
+  insertBefore(n, ref) { return this._insert(n, ref === undefined ? null : ref); }
+  removeChild(n) {
+    if (!isNode(n) || n.parentNode !== this) throw new Error('NotFoundError: the node is not a child of this node');
+    this._write();
+    __d_remove(this._e, n._id);
+    return n;
+  }
+  replaceChild(n, old) { this.insertBefore(n, old); return this.removeChild(old); }
+  _nodes(args) {
+    const d = this.nodeType === DOCUMENT ? this : this.ownerDocument;
+    return args.map((a) => (isNode(a) ? a : d.createTextNode(String(a))));
+  }
+  append(...args) { for (const n of this._nodes(args)) this._insert(n, null); }
+  prepend(...args) { const ref = this.firstChild; for (const n of this._nodes(args)) this._insert(n, ref); }
+  replaceChildren(...args) { this._write(); __d_clear(this._e, this._id); this.append(...args); }
+  remove() { if (this.parentNode) { this._write(); __d_remove(this._e, this._id); } }
+  before(...args) { const p = this.parentNode; if (p) for (const n of this._nodes(args)) p._insert(n, this); }
+  after(...args) { const p = this.parentNode; if (!p) return; const ref = this.nextSibling; for (const n of this._nodes(args)) p._insert(n, ref); }
+  replaceWith(...args) { const p = this.parentNode; if (!p) return; const ref = this.nextSibling; this.remove(); for (const n of this._nodes(args)) p._insert(n, ref); }
+  hasChildNodes() { return __d_nkids(this._e, this._id) > 0; }
+  contains(n) { for (; n; n = n.parentNode) if (n === this) return true; return false; }
+  getRootNode() { let n = this; for (let p = n.parentNode; p; p = n.parentNode) n = p; return n; }
+  get isConnected() { return __d_attached(this._e, this._id); }
+  querySelector(s) {
+    const q = simple(s);
+    if (q !== null) return W(this._e, __d_select(this._e, this._id, 1, q[0], q[1], q[2], q[3], q[4], q[5]));
+    const m = compile(s); return first(this, m);
+  }
+  querySelectorAll(s) {
+    const q = simple(s);
+    if (q !== null) { const e = this._e; return list(__d_select(e, this._id, 0, q[0], q[1], q[2], q[3], q[4], q[5]).map((k) => W(e, k))); }
+    const m = compile(s); const out = []; all(this, m, out); return list(out);
+  }
+  getElementsByTagName(t) { return this.querySelectorAll(t === '*' ? '*' : String(t).replace(/:/g, '\\:')); }
+  normalize() {}
+  isSameNode(n) { return n === this; }
+  isEqualNode(n) { return isNode(n) && n.nodeType === this.nodeType && __d_ser(n._e, n._id, 0) === __d_ser(this._e, this._id, 0); }
+  getElementsByClassName(names) {
+    const cs = String(names).split(' ').filter((c) => c !== '');
+    return cs.length ? this.querySelectorAll(cs.map((c) => '.' + c.replace(/([^-\w])/g, '\\$1')).join('')) : list([]);
+  }
+  getElementsByTagNameNS(ns, local) {
+    return list(this.querySelectorAll('*').filter((e) => (local === '*' || e.localName.slice(e.localName.indexOf(':') + 1) === local) && (ns === '*' || e.namespaceURI === ns)));
+  }
+}
+for (const [k, v] of [['ELEMENT_NODE', 1], ['ATTRIBUTE_NODE', 2], ['TEXT_NODE', 3], ['CDATA_SECTION_NODE', 4], ['COMMENT_NODE', 8], ['DOCUMENT_NODE', 9], ['DOCUMENT_TYPE_NODE', 10], ['DOCUMENT_FRAGMENT_NODE', 11]]) {
+  Object.defineProperty(Node.prototype, k, { value: v, enumerable: true });
+}
+Node.ELEMENT_NODE = ELEMENT; Node.ATTRIBUTE_NODE = ATTRIBUTE; Node.TEXT_NODE = TEXT; Node.CDATA_SECTION_NODE = CDATA;
+Node.COMMENT_NODE = COMMENT; Node.DOCUMENT_NODE = DOCUMENT; Node.DOCUMENT_FRAGMENT_NODE = FRAGMENT;
+
+class CharData extends Node {
+  constructor(e, id, kind, target) {
+    super(e, id, kind);
+    this.localName = kind === TEXT ? '#text' : kind === COMMENT ? '#comment' : kind === CDATA ? '#cdata-section' : target;
+    if (kind === PI) this.target = target;
+  }
+  get nodeName() { return this.localName; }
+  get data() { return __d_data(this._e, this._id); }
+  set data(v) { this._write(); __d_setdata(this._e, this._id, String(v)); }
+  get length() { return this.data.length; }
+  cloneNode() { return W(this._e, __d_clone(this._e, this._id, 0)); }
+  toString() { return __d_ser(this._e, this._id, 0); }
+}
+
+class Attr {
+  constructor(el, name) { this._el = el; this.name = name; this.nodeType = ATTRIBUTE; }
+  get localName() { return this.name; }
+  get ownerElement() { return this._el; }
+  get ownerDocument() { return this._el.ownerDocument; }
+  get value() { const v = this._el.getAttribute(this.name); return v === null ? '' : v; }
+  set value(v) { this._el.setAttribute(this.name, v); }
+  get nodeValue() { return this.value; }
+  get textContent() { return this.value; }
+  toString() { return this.name + '="' + this.value + '"'; }
+}
+
+class Element extends Node {
+  constructor(e, id, name) { super(e, id, ELEMENT); this.localName = name; }
+  get tagName() { return this.localName; }
+  get nodeName() { return this.localName; }
+  get prefix() { const i = this.localName.indexOf(':'); return i > 0 ? this.localName.slice(0, i) : null; }
+  get namespaceURI() { return this._ns !== undefined ? this._ns : this.lookupNamespaceURI(this.prefix); }
+  lookupNamespaceURI(prefix) {
+    if (prefix === 'xml') return XML_NS;
+    if (prefix === 'xmlns') return XMLNS_NS;
+    const attr = prefix ? 'xmlns:' + prefix : 'xmlns';
+    for (let n = this; n && n.nodeType === ELEMENT; n = n.parentNode) {
+      const v = n.getAttribute(attr);
+      if (v !== null) return v || null;
+    }
+    return null;
+  }
+  get style() { return STY.styleOf(this); }
+  set style(v) { throw new SumiError(TEXTS.style_assign); }
+  get classList() { return new STY.TokenList(this); }
+  get ownerSVGElement() { for (let n = this.parentNode; n && n.nodeType === ELEMENT; n = n.parentNode) if (n.localName === 'svg') return n; return null; }
+  get id() { const v = this.getAttribute('id'); return v === null ? '' : v; }
+  set id(v) { this.setAttribute('id', v); }
+  get className() { const v = this.getAttribute('class'); return v === null ? '' : v; }
+  set className(v) { this.setAttribute('class', v); }
+  _pairs() { return __d_attrs(this._e, this._id); }
+  get attributes() { const p = this._pairs(); const out = []; for (let i = 0; i < p.length; i += 2) out.push(new Attr(this, p[i])); return Object.defineProperties(out, ATTRS_PROTO); }
+  getAttribute(n) { return __d_attr(this._e, this._id, String(n)); }
+  getAttributeNames() { const p = this._pairs(); const out = []; for (let i = 0; i < p.length; i += 2) out.push(p[i]); return out; }
+  hasAttribute(n) { return this.getAttribute(n) !== null; }
+  hasAttributes() { return this._pairs().length > 0; }
+  getAttributeNode(n) { return this.hasAttribute(n) ? new Attr(this, String(n)) : null; }
+  _nsName(ns, local) {
+    if (ns === null || ns === undefined || ns === '') return local;
+    for (const name of this.getAttributeNames()) {
+      const i = name.indexOf(':');
+      if (i > 0 && name.slice(i + 1) === local && this.lookupNamespaceURI(name.slice(0, i)) === ns) return name;
+    }
+    return null;
+  }
+  getAttributeNS(ns, local) { const n = this._nsName(ns, local); return n === null ? null : this.getAttribute(n); }
+  hasAttributeNS(ns, local) { return this.getAttributeNS(ns, local) !== null; }
+  setAttribute(n, v) {
+    this._write();
+    const name = String(n);
+    if (!/^[A-Za-z_:][-\w.:]*$/.test(name)) throw new Error("InvalidCharacterError: '" + name + "' is not a valid attribute name");
+    __d_set(this._e, this._id, name, v === undefined ? '' : String(v));
+  }
+  setAttributeNS(ns, q, v) { this.setAttribute(q, v); }
+  removeAttribute(n) { this._write(); __d_rmattr(this._e, this._id, String(n)); }
+  removeAttributeNS(ns, local) { const n = this._nsName(ns, local); if (n !== null) this.removeAttribute(n); }
+  toggleAttribute(n, force) {
+    const has = this.hasAttribute(n);
+    if (has && force !== true) { this.removeAttribute(n); return false; }
+    if (!has && force !== false) { this.setAttribute(n, ''); return true; }
+    return has;
+  }
+  setAttributeNode(a) { const old = this.getAttributeNode(a.name); this.setAttribute(a.name, a.value); return old; }
+  setAttributeNodeNS(a) { return this.setAttributeNode(a); }
+  removeAttributeNode(a) { if (!a || !this.hasAttribute(a.name)) throw new Error('NotFoundError: the attribute is not on this element'); this.removeAttribute(a.name); return a; }
+  matches(s) { return compile(s)(this, null); }
+  closest(s) { const m = compile(s); for (let n = this; n && n.nodeType === ELEMENT; n = n.parentNode) if (m(n, null)) return n; return null; }
+  cloneNode(deep) { return W(this._e, __d_clone(this._e, this._id, deep ? 1 : 0)); }
+  get innerHTML() { return __d_ser(this._e, this._id, 1); }
+  set innerHTML(v) {
+    this._write();
+    const f = frag(this, String(v));
+    __d_clear(this._e, this._id);
+    this._insert(f, null);
+  }
+  get outerHTML() { return this.toString(); }
+  set outerHTML(v) {
+    const p = this.parentNode;
+    if (!p) throw new Error('NoModificationAllowedError: the element has no parent');
+    p._insert(frag(this, String(v)), this);
+    this.remove();
+  }
+  insertAdjacentHTML(where, html) { this._adjacent(where, frag(this, String(html))); }
+  insertAdjacentText(where, text) { this._adjacent(where, this.ownerDocument.createTextNode(String(text))); }
+  insertAdjacentElement(where, el) { this._adjacent(where, el); return el; }
+  _adjacent(where, n) {
+    switch (String(where).toLowerCase()) {
+      case 'beforebegin': { const p = this.parentNode; if (p) p._insert(n, this); break; }
+      case 'afterbegin': this._insert(n, this.firstChild); break;
+      case 'beforeend': this._insert(n, null); break;
+      case 'afterend': { const p = this.parentNode; if (p) p._insert(n, this.nextSibling); break; }
+      default: throw new SyntaxErr("insertAdjacent: '" + where + "' is not beforebegin, afterbegin, beforeend or afterend");
+    }
+  }
+  toString() { return __d_ser(this._e, this._id, 0); }
+}
+function frag(ctx, html) {
+  const r = __d_frag(ctx._e, ctx._id, html);
+  if (typeof r === 'string') throw new SyntaxErr(r);
+  return W(ctx._e, r);
+}
+
+class Fragment extends Node {
+  constructor(e, id) { super(e, id, FRAGMENT); this.localName = '#document-fragment'; }
+  get nodeName() { return '#document-fragment'; }
+  getElementById(id) { return W(this._e, __d_byid(this._e, this._id, String(id))); }
+  cloneNode(deep) { return W(this._e, __d_clone(this._e, this._id, deep ? 1 : 0)); }
+  toString() { return __d_ser(this._e, this._id, 1); }
+}
+
+class Document extends Node {
+  constructor(e, id) { super(e, id, DOCUMENT); this.localName = '#document'; }
+  get nodeName() { return '#document'; }
+  get documentElement() { return this.firstElementChild; }
+  get doctype() { for (const k of this.childNodes) if (k.nodeType === DOCTYPE) return k; return null; }
+  _make(kind, s) { return W(this._e, __d_create(this._e, 0, this._id, kind, s)); }
+  createElement(name) { return this._make(ELEMENT, String(name)); }
+  createElementNS(ns, q) { return W(this._e, __d_create(this._e, 0, this._id, ELEMENT, String(q), ns === null || ns === undefined ? null : String(ns))); }
+  createTextNode(s) { return this._make(TEXT, String(s)); }
+  createComment(s) { return this._make(COMMENT, String(s)); }
+  createCDATASection(s) { return this._make(CDATA, String(s)); }
+  createDocumentFragment() { return this._make(FRAGMENT, ''); }
+  importNode(n, deep) { return n.cloneNode(!!deep); }
+  getElementById(id) { return W(this._e, __d_byid(this._e, this._id, String(id))); }
+  cloneNode(deep) { return W(this._e, __d_clone(this._e, this._id, deep ? 1 : 0)); }
+  toString() { return __d_ser(this._e, this._id, 0); }
+}
+
+class DOMParser {
+  parseFromString(text, type) {
+    if (typeof text !== 'string') throw new TypeError('DOMParser.parseFromString takes a string');
+    const e = cur();
+    const r = __d_newdoc(e, 0, text);
+    if (typeof r === 'string') throw new SyntaxErr(r);
+    return W(e, r);
+  }
+}
+
+// Selectors the tree matches itself: [tag][#id][.class][[attr op "value"]], one of each at most.
+const SIMPLE = new Map();
+const NAME = '((?:[-\\w\\u00a0-\\uffff]|\\\\.)+)';
+const SIMPLE_RE = new RegExp('^\\s*' + NAME + '?(?:#' + NAME + ')?(?:\\.' + NAME + ')?(?:\\[\\s*' + NAME + '\\s*(?:([~|^$*]?=)\\s*(?:"([^"\\\\]*)"|\'([^\'\\\\]*)\'|' + NAME + '))?\\s*\\])?\\s*$');
+const unesc = (x) => (x === undefined ? '' : x.replace(/\\(.)/g, '$1'));
+function simple(sel) {
+  const key = String(sel);
+  let q = SIMPLE.get(key);
+  if (q === undefined) {
+    const m = SIMPLE_RE.exec(key);
+    q = m === null || !(m[1] || m[2] || m[3] || m[4]) || key.indexOf('*') >= 0 && !m[5] ? null
+      : [unesc(m[1]), unesc(m[2]), unesc(m[3]), unesc(m[4]), m[4] ? (m[5] || '') : '', m[6] !== undefined ? m[6] : m[7] !== undefined ? m[7] : unesc(m[8])];
+    SIMPLE.set(key, q);
+  }
+  return q;
+}
+function first(root, m) {
+  const e = root._e;
+  for (const id of __d_desc(e, root._id)) { const w = W(e, id); if (m(w, root)) return w; }
+  return null;
+}
+function all(root, m, out) {
+  const e = root._e;
+  for (const id of __d_desc(e, root._id)) { const w = W(e, id); if (m(w, root)) out.push(w); }
+}
+
+// `doc`: one object for the whole run, always the current tree, parsed the first time it is used.
+const MAIN = new Document(null, 0);
+Object.defineProperty(MAIN, '_e', { get: cur });
+
+const PROTO = { node: Node.prototype, element: Element.prototype, document: Document.prototype, text: CharData.prototype };
+const ERRORS = { SumiError, TypeError };
+for (const r of TEXTS.removed) {
+  const msg = STY.fill(TEXTS.removed_format, r);
+  const E = ERRORS[r.error || 'SumiError'];
+  const d = { get() { throw new E(msg); }, configurable: true };
+  if (r.on === 'list') { LIST_PROTO[r.member] = d; ATTRS_PROTO[r.member] = d; }
+  else if (r.on === 'attributes') ATTRS_PROTO[r.member] = d;
+  else Object.defineProperty(PROTO[r.on], r.member, d);
+}
+for (const m of TEXTS.attr_node_members) {
+  const msg = STY.fill(TEXTS.attr_as_node, { member: m });
+  Object.defineProperty(Attr.prototype, m, { get() { throw new SumiError(msg); }, configurable: true });
+}
+const hide = (k, v) => Object.defineProperty(globalThis, k, { value: v, enumerable: false });
+hide('__DOMParser', DOMParser);
+hide('__T', T);
+hide('__W', W);
+hide('__svgdomEndRun', endRun);
+hide('__svgdomMain', MAIN);
+Object.freeze(DOMParser.prototype);
+Object.freeze(DOMParser);
+})();
+}
+{
+// The `svg` helper object for Inkscape sessions. Its API is in DESIGN.md §6.4.
+// Called once per run with the run's inkscape.* functions and native helpers; returns `svg`.
+Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, natives) {
+  var SVG_NS = "http://www.w3.org/2000/svg";
+  var KNOWN_NS = {
+    xlink: "http://www.w3.org/1999/xlink",
+    inkscape: "http://www.inkscape.org/namespaces/inkscape",
+    sodipodi: "http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd",
+  };
+  var UNIT_PX = { "": 1, px: 1, mm: 96 / 25.4, cm: 96 / 2.54, q: 96 / 101.6, in: 96, pt: 96 / 72, pc: 16 };
+  var counters = new WeakMap();
+
+  var MAIN = globalThis.__svgdomMain;
+  // Own keys in for-in order; the engine's for-in costs far more per loop than Object.keys.
+  function keys(o) {
+    return o === null || o === undefined ? [] : Object.keys(o);
+  }
+  function D() {
+    return MAIN;
+  }
+  function root() {
+    return D().documentElement;
+  }
+  function isElement(x) {
+    return x && typeof x === "object" && x.nodeType === 1;
+  }
+  function resolve(x, what) {
+    if (isElement(x)) return x;
+    if (typeof x === "string") {
+      var id = x.charAt(0) === "#" ? x.slice(1) : x;
+      var e = byId(id);
+      if (!e) throw new Error("svg: no element with id '" + id + "'");
+      return e;
+    }
+    throw new Error("svg: " + (what || "expected an element or an id"));
+  }
+  // The tree keeps an index of every attached element's id, so a miss costs no scan.
+  function byId(id) {
+    return D().getElementById(String(id));
+  }
+  function idTaken(id) {
+    return byId(id) !== null;
+  }
+  function uid(prefix) {
+    prefix = prefix === undefined ? "e" : String(prefix);
+    var d = D();
+    var byPrefix = counters.get(d);
+    if (!byPrefix) counters.set(d, (byPrefix = {}));
+    var n = byPrefix[prefix] || 0;
+    var id;
+    do {
+      n++;
+      id = prefix + n;
+    } while (idTaken(id));
+    byPrefix[prefix] = n;
+    return id;
+  }
+  function ensureNs(prefix) {
+    var r = root();
+    var attr = "xmlns:" + prefix;
+    if (KNOWN_NS[prefix] && !r.hasAttribute(attr)) r.setAttribute(attr, KNOWN_NS[prefix]);
+  }
+  function qname(tag) {
+    var p = root().tagName.indexOf(":");
+    return p > 0 && tag.indexOf(":") < 0 ? root().tagName.slice(0, p) + ":" + tag : tag;
+  }
+
+  // ---- style attribute
+
+  function parseStyle(text) {
+    var out = [];
+    var cur = "";
+    var depth = 0;
+    var quote = "";
+    for (var i = 0; i < text.length; i++) {
+      var c = text[i];
+      if (quote) {
+        if (c === quote) quote = "";
+      } else if (c === '"' || c === "'") quote = c;
+      else if (c === "(") depth++;
+      else if (c === ")") depth = Math.max(0, depth - 1);
+      else if (c === ";" && depth === 0) {
+        push(cur);
+        cur = "";
+        continue;
+      }
+      cur += c;
+    }
+    push(cur);
+    return out;
+    function push(decl) {
+      var k = decl.indexOf(":");
+      if (k < 0) return;
+      var name = decl.slice(0, k).trim();
+      if (name) out.push([name, decl.slice(k + 1).trim()]);
+    }
+  }
+  function style(el, props) {
+    el = resolve(el);
+    var decls = parseStyle(el.getAttribute("style") || "");
+    var names = keys(props);
+    for (var n = 0; n < names.length; n++) {
+      var name = names[n];
+      var value = props[name];
+      var at = -1;
+      for (var i = 0; i < decls.length; i++) if (decls[i][0] === name) at = i;
+      if (value === null || value === undefined) {
+        if (at >= 0) decls = decls.filter(function (d) { return d[0] !== name; });
+      } else if (at >= 0) decls[at][1] = String(value);
+      else decls.push([name, String(value)]);
+    }
+    if (decls.length) el.setAttribute("style", decls.map(function (d) { return d[0] + ":" + d[1]; }).join(";"));
+    else el.removeAttribute("style");
+    return el;
+  }
+
+  // ---- creation
+
+  // linkedom puts a newly set attribute first, so set them back to front to keep the given order.
+  function setAttrs(e, entries) {
+    for (var i = entries.length - 1; i >= 0; i--) {
+      var k = entries[i][0];
+      var colon = k.indexOf(":");
+      if (colon > 0) ensureNs(k.slice(0, colon));
+      e.setAttribute(k, entries[i][1]);
+    }
+  }
+  function styleText(props) {
+    var out = [];
+    var names = keys(props);
+    for (var n = 0; n < names.length; n++) {
+      var name = names[n];
+      if (props[name] === null || props[name] === undefined) continue;
+      out.push(name + ":" + props[name]);
+    }
+    return out.join(";");
+  }
+  function el(tag, attrs, parent) {
+    if (typeof tag !== "string" || !tag) throw new Error("svg.el: tag must be a non-empty string");
+    attrs = attrs || {};
+    var p = parent === undefined || parent === null ? root() : resolve(parent, "parent must be an element or an id");
+    var entries = [];
+    var hasId = false;
+    var ks = keys(attrs);
+    for (var j = 0; j < ks.length; j++) {
+      var k = ks[j];
+      var v = attrs[k];
+      if (v === null || v === undefined) continue;
+      if (k === "style" && typeof v === "object") {
+        v = styleText(v);
+        if (!v) continue;
+      }
+      if (k === "id") {
+        hasId = true;
+        // A second element with the same id silently captures url(#id) and href="#id" references.
+        if (idTaken(String(v))) {
+          throw new Error("svg.el: id '" + v + "' is already used by another element; pick a new id (svg.uid('" +
+            v + "') gives a free one) or reuse the existing element with svg.byId");
+        }
+      }
+      entries.push([k, String(v)]);
+    }
+    if (!hasId) entries.unshift(["id", uid(tag)]);
+    var e = D().createElementNS(SVG_NS, qname(tag));
+    setAttrs(e, entries);
+    p.appendChild(e);
+    return e;
+  }
+  // With `width` (user units) or `line_height` (multiples of the font size) the text is set as
+  // one tspan per line.
+  function text(content, attrs, parent) {
+    var own = without(attrs, ["width", "line_height"]);
+    var width = attrs && attrs.width, lh = attrs && attrs.line_height;
+    var p = given(parent) ? resolve(parent, "parent must be an element or an id") : null;
+    var e = el("text", own, p);
+    if (!given(width) && !given(lh)) {
+      e.textContent = String(content);
+      return e;
+    }
+    var keep = own["xml:space"] === "preserve";
+    var lines;
+    try {
+      lines = given(width)
+        ? wrapLines(content, width, own, p)
+        : String(content).split("\n").map(function (l) {
+            return { text: keep ? l : collapse(l), end: "\n" };
+          });
+    } catch (err) {
+      e.remove();
+      throw err;
+    }
+    var x = e.getAttribute("x") || "0";
+    var skipped = 0, last = null;
+    for (var i = 0; i < lines.length; i++) {
+      // SVG drops the dy of an empty tspan, so blank lines add to the next one.
+      if (lines[i].text === "") {
+        skipped++;
+        if (last) last.end += "\n";
+        continue;
+      }
+      var span = D().createElementNS(SVG_NS, qname("tspan"));
+      var dy = ((e.firstChild ? 1 : 0) + skipped) * (given(lh) ? Number(lh) : 1.25);
+      setAttrs(span, dy ? [["x", x], ["dy", +dy.toFixed(4) + "em"]] : [["x", x]]);
+      span.textContent = lines[i].text;
+      if (last) separate(e, last);
+      e.appendChild(span);
+      last = { span: span, end: lines[i].end };
+      skipped = 0;
+    }
+    return e;
+  }
+  // What stood between two lines goes, at no size, after the first: textContent keeps the words
+  // apart, and each line is shaped on its own (Arabic would join across the break).
+  function separate(e, line) {
+    if (!line.end) return;
+    var gap = D().createElementNS(SVG_NS, qname("tspan"));
+    setAttrs(gap, [["style", "font-size:0;letter-spacing:0;word-spacing:0"]]);
+    gap.textContent = line.end;
+    line.span.appendChild(gap);
+    e.setAttribute("xml:space", "preserve");
+  }
+
+  // ---- measuring text
+
+  function given(v) {
+    return v !== undefined && v !== null;
+  }
+  function without(o, drop) {
+    var out = {};
+    var ks = keys(o);
+    for (var j = 0; j < ks.length; j++) if (drop.indexOf(ks[j]) < 0) out[ks[j]] = o[ks[j]];
+    return out;
+  }
+  function measureAttrs(attrs) {
+    var out = {};
+    var a = without(attrs, ["id", "x", "y", "width", "line_height"]);
+    var ks = keys(a);
+    for (var j = 0; j < ks.length; j++) {
+      var k = ks[j];
+      if (!given(a[k])) continue;
+      var v = k === "style" && typeof a[k] === "object" ? styleText(a[k]) : String(a[k]);
+      if (v !== "" || k !== "style") out[k] = v;
+    }
+    return out;
+  }
+  // Element-child indexes from the root: names an element without giving it an id.
+  function indexPath(e) {
+    var out = [];
+    for (var n = e; n !== root(); n = n.parentNode) {
+      if (!n || !n.parentNode) throw new Error("svg.measure: the element is not in the document");
+      var i = 0;
+      for (var s = n.previousSibling; s; s = s.previousSibling) if (s.nodeType === 1) i++;
+      out.unshift(i);
+    }
+    return out;
+  }
+  function parentPath(parent) {
+    if (!given(parent)) return null;
+    var p = resolve(parent, "parent must be an element or an id");
+    return p === root() ? null : indexPath(p);
+  }
+  function measureItems(items) {
+    if (!items.length) return [];
+    var r = INK.text.measure({ items: items });
+    (r.warnings || []).forEach(warn);
+    return r.items;
+  }
+  function warn(w) {
+    natives.warn(w);
+  }
+  function measureStrings(list, attrs, path) {
+    var shared = measureAttrs(attrs);
+    return measureItems(list.map(function (t) {
+      var item = { text: String(t), attrs: shared };
+      if (path) item.parent = path;
+      return item;
+    }));
+  }
+  // An element, or a lone "#id" of one (with attrs or a parent, the string is text).
+  function asElement(x, attrs, parent) {
+    if (isElement(x)) return x;
+    if (typeof x !== "string" || given(attrs) || given(parent) || !/^#[^\s#]+$/.test(x)) return null;
+    var e = byId(x.slice(1));
+    if (!e) {
+      warn({ code: "measured_as_text", ids: [], message: "no element has the id in '" + x +
+        "', so the string itself was measured" });
+    }
+    return e;
+  }
+  function measure(what, attrs, parent) {
+    var list = Array.isArray(what) ? what : [what];
+    var path = parentPath(parent);
+    var shared = measureAttrs(attrs);
+    var out = measureItems(list.map(function (t) {
+      var e = asElement(t, attrs, parent);
+      if (e) return { element: indexPath(e) };
+      var item = { text: String(t), attrs: shared };
+      if (path) item.parent = path;
+      return item;
+    }));
+    return Array.isArray(what) ? out : out[0];
+  }
+
+  var SOFT = "\u00ad", HYPHEN = "\u2010";
+  // Line-break models missing for these scripts.
+  var UNBROKEN = /[\u1950-\u19df\u1a20-\u1aaf\uaa80-\uaadf]|\ud805[\udf00-\udf4f]/;
+  function collapse(s) {
+    return s.replace(/[ \t\r\f\v]+/g, " ").replace(/^ | $/g, "");
+  }
+  function pieces(s) {
+    return natives.lineBreaks(s);
+  }
+  // Break opportunities of one paragraph; `glue` is what joins a unit to the one before.
+  function units(paragraph) {
+    var out = [], glue = " ";
+    pieces(collapse(paragraph)).forEach(function (piece) {
+      var t = piece.replace(/ +$/, "");
+      if (t) out.push({ t: t, glue: glue });
+      glue = t === piece ? "" : " ";
+    });
+    return out;
+  }
+  function join(u, from, to) {
+    var s = u[from].t;
+    for (var i = from + 1; i < to; i++) s += u[i].glue + u[i].t;
+    // A soft hyphen is drawn only where the line ends at it.
+    if (to < u.length && s.charAt(s.length - 1) === SOFT) s += HYPHEN;
+    return s;
+  }
+  // Greedy wrapping. Line ends are first estimated from the unit widths, then every line and
+  // "line plus one more" is measured for real until both agree; a unit wider than `width` gets
+  // a line of its own.
+  function wrapLines(content, width, attrs, parent) {
+    if (!(Number(width) > 0)) throw new Error("svg.wrap: width must be a positive number");
+    width = Number(width);
+    var path = parentPath(parent);
+    function sizesOf(list) {
+      return measureStrings(list, attrs, path);
+    }
+    // Text read back from an earlier wrap has the drawn hyphens in it.
+    content = String(content).split(SOFT + HYPHEN).join(SOFT);
+    if (UNBROKEN.test(content)) {
+      warn({ code: "wrap_unsupported_script", ids: [], message: "svg.wrap has no word-break model for " +
+        "this script (Tai Le, New Tai Lue, Tai Tham, Tai Viet, Ahom): check the lines, or break them with \\n" });
+    }
+    var paras = content.split("\n").map(units);
+    var words = [];
+    paras.forEach(function (u) {
+      u.forEach(function (w) {
+        words.push(w.t);
+      });
+    });
+    var sizes = sizesOf(words.concat(["n n", "nn"]));
+    var space = sizes[words.length].width - sizes[words.length + 1].width;
+    function estimate(u, w, from) {
+      var ends = [];
+      for (var i = from; i < u.length; ) {
+        var sum = w[i], j = i + 1;
+        while (j < u.length && sum + (u[j].glue ? space : 0) + w[j] <= width) {
+          sum += (u[j].glue ? space : 0) + w[j];
+          j++;
+        }
+        ends.push(j);
+        i = j;
+      }
+      return ends;
+    }
+    var at = 0;
+    var state = paras.map(function (u) {
+      var w = u.map(function () {
+        return sizes[at++].width;
+      });
+      return { u: u, w: w, ends: estimate(u, w, 0), done: 0 };
+    });
+    var known = new Map();
+    function need(list, s) {
+      if (!known.has(s)) {
+        known.set(s, null);
+        list.push(s);
+      }
+    }
+    for (;;) {
+      var ask = [];
+      state.forEach(function (p) {
+        for (var k = p.done, i = k ? p.ends[k - 1] : 0; k < p.ends.length; i = p.ends[k++]) {
+          need(ask, join(p.u, i, p.ends[k]));
+          if (p.ends[k] < p.u.length) need(ask, join(p.u, i, p.ends[k] + 1));
+        }
+      });
+      var got = sizesOf(ask);
+      ask.forEach(function (s, n) {
+        known.set(s, got[n].width);
+      });
+      var changed = false;
+      state.forEach(function (p) {
+        var i = p.done ? p.ends[p.done - 1] : 0;
+        while (p.done < p.ends.length) {
+          var end = p.ends[p.done];
+          if (end - i > 1 && known.get(join(p.u, i, end)) > width) end--;
+          else if (end < p.u.length && known.get(join(p.u, i, end + 1)) <= width) end++;
+          else {
+            p.done++;
+            i = end;
+            continue;
+          }
+          // This line moved: estimate the later ones again and re-measure.
+          p.ends = p.ends.slice(0, p.done).concat(end, estimate(p.u, p.w, end));
+          changed = true;
+          break;
+        }
+      });
+      if (!changed) break;
+    }
+    var lines = [], wide = [];
+    state.forEach(function (p) {
+      if (!p.u.length) lines.push({ text: "", end: "\n" });
+      for (var k = 0, i = 0; k < p.ends.length; i = p.ends[k++]) {
+        var end = p.ends[k], line = join(p.u, i, end);
+        lines.push({ text: line, end: end < p.u.length ? p.u[end].glue : "\n" });
+        if (known.has(line) ? known.get(line) > width : p.w[i] > width) wide.push(line);
+      }
+    });
+    if (wide.length) {
+      warn({ code: "wrap_overflow", ids: [], message: wide.length + " line(s) are wider than " + width +
+        " because they have no break point, e.g. '" + wide[0].slice(0, 40) + "'" });
+    }
+    return lines;
+  }
+  function wrap(content, width, attrs, parent) {
+    return wrapLines(content, width, attrs, parent).map(function (l) {
+      return l.text;
+    });
+  }
+
+  // Width grows linearly with the font size (letter-spacing in absolute units is the offset).
+  function fit(content, width, attrs, parent) {
+    if (!(Number(width) > 0)) throw new Error("svg.fit: width must be a positive number");
+    var lines = String(content).split("\n").filter(function (l) {
+      return l.trim() !== "";
+    });
+    if (!lines.length) throw new Error("svg.fit: the text is blank");
+    var path = parentPath(parent);
+    var base = without(attrs, ["font-size"]);
+    var st = base.style;
+    var decls = parseStyle(typeof st === "object" && st ? styleText(st) : String(st || "")).filter(function (d) {
+      return d[0] !== "font-size" && d[0] !== "font";
+    });
+    function at(size) {
+      var a = without(base, []);
+      a.style = decls.concat([["font-size", size + "px"]]).map(function (d) {
+        return d[0] + ":" + d[1];
+      }).join(";");
+      return a;
+    }
+    var big = measureStrings(lines, at(100), path), small = measureStrings(lines, at(50), path);
+    var size = Infinity;
+    for (var i = 0; i < lines.length; i++) {
+      var per = (big[i].width - small[i].width) / 50;
+      var rest = big[i].width - per * 100;
+      if (per <= 0) continue;
+      if (rest >= width) throw new Error("svg.fit: '" + lines[i] + "' is wider than " + width + " at any font size");
+      size = Math.min(size, (width - rest) / per);
+    }
+    if (!isFinite(size)) throw new Error("svg.fit: nothing to measure (no visible glyphs)");
+    // Hinting makes small sizes a little less than linear: check, then round down.
+    var widest = Math.max.apply(null, measureStrings(lines, at(size), path).map(function (b) {
+      return b.width;
+    }));
+    if (widest > width) size *= width / widest;
+    return Math.floor(size * 1000) / 1000;
+  }
+  function path(d, attrs, parent) {
+    var a = { d: d };
+    var ks = keys(attrs);
+    for (var j = 0; j < ks.length; j++) a[ks[j]] = attrs[ks[j]];
+    return el("path", a, parent);
+  }
+
+  // ---- layers
+
+  function layers() {
+    var out = [];
+    var gs = D().getElementsByTagName("g");
+    for (var i = 0; i < gs.length; i++) if (gs[i].getAttribute("inkscape:groupmode") === "layer") out.push(gs[i]);
+    return out;
+  }
+  function layer(label, opts) {
+    var create = !opts || opts.create === undefined ? true : !!opts.create;
+    var all = layers();
+    for (var i = 0; i < all.length; i++) if (all[i].getAttribute("inkscape:label") === label) return all[i];
+    if (!create) return null;
+    return el("g", { "inkscape:groupmode": "layer", "inkscape:label": label, id: uid("layer") }, root());
+  }
+
+  // ---- measuring
+
+  function bbox(target) {
+    var e = resolve(target);
+    if (!e.getAttribute("id")) e.setAttribute("id", uid(e.localName || e.tagName));
+    var id = e.getAttribute("id");
+    var r = INK.query({ ids: [id] });
+    var items = (r && r.items) || [];
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].id === id) return { x: items[i].x, y: items[i].y, width: items[i].width, height: items[i].height };
+    }
+    throw new Error("svg.bbox: '" + id + "' has no visual bounding box (not rendered?)");
+  }
+  function length(v) {
+    var m = /^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*([a-zA-Z%]*)\s*$/.exec(v || "");
+    if (!m) return null;
+    var f = UNIT_PX[m[2].toLowerCase()];
+    return f === undefined ? null : { n: parseFloat(m[1]), px: parseFloat(m[1]) * f };
+  }
+  function size() {
+    var r = root();
+    var vb = (r.getAttribute("viewBox") || "").split(/[\s,]+/).filter(Boolean).map(Number);
+    var hasVb = vb.length === 4 && vb.every(isFinite) && vb[2] > 0 && vb[3] > 0;
+    var w = length(r.getAttribute("width"));
+    var h = length(r.getAttribute("height"));
+    if (hasVb) return { width: vb[2], height: vb[3], viewBox: vb };
+    var width = w ? w.px : 100;
+    var height = h ? h.px : 100;
+    return { width: width, height: height, viewBox: [0, 0, width, height] };
+  }
+
+  var api = {
+    byId: byId,
+    $: function (css) {
+      return D().querySelector(css);
+    },
+    $$: function (css) {
+      return Array.prototype.slice.call(D().querySelectorAll(css));
+    },
+    el: el,
+    text: text,
+    path: path,
+    measure: measure,
+    wrap: wrap,
+    fit: fit,
+    uid: uid,
+    layer: layer,
+    layers: layers,
+    style: style,
+    bbox: bbox,
+    size: size,
+    toString: function () {
+      return D().toString();
+    },
+  };
+  Object.defineProperty(api, "root", { get: root, enumerable: true });
+  return api;
+} });
+}
+{
+// What an Inkscape session adds to a run: `doc`, `svg`, `inkscape` and `DOMParser`, and the hooks the
+// core calls around commands and at the end of the run. The tree is held by the daemon.
+(function () {
+  const T = globalThis.__T;
+  const MAIN = globalThis.__svgdomMain;
+  const endRun = globalThis.__svgdomEndRun;
+  const Parser = globalThis.__DOMParser;
+  const prelude = globalThis.__svgdomPrelude;
+  const TEXTS = globalThis.__svgdomTexts;
+  const gen = globalThis.__svgdom_gen, warn = globalThis.__svgdom_warn, breaks = globalThis.__svgdom_breaks;
+  for (const k of ['__T', '__W', '__svgdomMain', '__svgdomEndRun', '__DOMParser', '__svgdomPrelude', '__svgdomTexts', '__compile',
+    '__svgdomStyle', '__svgdom_gen', '__svgdom_warn', '__svgdom_breaks']) {
+    try { delete globalThis[k]; } catch (e) { /* kept hidden */ }
+  }
+
+  // api: {host(r) → r or throws the SumiError the daemon sent, SumiError, access: {command: 0 none | 1 read | 2 write}}
+  function install(api) {
+    const SumiError = api.SumiError;
+    const touched = () => T.epoch >= 0;
+    function flush() { if (touched()) api.host(__d_flush()); }
+    let mark = null; // [generation, dirty] before a command that does not flush
+    const hooks = {
+      before(name) {
+        const acc = api.access[name] || 0;
+        if (acc !== 0) flush();
+        mark = [gen(), acc === 0 && touched() && __d_dirty()];
+      },
+      after(name, threw) {
+        const acc = api.access[name] || 0;
+        const [g, dirty] = mark;
+        mark = null;
+        if (gen() !== g) {
+          if (dirty) throw new SumiError(TEXTS.changed_under_edits.replace(/\{command\}/g, name));
+          T.epoch = -1;
+        } else if (threw && acc === 2) {
+          T.epoch = -1;
+        }
+      },
+      // mode 0: the run keeps its edits; 1: a probe (they are shown, then dropped); 2: the run failed.
+      finish(mode) {
+        if (mode !== 2 && touched()) {
+          endRun();
+          flush();
+        }
+        T.epoch = -1;
+      },
+    };
+    const values = (inkscape) => ({
+      doc: MAIN,
+      svg: prelude(inkscape, { warn: (w) => warn(JSON.stringify(w)), lineBreaks: (s) => breaks(s) }),
+      inkscape,
+      DOMParser: Parser,
+    });
+    return { names: ['doc', 'svg', 'inkscape', 'DOMParser'], values, hooks };
+  }
+  Object.defineProperty(globalThis, '__svgdom', { value: install, configurable: true });
+})();
+}
+"###

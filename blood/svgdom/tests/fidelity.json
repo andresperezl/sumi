@@ -1,0 +1,382 @@
+[
+ {
+  "name": "dom-fidelity/round-trip/crlf",
+  "session": "i",
+  "files": {
+   "d.svg": "<?xml version=\"1.0\"?>\r\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\">\r\n  <text id=\"t\">a\r\nb</text>\r\n  <rect id=\"r\" x=\"1\"\r\n    y=\"2\"/>\r\n</svg>\r\n"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const t = doc.getElementById('t'); return [doc.toString(), t ? t.textContent : null, t ? t.innerHTML : null]"
+  }
+ },
+ {
+  "name": "dom-fidelity/round-trip/bom",
+  "session": "i",
+  "files": {
+   "d.svg": "﻿<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\"><rect id=\"r\"/></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const t = doc.getElementById('t'); return [doc.toString(), t ? t.textContent : null, t ? t.innerHTML : null]"
+  }
+ },
+ {
+  "name": "dom-fidelity/round-trip/attr-whitespace",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\"><rect id=\"r\" title=\"a\nb\tc  d\" data-q='say \"hi\"' x = \"1\" /></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const t = doc.getElementById('t'); return [doc.toString(), t ? t.textContent : null, t ? t.innerHTML : null]"
+  }
+ },
+ {
+  "name": "dom-fidelity/round-trip/doctype-subset",
+  "session": "i",
+  "files": {
+   "d.svg": "<?xml version=\"1.0\"?>\n<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd\" [\n  <!ENTITY ns_svg \"http://www.w3.org/2000/svg\">\n  <!ENTITY e \"hello\">\n]>\n<svg xmlns=\"&ns_svg;\"><text id=\"t\">&e;</text></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const t = doc.getElementById('t'); return [doc.toString(), t ? t.textContent : null, t ? t.innerHTML : null]"
+  }
+ },
+ {
+  "name": "dom-fidelity/round-trip/pi-cdata-comment",
+  "session": "i",
+  "files": {
+   "d.svg": "<?xml version=\"1.0\" standalone=\"no\"?>\n<?xml-stylesheet href=\"a.css\" type=\"text/css\"?>\n<!-- top -->\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\"><style><![CDATA[ rect { fill: red } a > b ]]></style><!-- in - side --><?php echo 1 ?><text id=\"t\">x<![CDATA[<y>]]>z</text></svg>\n<!-- after -->\n"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const t = doc.getElementById('t'); return [doc.toString(), t ? t.textContent : null, t ? t.innerHTML : null]"
+  }
+ },
+ {
+  "name": "dom-fidelity/round-trip/empty-and-space",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\"><g id=\"g\"></g><g id=\"h\"> </g><text id=\"t\" xml:space=\"preserve\">  a  </text></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const t = doc.getElementById('t'); return [doc.toString(), t ? t.textContent : null, t ? t.innerHTML : null]"
+  }
+ },
+ {
+  "name": "dom-fidelity/round-trip/nonascii-names",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\"><g id=\"ñ\" inkscape:label=\"é\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\"><text id=\"t\">日本   x</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const t = doc.getElementById('t'); return [doc.toString(), t ? t.textContent : null, t ? t.innerHTML : null]"
+  }
+ },
+ {
+  "name": "dom-fidelity/round-trip/gt-in-attr",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\"><rect id=\"r\" title=\"a>b\" onclick=\"x&lt;y\"/><text id=\"t\">a > b ]]&gt; c</text></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const t = doc.getElementById('t'); return [doc.toString(), t ? t.textContent : null, t ? t.innerHTML : null]"
+  }
+ },
+ {
+  "name": "dom-fidelity/fragments/innerHTML-entities",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\"><g id=\"g\"><text id=\"t\">old</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const g = doc.getElementById('g'); g.innerHTML = '<text>a &amp; b &#x41; &nbsp; c</text><rect/>'; return [g.innerHTML, g.firstChild.textContent]"
+  }
+ },
+ {
+  "name": "dom-fidelity/fragments/innerHTML-bad",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\"><g id=\"g\"><text id=\"t\">old</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const g = doc.getElementById('g'); try { g.innerHTML = '<rect><circle></rect>'; return ['no error', g.innerHTML] } catch (e) { return [e.name, e.message] }"
+  }
+ },
+ {
+  "name": "dom-fidelity/fragments/innerHTML-text-only",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\"><g id=\"g\"><text id=\"t\">old</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const g = doc.getElementById('g'); g.innerHTML = 'plain & text'; return [g.innerHTML, g.childNodes.length]"
+  }
+ },
+ {
+  "name": "dom-fidelity/fragments/parse-bad-unclosed",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\"><g id=\"g\"><text id=\"t\">old</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "try { const d = new DOMParser().parseFromString('<svg><rect></svg>', 'image/svg+xml'); return ['no error', d.toString()] } catch (e) { return [e.name, e.message] }"
+  }
+ },
+ {
+  "name": "dom-fidelity/fragments/parse-bad-junk",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\"><g id=\"g\"><text id=\"t\">old</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "try { const d = new DOMParser().parseFromString('not xml at all', 'image/svg+xml'); return ['no error', d.toString(), d.documentElement === null] } catch (e) { return [e.name, e.message] }"
+  }
+ },
+ {
+  "name": "dom-fidelity/fragments/parse-two-roots",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\"><g id=\"g\"><text id=\"t\">old</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "try { const d = new DOMParser().parseFromString('<a/><b/>', 'image/svg+xml'); return ['no error', d.toString()] } catch (e) { return [e.name, e.message] }"
+  }
+ },
+ {
+  "name": "dom-fidelity/fragments/parse-dup-attr",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\"><g id=\"g\"><text id=\"t\">old</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "try { const d = new DOMParser().parseFromString('<svg a=\"1\" a=\"2\"/>', 'image/svg+xml'); return ['no error', d.toString()] } catch (e) { return [e.name, e.message] }"
+  }
+ },
+ {
+  "name": "dom-fidelity/fragments/set-text-special",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\"><g id=\"g\"><text id=\"t\">old</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const t = doc.getElementById('t'); t.textContent = 'a < b & c > d \\u00a0 \"q\" \\'s\\''; t.setAttribute('title', 'x \"y\" <z> & \\u00a0 \\n \\t'); return [t.outerHTML]"
+  }
+ },
+ {
+  "name": "dom-fidelity/fragments/set-attr-no-string",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\"><g id=\"g\"><text id=\"t\">old</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const t = doc.getElementById('t'); t.setAttribute('x', 5); t.setAttribute('y', null); t.setAttribute('z', undefined); t.setAttribute('w', {}); return [t.outerHTML]"
+  }
+ },
+ {
+  "name": "dom-fidelity/fragments/insertAdjacentHTML-all",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\"><g id=\"g\"><text id=\"t\">old</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const t = doc.getElementById('t'); t.insertAdjacentHTML('beforebegin', '<a1/>'); t.insertAdjacentHTML('afterbegin', '<a2/>'); t.insertAdjacentHTML('beforeend', '<a3/>'); t.insertAdjacentHTML('afterend', '<a4/>'); return [doc.getElementById('g').outerHTML]"
+  }
+ },
+ {
+  "name": "dom-fidelity/fragments/outerHTML-set",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\"><g id=\"g\"><text id=\"t\">old</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const t = doc.getElementById('t'); t.outerHTML = '<circle id=\"c\"/><rect/>'; return [doc.getElementById('g').outerHTML, doc.getElementById('t')]"
+  }
+ },
+ {
+  "name": "dom-fidelity/fragments/comments-created",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\"><g id=\"g\"><text id=\"t\">old</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const g = doc.getElementById('g'); g.appendChild(doc.createComment('a--b')); g.appendChild(doc.createCDATASection('x]]>y')); g.appendChild(doc.createTextNode('')); return [g.outerHTML, g.childNodes.length]"
+  }
+ }
+]

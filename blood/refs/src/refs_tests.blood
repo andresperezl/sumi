@@ -1,0 +1,226 @@
+namespace refs
+
+priv fn wrap(body: str) -> str {
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"10\" height=\"10\">${body}</svg>"
+}
+
+priv fn offences_in(svg: str, base: Option<str>) -> Vec<str> needs { std.sys.Fs } { check(svg, base, []) }
+
+/// The bodies `wrap`ped that are refused (`want_refused`) or allowed, contrary to what is wanted.
+priv fn wrong(bodies: Vec<str>, base: Option<str>, want_refused: bool) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for b in bodies {
+        let o: Vec<str> = offences_in(wrap(b), base)
+        if (o.len() > 0) != want_refused { out.push(if want_refused { "allowed: ${b}" } else { "refused: ${b}: ${std.text.join(o, "; ")}" }) }
+    }
+    out
+}
+
+priv fn put(path: str, bytes: Vec<u8>) needs { std.sys.Fs } {
+    std.sys.Fs.write(path, bytes) catch { std.sys.IoError { .. } => {} }
+}
+
+priv fn b64(s: str) -> str { std.enc.base64_str(std.bytes.of_str(s).view_of(), std.enc.Base64.Standard) }
+
+test "plain files, URLs and CSS that reach out are refused" {
+    let bad: Vec<str> = provide { std.sys.Host } { wrong([
+        "<image href=\"/etc/hostname\"/>",
+        "<image xlink:href=\"file:///etc/x\"/>",
+        "<image xlink:href=\"FILE:///etc/x\"/>",
+        "<image href=\"http://example.com/a.png\"/>",
+        "<image href=\" https://example.com/a.png\"/>",
+        "<image href=\"//evil/share/x.png\"/>",
+        "<use href=\"/etc/other.svg#a\"/>",
+        "<feImage href=\"/etc/passwd\"/>",
+        "<rect style=\"fill:url(http://x/y)\"/>",
+        "<rect style=\"fill:URL( 'http://x/y' )\"/>",
+        "<rect fill=\"url(/etc/passwd#a)\"/>",
+        "<rect filter=\"url(file:///etc/x.svg#f)\"/>",
+        "<rect style=\"fill:u\\72l(http://x/y)\"/>",
+        "<rect style=\"fill:\\75 rl(http://x/y)\"/>",
+        "<rect style=\"background:image-set('a.png' 1x)\"/>",
+        "<style>@import url(/etc/x);</style>",
+        "<style>@import \"http://x/y.css\";</style>",
+        "<style>@IMPORT 'x.css';</style>",
+        "<style>.a{fill:url(http://x)}</style>",
+        "<style><![CDATA[ .a{fill:url(/etc/hostname)} ]]></style>",
+        "<style>.a{fill:ur<![CDATA[l(http://x)}]]></style>",
+        "<image sodipodi:absref=\"/etc/hostname\" xmlns:sodipodi=\"http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd\"/>",
+        "<image x:href=\"/etc/hostname\" xmlns:x=\"http://www.w3.org/1999/xlink\"/>",
+        "<image href=\"data:text/html,x\"/><image href=\"ftp://a/b\"/>",
+        "<image href=\"/tmp/../etc/hostname\"/>",
+        "<image href=\"%2Fetc%2Fhostname\"/>",
+        "<image href=\"a&#x09;b:c\"/>",
+        "<g xml:base=\"/etc/\"><image href=\"hostname\"/></g>",
+        "<image href=\"relative.png\"/>",
+        "<script href=\"http://x/y.js\"/>",
+        "<a xmlns=\"urn:other\" href=\"http://x/y\"/>",
+    ], .None, true) }
+    assert bad == []
+}
+
+test "fragments, data and files under the document's directory are allowed" {
+    let bad: Vec<str> = provide { std.sys.Host } { std.r#test.with_temp_dir<Vec<str>>("refs-ok", |dir: str| -> Vec<str> {
+        put("${dir}/a.png", [0x89, 'P', 'N', 'G'])
+        std.sys.Fs.create_dir_mode("${dir}/sub", 448) catch { std.sys.IoError { .. } => {} }
+        put("${dir}/sub/b.png", [0x89, 'P', 'N', 'G'])
+        let out: Vec<str> = wrong([
+            "<use href=\"#a\"/>",
+            "<use xlink:href=\"#a\"/>",
+            "<rect fill=\"url(#g)\" style=\"clip-path:url('#c');filter:url(&quot;#f&quot;)\"/>",
+            "<image href=\"data:image/png;base64,iVBORw0KGgo=\"/>",
+            "<image href=\"data:image/png;base64,iVBO\nRw0K\r\n\tGgo=\"/>",
+            "<image href=\"a.png\"/>",
+            "<image href=\"sub/b.png?x=1\"/>",
+            "<image href=\"./sub/../a.png\"/>",
+            "<a href=\"http://example.com/\">x</a>",
+            "<style>.a{fill:red} @media print{.b{stroke:blue}}</style>",
+            "<text>url(http://x) is only text</text>",
+            "<image href=\"${dir}/a.png\"/>",
+            "<image href=\"file://${dir}/a.png\"/>",
+        ], .Some(dir.clone()), false)
+        out
+    }) catch { _ => ["no temp dir"] } }
+    assert bad == []
+}
+
+test "traversal and symlinks out of the directory are caught" {
+    let bad: Vec<str> = provide { std.sys.Host } { std.r#test.with_temp_dir<Vec<str>>("refs-up", |dir: str| -> Vec<str> {
+        let doc: str = "${dir}/doc"
+        std.sys.Fs.create_dir_mode(doc, 448) catch { std.sys.IoError { .. } => {} }
+        put("${dir}/secret.png", ['x'])
+        std.sys.Fs.symlink("${dir}/secret.png", "${doc}/link.png") catch { std.sys.IoError { .. } => {} }
+        std.sys.Fs.symlink(dir, "${doc}/up") catch { std.sys.IoError { .. } => {} }
+        wrong([
+            "<image href=\"../secret.png\"/>",
+            "<image href=\"link.png\"/>",
+            "<image href=\"up/secret.png\"/>",
+            "<image href=\"sub/../../secret.png\"/>",
+            "<image href=\"%2e%2e/secret.png\"/>",
+            "<image href=\"a/%2E%2E/%2e%2e/secret.png\"/>",
+            "<image href=\"up/doc/../secret.png\"/>",
+        ], .Some(doc), true)
+    }) catch { _ => ["no temp dir"] } }
+    assert bad == []
+}
+
+test "entities hide nothing and only plain internal entities are allowed" {
+    let o: Vec<Vec<str>> = provide { std.sys.Host } { [
+        offences_in("<?xml version=\"1.0\"?><!DOCTYPE svg [<!ENTITY p \"/etc/hostname\">]><svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\"><image href=\"&p;\"/></svg>", .None),
+        offences_in("<!DOCTYPE svg [<!ENTITY x SYSTEM \"file:///etc/hostname\">]><svg xmlns=\"http://www.w3.org/2000/svg\"><text>&x;</text></svg>", .None),
+        offences_in("<!DOCTYPE svg [<!ENTITY % x PUBLIC \"a\" \"http://x/y.dtd\"> %x;]><svg xmlns=\"http://www.w3.org/2000/svg\"/>", .None),
+        offences_in("<!DOCTYPE svg SYSTEM \"file:///etc/passwd\"><svg xmlns=\"http://www.w3.org/2000/svg\"/>", .None),
+        offences_in("<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd\"><svg xmlns=\"http://www.w3.org/2000/svg\"/>", .None),
+        offences_in("<!DOCTYPE svg [<!ENTITY ns \"http://www.w3.org/2000/svg\">]><svg xmlns=\"&ns;\"/>", .None),
+        offences_in("<!DOCTYPE svg [<!ATTLIST image href CDATA \"/etc/hostname\">]><svg xmlns=\"http://www.w3.org/2000/svg\"><image/></svg>", .None),
+        offences_in("<!DOCTYPE svg [<!ENTITY a \"<image href='/etc/x'/>\">]><svg xmlns=\"http://www.w3.org/2000/svg\">&a;</svg>", .None),
+        offences_in("<!DOCTYPE svg [<!-- a note --><!ENTITY ns_svg \"http://www.w3.org/2000/svg\"><!ENTITY ns_xlink \"http://www.w3.org/1999/xlink\">]><svg xmlns=\"&ns_svg;\" xmlns:xlink=\"&ns_xlink;\"><use xlink:href=\"#a\"/></svg>", .None),
+    ] }
+    assert o[0].len() > 0
+    assert o[1].len() > 0 && o[1][0].contains("external entity")
+    assert o[2].len() > 0
+    assert o[3].len() > 0
+    assert o[4] == []
+    assert o[5] == []
+    assert o[6].len() > 0
+    assert o[7].len() > 0
+    assert o[8] == []
+}
+
+test "documents that cannot be verified are refused" {
+    let o: Vec<Vec<str>> = provide { std.sys.Host } { [offences_in("<svg><image href='/etc/x'", .None), offences_in("not xml", .None)] }
+    assert o[0].len() > 0 && o[1].len() > 0
+}
+
+test "an xml-stylesheet instruction is a reference" {
+    let o: Vec<Vec<str>> = provide { std.sys.Host } { [
+        offences_in("<?xml-stylesheet type=\"text/css\" href=\"/etc/x.css\"?><svg xmlns=\"http://www.w3.org/2000/svg\"/>", .None),
+        offences_in("<?xml-stylesheet type=\"text/css\" href=\"#s\"?><svg xmlns=\"http://www.w3.org/2000/svg\"/>", .None),
+    ] }
+    assert o[0].len() > 0
+    assert o[1] == []
+}
+
+test "SVG inside data: URIs is scanned" {
+    let inner: str = "<svg xmlns=\"http://www.w3.org/2000/svg\"><image href=\"/etc/hostname\"/></svg>"
+    let pct: str = inner.replace("<", "%3C").replace(">", "%3E")
+    let gz: str = std.enc.base64_str(std.compress.gzip.compress(std.bytes.of_str(inner).view_of()).view_of(), std.enc.Base64.Standard)
+    let o: Vec<Vec<str>> = provide { std.sys.Host } { [
+        offences_in(wrap("<image href=\"data:image/svg+xml;utf8,${pct}\"/>"), .None),
+        offences_in(wrap("<image href=\"data:image/png;base64,${b64(inner)}\"/>"), .None),
+        offences_in(wrap("<image href=\"data:image/svg+xml;base64,${b64("<svg xmlns=\"http://www.w3.org/2000/svg\"><rect/></svg>")}\"/>"), .None),
+        offences_in(wrap("<image href=\"data:image/svg+xml;base64,${gz}\"/>"), .None),
+    ] }
+    assert o[0].len() > 0
+    assert o[1].len() > 0
+    assert o[2] == []
+    assert o[3].len() > 0 && o[3][0].contains("compressed")
+}
+
+test "a local SVG it references is scanned too" {
+    let r: (Vec<str>, Vec<str>) = provide { std.sys.Host } { std.r#test.with_temp_dir<(Vec<str>, Vec<str>)>("refs-nest", |dir: str| -> (Vec<str>, Vec<str>) {
+        put("${dir}/evil.svg", std.bytes.of_str(wrap("<image href=\"/etc/hostname\"/>")))
+        put("${dir}/fine.svg", std.bytes.of_str(wrap("<rect/>")))
+        put("${dir}/evil.svgz", std.compress.gzip.compress(std.bytes.of_str(wrap("<image href=\"/etc/hostname\"/>")).view_of()))
+        let a: Vec<str> = offences_in(wrap("<image href=\"evil.svg\"/>"), .Some(dir.clone()))
+        let z: Vec<str> = offences_in(wrap("<image href=\"evil.svgz\"/>"), .Some(dir.clone()))
+        for x in z { a.push(x.clone()) }
+        (a, offences_in(wrap("<use href=\"fine.svg#a\"/>"), .Some(dir.clone())))
+    }) catch { _ => (["no temp dir"], ["no temp dir"]) } }
+    assert r.0.len() == 2
+    assert r.1 == []
+}
+
+test "relative references are rewritten both ways" {
+    let r: Vec<str> = provide { std.sys.Host } { std.r#test.with_temp_dir<Vec<str>>("refs-mv", |dir0: str| -> Vec<str> {
+        let dir: str = std.sys.Fs.resolve(dir0) ?? dir0.clone()
+        put("${dir}/my img.png", ['x'])
+        let svg: str = wrap("<image href=\"my%20img.png#x\"/><rect style=\"fill:url(my%20img.png)\"/><use href=\"#k\"/>")
+        let moved: str = rebase(svg, dir, "${dir}/out/deep", [])
+        // Inkscape wrote references relative to a scratch dir beside the document's.
+        let scratch: str = std.path.parent(dir) ?? "/"
+        let name: str = std.path.file_name(dir) ?? ""
+        let back: str = match from_inkscape(wrap("<image href=\"${name}/my%20img.png\"/>"), scratch, .Some(dir.clone()), [dir.clone()], Map.new()) { .Ok(t) => t, .Err(o) => std.text.join(o, "; ") }
+        let sync: Synced = for_inkscape(wrap("<image href=\"my%20img.png\"/>"), .Some(dir.clone()), [])
+        let round: str = match from_inkscape(sync.text, "/nonexistent-scratch", .Some(dir.clone()), [], sync.originals) { .Ok(t) => t, .Err(o) => std.text.join(o, "; ") }
+        [moved, back, sync.text, round, dir]
+    }) catch { _ => ["no temp dir"] } }
+    assert r.len() == 5
+    assert r[0].contains("href=\"../../my%20img.png#x\"")
+    assert r[0].contains("url(../../my%20img.png)")
+    assert r[0].contains("href=\"#k\"")
+    assert r[1].contains("href=\"my%20img.png\"")
+    assert r[2].contains("href=\"${r[4]}/my%20img.png\"")
+    assert r[3].contains("href=\"my%20img.png\"")
+}
+
+test "embedding puts a local image's data in the document" {
+    let r: str = provide { std.sys.Host } { std.r#test.with_temp_dir<str>("refs-embed", |dir: str| -> str {
+        put("${dir}/a.png", [0x89, 'P', 'N', 'G', 13, 10, 26, 10, 0, 0, 0, 13])
+        embed(wrap("<image href=\"a.png\"/>"), .Some(dir.clone()), "/elsewhere", [])
+    }) catch { _ => "no temp dir" } }
+    assert r.contains("href=\"data:image/png;base64,iVBORw0KGgoAAAAN\"")
+}
+
+test "an Illustrator file with its namespace entities is allowed" {
+    let ai: str = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!-- Generator: Adobe Illustrator 16.0.0, SVG Export Plug-In . SVG Version: 6.00 Build 0)  -->\n<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd\" [\n\t<!ENTITY ns_extend \"http://ns.adobe.com/Extensibility/1.0/\">\n\t<!ENTITY ns_ai \"http://ns.adobe.com/AdobeIllustrator/10.0/\">\n\t<!ENTITY ns_graphs \"http://ns.adobe.com/Graphs/1.0/\">\n\t<!ENTITY ns_vars \"http://ns.adobe.com/Variables/1.0/\">\n\t<!ENTITY ns_imrep \"http://ns.adobe.com/ImageReplacement/1.0/\">\n\t<!ENTITY ns_sfw \"http://ns.adobe.com/SaveForWeb/1.0/\">\n\t<!ENTITY ns_custom \"http://ns.adobe.com/GenericCustomNamespace/1.0/\">\n\t<!ENTITY ns_adobe_xpath \"http://ns.adobe.com/XPath/1.0/\">\n]>\n<svg version=\"1.1\" xmlns:x=\"&ns_extend;\" xmlns:i=\"&ns_ai;\" xmlns:graph=\"&ns_graphs;\" xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" x=\"0px\" y=\"0px\" width=\"100px\" height=\"100px\" viewBox=\"0 0 100 100\" xml:space=\"preserve\">\n<switch>\n\t<foreignObject requiredExtensions=\"&ns_ai;\" x=\"0\" y=\"0\" width=\"1\" height=\"1\">\n\t\t<i:pgfRef xlink:href=\"#adobe_illustrator_pgf\"></i:pgfRef>\n\t</foreignObject>\n\t<g i:extraneous=\"self\"><rect x=\"10\" y=\"10\" fill=\"#ED1C24\" width=\"80\" height=\"80\"/></g>\n</switch>\n<i:pgf id=\"adobe_illustrator_pgf\">\n\t<![CDATA[\n\teJzNfQlYVNfZ\n\t]]>\n</i:pgf>\n</svg>\n"
+    let o: Vec<str> = provide { std.sys.Host } { offences_in(ai, .None) }
+    assert o == []
+}
+
+test "a file elsewhere is allowed only through the allowed directories" {
+    let r: Vec<bool> = provide { std.sys.Host } { std.r#test.with_temp_dir<Vec<bool>>("refs-abs", |dir: str| -> Vec<bool> {
+        std.sys.Fs.create_dir_mode("${dir}/doc", 448) catch { std.sys.IoError { .. } => {} }
+        std.sys.Fs.create_dir_mode("${dir}/other", 448) catch { std.sys.IoError { .. } => {} }
+        put("${dir}/other/a.png", ['x'])
+        let abs: str = wrap("<image href=\"${dir}/other/a.png\"/>")
+        let rel: str = wrap("<image href=\"a.png\"/>")
+        [
+            check(abs, .Some("${dir}/doc"), []).len() > 0,
+            check(abs, .Some("${dir}/doc"), ["${dir}/other"]).len() == 0,
+            check(rel, .Some("${dir}/other"), []).len() == 0,
+            check(rel, .None, []).len() > 0,
+        ]
+    }) catch { _ => [false] } }
+    assert r == [true, true, true, true]
+}

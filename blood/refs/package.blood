@@ -1,0 +1,8 @@
+/// `refs`: what an SVG document may make Inkscape read, and its references rewritten for another place.
+Package {
+    name: "refs"
+    src: "src"
+    caps: []
+    test_caps: [.Fs, .Env]
+    deps: [Dep { name: "xml", source: .Blood, caps: [] }, Dep { name: "svgdom", caps: [] }]
+}

@@ -1,0 +1,192 @@
+namespace svgdom
+
+// Whether a file is well-formed XML with an <svg> root. The DOM's own parser is lenient, as
+// innerHTML and DOMParser need; a document that is opened has to pass this first.
+
+priv const XML_NS_URI: str = "http://www.w3.org/XML/1998/namespace"
+
+/// 1-based line and column (in characters) of byte `at`.
+pub fn line_col(text: str, at: u64) -> (u64, u64) {
+    let v: [u8] = text
+    let line: u64 = 1
+    let start: u64 = 0
+    let end: u64 = std.num.min(at, v.len())
+    for i in 0..end { if v[i] == '\n' { line += 1; start = i + 1 } }
+    let col: u64 = 1
+    for i in start..end { if v[i] < 0x80 || v[i] >= 0xc0 { col += 1 } }
+    (line, col)
+}
+
+priv fn place(text: str, at: u64) -> str {
+    let (l, c): (u64, u64) = line_col(text, at)
+    "line ${l}, column ${c}"
+}
+
+priv fn fault_text(f: xml.Fault) -> str {
+    match f {
+        xml.Fault.MissingName => "a name is missing",
+        xml.Fault.BadName => "a name has a character names cannot have",
+        xml.Fault.MissingEquals => "an attribute has no '=' before its value",
+        xml.Fault.MissingQuote => "an attribute value is not in quotes, or holds '<'",
+        xml.Fault.BadAttribute => "an attribute is given twice in one tag, or its value holds '<'",
+        xml.Fault.BadMarkup => "the markup is not valid XML",
+        xml.Fault.InvalidComment => "a comment holds '--' or is not closed with '-->'",
+        xml.Fault.InvalidPi => "a processing instruction (<?...?>) is not valid",
+        xml.Fault.UnexpectedCdataEnd => "text holds ']]>'",
+        xml.Fault.InvalidUtf8 => "the bytes are not valid UTF-8",
+        xml.Fault.InvalidChar => "a character XML does not allow",
+    }
+}
+
+priv fn is_name_byte(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-' || b == '.' || b == ':' || b >= 0x80 }
+priv fn is_hex(b: u8) -> bool { (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F') }
+
+/// The first bad `&` reference in `text[from..to]`: where, and what is wrong.
+priv fn bad_reference(text: str, from: u64, to: u64, entities: Vec<str>) -> Option<(u64, str)> {
+    let v: [u8] = text
+    let i: u64 = from
+    while i < to {
+        if v[i] != '&' { i += 1; continue }
+        let j: u64 = i + 1
+        if j < to && v[j] == '#' {
+            j += 1
+            let hex: bool = j < to && v[j] == 'x'
+            if hex { j += 1 }
+            let digits: u64 = j
+            while j < to && (if hex { is_hex(v[j]) } else { v[j] >= '0' && v[j] <= '9' }) { j += 1 }
+            if j == digits || j >= to || v[j] != ';' { return .Some((i, "'&#' starts no character reference (write &amp; for a plain '&')")) }
+        } else {
+            while j < to && is_name_byte(v[j]) { j += 1 }
+            if j == i + 1 || j >= to || v[j] != ';' { return .Some((i, "'&' starts no entity reference (write &amp; for a plain '&')")) }
+            let name: str = text[i + 1..j].clone()
+            if !(name == "amp" || name == "lt" || name == "gt" || name == "quot" || name == "apos" || entities.contains(name)) {
+                return .Some((i, "the entity &${name}; is not defined (XML knows only &amp; &lt; &gt; &quot; &apos;; write &#160; and the like for others)"))
+            }
+        }
+        i = j + 1
+    }
+    .None
+}
+
+/// Names declared with `<!ENTITY name ...>` in a doctype.
+priv fn declared_entities(body: str, mut out: Vec<str>) {
+    let rest: str = body.clone()
+    loop {
+        let .Some(at) = (try rest.find("<!ENTITY")).ok() else { return }
+        let after: str = rest[at + 8..rest.len()].clone()
+        let words: Vec<str> = std.text.split_whitespace(after)
+        if words.len() > 0 && words[0] != "%" { out.push(words[0].clone()) }
+        rest = after
+    }
+}
+
+priv struct Open {
+    pub name: str
+    pub at: u64
+    /// Prefixes this element declares.
+    pub prefixes: Vec<str>
+}
+
+priv fn prefix_of(name: str) -> Option<str> {
+    match (try name.find(":")).ok() { .Some(k) => .Some(name[0..k].clone()), .None => .None }
+}
+
+priv fn bound(open: Vec<Open>, own: Vec<str>, prefix: str) -> bool {
+    if prefix == "xml" || own.contains(prefix) { return true }
+    for o in open { if o.prefixes.contains(prefix) { return true } }
+    false
+}
+
+priv fn wf_fail(text: str, at: u64, what: str) -> Option<str> { .Some("the SVG is not well-formed XML at ${place(text, at)}: ${what}") }
+
+/// Why `text` is not a well-formed XML document with an `<svg>` root, or None when it is.
+pub fn not_well_formed(text: str) -> Option<str> { provide { Stop.Never } { not_well_formed_halted(text) catch { _ => .None } } }
+
+/// `not_well_formed`, ending early with `DomError.Stopped` when a stop comes.
+pub fn not_well_formed_halted(text: str) -> Option<str> needs { Stop } fails { DomError } {
+    let skip: u64 = if text.starts_with("\u{feff}") { 3 } else { 0 }
+    let body: str = text[skip..text.len()].clone()
+    let s = xml.Scanner.with_options(xml.Options { max_token_bytes: body.len() + 1 })
+    s.push(body)
+    s.finish()
+    let open: Vec<Open> = []
+    let entities: Vec<str> = []
+    let root: Option<str> = .None
+    let root_closed: bool = false
+    let steps: u64 = 0
+    loop {
+        stop_poll(mut steps)?
+        let step: xml.Step = s.next() catch {
+            xml.Error.Malformed { at, fault } => return wf_fail(text, at + skip, fault_text(fault)),
+            xml.Error.Truncated { at } => return wf_fail(text, at + skip, "the file ends inside this tag, comment or declaration"),
+            xml.Error.TooLarge { at, .. } => return wf_fail(text, at + skip, "the file ends inside this tag, comment or declaration"),
+            xml.Error.TooManyAttributes { at, cap } => return wf_fail(text, at + skip, "a tag has more than ${cap} attributes"),
+            xml.Error.WrongState { at } => return wf_fail(text, at + skip, "the markup is not valid XML"),
+        }
+        let .Token { token } = step else { break }
+        let buf: [u8] = s.buffer()
+        let k: xml.TokenKind = token.kind
+        if k == xml.TokenKind.Text || k == xml.TokenKind.Cdata {
+            if open.len() == 0 {
+                let v: [u8] = body
+                let i: u64 = token.start
+                while i < token.end && (v[i] == ' ' || v[i] == '\t' || v[i] == '\n' || v[i] == '\r') { i += 1 }
+                if i < token.end || k == xml.TokenKind.Cdata {
+                    return wf_fail(text, i + skip, if root is .None { "there is text before the root element (an SVG file starts with <svg or <?xml)" } else { "there is text after the root element ends" })
+                }
+                continue
+            }
+            if k == xml.TokenKind.Text { if bad_reference(body, token.start, token.end, entities) is .Some(b) { return wf_fail(text, b.0 + skip, b.1) } }
+            continue
+        }
+        if k == xml.TokenKind.StartTag || k == xml.TokenKind.EmptyTag {
+            let name: str = body[token.name_start..token.name_end].clone()
+            if open.len() == 0 {
+                if root_closed { return wf_fail(text, token.start + skip, "a second root element <${name}>; a document has one, so wrap both in <svg>") }
+                root = .Some(name.clone())
+            }
+            let own: Vec<str> = []
+            let names: Vec<str> = []
+            let it: xml.Attributes = token.attrs(buf)
+            loop {
+                let .Some(a) = it.next(buf) else { break }
+                let an: str = body[a.name_start..a.name_end].clone()
+                names.push(an.clone())
+                if an.starts_with("xmlns:") { own.push(an[6..an.len()].clone()) }
+                if bad_reference(body, a.value_start, a.value_end, entities) is .Some(b) { return wf_fail(text, b.0 + skip, b.1) }
+            }
+            if prefix_of(name) is .Some(p) {
+                if p == "xmlns" || !bound(open, own, p) { return wf_fail(text, token.start + skip, "the prefix '${p}' of <${name}> is not declared (add xmlns:${p}=\"...\" to it or an ancestor)") }
+            }
+            for an in names {
+                let .Some(p) = prefix_of(an) else { continue }
+                if p == "xmlns" { continue }
+                if !bound(open, own, p) { return wf_fail(text, token.start + skip, "the prefix '${p}' of the attribute ${an} is not declared (add xmlns:${p}=\"...\" to the element or an ancestor)") }
+            }
+            if k == xml.TokenKind.StartTag { open.push(Open { name, at: token.start, prefixes: own }) } else if open.len() == 0 { root_closed = true }
+            continue
+        }
+        if k == xml.TokenKind.EndTag {
+            let name: str = body[token.name_start..token.name_end].clone()
+            if open.len() == 0 { return wf_fail(text, token.start + skip, "the end tag </${name}> closes nothing") }
+            let top: Open = open[open.len() - 1].clone()
+            if top.name != name { return wf_fail(text, token.start + skip, "the end tag </${name}> does not match <${top.name}> opened at ${place(text, top.at + skip)}") }
+            let _gone: Open = open.pop() catch { NotFound => top }
+            if open.len() == 0 { root_closed = true }
+            continue
+        }
+        if k == xml.TokenKind.Declaration {
+            if root is .Some(_) { return wf_fail(text, token.start + skip, "a doctype after the root element") }
+            declared_entities(body[token.start..token.end].clone(), mut entities)
+        }
+    }
+    if open.len() > 0 {
+        let top: Open = open[open.len() - 1].clone()
+        return wf_fail(text, top.at + skip, "<${top.name}> is never closed (the file ends first)")
+    }
+    let .Some(r) = root else {
+        return .Some(if body.trim().len() == 0 { "the file is empty: it is not an SVG document" } else { "the file has no root element: it is not an SVG document" })
+    }
+    if local_part(r) != "svg" { return .Some("the document's root element is <${r}>, not <svg>: it is not an SVG document") }
+    .None
+}

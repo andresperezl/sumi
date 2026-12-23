@@ -1,0 +1,37 @@
+namespace svgdom
+
+/// Whether long work must end: the daemon's stop reason (0 none, 1 cancel, 2 memory guard, 3 shutdown).
+pub service Stop {
+    fn reason() -> u8
+}
+
+/// For work nothing can stop.
+pub layer Stop.Never: Stop {
+    fn reason() -> u8 { 0u8 }
+}
+
+/// Fails when a stop came; for each costly step.
+pub fn stop_check() needs { Stop } fails { DomError } {
+    let r: u8 = Stop.reason()
+    if r != 0 { fail DomError.Stopped { reason: r } }
+}
+
+/// Counts a cheap step and looks every 4096th.
+pub fn stop_poll(mut n: u64) needs { Stop } fails { DomError } {
+    n += 1
+    if (n & 4095) == 0 { stop_check()? }
+}
+
+pub fn stop_reason_text(reason: u8) -> str {
+    match reason { 1u8 => "session.cancel or a close", 2u8 => "the memory guard", 3u8 => "the daemon shutting down", _ => "a stop" }
+}
+
+/// What a script's DOM call throws when a stop came: the round ends with the stop's error.
+pub fn stopped_throw(reason: u8) -> ps.Return {
+    ps.Return.Throw {
+        value: ps.Value.Object {
+            keys: ["__sumi", "code", "message", "retryable"],
+            values: [ps.Value.Bool { value: true }, ps.str("CANCELLED"), ps.str("the round was stopped (${stop_reason_text(reason)})"), ps.Value.Bool { value: false }],
+        },
+    }
+}

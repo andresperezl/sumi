@@ -1,0 +1,213 @@
+namespace svgdom
+
+// UAX #14 line breaking (strict: CJ as NS), over the data in lb_data.blood; gen_linebreak.py holds the
+// reference rules this follows line for line, checked against Unicode's LineBreakTest.txt.
+
+priv const LB_NONE: u64 = 18446744073709551615
+priv const LB_OUT: u32 = 99
+priv const LB_EA: u32 = 64
+priv const LB_PI: u32 = 128
+priv const LB_PF: u32 = 256
+priv const LB_PICT_CN: u32 = 512
+
+priv struct Units {
+    cls: Vec<u32> = []
+    fl: Vec<u32> = []
+    cp: Vec<u32> = []
+    at: Vec<u64> = []
+    zwj: Vec<bool> = []
+}
+
+pub fn lb_value(cp: u32) -> u32 {
+    let lo: u64 = 0
+    let hi: u64 = LB_RUNS
+    while hi - lo > 1 {
+        let mid: u64 = (lo + hi) / 2
+        if LB_START[mid] <= cp { lo = mid } else { hi = mid }
+    }
+    LB_VALUE[lo]
+}
+
+priv fn hard(c: u32) -> bool { c == LB_BK || c == LB_CR || c == LB_LF || c == LB_NL }
+
+priv fn units_of(text: str) -> Units {
+    let u = Units {}
+    let i: u64 = 0
+    let n: u64 = text.len()
+    while i < n {
+        let d: std.text.Decoded = std.text.decode_char(text, i)
+        let c32: u32 = d.c
+        let v: u32 = lb_value(c32)
+        let k: u32 = v % 64
+        let m: u64 = u.cls.len()
+        if (k == LB_CM || k == LB_ZWJ) && m > 0 && !hard(u.cls[m - 1]) && u.cls[m - 1] != LB_SP && u.cls[m - 1] != LB_ZW {
+            u.zwj[m - 1] = k == LB_ZWJ
+        } else {
+            u.cls.push(if k == LB_CM || k == LB_ZWJ { LB_AL } else { k })
+            u.fl.push(v)
+            u.cp.push(c32)
+            u.at.push(i)
+            u.zwj.push(k == LB_ZWJ)
+        }
+        i += d.len
+    }
+    u
+}
+
+/// Byte offsets where a line may end before them, the text's length last; empty text gives none.
+pub fn line_breaks(text: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if text.len() == 0 { return out }
+    let u: Units = units_of(text)
+    for k in 1..u.cls.len() {
+        if lb_allowed(u, k) { out.push(u.at[k]) }
+    }
+    out.push(text.len())
+    out
+}
+
+priv fn ucl(u: Units, j: u64) -> u32 { if j < u.cls.len() { u.cls[j] } else { LB_OUT } }
+priv fn uea(u: Units, j: u64) -> bool { j < u.cls.len() && u.fl[j] / LB_EA % 2 == 1 }
+priv fn uflag(u: Units, j: u64, f: u32) -> bool { j < u.cls.len() && u.fl[j] / f % 2 == 1 }
+
+/// The last unit before `k` that is not SP, or LB_NONE.
+priv fn back_sp(u: Units, k: u64) -> u64 {
+    let j: u64 = k
+    while j > 0 {
+        if u.cls[j - 1] != LB_SP { return j - 1 }
+        j -= 1
+    }
+    LB_NONE
+}
+
+/// NU (SY | IS)* ending at unit `last` (inclusive); `last` LB_NONE gives false.
+priv fn nu_before(u: Units, last: u64) -> bool {
+    if last == LB_NONE { return false }
+    let j: u64 = last + 1
+    while j > 0 && (u.cls[j - 1] == LB_SY || u.cls[j - 1] == LB_IS) { j -= 1 }
+    j > 0 && u.cls[j - 1] == LB_NU
+}
+
+priv fn aklike(u: Units, j: u64, with_as: bool) -> bool {
+    if j >= u.cls.len() { return false }
+    u.cls[j] == LB_AK || (with_as && u.cls[j] == LB_AS) || u.cp[j] == 9676
+}
+
+priv fn in2(c: u32, a: u32, b: u32) -> bool { c == a || c == b }
+priv fn alhl(c: u32) -> bool { c == LB_AL || c == LB_HL }
+priv fn hyhh(c: u32) -> bool { c == LB_HY || c == LB_HH }
+priv fn korean(c: u32) -> bool { c == LB_JL || c == LB_JV || c == LB_JT || c == LB_H2 || c == LB_H3 }
+priv fn idlike(c: u32) -> bool { c == LB_ID || c == LB_EB || c == LB_EM }
+
+priv fn lb_allowed(u: Units, k: u64) -> bool {
+    let n: u64 = u.cls.len()
+    let a: u32 = u.cls[k - 1]
+    let b: u32 = u.cls[k]
+    let before2: u32 = if k >= 2 { u.cls[k - 2] } else { LB_OUT }
+    let next: u32 = ucl(u, k + 1)
+    if a == LB_BK { return true }
+    if a == LB_CR && b == LB_LF { return false }
+    if a == LB_CR || a == LB_LF || a == LB_NL { return true }
+    if hard(b) { return false }
+    if b == LB_SP || b == LB_ZW { return false }
+    let j: u64 = back_sp(u, k)
+    let cj: u32 = if j == LB_NONE { LB_OUT } else { u.cls[j] }
+    if cj == LB_ZW { return true }
+    if u.zwj[k - 1] { return false }
+    if a == LB_WJ || b == LB_WJ { return false }
+    if a == LB_GL { return false }
+    if b == LB_GL && a != LB_SP && !hyhh(a) { return false }
+    if b == LB_CL || b == LB_CP || b == LB_EX || b == LB_SY { return false }
+    if cj == LB_OP { return false }
+    if cj == LB_QU && uflag(u, j, LB_PI) {
+        let p: u32 = if j == 0 { LB_OUT } else { u.cls[j - 1] }
+        if j == 0 || hard(p) || p == LB_OP || p == LB_QU || p == LB_GL || p == LB_SP || p == LB_ZW { return false }
+    }
+    if b == LB_QU && uflag(u, k, LB_PF) {
+        if k + 1 == n || hard(next) || next == LB_SP || next == LB_GL || next == LB_WJ || next == LB_CL || next == LB_QU
+            || next == LB_CP || next == LB_EX || next == LB_IS || next == LB_SY || next == LB_ZW { return false }
+    }
+    if a == LB_SP && b == LB_IS && next == LB_NU { return true }
+    if b == LB_IS { return false }
+    if b == LB_NS && in2(cj, LB_CL, LB_CP) { return false }
+    if b == LB_B2 && cj == LB_B2 { return false }
+    if a == LB_SP { return true }
+    if b == LB_QU && !uflag(u, k, LB_PI) { return false }
+    if a == LB_QU && !uflag(u, k - 1, LB_PF) { return false }
+    if b == LB_QU && !uea(u, k - 1) { return false }
+    if b == LB_QU && (k + 1 == n || !uea(u, k + 1)) { return false }
+    if a == LB_QU && !uea(u, k) { return false }
+    if a == LB_QU && (k < 2 || !uea(u, k - 2)) { return false }
+    if b == LB_CB || a == LB_CB { return true }
+    if hyhh(a) && alhl(b) && (k < 2 || hard(before2) || before2 == LB_SP || before2 == LB_ZW || before2 == LB_CB || before2 == LB_GL) { return false }
+    if b == LB_BA || b == LB_HH || b == LB_HY || b == LB_NS || a == LB_BB { return false }
+    if hyhh(a) && before2 == LB_HL && b != LB_HL { return false }
+    if a == LB_SY && b == LB_HL { return false }
+    if b == LB_IN { return false }
+    if alhl(a) && b == LB_NU || a == LB_NU && alhl(b) { return false }
+    if a == LB_PR && idlike(b) || idlike(a) && b == LB_PO { return false }
+    if in2(a, LB_PR, LB_PO) && alhl(b) || alhl(a) && in2(b, LB_PR, LB_PO) { return false }
+    if in2(b, LB_PO, LB_PR) {
+        if in2(a, LB_CL, LB_CP) && k >= 2 && nu_before(u, k - 2) { return false }
+        if nu_before(u, k - 1) { return false }
+    }
+    if in2(a, LB_PO, LB_PR) {
+        if b == LB_OP && (next == LB_NU || next == LB_IS && ucl(u, k + 2) == LB_NU) { return false }
+        if b == LB_NU { return false }
+    }
+    if in2(a, LB_HY, LB_IS) && b == LB_NU { return false }
+    if b == LB_NU && nu_before(u, k - 1) { return false }
+    if a == LB_JL && (b == LB_JL || b == LB_JV || b == LB_H2 || b == LB_H3) { return false }
+    if in2(a, LB_JV, LB_H2) && in2(b, LB_JV, LB_JT) { return false }
+    if in2(a, LB_JT, LB_H3) && b == LB_JT { return false }
+    if korean(a) && b == LB_PO || a == LB_PR && korean(b) { return false }
+    if alhl(a) && alhl(b) { return false }
+    if a == LB_AP && aklike(u, k, true) { return false }
+    if aklike(u, k - 1, true) && in2(b, LB_VF, LB_VI) { return false }
+    if a == LB_VI && k >= 2 && aklike(u, k - 2, true) && aklike(u, k, false) { return false }
+    if aklike(u, k - 1, true) && aklike(u, k, true) && next == LB_VF { return false }
+    if a == LB_IS && alhl(b) { return false }
+    if (alhl(a) || a == LB_NU) && b == LB_OP && !uea(u, k) { return false }
+    if a == LB_CP && !uea(u, k - 1) && (alhl(b) || b == LB_NU) { return false }
+    if a == LB_RI && b == LB_RI {
+        let r: u64 = 0
+        let i: u64 = k
+        while i > 0 && u.cls[i - 1] == LB_RI {
+            r += 1
+            i -= 1
+        }
+        if r % 2 == 1 { return false }
+    }
+    if a == LB_EB && b == LB_EM { return false }
+    if uflag(u, k - 1, LB_PICT_CN) && b == LB_EM { return false }
+    true
+}
+
+priv fn hangul(c: u32) -> bool { (c >= 4352 && c <= 4607) || (c >= 12592 && c <= 12687) || (c >= 44032 && c <= 55215) }
+
+priv fn first_cp(s: str) -> u32 { if s.len() == 0 { 0 } else { std.text.decode_char(s, 0).c } }
+
+priv fn last_cp(s: str) -> u32 {
+    let i: u64 = s.len()
+    if i == 0 { return 0 }
+    i -= 1
+    while i > 0 && !s.is_char_boundary(i) { i -= 1 }
+    std.text.decode_char(s, i).c
+}
+
+/// `text` cut at every break opportunity, white space at the end of its piece; Korean only between words.
+pub fn line_pieces(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let last: u64 = 0
+    for at in line_breaks(text) {
+        let piece: str = text[last..at].clone()
+        last = at
+        let m: u64 = out.len()
+        if m > 0 && hangul(last_cp(out[m - 1])) && hangul(first_cp(piece)) {
+            out[m - 1] = "${out[m - 1]}${piece}"
+        } else {
+            out.push(piece)
+        }
+    }
+    out
+}

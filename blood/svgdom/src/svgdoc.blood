@@ -1,0 +1,840 @@
+namespace svgdom
+
+// What the Inkscape backend reads from and writes into a document's text: sizes, ids, styles around
+// Inkscape's path operations, selectors and the inspect tree. Text edits touch only the bytes they
+// change, so the rest of the document stays as written.
+
+pub const INKSCAPE_NS: str = "http://www.inkscape.org/namespaces/inkscape"
+priv const XML_NS: str = "http://www.w3.org/XML/1998/namespace"
+
+/// User units per CSS pixel (x, y).
+pub fn Meta.units_per_px(m: Meta) -> (f64, f64) {
+    if m.has_view_box && m.width_px > 0.0 && m.height_px > 0.0 { (m.view_box[2] / m.width_px, m.view_box[3] / m.height_px) } else { (1.0, 1.0) }
+}
+
+pub fn Meta.user_origin(m: Meta) -> (f64, f64) {
+    if m.has_view_box { (m.view_box[0], m.view_box[1]) } else { (0.0, 0.0) }
+}
+
+// ---- elements and attributes
+
+pub fn elements(d: Dom) -> Vec<u64> {
+    let es: Vec<u64> = []
+    walk_elems(d, 0, mut es)
+    es
+}
+
+pub fn local_part(name: str) -> str {
+    let parts: Vec<str> = std.text.split(name, ":")
+    parts[parts.len() - 1].clone()
+}
+
+pub fn local_name(d: Dom, e: u64) -> str { local_part(d.nodes[e].name) }
+
+/// The value of the attribute written `name`.
+pub fn attr(d: Dom, e: u64, name: str) -> Option<str> {
+    match attr_of(d, e, name) { .Some(a) => .Some(d.nodes[e].avals[a].clone()), .None => .None }
+}
+
+/// The namespace `prefix` is bound to at element `e`.
+pub fn prefix_ns(d: Dom, e: u64, prefix: str) -> Option<str> {
+    if prefix == "xml" { return .Some(XML_NS) }
+    let want: str = "xmlns:${prefix}"
+    let n: u64 = e
+    while n != NONE && d.nodes[n].kind == ELEMENT {
+        if attr(d, n, want) is .Some(v) { return .Some(v) }
+        n = d.nodes[n].parent
+    }
+    .None
+}
+
+/// The value of the attribute `local` in namespace `ns`, whatever prefix the document gives it.
+pub fn attr_ns(d: Dom, e: u64, ns: str, local: str) -> Option<str> {
+    let k: u64 = d.nodes[e].anames.len()
+    for a in 0..k {
+        let name: str = d.nodes[e].anames[a].clone()
+        let parts: Vec<str> = std.text.split(name, ":")
+        if parts.len() == 2 && parts[1] == local && parts[0] != "xmlns" && prefix_ns(d, e, parts[0]) == .Some(ns.clone()) {
+            return .Some(d.nodes[e].avals[a].clone())
+        }
+    }
+    .None
+}
+
+/// Element ancestors from `e` itself up to the root element.
+pub fn ancestors(d: Dom, e: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let n: u64 = e
+    while n != NONE && d.nodes[n].kind == ELEMENT {
+        out.push(n)
+        n = d.nodes[n].parent
+    }
+    out
+}
+
+pub fn all_ids(d: Dom) -> Map<str, bool> {
+    let m: Map<str, bool> = Map.new()
+    for e in elements(d) { if attr(d, e, "id") is .Some(id) { m.insert(id, true) } }
+    m
+}
+
+// ---- spans and edits
+
+/// One attribute as written: `start..end` covers `name="value"`.
+pub struct AttrSpan {
+    pub name: str
+    pub start: u64
+    pub end: u64
+    pub value: str
+}
+
+/// The attributes of parsed element `e` with their places in `text` (the text it was parsed from).
+pub fn attr_spans(text: str, d: Dom, e: u64) -> Vec<AttrSpan> {
+    let out: Vec<AttrSpan> = []
+    let at: u64 = d.nodes[e].at
+    let end: u64 = d.nodes[e].tag_end
+    if at == NONE || end > text.len() { return out }
+    let s = xml.Scanner.with_options(xml.Options { reject_duplicate_attrs: false, max_token_bytes: end - at + 1 })
+    s.push(text[at..end])
+    s.finish()
+    let step: xml.Step = s.next() catch { _ => return out }
+    let .Token { token } = step else { return out }
+    let buf: [u8] = s.buffer()
+    let it: xml.Attributes = token.attrs(buf)
+    loop {
+        let .Some(a) = it.next(buf) else { break }
+        out.push(AttrSpan { name: std.text.from_utf8_lossy(a.qualified(buf)), start: at + a.name_start, end: at + a.value_end + 1, value: a.value(buf) })
+    }
+    out
+}
+
+pub struct Edit {
+    pub start: u64
+    pub end: u64
+    pub with: str
+}
+
+/// `text` with each edit's range replaced, in order of start; an edit that overlaps an earlier one is dropped.
+pub fn apply_edits(text: str, edits: Vec<Edit>) -> str {
+    if edits.len() == 0 { return text.clone() }
+    // by start, and edits at the same place in the order given
+    let order: Vec<(u64, u64)> = []
+    for i in 0..edits.len() { order.push((edits[i].start, i)) }
+    order.sort_by({ p, q => if p.0 < q.0 { std.Ordering.Less } else if p.0 > q.0 { std.Ordering.Greater } else if p.1 < q.1 { std.Ordering.Less } else if p.1 > q.1 { std.Ordering.Greater } else { std.Ordering.Equal } })
+    let out = std.text.Builder.new()
+    let at: u64 = 0
+    for o in order {
+        let i: u64 = o.1
+        let e: Edit = edits[i].clone()
+        // An edit inside one already made is dropped.
+        if e.start < at { continue }
+        out.push_str(text[at..e.start])
+        out.push_str(e.with)
+        at = e.end
+    }
+    out.push_str(text[at..text.len()])
+    out.finish()
+}
+
+pub fn xml_escape(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    xml.escape_attr(mut out, s)
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// Where the tag name of parsed element `e` ends in `text`.
+priv fn name_end(text: str, d: Dom, e: u64) -> u64 {
+    let p: u64 = d.nodes[e].at + 1
+    let v: [u8] = text
+    while p < v.len() && !(v[p] == ' ' || v[p] == '\t' || v[p] == '\n' || v[p] == '\r' || v[p] == '/' || v[p] == '>') { p += 1 }
+    p
+}
+
+// ---- ids
+
+/// Give each of `targets` that has no id a unique one, `<tag><joint><n>`.
+pub fn name_elements(text: str, d: Dom, targets: Vec<u64>, joint: str) -> str {
+    let used: Map<str, bool> = all_ids(d)
+    let next: Map<str, u64> = Map.new()
+    let edits: Vec<Edit> = []
+    for e in targets {
+        if attr(d, e, "id") is .Some(_) { continue }
+        let base: str = local_name(d, e)
+        let k: u64 = next.get_cloned(base) ?? 1
+        let fresh: str = "${base}${joint}${k}"
+        while used.contains(fresh) {
+            k += 1
+            fresh = "${base}${joint}${k}"
+        }
+        next.insert(base.clone(), k + 1)
+        used.insert(fresh.clone(), true)
+        let p: u64 = name_end(text, d, e)
+        edits.push(Edit { start: p, end: p, with: " id=\"${fresh}\"" })
+    }
+    apply_edits(text, edits)
+}
+
+/// Give every listed element without an id a unique one; returns the new text.
+pub fn assign_ids(text: str, targets: Vec<u64>) -> str fails { DomError } {
+    let d: Dom = dom_parse(text)?
+    name_elements(text, d, targets, "")
+}
+
+// ---- styles around Inkscape's path operations
+
+/// Paint properties Inkscape's path operations keep only when they are in `style`.
+pub const PRESENTATION: [str; 14] = ["fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity", "stroke-linecap",
+    "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset", "opacity", "paint-order", "color"]
+
+priv fn presentation(name: str) -> bool {
+    for p in PRESENTATION { if p == name { return true } }
+    false
+}
+
+priv fn id_set(ids: Vec<str>) -> Set<str> {
+    let s: Set<str> = Set.new()
+    for i in ids { s.insert(i.clone()) }
+    s
+}
+
+priv fn listed_in(d: Dom, e: u64, ids: Set<str>) -> bool {
+    for a in ancestors(d, e) {
+        if attr(d, a, "id") is .Some(i) { if ids.contains(i) { return true } }
+    }
+    false
+}
+
+/// Properties moved per element id, so style_to_presentation can put them back.
+pub struct Moved {
+    pub id: str
+    pub props: Vec<str>
+}
+
+priv fn trim_semis(s: str) -> str {
+    let t: str = s.trim().clone()
+    while t.ends_with(";") { t = t[0..t.len() - 1].clone() }
+    t
+}
+
+/// Move presentation attributes (`fill="#c33"`) of the elements with `ids` and their descendants into
+/// `style`, which already takes precedence in CSS, so rendering is unchanged. Inkscape's boolean and
+/// to-path operations drop presentation attributes but keep `style`. None when nothing needed moving.
+pub fn presentation_to_style(text: str, ids: Vec<str>) -> Option<(str, Vec<Moved>)> fails { DomError } {
+    let d: Dom = dom_parse(text)?
+    let wanted: Set<str> = id_set(ids)
+    let moved_by_id: Vec<Moved> = []
+    let edits: Vec<Edit> = []
+    for e in elements(d) {
+        if !listed_in(d, e, wanted) { continue }
+        let spans: Vec<AttrSpan> = attr_spans(text, d, e)
+        let moved: Vec<AttrSpan> = []
+        let style_at: Option<u64> = .None
+        for i in 0..spans.len() {
+            if presentation(spans[i].name) { moved.push(spans[i].clone()) }
+            if spans[i].name == "style" && style_at is .None { style_at = .Some(i) }
+        }
+        if moved.len() == 0 { continue }
+        if attr(d, e, "id") is .Some(id) {
+            let names: Vec<str> = []
+            for a in moved { names.push(a.name.clone()) }
+            moved_by_id.push(Moved { id, props: names })
+        }
+        let existing: str = match style_at { .Some(i) => spans[i].value.clone(), .None => "" }
+        let declared: Vec<str> = []
+        for decl in std.text.split(existing, ";") {
+            let k: str = std.text.ascii_lower_str(std.text.split(decl, ":")[0].trim())
+            if k.len() > 0 { declared.push(k) }
+        }
+        let style: str = trim_semis(existing)
+        for a in moved {
+            if !declared.contains(a.name) {
+                if style.len() > 0 { style = "${style};" }
+                style = "${style}${a.name}:${a.value}"
+            }
+        }
+        let new_style: str = "style=\"${xml_escape(style)}\""
+        match style_at {
+            .Some(i) => edits.push(Edit { start: spans[i].start, end: spans[i].end, with: new_style }),
+            .None => edits.push(Edit { start: moved[0].start, end: moved[0].end, with: new_style }),
+        }
+        for i in 0..moved.len() {
+            if style_at is .None && i == 0 { continue }
+            edits.push(Edit { start: moved[i].start, end: moved[i].end, with: "" })
+        }
+    }
+    if edits.len() == 0 { return .None }
+    .Some((apply_edits(text, edits), moved_by_id))
+}
+
+/// Undo presentation_to_style on the elements that still carry those ids (Inkscape's results keep the
+/// bottom operand's id): the moved properties become attributes again, so a later
+/// `setAttribute("fill", ...)` still takes effect.
+pub fn style_to_presentation(text: str, moved: Vec<Moved>) -> str fails { DomError } {
+    let d: Dom = dom_parse(text)?
+    let edits: Vec<Edit> = []
+    for e in elements(d) {
+        let .Some(id) = attr(d, e, "id") else { continue }
+        let props: Vec<str> = []
+        let found: bool = false
+        for m in moved { if m.id == id && !found { props = m.props.clone(); found = true } }
+        if !found { continue }
+        let spans: Vec<AttrSpan> = attr_spans(text, d, e)
+        let sa: Option<AttrSpan> = .None
+        for s in spans { if s.name == "style" && sa is .None { sa = .Some(s.clone()) } }
+        let .Some(style) = sa else { continue }
+        let keep: Vec<str> = []
+        let back: Vec<str> = []
+        for raw in std.text.split(style.value, ";") {
+            let decl: str = raw.trim().clone()
+            if decl.len() == 0 { continue }
+            let parts: Vec<str> = std.text.split(decl, ":")
+            let k: str = parts[0].trim().clone()
+            let v: str = if parts.len() > 1 { decl[parts[0].len() + 1..decl.len()].trim().clone() } else { "" }
+            if props.contains(k) && attr(d, e, k) is .None { back.push("${k}=\"${xml_escape(v)}\"") } else { keep.push(decl) }
+        }
+        if back.len() == 0 { continue }
+        if keep.len() > 0 { back.push("style=\"${xml_escape(std.text.join(keep, ";"))}\"") }
+        edits.push(Edit { start: style.start, end: style.end, with: std.text.join(back, " ") })
+    }
+    apply_edits(text, edits)
+}
+
+/// Declarations Inkscape's stroke-to-path writes that only restate a default, and whether the
+/// property is inherited (an ancestor's value would make it matter).
+priv const NOISE_NAMES: [str; 11] = ["baseline-shift", "display", "overflow", "vector-effect", "enable-background", "stop-color", "stop-opacity", "opacity", "fill-opacity", "stroke-opacity", "stroke"]
+priv const NOISE_VALUES: [str; 11] = ["baseline", "inline", "visible", "none", "accumulate", "#000000", "1", "1", "1", "1", "none"]
+priv const NOISE_INHERITED: [bool; 11] = [false, false, false, false, false, false, false, false, true, true, true]
+
+priv struct Decl {
+    k: str
+    v: str
+}
+
+priv fn declarations(d: Dom, e: u64) -> Vec<Decl> {
+    let out: Vec<Decl> = []
+    for raw in std.text.split(attr(d, e, "style") ?? "", ";") {
+        let parts: Vec<str> = std.text.split(raw, ":")
+        if parts.len() < 2 { continue }
+        out.push(Decl { k: parts[0].trim().clone(), v: raw[parts[0].len() + 1..raw.len()].trim().clone() })
+    }
+    out
+}
+
+priv fn sets(d: Dom, e: u64, property: str) -> bool {
+    if attr(d, e, property) is .Some(_) { return true }
+    for x in declarations(d, e) { if x.k == property { return true } }
+    false
+}
+
+priv fn inherited_set(d: Dom, e: u64, property: str) -> bool {
+    let n: u64 = d.nodes[e].parent
+    while n != NONE && d.nodes[n].kind == ELEMENT {
+        if sets(d, n, property) { return true }
+        n = d.nodes[n].parent
+    }
+    false
+}
+
+priv fn noise(d: Dom, e: u64, x: Decl) -> bool {
+    for i in 0..NOISE_NAMES.len() {
+        if x.k == NOISE_NAMES[i] && x.v == NOISE_VALUES[i] && !(NOISE_INHERITED[i] && inherited_set(d, e, x.k)) { return true }
+    }
+    false
+}
+
+/// Clean the styles of stroke-to-path results (the subtrees of `ids`): drop default-valued
+/// declarations and state the fill where only the initial value paints the outline. Elements under
+/// `as_attributes` ids were painted with attributes, so get their paint back that way.
+pub fn tidy_outlines(text: str, ids: Vec<str>, as_attributes: Vec<str>) -> str fails { DomError } {
+    let d: Dom = dom_parse(text)?
+    let wanted: Set<str> = id_set(ids)
+    let as_attrs: Set<str> = id_set(as_attributes)
+    let edits: Vec<Edit> = []
+    for e in elements(d) {
+        if !listed_in(d, e, wanted) { continue }
+        let style: Vec<Decl> = []
+        for x in declarations(d, e) { if !noise(d, e, x) { style.push(x.clone()) } }
+        if local_name(d, e) == "path" && !sets(d, e, "fill") && !inherited_set(d, e, "fill") { style.push(Decl { k: "fill", v: "#000000" }) }
+        let attrs: Vec<str> = []
+        if listed_in(d, e, as_attrs) {
+            let kept: Vec<Decl> = []
+            for x in style {
+                if presentation(x.k) && attr(d, e, x.k) is .None { attrs.push("${x.k}=\"${xml_escape(x.v)}\"") } else { kept.push(x.clone()) }
+            }
+            style = kept
+        }
+        if style.len() > 0 {
+            let joined: Vec<str> = []
+            for x in style { joined.push("${x.k}:${x.v}") }
+            attrs.push("style=\"${xml_escape(std.text.join(joined, ";"))}\"")
+        }
+        let new: str = std.text.join(attrs, " ")
+        let sa: Option<AttrSpan> = .None
+        for s in attr_spans(text, d, e) { if s.name == "style" && sa is .None { sa = .Some(s.clone()) } }
+        match sa {
+            .Some(a) => { if text[a.start..a.end] != new { edits.push(Edit { start: a.start, end: a.end, with: new }) } },
+            .None => {
+                if new.len() > 0 {
+                    let p: u64 = name_end(text, d, e)
+                    edits.push(Edit { start: p, end: p, with: " ${new}" })
+                }
+            },
+        }
+    }
+    apply_edits(text, edits)
+}
+
+// ---- selectors (the subset sumi documents: tags, #id, .class, [attr ops], :first-child,
+// :last-child, :not(compound), and the four combinators)
+
+priv const OP_EXISTS: u8 = 0
+priv const OP_EQ: u8 = 1
+priv const OP_WORD: u8 = 2
+priv const OP_DASH: u8 = 3
+priv const OP_PREFIX: u8 = 4
+priv const OP_SUFFIX: u8 = 5
+priv const OP_SUBSTR: u8 = 6
+
+priv const COMB_DESCENDANT: u8 = 0
+priv const COMB_CHILD: u8 = 1
+priv const COMB_ADJACENT: u8 = 2
+priv const COMB_SIBLING: u8 = 3
+
+pub struct SelAttr {
+    pub name: str
+    pub op: u8
+    pub value: str
+}
+
+pub struct Compound {
+    pub tag: Option<str> = .None
+    pub id: Option<str> = .None
+    pub classes: Vec<str> = []
+    pub attrs: Vec<SelAttr> = []
+    pub first_child: bool = false
+    pub last_child: bool = false
+    pub not: Vec<Compound> = []
+}
+
+pub struct Selector {
+    pub combs: Vec<u8> = []
+    pub parts: Vec<Compound> = []
+}
+
+priv struct P {
+    s: Vec<u32>
+    i: u64 = 0
+}
+
+priv fn P.peek(p: P) -> u32 { if p.i < p.s.len() { p.s[p.i] } else { 0 } }
+priv fn P.at_end(p: P) -> bool { p.i >= p.s.len() }
+
+priv fn sel_ws_char(c: u32) -> bool { c == 32 || c == 9 || c == 10 || c == 13 || c == 12 }
+priv fn sel_name_char(c: u32) -> bool { (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 45 || c == 95 || c >= 128 }
+priv fn sel_name_start(c: u32) -> bool { (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 92 || c >= 128 }
+
+priv fn P.ident(mut p: P) -> str fails { DomError } {
+    let out = std.text.Builder.new()
+    let n: u64 = 0
+    while !p.at_end() {
+        let c: u32 = p.peek()
+        if c == 92 {
+            p.i += 1
+            if p.at_end() { fail DomError.Bad { message: "dangling backslash" } }
+            out.push_str(std.text.from_scalar(p.peek()))
+            p.i += 1
+            n += 1
+        } else if sel_name_char(c) {
+            out.push_str(std.text.from_scalar(c))
+            p.i += 1
+            n += 1
+        } else {
+            break
+        }
+    }
+    if n == 0 { fail DomError.Bad { message: "expected a name at position ${p.i}" } }
+    out.finish()
+}
+
+priv fn P.ws(mut p: P) -> bool {
+    let start: u64 = p.i
+    while !p.at_end() && sel_ws_char(p.peek()) { p.i += 1 }
+    p.i > start
+}
+
+priv fn P.compound(mut p: P) -> Compound fails { DomError } {
+    let c = Compound {}
+    let any: bool = false
+    if p.peek() == 42 {
+        p.i += 1
+        any = true
+    } else if !p.at_end() && sel_name_start(p.peek()) {
+        c.tag = .Some(p.ident()?)
+        any = true
+    }
+    loop {
+        if p.at_end() { break }
+        let ch: u32 = p.peek()
+        if ch == 35 {
+            p.i += 1
+            c.id = .Some(p.ident()?)
+        } else if ch == 46 {
+            p.i += 1
+            c.classes.push(p.ident()?)
+        } else if ch == 91 {
+            p.i += 1
+            let _w: bool = p.ws()
+            let name: str = p.ident()?
+            let _w2: bool = p.ws()
+            if p.at_end() { fail DomError.Bad { message: "unterminated [" } }
+            let op: u8 = OP_EXISTS
+            let value: str = ""
+            if p.peek() != 93 {
+                let first: u32 = p.peek()
+                let next: u32 = if p.i + 1 < p.s.len() { p.s[p.i + 1] } else { 0 }
+                if first == 61 {
+                    p.i += 1
+                    op = OP_EQ
+                } else if next == 61 && (first == 126 || first == 124 || first == 94 || first == 36 || first == 42) {
+                    p.i += 2
+                    op = if first == 126 { OP_WORD } else if first == 124 { OP_DASH } else if first == 94 { OP_PREFIX } else if first == 36 { OP_SUFFIX } else { OP_SUBSTR }
+                } else {
+                    fail DomError.Bad { message: "bad attribute selector" }
+                }
+                let _w3: bool = p.ws()
+                let q: u32 = p.peek()
+                if q == 34 || q == 39 {
+                    p.i += 1
+                    let v = std.text.Builder.new()
+                    while !p.at_end() {
+                        let x: u32 = p.peek()
+                        p.i += 1
+                        if x == q { break }
+                        v.push_str(std.text.from_scalar(x))
+                    }
+                    value = v.finish()
+                } else {
+                    value = p.ident()?
+                }
+                let _w4: bool = p.ws()
+            }
+            if p.peek() != 93 { fail DomError.Bad { message: "expected ]" } }
+            p.i += 1
+            c.attrs.push(SelAttr { name, op, value })
+        } else if ch == 58 {
+            p.i += 1
+            let name: str = p.ident()?
+            if name == "first-child" { c.first_child = true }
+            else if name == "last-child" { c.last_child = true }
+            else if name == "not" {
+                if p.peek() != 40 { fail DomError.Bad { message: ":not needs (...)" } }
+                p.i += 1
+                let inner: Compound = p.compound()?
+                if p.peek() != 41 { fail DomError.Bad { message: "expected ) after :not(" } }
+                p.i += 1
+                c.not.push(inner)
+            } else {
+                fail DomError.Bad { message: "unsupported pseudo-class :${name}" }
+            }
+        } else {
+            break
+        }
+        any = true
+    }
+    if !any { fail DomError.Bad { message: "unexpected character at position ${p.i}" } }
+    c
+}
+
+pub fn parse_selector(src: str) -> Vec<Selector> fails { DomError } {
+    let cps: Vec<u32> = []
+    let i: u64 = 0
+    while i < src.len() {
+        let dc: std.text.Decoded = std.text.decode_char(src, i)
+        let c: u32 = dc.c
+        cps.push(c)
+        i += dc.len
+    }
+    let p = P { s: cps }
+    let out: Vec<Selector> = []
+    loop {
+        let _w: bool = p.ws()
+        let sel = Selector {}
+        sel.combs.push(COMB_DESCENDANT)
+        sel.parts.push(p.compound()?)
+        loop {
+            let had_ws: bool = p.ws()
+            if p.at_end() || p.peek() == 44 { break }
+            let ch: u32 = p.peek()
+            if ch == 62 || ch == 43 || ch == 126 {
+                p.i += 1
+                let _w2: bool = p.ws()
+                sel.combs.push(if ch == 62 { COMB_CHILD } else if ch == 43 { COMB_ADJACENT } else { COMB_SIBLING })
+                sel.parts.push(p.compound()?)
+            } else if had_ws {
+                sel.combs.push(COMB_DESCENDANT)
+                sel.parts.push(p.compound()?)
+            } else {
+                fail DomError.Bad { message: "unexpected '${std.text.from_scalar(ch)}' at position ${p.i}" }
+            }
+        }
+        out.push(sel)
+        if p.peek() == 44 && !p.at_end() {
+            p.i += 1
+            continue
+        }
+        break
+    }
+    out
+}
+
+/// The value of attribute `name` as a selector names it: by local name, or `prefix:local`.
+priv fn sel_attr_value(d: Dom, e: u64, name: str) -> Option<str> {
+    let k: u64 = d.nodes[e].anames.len()
+    for a in 0..k {
+        let q: str = d.nodes[e].anames[a].clone()
+        if q == "xmlns" || q.starts_with("xmlns:") { continue }
+        if local_part(q) == name || q == name { return .Some(d.nodes[e].avals[a].clone()) }
+    }
+    .None
+}
+
+priv fn words(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in std.text.split(std.text.replace(std.text.replace(std.text.replace(s, "\t", " "), "\n", " "), "\r", " "), " ") { if w.len() > 0 { out.push(w.clone()) } }
+    out
+}
+
+priv fn prev_element(d: Dom, e: u64) -> u64 {
+    let p: u64 = d.nodes[e].parent
+    if p == NONE { return NONE }
+    let last: u64 = NONE
+    for k in d.nodes[p].kids {
+        if k == e { return last }
+        if d.nodes[k].kind == ELEMENT { last = k }
+    }
+    NONE
+}
+
+priv fn has_next_element(d: Dom, e: u64) -> bool {
+    let p: u64 = d.nodes[e].parent
+    if p == NONE { return false }
+    let seen: bool = false
+    for k in d.nodes[p].kids {
+        if seen && d.nodes[k].kind == ELEMENT { return true }
+        if k == e { seen = true }
+    }
+    false
+}
+
+priv fn compound_matches(c: Compound, d: Dom, e: u64) -> bool {
+    if c.tag is .Some(t) { if local_name(d, e) != t { return false } }
+    if c.id is .Some(id) { if attr(d, e, "id") != .Some(id.clone()) { return false } }
+    if c.classes.len() > 0 {
+        let have: Vec<str> = words(attr(d, e, "class") ?? "")
+        for k in c.classes { if !have.contains(k) { return false } }
+    }
+    for a in c.attrs {
+        let .Some(v) = sel_attr_value(d, e, a.name) else { return false }
+        let x: str = a.value.clone()
+        let ok: bool = if a.op == OP_EXISTS { true } else if a.op == OP_EQ { v == x } else if a.op == OP_WORD { words(v).contains(x) }
+            else if a.op == OP_DASH { v == x || v.starts_with("${x}-") } else if a.op == OP_PREFIX { x.len() > 0 && v.starts_with(x) }
+            else if a.op == OP_SUFFIX { x.len() > 0 && v.ends_with(x) } else { x.len() > 0 && v.contains(x) }
+        if !ok { return false }
+    }
+    if c.first_child && prev_element(d, e) != NONE { return false }
+    if c.last_child && has_next_element(d, e) { return false }
+    for n in c.not { if compound_matches(n, d, e) { return false } }
+    true
+}
+
+priv fn match_at(s: Selector, idx: u64, d: Dom, e: u64) -> bool {
+    if !compound_matches(s.parts[idx], d, e) { return false }
+    if idx == 0 { return true }
+    let comb: u8 = s.combs[idx]
+    if comb == COMB_CHILD {
+        let p: u64 = d.nodes[e].parent
+        return p != NONE && d.nodes[p].kind == ELEMENT && match_at(s, idx - 1, d, p)
+    }
+    if comb == COMB_DESCENDANT {
+        let p: u64 = d.nodes[e].parent
+        while p != NONE && d.nodes[p].kind == ELEMENT {
+            if match_at(s, idx - 1, d, p) { return true }
+            p = d.nodes[p].parent
+        }
+        return false
+    }
+    if comb == COMB_ADJACENT {
+        let p: u64 = prev_element(d, e)
+        return p != NONE && match_at(s, idx - 1, d, p)
+    }
+    let p: u64 = prev_element(d, e)
+    while p != NONE {
+        if match_at(s, idx - 1, d, p) { return true }
+        p = prev_element(d, p)
+    }
+    false
+}
+
+/// Whether selector `s` matches element `e`.
+pub fn selector_matches(s: Selector, d: Dom, e: u64) -> bool { s.parts.len() > 0 && match_at(s, s.parts.len() - 1, d, e) }
+
+priv fn compound_specificity(c: Compound) -> (u64, u64, u64) {
+    let inner: (u64, u64, u64) = (0, 0, 0)
+    for n in c.not {
+        let x: (u64, u64, u64) = compound_specificity(n)
+        if x.0 > inner.0 || (x.0 == inner.0 && (x.1 > inner.1 || (x.1 == inner.1 && x.2 > inner.2))) { inner = x }
+    }
+    let flags: u64 = (if c.first_child { 1 } else { 0 }) + (if c.last_child { 1 } else { 0 })
+    ((if c.id is .Some(_) { 1 } else { 0 }) + inner.0, c.classes.len() + c.attrs.len() + flags + inner.1, (if c.tag is .Some(_) { 1 } else { 0 }) + inner.2)
+}
+
+/// CSS specificity: ids, classes and the like, element names.
+pub fn Selector.specificity(s: Selector) -> (u64, u64, u64) {
+    let t: (u64, u64, u64) = (0, 0, 0)
+    for c in s.parts {
+        let x: (u64, u64, u64) = compound_specificity(c)
+        t = (t.0 + x.0, t.1 + x.1, t.2 + x.2)
+    }
+    t
+}
+
+/// Depends on the parent or siblings of what it matches.
+pub fn Selector.positional(s: Selector) -> bool {
+    for i in 0..s.parts.len() {
+        if (i > 0 && s.combs[i] != COMB_DESCENDANT) || s.parts[i].first_child || s.parts[i].last_child { return true }
+    }
+    false
+}
+
+/// The elements any of `sels` matches, in document order.
+pub fn select(d: Dom, sels: Vec<Selector>) -> Vec<u64> { provide { Stop.Never } { select_halted(d, sels) catch { _ => [] } } }
+
+/// `select`, ending early with `DomError.Stopped` when a stop comes.
+pub fn select_halted(d: Dom, sels: Vec<Selector>) -> Vec<u64> needs { Stop } fails { DomError } {
+    let out: Vec<u64> = []
+    let steps: u64 = 0
+    for e in elements(d) {
+        stop_poll(mut steps)?
+        let hit: bool = false
+        for s in sels { if !hit && match_at(s, s.parts.len() - 1, d, e) { hit = true } }
+        if hit { out.push(e) }
+    }
+    out
+}
+
+// ---- the inspect tree
+
+pub fn layer_label(d: Dom, e: u64) -> Option<str> {
+    if attr_ns(d, e, INKSCAPE_NS, "groupmode") != .Some("layer") { return .None }
+    .Some(attr_ns(d, e, INKSCAPE_NS, "label") ?? (attr(d, e, "id") ?? ""))
+}
+
+priv fn enclosing_layer(d: Dom, e: u64) -> Option<str> {
+    let n: u64 = d.nodes[e].parent
+    while n != NONE && d.nodes[n].kind == ELEMENT {
+        if layer_label(d, n) is .Some(l) { return .Some(l) }
+        n = d.nodes[n].parent
+    }
+    .None
+}
+
+priv fn skipped(name: str) -> bool { name == "namedview" || name == "metadata" }
+
+priv fn tree_text_of(d: Dom, e: u64, mut out: std.text.Builder) {
+    for k in d.nodes[e].kids {
+        let kind: u8 = d.nodes[k].kind
+        if kind == TEXT || kind == CDATA { out.push_str(d.nodes[k].data) } else if kind == ELEMENT { tree_text_of(d, k, mut out) }
+    }
+}
+
+priv fn first_chars(s: str, n: u64) -> str {
+    let i: u64 = 0
+    let k: u64 = 0
+    while i < s.len() && k < n {
+        i += std.text.decode_char(s, i).len
+        k += 1
+    }
+    s[0..i].clone()
+}
+
+pub struct Tree {
+    pub elements: Vec<std.json.Value> = []
+    pub truncated: bool = false
+    budget: u64 = 0
+}
+
+priv fn emit(d: Dom, e: u64, level: u64, max_depth: u64, mut t: Tree, boxes: Map<str, std.json.Value>) -> Option<std.json.Value> {
+    let tag: str = local_name(d, e)
+    if skipped(tag) { return .None }
+    if t.budget == 0 {
+        t.truncated = true
+        return .None
+    }
+    t.budget -= 1
+    let id: Option<str> = attr(d, e, "id")
+    let o = std.json.object()
+    o.push("id", match id { .Some(i) => std.json.Value.Str { value: i.clone() }, .None => std.json.Value.Null })
+    o.push("tag", std.json.Value.Str { value: tag.clone() })
+    o.push("bbox", match id { .Some(i) => boxes.get_cloned(i) ?? std.json.Value.Null, .None => std.json.Value.Null })
+    if attr_ns(d, e, INKSCAPE_NS, "label") is .Some(l) { o.push("label", std.json.Value.Str { value: l }) }
+    if enclosing_layer(d, e) is .Some(l) { o.push("layer", std.json.Value.Str { value: l }) }
+    if tag == "text" {
+        let b = std.text.Builder.new()
+        tree_text_of(d, e, mut b)
+        let joined: str = std.text.join(words(std.text.replace(b.finish(), "\u{a0}", " ")), " ")
+        if joined.len() > 0 { o.push("text", std.json.Value.Str { value: first_chars(joined, 120) }) }
+        return .Some(o.finish())
+    }
+    let kids: Vec<u64> = []
+    for k in d.nodes[e].kids { if d.nodes[k].kind == ELEMENT && !skipped(local_name(d, k)) { kids.push(k) } }
+    if kids.len() > 0 {
+        if level < max_depth {
+            let children: Vec<std.json.Value> = []
+            for k in kids { if emit(d, k, level + 1, max_depth, mut t, boxes) is .Some(c) { children.push(c) } }
+            let b: buf<std.json.Value> = std.buf.new<std.json.Value>()
+            for c in children { b.push(c.clone()) }
+            o.push("children", std.json.Value.List { items: b })
+        } else {
+            o.push("child_count", std.json.Value.from_u64(kids.len()))
+        }
+    }
+    .Some(o.finish())
+}
+
+/// The element tree from `root` (an id) or the root element's children, `depth` levels and at most
+/// `limit` elements; `boxes` holds bounding boxes by id.
+pub fn tree(d: Dom, depth: u64, limit: u64, root: Option<str>, boxes: Map<str, std.json.Value>) -> Tree fails { DomError } {
+    let t = Tree { budget: limit }
+    let starts: Vec<u64> = []
+    match root {
+        .Some(id) => {
+            let found: u64 = NONE
+            for e in elements(d) { if found == NONE && attr(d, e, "id") == .Some(id.clone()) { found = e } }
+            if found == NONE { fail DomError.Bad { message: "no element with id '${id}'" } }
+            starts.push(found)
+        },
+        .None => {
+            let r: u64 = NONE
+            for k in d.nodes[0].kids { if r == NONE && d.nodes[k].kind == ELEMENT { r = k } }
+            if r != NONE { for k in d.nodes[r].kids { if d.nodes[k].kind == ELEMENT { starts.push(k) } } }
+        },
+    }
+    for n in starts {
+        if t.budget == 0 {
+            t.truncated = true
+            break
+        }
+        if emit(d, n, 0, depth, mut t, boxes) is .Some(v) { t.elements.push(v) }
+    }
+    t
+}
+
+/// Where parsed element `e` is in the text, start tag to past its end tag.
+pub fn elem_range(d: Dom, e: u64) -> (u64, u64) { (d.nodes[e].at, d.nodes[e].elem_end) }
+
+/// Element `e` and the elements below it, in document order.
+pub fn subtree_elements(d: Dom, e: u64) -> Vec<u64> {
+    let out: Vec<u64> = [e]
+    walk_elems(d, e, mut out)
+    out
+}

@@ -1,0 +1,306 @@
+[
+ {
+  "name": "dom-style-class/style/set-new",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\"/><rect id=\"s\" style=\"fill:#f00; stroke : blue ;stroke-width:2;\" x=\"0\"/><rect id=\"d\" style=\"fill:red;fill:blue;font-family:'a:b'\"/><text id=\"c\" class=\"a  b a\" x=\"0\">t</text><circle id=\"k\" r=\"1\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const o = (id) => doc.getElementById(id).outerHTML;\nconst r = doc.getElementById('a'); r.style.fill = 'red'; return [o('a'), r.style.fill]"
+  }
+ },
+ {
+  "name": "dom-style-class/style/normalize-on-write",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\"/><rect id=\"s\" style=\"fill:#f00; stroke : blue ;stroke-width:2;\" x=\"0\"/><rect id=\"d\" style=\"fill:red;fill:blue;font-family:'a:b'\"/><text id=\"c\" class=\"a  b a\" x=\"0\">t</text><circle id=\"k\" r=\"1\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const o = (id) => doc.getElementById(id).outerHTML;\nconst r = doc.getElementById('s'); const before = [r.style.fill, r.style.stroke, r.style.strokeWidth, r.style.opacity]; r.style.strokeWidth = '3'; return [before, o('s')]"
+  }
+ },
+ {
+  "name": "dom-style-class/style/remove-last",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\"/><rect id=\"s\" style=\"fill:#f00; stroke : blue ;stroke-width:2;\" x=\"0\"/><rect id=\"d\" style=\"fill:red;fill:blue;font-family:'a:b'\"/><text id=\"c\" class=\"a  b a\" x=\"0\">t</text><circle id=\"k\" r=\"1\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const o = (id) => doc.getElementById(id).outerHTML;\nconst r = doc.getElementById('a'); r.style.fill = 'red'; r.style.removeProperty('fill'); return [o('a'), r.getAttribute('style'), r.style.fill]"
+  }
+ },
+ {
+  "name": "dom-style-class/style/set-null-and-empty",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\"/><rect id=\"s\" style=\"fill:#f00; stroke : blue ;stroke-width:2;\" x=\"0\"/><rect id=\"d\" style=\"fill:red;fill:blue;font-family:'a:b'\"/><text id=\"c\" class=\"a  b a\" x=\"0\">t</text><circle id=\"k\" r=\"1\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const o = (id) => doc.getElementById(id).outerHTML;\nconst r = doc.getElementById('s'); r.style.fill = null; const a = o('s'); r.style.stroke = ''; return [a, o('s')]"
+  }
+ },
+ {
+  "name": "dom-style-class/style/set-get-remove-property",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\"/><rect id=\"s\" style=\"fill:#f00; stroke : blue ;stroke-width:2;\" x=\"0\"/><rect id=\"d\" style=\"fill:red;fill:blue;font-family:'a:b'\"/><text id=\"c\" class=\"a  b a\" x=\"0\">t</text><circle id=\"k\" r=\"1\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const o = (id) => doc.getElementById(id).outerHTML;\nconst r = doc.getElementById('s'); r.style.setProperty('stroke-width', '5'); r.style.setProperty('opacity', 0.5); const v = [r.style.getPropertyValue('stroke-width'), r.style.getPropertyValue('strokeWidth'), r.style.opacity]; r.style.removeProperty('stroke'); return [v, o('s')]"
+  }
+ },
+ {
+  "name": "dom-style-class/style/duplicates-and-colons",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\"/><rect id=\"s\" style=\"fill:#f00; stroke : blue ;stroke-width:2;\" x=\"0\"/><rect id=\"d\" style=\"fill:red;fill:blue;font-family:'a:b'\"/><text id=\"c\" class=\"a  b a\" x=\"0\">t</text><circle id=\"k\" r=\"1\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const o = (id) => doc.getElementById(id).outerHTML;\nconst r = doc.getElementById('d'); const v = [r.style.fill, r.style.fontFamily]; r.style.stroke = 'black'; return [v, o('d')]"
+  }
+ },
+ {
+  "name": "dom-style-class/style/csstext-and-assign",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\"/><rect id=\"s\" style=\"fill:#f00; stroke : blue ;stroke-width:2;\" x=\"0\"/><rect id=\"d\" style=\"fill:red;fill:blue;font-family:'a:b'\"/><text id=\"c\" class=\"a  b a\" x=\"0\">t</text><circle id=\"k\" r=\"1\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const o = (id) => doc.getElementById(id).outerHTML;\nconst r = doc.getElementById('a'); r.style.cssText = 'fill: red ; stroke:blue'; const a = [o('a'), r.style.cssText]; r.style = 'opacity:0.5'; return [a, o('a'), r.style.opacity]"
+  }
+ },
+ {
+  "name": "dom-style-class/style/attribute-changes-are-seen",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\"/><rect id=\"s\" style=\"fill:#f00; stroke : blue ;stroke-width:2;\" x=\"0\"/><rect id=\"d\" style=\"fill:red;fill:blue;font-family:'a:b'\"/><text id=\"c\" class=\"a  b a\" x=\"0\">t</text><circle id=\"k\" r=\"1\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const o = (id) => doc.getElementById(id).outerHTML;\nconst r = doc.getElementById('s'); const st = r.style; const a = st.fill; r.setAttribute('style', 'fill:green'); return [a, st.fill, r.style.fill, o('s')]"
+  }
+ },
+ {
+  "name": "dom-style-class/style/numbers-and-camel",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\"/><rect id=\"s\" style=\"fill:#f00; stroke : blue ;stroke-width:2;\" x=\"0\"/><rect id=\"d\" style=\"fill:red;fill:blue;font-family:'a:b'\"/><text id=\"c\" class=\"a  b a\" x=\"0\">t</text><circle id=\"k\" r=\"1\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const o = (id) => doc.getElementById(id).outerHTML;\nconst r = doc.getElementById('a'); r.style.opacity = 0.5; r.style.strokeDasharray = '1 2'; r.style.fontSize = '12px'; r.style.textAnchor = 'middle'; return [o('a'), typeof r.style.opacity]"
+  }
+ },
+ {
+  "name": "dom-style-class/style/unknown-name",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\"/><rect id=\"s\" style=\"fill:#f00; stroke : blue ;stroke-width:2;\" x=\"0\"/><rect id=\"d\" style=\"fill:red;fill:blue;font-family:'a:b'\"/><text id=\"c\" class=\"a  b a\" x=\"0\">t</text><circle id=\"k\" r=\"1\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const o = (id) => doc.getElementById(id).outerHTML;\nconst r = doc.getElementById('a'); r.style.fooBar = 'x'; return [o('a'), r.style.fooBar]"
+  }
+ },
+ {
+  "name": "dom-style-class/style/created-element",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\"/><rect id=\"s\" style=\"fill:#f00; stroke : blue ;stroke-width:2;\" x=\"0\"/><rect id=\"d\" style=\"fill:red;fill:blue;font-family:'a:b'\"/><text id=\"c\" class=\"a  b a\" x=\"0\">t</text><circle id=\"k\" r=\"1\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const o = (id) => doc.getElementById(id).outerHTML;\nconst e = doc.createElementNS('http://www.w3.org/2000/svg', 'rect'); e.setAttribute('x', '1'); e.style.fill = 'red'; e.setAttribute('y', '2'); return e.outerHTML"
+  }
+ },
+ {
+  "name": "dom-style-class/class/add-new",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\"/><rect id=\"s\" style=\"fill:#f00; stroke : blue ;stroke-width:2;\" x=\"0\"/><rect id=\"d\" style=\"fill:red;fill:blue;font-family:'a:b'\"/><text id=\"c\" class=\"a  b a\" x=\"0\">t</text><circle id=\"k\" r=\"1\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const o = (id) => doc.getElementById(id).outerHTML;\nconst r = doc.getElementById('a'); r.classList.add('x'); r.classList.add('y', 'x'); return [o('a'), r.classList.length, r.classList.value, r.className]"
+  }
+ },
+ {
+  "name": "dom-style-class/class/dedupe-on-write",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\"/><rect id=\"s\" style=\"fill:#f00; stroke : blue ;stroke-width:2;\" x=\"0\"/><rect id=\"d\" style=\"fill:red;fill:blue;font-family:'a:b'\"/><text id=\"c\" class=\"a  b a\" x=\"0\">t</text><circle id=\"k\" r=\"1\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const o = (id) => doc.getElementById(id).outerHTML;\nconst t = doc.getElementById('c'); const a = [t.classList.length, t.classList.contains('b'), t.classList.value]; t.classList.add('c'); return [a, o('c')]"
+  }
+ },
+ {
+  "name": "dom-style-class/class/remove-last-and-toggle",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\"/><rect id=\"s\" style=\"fill:#f00; stroke : blue ;stroke-width:2;\" x=\"0\"/><rect id=\"d\" style=\"fill:red;fill:blue;font-family:'a:b'\"/><text id=\"c\" class=\"a  b a\" x=\"0\">t</text><circle id=\"k\" r=\"1\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const o = (id) => doc.getElementById(id).outerHTML;\nconst r = doc.getElementById('k'); const v = [r.classList.toggle('x'), o('k'), r.classList.toggle('x'), o('k'), r.classList.toggle('y', true), r.classList.toggle('y', true), r.classList.toggle('z', false), o('k')]; r.classList.remove('y'); return [v, o('k'), r.getAttribute('class')]"
+  }
+ },
+ {
+  "name": "dom-style-class/class/replace-empty-iterate",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\"/><rect id=\"s\" style=\"fill:#f00; stroke : blue ;stroke-width:2;\" x=\"0\"/><rect id=\"d\" style=\"fill:red;fill:blue;font-family:'a:b'\"/><text id=\"c\" class=\"a  b a\" x=\"0\">t</text><circle id=\"k\" r=\"1\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const o = (id) => doc.getElementById(id).outerHTML;\nconst t = doc.getElementById('c'); const v = [t.classList.replace('a', 'q'), t.classList.replace('zz', 'w'), o('c')]; let err = null; try { t.classList.add('') } catch (e) { err = e.name } const items = []; t.classList.forEach((c) => items.push(c)); return [v, err, o('c'), items, Array.from(t.classList)]"
+  }
+ },
+ {
+  "name": "dom-style-class/class/attribute-changes-are-seen",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\"/><rect id=\"s\" style=\"fill:#f00; stroke : blue ;stroke-width:2;\" x=\"0\"/><rect id=\"d\" style=\"fill:red;fill:blue;font-family:'a:b'\"/><text id=\"c\" class=\"a  b a\" x=\"0\">t</text><circle id=\"k\" r=\"1\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const o = (id) => doc.getElementById(id).outerHTML;\nconst t = doc.getElementById('c'); const cl = t.classList; t.setAttribute('class', 'm n'); return [cl.contains('m'), t.classList.contains('m'), t.classList.value]"
+  }
+ }
+]

@@ -1,0 +1,112 @@
+namespace svgdom
+
+priv const T_INK_DOC: str = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"210mm\" height=\"297mm\" viewBox=\"0 0 210 297\"><g id=\"L1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" class=\"x y\" width=\"1\" height=\"1\"/><circle class=\"x\" r=\"1\"/><g><rect/></g></g><text id=\"t\">Hi <tspan>there</tspan></text></svg>"
+
+priv fn t_count(sel: str) -> u64 {
+    let d: Dom = dom_parse(T_INK_DOC) catch { _ => dom_new() }
+    let s: Vec<Selector> = parse_selector(sel) catch { _ => return 999 }
+    select(d, s).len()
+}
+
+priv fn t_bad(sel: str) -> bool { try { let _s: Vec<Selector> = parse_selector(sel)?; false } catch { _ => true } }
+
+test "meta gives user units per pixel and the origin" {
+    let d: Dom = dom_parse(T_INK_DOC) catch { _ => dom_new() }
+    let m: Meta = dom_meta(d)
+    let (ux, _uy): (f64, f64) = m.units_per_px()
+    assert(ux > 0.2645 && ux < 0.2647)
+    assert(m.items == 7)
+    let d2: Dom = dom_parse("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"800\" height=\"600\"/>") catch { _ => dom_new() }
+    let (a, b): (f64, f64) = dom_meta(d2).units_per_px()
+    assert(a == 1.0 && b == 1.0)
+}
+
+test "selectors match as 0.4.1's did" {
+    assert(t_count("rect") == 2)
+    assert(t_count(".x") == 2)
+    assert(t_count("rect.x.y") == 1)
+    assert(t_count("#a") == 1)
+    assert(t_count("g > rect") == 2)
+    assert(t_count("g rect") == 2)
+    assert(t_count("svg > rect") == 0)
+    assert(t_count("[inkscape\\:label=\"Layer 1\"]") == 1)
+    assert(t_count("[id]") == 3)
+    assert(t_count("rect, circle") == 3)
+    assert(t_count("rect + circle") == 1)
+    assert(t_count("rect:first-child") == 2)
+    assert(t_count("g:not([id])") == 1)
+    assert(t_bad("rect:hover"))
+    assert(t_bad(""))
+    assert(t_bad("rect >"))
+}
+
+test "assigned ids are unique and spliced into the text" {
+    let d: Dom = dom_parse(T_INK_DOC) catch { _ => dom_new() }
+    let targets: Vec<u64> = select(d, parse_selector("rect, circle") catch { _ => [] })
+    let out: str = name_elements(T_INK_DOC, d, targets, "")
+    let ids: Map<str, bool> = all_ids(dom_parse(out) catch { _ => dom_new() })
+    assert(ids.contains("a") && ids.contains("circle1") && ids.contains("rect1"))
+    assert(ids.len() == 5)
+    assert(out.contains("<circle id=\"circle1\" class=\"x\" r=\"1\"/>"))
+}
+
+test "presentation attributes move into style and back" {
+    let t: str = "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect id=\"a\" fill=\"#c33\" stroke=\"red\" x=\"1\"/><g id=\"g\" opacity=\"0.5\"><circle fill=\"blue\" style=\"fill:green\"/></g><rect id=\"z\" fill=\"#000\"/></svg>"
+    let r: Option<(str, Vec<Moved>)> = presentation_to_style(t, ["a", "g"]) catch { _ => .None }
+    let .Some(got) = r else { assert(false); return }
+    let out: str = got.0.clone()
+    assert(out.contains("<rect id=\"a\" style=\"fill:#c33;stroke:red\"  x=\"1\"/>"))
+    assert(out.contains("<g id=\"g\" style=\"opacity:0.5\">"))
+    assert(out.contains("<circle  style=\"fill:green\"/>"))
+    assert(out.contains("<rect id=\"z\" fill=\"#000\"/>"))
+    let again: Option<(str, Vec<Moved>)> = presentation_to_style(out, ["a"]) catch { _ => .None }
+    assert(again is .None)
+    let back: str = style_to_presentation(out, got.1) catch { _ => "" }
+    assert(back.contains("<rect id=\"a\" fill=\"#c33\" stroke=\"red\"  x=\"1\"/>"))
+    assert(back.contains("<g id=\"g\" opacity=\"0.5\">"))
+}
+
+test "outline styles lose their noise" {
+    let noise: str = "baseline-shift:baseline;display:inline;opacity:1;stop-color:#000000"
+    let text: str = "<svg xmlns=\"http://www.w3.org/2000/svg\"><path id=\"a\" style=\"${noise}\"/><g fill=\"red\"><g id=\"b\" style=\"opacity:1\"><path style=\"${noise}\"/><path style=\"${noise};fill:#000000;fill-opacity:0.5\"/></g></g><g stroke=\"red\"><path id=\"c\" style=\"fill:#f00;stroke:none\"/></g><path id=\"other\" style=\"${noise}\"/></svg>"
+    let out: str = tidy_outlines(text, ["a", "b", "c"], ["b"]) catch { _ => "" }
+    let d: Dom = dom_parse(out) catch { _ => dom_new() }
+    let seen: Vec<str> = []
+    for e in elements(d) {
+        if local_name(d, e) == "path" || attr(d, e, "id") == .Some("b") {
+            seen.push("${attr(d, e, "style") ?? "-"}|${attr(d, e, "fill") ?? "-"}|${attr(d, e, "fill-opacity") ?? "-"}")
+        }
+    }
+    assert(seen == ["fill:#000000|-|-", "-|-|-", "-|-|-", "-|#000000|0.5", "fill:#f00;stroke:none|-|-", "${noise}|-|-"])
+}
+
+test "the inspect tree has layers, labels, text and counts" {
+    let d: Dom = dom_parse(T_INK_DOC) catch { _ => dom_new() }
+    let t: Tree = tree(d, 1, 100, .None, Map.new()) catch { _ => Tree {} }
+    assert(!t.truncated)
+    let first: str = t.elements[0].encode()
+    assert(first.contains("\"id\":\"L1\""))
+    assert(first.contains("\"label\":\"Layer 1\""))
+    assert(first.contains("\"layer\":\"Layer 1\""))
+    assert(first.contains("\"child_count\":1"))
+    assert(t.elements[1].encode().contains("\"text\":\"Hi there\""))
+    let t2: Tree = tree(d, 8, 2, .None, Map.new()) catch { _ => Tree {} }
+    assert(t2.truncated)
+    assert(t2.elements.len() <= 2)
+}
+
+test "element ranges cover the end tag" {
+    let t: str = "<svg xmlns=\"http://www.w3.org/2000/svg\"><g id=\"g\"><rect/></g><circle/></svg>"
+    let d: Dom = dom_parse(t) catch { _ => dom_new() }
+    let es: Vec<u64> = elements(d)
+    let (a, b): (u64, u64) = elem_range(d, es[1])
+    assert(t[a..b] == "<g id=\"g\"><rect/></g>")
+    let (c, e): (u64, u64) = elem_range(d, es[3])
+    assert(t[c..e] == "<circle/>")
+    let (r0, r1): (u64, u64) = elem_range(d, es[0])
+    assert(r0 == 0 && r1 == t.len())
+}
+
+test "xml_escape keeps text that is not ASCII" {
+    assert(xml_escape("春 <a> & \"é\" 'x'") == "春 &lt;a&gt; &amp; &quot;é&quot; &apos;x&apos;")
+}

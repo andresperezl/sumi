@@ -1,0 +1,1002 @@
+namespace refs
+
+// What an SVG document can make Inkscape read: every reference that is not `#fragment`, `data:` or
+// a file under an allowed directory is refused. How Inkscape 1.4 reads one: `href` is a URL
+// (decoded once, cut at `?`/`#`; `..` is lexical in relative ones but follows symlinks in absolute
+// ones), `sodipodi:absref` is a plain path, and an `<image href>` naming an existing file as
+// written is that file. Anything that cannot be verified is refused, never skipped.
+
+priv const SVG_NS: str = "http://www.w3.org/2000/svg"
+priv const MAX_NESTING: u64 = 4
+priv const MAX_NESTED_BYTES: u64 = 67_108_864
+priv const MAX_ELEMENT_DEPTH: u64 = 500
+
+/// What a scan does besides reporting.
+@derive(Eq, Copy)
+pub enum Mode {
+    Check,
+    /// Relative local references are made relative to `rel_to` (a copy written elsewhere).
+    Relative,
+    /// Local images become their data; the rest as `Relative`.
+    Embed,
+    /// Every local reference becomes the path that was checked (the copy Inkscape opens).
+    Scratch,
+    /// References Inkscape wrote (relative to the scratch dir) become relative to `rel_to` when
+    /// under it, absolute otherwise.
+    FromInkscape,
+}
+
+pub struct Ctx {
+    /// Directory relative references resolve against.
+    pub base: Option<str> = .None
+    /// Resolved directories references may point into; the base is always one.
+    pub allowed: Vec<str> = []
+    pub rel_to: Option<str> = .None
+    /// FromInkscape: what the document said for the files named in the copy, by `origin_key`.
+    pub originals: Map<str, str> = Map.new()
+}
+
+pub fn Ctx.new(base: Option<str>, allowed: Vec<str>) -> Ctx needs { std.sys.Fs } {
+    let dirs: Vec<str> = []
+    let all: Vec<str> = allowed.clone()
+    if base is .Some(b) { all.push(b.clone()) }
+    for d in all {
+        let r: Result<str, std.sys.IoError> = try std.sys.Fs.resolve(d)
+        if r is .Ok(c) { if !dirs.contains(c) { dirs.push(c.clone()) } }
+    }
+    Ctx { base: base.clone(), allowed: dirs }
+}
+
+/// The directories `SUMI_SVG_ALLOWED_DIRS` adds, as the platform separates paths.
+pub fn allowed_from_env() -> Vec<str> needs { std.sys.Env } {
+    match std.sys.Env.var("SUMI_SVG_ALLOWED_DIRS") {
+        .Some(v) => { let out: Vec<str> = []; for p in std.path.split_paths(v) { if p.len() > 0 { out.push(p.clone()) } }; out },
+        .None => [],
+    }
+}
+
+priv struct Edit {
+    start: u64
+    end: u64
+    with: str
+}
+
+pub struct Scan {
+    pub offences: Vec<str> = []
+    edits: Vec<Edit> = []
+    pub originals: Map<str, str> = Map.new()
+}
+
+pub fn Scan.changed(s: Scan) -> bool { s.edits.len() > 0 }
+
+pub fn Scan.apply(s: Scan, text: str) -> str { apply_edits(text, s.edits) }
+
+priv fn apply_edits(text: str, edits: Vec<Edit>) -> str {
+    let sorted: Vec<Edit> = edits.clone()
+    sorted.sort_by_key { e => e.start }
+    let v = std.bytes.of_str(text)
+    let out: str = ""
+    let pos: u64 = 0
+    for e in sorted {
+        if e.start < pos { continue }
+        out.push(std.text.from_utf8_lossy(v.view_of()[pos..e.start]))
+        out.push(e.with)
+        pos = e.end
+    }
+    out.push(std.text.from_utf8_lossy(v.view_of()[pos..v.len()]))
+    out
+}
+
+priv fn origin_key(path: str, suffix: str, plain: bool) -> str { "${path}\u{0}${suffix}\u{0}${plain}" }
+
+pub fn scan(text: str, ctx: Ctx, mode: Mode) -> Scan needs { std.sys.Fs } {
+    let s: Scan = Scan {}
+    let visited: Vec<str> = []
+    scan_doc(text, ctx, mode, 0, mut visited, mut s, "")
+    let kept: Vec<str> = []
+    for o in s.offences { if kept.len() == 0 || kept[kept.len() - 1] != o { kept.push(o.clone()) } }
+    s.offences = kept
+    s
+}
+
+// ---- entry points for the backend
+
+/// What in `text` reaches outside the document and may not be loaded; empty when nothing does.
+pub fn check(text: str, base: Option<str>, allowed: Vec<str>) -> Vec<str> needs { std.sys.Fs } {
+    scan(text, Ctx.new(base, allowed), Mode.Check).offences
+}
+
+/// The copy Inkscape opens: every local reference names the file that was checked.
+pub struct Synced {
+    pub text: str
+    pub offences: Vec<str>
+    /// What the document said for each file, for `from_inkscape`.
+    pub originals: Map<str, str>
+}
+
+pub fn for_inkscape(text: str, base: Option<str>, allowed: Vec<str>) -> Synced needs { std.sys.Fs } {
+    let s: Scan = scan(text, Ctx.new(base, allowed), Mode.Scratch)
+    Synced { text: if s.changed() { s.apply(text) } else { text.clone() }, offences: s.offences.clone(), originals: s.originals.clone() }
+}
+
+/// Text Inkscape wrote in `scratch`, with its references put back as the document at `doc_dir` had them.
+pub fn from_inkscape(text: str, scratch: str, doc_dir: Option<str>, allowed: Vec<str>, originals: Map<str, str>) -> Result<str, Vec<str>> needs { std.sys.Fs } {
+    let ctx: Ctx = Ctx.new(.Some(scratch.clone()), allowed)
+    if doc_dir is .Some(d) {
+        let r: Result<str, std.sys.IoError> = try std.sys.Fs.resolve(d)
+        if r is .Ok(c) { if !ctx.allowed.contains(c) { ctx.allowed.push(c.clone()) } }
+    }
+    ctx.rel_to = doc_dir.clone()
+    ctx.originals = originals.clone()
+    let s: Scan = scan(text, ctx, Mode.FromInkscape)
+    if s.offences.len() > 0 { return .Err(s.offences.clone()) }
+    .Ok(if s.changed() { s.apply(text) } else { text.clone() })
+}
+
+/// `text` with relative references made to work from `to_dir` instead of `from_dir`.
+pub fn rebase(text: str, from_dir: str, to_dir: str, allowed: Vec<str>) -> str needs { std.sys.Fs } {
+    let ctx: Ctx = Ctx.new(.Some(from_dir.clone()), allowed)
+    ctx.rel_to = .Some(to_dir.clone())
+    let s: Scan = scan(text, ctx, Mode.Relative)
+    if s.changed() { s.apply(text) } else { text.clone() }
+}
+
+/// `text` with the local images it links put inside it, and other relative references made to
+/// work from `to_dir`. `from_dir` is where relative references resolve now.
+pub fn embed(text: str, from_dir: Option<str>, to_dir: str, allowed: Vec<str>) -> str needs { std.sys.Fs } {
+    let ctx: Ctx = Ctx.new(from_dir, allowed)
+    ctx.rel_to = .Some(to_dir.clone())
+    let s: Scan = scan(text, ctx, Mode.Embed)
+    if s.changed() { s.apply(text) } else { text.clone() }
+}
+
+// ---- the document
+
+priv struct Site {
+    ctx: Ctx
+    mode: Mode
+    depth: u64
+    prefix: str
+}
+
+priv enum Kind { Url, Image, Plain }
+
+priv struct Local {
+    /// Lexically normalized.
+    abs: str
+    /// The file Inkscape reads for this reference, symlinks resolved.
+    target: str
+    relative: bool
+    suffix: str
+    encoded: bool
+}
+
+priv enum Class {
+    Fine,
+    Here { l: Local },
+    Bad { why: str },
+}
+
+priv fn bad_of(why: str) -> Class { Class.Bad { why: why.clone() } }
+
+priv fn lossy(b: [u8]) -> str { std.text.from_utf8_lossy(b) }
+
+priv fn shorten(s: str, n: u64) -> str {
+    let out: str = ""
+    let k: u64 = 0
+    for c in std.text.chars(s) {
+        if k >= n { break }
+        std.text.push_char(mut out, c)
+        k += 1
+    }
+    out
+}
+
+priv fn offend(mut out: Scan, site: Site, tag: str, attr: str, value: str, why: str) {
+    out.offences.push("${site.prefix}<${tag}> ${attr}=\"${shorten(value, 120)}\": ${why}")
+}
+
+priv struct Frame {
+    local: str
+    /// Namespace prefixes this element binds (`""` is the default namespace).
+    names: Vec<(str, str)>
+}
+
+priv fn ns_of(frames: Vec<Frame>, own: Vec<(str, str)>, prefix: str) -> Option<str> {
+    if prefix == "xml" { return .Some("http://www.w3.org/XML/1998/namespace") }
+    for b in own { if b.0 == prefix { return .Some(b.1.clone()) } }
+    let i: u64 = frames.len()
+    while i > 0 {
+        i -= 1
+        for b in frames[i].names { if b.0 == prefix { return .Some(b.1.clone()) } }
+    }
+    .None
+}
+
+priv fn scan_doc(text: str, ctx: Ctx, mode: Mode, depth: u64, mut visited: Vec<str>, mut out: Scan, prefix: str) needs { std.sys.Fs } {
+    let entities: Map<str, str> = Map.new()
+    if !check_doctype(text, mut out, prefix, mut entities) { return }
+    if svgdom.not_well_formed(text) is .Some(m) {
+        out.offences.push("${prefix}document cannot be verified: ${m}")
+        return
+    }
+    let site = Site { ctx: ctx.clone(), mode, depth, prefix: prefix.clone() }
+    let skip: u64 = if text.starts_with("\u{feff}") { 3 } else { 0 }
+    let v = std.bytes.of_str(text)
+    let s = xml.Scanner.with_options(xml.Options { max_token_bytes: v.len() + 16 })
+    s.push(v.view_of()[skip..v.len()])
+    s.finish()
+    let frames: Vec<Frame> = []
+    // Text and CDATA inside <style>, gathered until other markup: where it starts and ends, and what it says.
+    let css_from: Option<u64> = .None
+    let css_to: u64 = 0
+    let css_text: str = ""
+    loop {
+        let step: xml.Step = s.next() catch {
+            _ => { out.offences.push("${prefix}document cannot be verified: the markup is not valid XML"); return },
+        }
+        let .Token { token } = step else { break }
+        let buf: [u8] = s.buffer()
+        let k: xml.TokenKind = token.kind
+        let in_style: bool = frames.len() > 0 && frames[frames.len() - 1].local == "style"
+        if in_style && (k == xml.TokenKind.Text || k == xml.TokenKind.Cdata || k == xml.TokenKind.Comment) {
+            if k != xml.TokenKind.Comment {
+                if css_from is .None { css_from = .Some(token.start + skip) }
+                css_text.push(if k == xml.TokenKind.Text { expand(token.content(buf), entities) } else { lossy(token.content(buf)) })
+            }
+            css_to = token.end + skip
+            continue
+        }
+        if css_from is .Some(from) {
+            css(mut site, mut visited, mut out, "style", "<text>", css_text, .Some((from, css_to)))
+            css_from = .None
+            css_text = ""
+        }
+        if k == xml.TokenKind.Pi {
+            if std.text.ascii_lower_str(lossy(token.qualified(buf))) == "xml-stylesheet" { pi(mut site, mut visited, mut out, lossy(token.content(buf))) }
+            continue
+        }
+        if k == xml.TokenKind.EndTag {
+            let _f: Frame = frames.pop() catch { NotFound => Frame { local: "", names: [] } }
+            continue
+        }
+        if k != xml.TokenKind.StartTag && k != xml.TokenKind.EmptyTag { continue }
+        if frames.len() + 1 > MAX_ELEMENT_DEPTH {
+            out.offences.push("${prefix}document cannot be verified: elements are nested more than ${MAX_ELEMENT_DEPTH} levels deep")
+            return
+        }
+        let own: Vec<(str, str)> = []
+        let it: xml.Attributes = token.attrs(buf)
+        loop {
+            let .Some(a) = it.next(buf) else { break }
+            let q: str = lossy(a.qualified(buf))
+            if q == "xmlns" { own.push(("", attr_value(a.raw_value(buf), entities))) }
+            else if q.starts_with("xmlns:") { own.push((q[6..q.len()].clone(), attr_value(a.raw_value(buf), entities))) }
+        }
+        let name: str = lossy(token.local(buf))
+        let el_ns: Option<str> = ns_of(frames, own, lossy(token.prefix(buf)))
+        let is_svg_a: bool = name == "a" && el_ns == .Some(SVG_NS)
+        let at: xml.Attributes = token.attrs(buf)
+        loop {
+            let .Some(a) = at.next(buf) else { break }
+            let local: str = lossy(a.local(buf))
+            let ap: str = lossy(a.prefix(buf))
+            let value: str = attr_value(a.raw_value(buf), entities)
+            let range: Option<(u64, u64)> = .Some((a.value_start + skip, a.value_end + skip))
+            if local == "base" && ap == "xml" {
+                offend(mut out, site, name, "xml:base", value, "xml:base is not supported")
+                continue
+            }
+            if local == "href" || local == "absref" || local == "src" {
+                if is_svg_a && local == "href" { continue }
+                let kind: Kind = if local == "absref" { Kind.Plain } else if local == "href" && (name == "image" || name == "feImage") { Kind.Image } else { Kind.Url }
+                reference(mut site, mut visited, mut out, name, local, value, kind, range)
+            } else if local != "d" && local != "points" && may_hold_css_ref(value) {
+                css(mut site, mut visited, mut out, name, local, value, range)
+            }
+        }
+        if k == xml.TokenKind.StartTag { frames.push(Frame { local: name, names: own }) }
+    }
+    if css_from is .Some(from) { css(mut site, mut visited, mut out, "style", "<text>", css_text, .Some((from, css_to))) }
+}
+
+/// An attribute value as XML reads it: literal tabs and line breaks are spaces (character references stay).
+priv fn attr_value(raw: [u8], entities: Map<str, str>) -> str {
+    let v: Vec<u8> = []
+    for b in raw { v.push(if b == '\t' || b == '\n' || b == '\r' { ' ' } else { b }) }
+    let ents: Map<str, str> = Map.new()
+    for k in entities.keys() {
+        let val: str = entities.lookup_str(k) ?? ""
+        ents.insert(k.clone(), val.replace("\t", " ").replace("\n", " ").replace("\r", " "))
+    }
+    expand(v.view_of(), ents)
+}
+
+/// Text as XML reads it: the document's own entities, then the predefined ones and character references.
+priv fn expand(raw: [u8], entities: Map<str, str>) -> str {
+    let t: str = lossy(raw)
+    if entities.len() == 0 || !t.contains("&") { return xml.decode(raw) }
+    let v = std.bytes.of_str(t)
+    let out: str = ""
+    let i: u64 = 0
+    let from: u64 = 0
+    while i < v.len() {
+        if v[i] == '&' {
+            let j: u64 = i + 1
+            while j < v.len() && v[j] != ';' && v[j] != '&' && j - i < 256 { j += 1 }
+            if j < v.len() && v[j] == ';' {
+                let name: str = lossy(v.view_of()[i + 1..j])
+                if entities.lookup_str(name) is .Some(val) {
+                    out.push(xml.decode(v.view_of()[from..i]))
+                    out.push(val)
+                    i = j + 1
+                    from = i
+                    continue
+                }
+            }
+        }
+        i += 1
+    }
+    out.push(xml.decode(v.view_of()[from..v.len()]))
+    out
+}
+
+priv fn pi(mut site: Site, mut visited: Vec<str>, mut out: Scan, value: str) needs { std.sys.Fs } {
+    match pi_href(value) {
+        .Some(h) => {
+            if !(classify(mut site, mut visited, h, Kind.Url) is Class.Fine) { offend(mut out, site, "xml-stylesheet", "href", h, "external stylesheet") }
+        },
+        .None => {
+            if std.text.ascii_lower_str(value).contains("href") { offend(mut out, site, "xml-stylesheet", "href", value, "unparseable stylesheet reference") }
+        },
+    }
+}
+
+priv fn reference(mut site: Site, mut visited: Vec<str>, mut out: Scan, tag: str, attr: str, value: str, kind: Kind, range: Option<(u64, u64)>) needs { std.sys.Fs } {
+    match classify(mut site, mut visited, value, kind) {
+        Class.Fine => {},
+        Class.Bad { why } => offend(mut out, site, tag, attr, value, why),
+        Class.Here { l } => {
+            if rewrite(site, mut out, l, value, kind is Kind.Plain) is .Some(new) {
+                if range is .Some(r) { if new != value { out.edits.push(Edit { start: r.0, end: r.1, with: escape(new) }) } }
+            }
+        },
+    }
+}
+
+/// CSS text in an attribute or <style>. When a reference in it is rewritten, the whole of `whole` is replaced.
+priv fn css(mut site: Site, mut visited: Vec<str>, mut out: Scan, tag: str, attr: str, text: str, whole: Option<(u64, u64)>) needs { std.sys.Fs } {
+    let escaped: bool = text.contains("\\")
+    let hits: CssHits = css_refs(text)
+    for why in hits.hard { offend(mut out, site, tag, attr, text, why) }
+    let replacements: Vec<Edit> = []
+    for r in hits.refs {
+        match classify(mut site, mut visited, r.2, Kind.Url) {
+            Class.Fine => {},
+            Class.Bad { why } => offend(mut out, site, tag, attr, r.2, why),
+            Class.Here { l } => {
+                if escaped {
+                    if l.relative || site.mode == Mode.FromInkscape { offend(mut out, site, tag, attr, r.2, "relative reference hidden by CSS escapes") }
+                } else if rewrite(site, mut out, l, r.2, false) is .Some(new) {
+                    replacements.push(Edit { start: r.0, end: r.1, with: new })
+                }
+            },
+        }
+    }
+    if replacements.len() > 0 {
+        if whole is .Some(w) { out.edits.push(Edit { start: w.0, end: w.1, with: escape(apply_edits(hits.work, replacements)) }) }
+    }
+}
+
+priv fn escape(s: str) -> str {
+    let b = std.bytes.Bytes.new()
+    xml.escape_attr(mut b, s)
+    lossy(b.view_of())
+}
+
+priv fn rewrite(site: Site, mut out: Scan, l: Local, value: str, plain: bool) -> Option<str> needs { std.sys.Fs } {
+    let path: str = match site.mode {
+        Mode.Check => return .None,
+        Mode.Scratch => {
+            if site.depth > 0 { return .None }
+            let key: str = origin_key(l.target, l.suffix, plain)
+            if !out.originals.contains(key) { out.originals.insert(key, value.clone()) }
+            let s: str = if plain { l.target.clone() } else { url_encode_path(l.target) }
+            s.push(l.suffix)
+            return .Some(s)
+        },
+        Mode.Relative | Mode.Embed => {
+            if site.mode == Mode.Embed && l.suffix.len() == 0 {
+                if data_uri_of(l.target) is .Some(uri) { return .Some(uri) }
+            }
+            if !l.relative { return .None }
+            let .Some(to) = site.ctx.rel_to else { return .None }
+            relative_path(l.abs, to)
+        },
+        Mode.FromInkscape => {
+            if site.ctx.originals.lookup_str(origin_key(l.target, l.suffix, plain)) is .Some(o) { return .Some(o.clone()) }
+            match site.ctx.rel_to {
+                .Some(b) => if std.path.is_under_in(std.path.host_flavor(), l.abs, b) && l.abs != b { std.path.relative(b, l.abs) } else { l.abs.clone() },
+                .None => l.abs.clone(),
+            }
+        },
+    }
+    let s: str = if l.encoded && !plain { percent_encode_path(path) } else { path }
+    s.push(l.suffix)
+    .Some(s)
+}
+
+priv fn has_control(s: str) -> bool {
+    for c in std.text.chars(s) { let n: u32 = c; if n < 0x20 || n == 0x7f || (n >= 0x80 && n < 0xa0) { return true } }
+    false
+}
+
+priv fn is_ascii_ws(b: u8) -> bool { b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == 0x0c }
+
+priv fn trim_ascii(s: str) -> str { std.text.trim_bytes(s, |b| is_ascii_ws(b)) }
+
+priv fn classify(mut site: Site, mut visited: Vec<str>, raw: str, kind: Kind) -> Class needs { std.sys.Fs } {
+    let r: str = trim_ascii(raw)
+    // A plain path has no fragments, schemes or trimming.
+    if kind is Kind.Plain && raw.len() > 0 {
+        if has_control(raw) { return bad_of("control character in path") }
+        return local(mut site, mut visited, raw, "", false)
+    }
+    if r.len() == 0 || r.starts_with("#") { return Class.Fine }
+    if has_control(r) { return bad_of("control character in reference") }
+    if r.contains("\\") { return bad_of("backslash in reference") }
+    // Referenced SVG files are read as they are, spaces included.
+    if site.depth > 0 && r != raw && !r.starts_with("data:") { return bad_of("spaces around a reference") }
+    if scheme_len(r) is .Some(n) {
+        let scheme: str = std.text.ascii_lower_str(r[0..n].clone())
+        if scheme == "data" { return data_uri(mut site, mut visited, r) }
+        if scheme != "file" { return bad_of("${scheme}: URLs are not allowed") }
+        let rest: str = r[n + 1..r.len()].clone()
+        let path: str = if rest.starts_with("//") {
+            let p: str = rest[2..rest.len()].clone()
+            let q: str = if p.starts_with("localhost") { p[9..p.len()].clone() } else { p }
+            if !q.starts_with("/") { return bad_of("file URL with a host") }
+            q
+        } else { rest }
+        return url(mut site, mut visited, path)
+    }
+    // Only the document itself: elsewhere Inkscape reads the reference unrewritten.
+    if kind is Kind.Image && site.depth == 0 && site.mode != Mode.FromInkscape && is_file_as_written(site.ctx.base, raw) {
+        return local(mut site, mut visited, raw, "", raw != percent_encode_path(raw))
+    }
+    url(mut site, mut visited, r)
+}
+
+priv fn decode_base64(s: str) -> Option<Vec<u8>> {
+    let v = std.bytes.of_str(s)
+    let clean: Vec<u8> = []
+    for i in 0..v.len() { if !is_ascii_ws(v[i]) { clean.push(v[i]) } }
+    let r: Result<Vec<u8>, std.Malformed> = try std.enc.base64_decode_vec_with(clean.view_of(), std.enc.Base64.Standard, std.enc.Base64Mode.Lenient)
+    match r { .Ok(b) => .Some(b), .Err(_) => .None }
+}
+
+/// The first bytes of a base64 payload: whole groups of its first `n` digits.
+priv fn base64_head(s: str, n: u64) -> Option<Vec<u8>> {
+    let v = std.bytes.of_str(s)
+    let digits: Vec<u8> = []
+    let i: u64 = 0
+    while i < v.len() && digits.len() < n {
+        if v[i] == '=' { break }
+        if !is_ascii_ws(v[i]) { digits.push(v[i]) }
+        i += 1
+    }
+    let whole: u64 = digits.len() - digits.len() % 4
+    decode_base64(lossy(digits.view_of()[0..whole]))
+}
+
+priv fn percent_decode(s: str) -> Option<Vec<u8>> {
+    let r: Result<Vec<u8>, std.Malformed> = try std.enc.percent_decode_bytes(std.bytes.of_str(s).view_of())
+    match r { .Ok(b) => .Some(b), .Err(_) => .None }
+}
+
+priv fn starts(b: Vec<u8>, with: [u8]) -> bool {
+    if b.len() < with.len() { return false }
+    for i in 0..with.len() { if b[i] != with[i] { return false } }
+    true
+}
+
+priv fn data_uri(mut site: Site, mut visited: Vec<str>, r: str) -> Class needs { std.sys.Fs } {
+    let .Some(comma) = (try r.find(",")).ok() else { return bad_of("malformed data: URI") }
+    let meta: str = std.text.ascii_lower_str(r[5..comma].clone())
+    let payload: str = r[comma + 1..r.len()].clone()
+    let b64: bool = false
+    for p in meta.split(";") { if p.trim() == "base64" { b64 = true } }
+    // The first bytes tell; only XML can carry references.
+    let cut: str = if payload.len() > 96 { std.text.from_utf8_lossy(std.bytes.of_str(payload).view_of()[0..96]) } else { payload.clone() }
+    let head: Vec<u8> = match if b64 { base64_head(payload, 128) } else { percent_decode(cut) } {
+        .Some(h) => h,
+        .None => return bad_of(if b64 { "data: URI whose base64 does not decode cannot be verified" } else { "data: URI with a malformed %-escape cannot be verified" }),
+    }
+    let first: Option<u8> = .None
+    for b in head { if !is_ascii_ws(b) { first = .Some(b); break } }
+    let looks_xml: bool = first == .Some('<') || starts(head, [0xef, 0xbb, 0xbf]) || starts(head, [0xff, 0xfe]) || starts(head, [0xfe, 0xff])
+        || starts(head, [0x1f, 0x8b]) || meta.contains("svg") || meta.contains("xml")
+    if !looks_xml { return Class.Fine }
+    if site.depth >= MAX_NESTING { return bad_of("data: URIs nested too deeply") }
+    if payload.len() > MAX_NESTED_BYTES * 2 { return bad_of("data: URI too large to verify") }
+    let bytes: Vec<u8> = match if b64 { decode_base64(payload) } else { percent_decode(payload) } {
+        .Some(b) => b,
+        .None => return bad_of(if b64 { "data: URI whose base64 does not decode cannot be verified" } else { "data: URI with a malformed %-escape cannot be verified" }),
+    }
+    if starts(bytes, [0x1f, 0x8b]) { return bad_of("compressed data: URI cannot be verified") }
+    let t: Result<str, std.Malformed> = try std.text.from_utf8(bytes)
+    let .Ok(text) = t else { return bad_of("data: URI with non-UTF-8 XML cannot be verified") }
+    let nested: Scan = Scan {}
+    let seen: Vec<str> = []
+    scan_doc(text, Ctx {}, Mode.Check, site.depth + 1, mut seen, mut nested, "inside data: URI: ")
+    if nested.offences.len() > 0 { return bad_of(nested.offences[0]) }
+    Class.Fine
+}
+
+priv fn url(mut site: Site, mut visited: Vec<str>, u: str) -> Class needs { std.sys.Fs } {
+    let v = std.bytes.of_str(u)
+    let end: u64 = 0
+    while end < v.len() && v[end] != '?' && v[end] != '#' { end += 1 }
+    let p: str = lossy(v.view_of()[0..end])
+    let suffix: str = lossy(v.view_of()[end..v.len()])
+    let .Some(b) = percent_decode(p) else { return bad_of("reference with a malformed %-escape") }
+    let d: Result<str, std.Malformed> = try std.text.from_utf8(b)
+    match d {
+        .Ok(path) => local(mut site, mut visited, path, suffix, p.contains("%")),
+        .Err(_) => bad_of("reference is not valid UTF-8"),
+    }
+}
+
+/// `p` with `.` and `..` folded; .None when `..` climbs above the root.
+priv fn normalize(p: str) -> Option<str> {
+    let parts: Vec<str> = []
+    for c in p.split("/") {
+        if c.len() == 0 || c == "." { continue }
+        if c == ".." {
+            if parts.len() == 0 { return .None }
+            let _x: str = parts.pop() catch { NotFound => "" }
+            if parts.len() == 0 { return .None }
+            continue
+        }
+        parts.push(c.clone())
+    }
+    .Some("/${std.text.join(parts, "/")}")
+}
+
+/// `p` with symlinks resolved; .None when it does not exist.
+priv fn kernel_path(p: str) -> Option<str> needs { std.sys.Fs } {
+    let ex: Result<bool, std.sys.IoError> = try std.sys.Fs.exists(p)
+    if !(ex is .Ok(true)) { return .None }
+    let r: Result<str, std.sys.IoError> = try std.sys.Fs.resolve(p)
+    match r { .Ok(c) => if (try std.sys.Fs.exists(c)).ok() == .Some(true) { .Some(c) } else { .None }, .Err(_) => .None }
+}
+
+/// `p` with the symlinks in its existing part resolved and the rest as written.
+priv fn lexical_path(p: str) -> str needs { std.sys.Fs } {
+    let r: Result<str, std.sys.IoError> = try std.sys.Fs.resolve(p)
+    match r { .Ok(c) => c, .Err(_) => p.clone() }
+}
+
+priv fn allowed_in(dirs: Vec<str>, p: str) -> bool {
+    for d in dirs { if p == d || std.path.is_under_in(std.path.host_flavor(), p, d) { return true } }
+    false
+}
+
+priv fn local(mut site: Site, mut visited: Vec<str>, path: str, suffix: str, encoded: bool) -> Class needs { std.sys.Fs } {
+    if path.contains("\u{0}") { return bad_of("invalid character in path") }
+    let relative: bool = !path.starts_with("/")
+    let joined: str = if relative {
+        // In FromInkscape mode Inkscape resolved against the scratch dir (the base).
+        match site.ctx.base {
+            .Some(b) => "${b}/${path}",
+            .None => return bad_of("relative reference but the document has no directory (save it first)"),
+        }
+    } else { path.clone() }
+    let .Some(abs) = normalize(joined) else { return bad_of("path escapes the filesystem root") }
+    let lexical: str = lexical_path(abs)
+    // `link/..` is the parent of the link's target to the kernel.
+    let kernel: Option<str> = kernel_path(joined)
+    let checked: Vec<str> = [lexical.clone()]
+    if kernel is .Some(k) { checked.push(k.clone()) }
+    for p in checked {
+        if !allowed_in(site.ctx.allowed, p) { return bad_of("outside the allowed directories") }
+        if nested_file(mut site, mut visited, p) is .Some(why) { return bad_of(why) }
+    }
+    let target: str = match kernel { .Some(k) if !relative => k.clone(), _ => lexical }
+    Class.Here { l: Local { abs, target, relative: relative || site.mode == Mode.FromInkscape, suffix: suffix.clone(), encoded } }
+}
+
+/// An allowed local SVG can reference more files: why it may not be loaded, checked by the same rules.
+priv fn nested_file(mut site: Site, mut visited: Vec<str>, p: str) -> Option<str> needs { std.sys.Fs } {
+    let st: Result<std.sys.Stat, std.sys.IoError> = try std.sys.Fs.stat(p)
+    let .Ok(meta) = st else { return .None }
+    if !(meta.kind is std.sys.FileKind.File) { return .None }
+    let name: str = std.text.ascii_lower_str(std.path.file_name(p) ?? "")
+    let hr: Result<std.bytes.Bytes, std.sys.IoError> = try std.sys.Fs.read_regular_bounded(p, MAX_NESTED_BYTES + 1)
+    let .Ok(all) = hr else { return .Some("cannot read referenced file") }
+    let n: u64 = std.num.min(all.len(), 512)
+    let head: Vec<u8> = []
+    let av: [u8] = all.view_of()
+    for i in 0..n { head.push(av[i]) }
+    let gz: bool = starts(head, [0x1f, 0x8b])
+    let first: Option<u8> = .None
+    for b in head { if !is_ascii_ws(b) { first = .Some(b); break } }
+    let looks_xml: bool = first == .Some('<') || starts(head, [0xef, 0xbb, 0xbf]) || name.ends_with(".svg") || name.ends_with(".svgz")
+    if !gz && !looks_xml { return .None }
+    if visited.contains(p) { return .None }
+    visited.push(p.clone())
+    if site.depth >= MAX_NESTING { return .Some("referenced SVG files nested too deeply") }
+    if all.len() > MAX_NESTED_BYTES { return .Some("referenced SVG file too large to verify") }
+    let bytes: Vec<u8> = if gz {
+        let d = std.compress.gzip.Decoder.with_options(std.compress.gzip.Options { max_out: MAX_NESTED_BYTES })
+        let o: Vec<u8> = []
+        let r: Result<u64, std.compress.gzip.Error> = try {
+            let _n = d.push_bounded(all.view_of(), MAX_NESTED_BYTES, mut o)?
+            d.finish(mut o)?
+        }
+        if r is .Err(e) { return .Some("referenced compressed SVG cannot be verified: ${std.text.show(e)}") }
+        o
+    } else { let o: Vec<u8> = []; let av2: [u8] = all.view_of(); for i in 0..av2.len() { o.push(av2[i]) }; o }
+    let t: Result<str, std.Malformed> = try std.text.from_utf8(bytes)
+    let .Ok(text) = t else { return .Some("referenced file is not UTF-8 XML") }
+    let nested_ctx = Ctx { base: .Some(std.path.parent(p) ?? "/"), allowed: site.ctx.allowed.clone() }
+    let nested: Scan = Scan {}
+    scan_doc(text, nested_ctx, Mode.Check, site.depth + 1, mut visited, mut nested, "inside ${p}: ")
+    if nested.offences.len() > 0 { return .Some(nested.offences[0].clone()) }
+    .None
+}
+
+// ---- DOCTYPE
+
+/// Whether the doctype lets the scan go on. An external subset is allowed only as the W3C's SVG
+/// DTD; the internal subset may hold only plain general entities (no `<`, `&` or `%` in their
+/// value), which `entities` gets. Comments in it are fine; everything else is refused.
+priv fn check_doctype(text: str, mut out: Scan, prefix: str, mut entities: Map<str, str>) -> bool {
+    let .Some(at) = (try text.find("<!DOCTYPE")).ok() else { return true }
+    let v = std.bytes.of_str(text)
+    let i: u64 = at + 9
+    // The external id: everything before `[` or `>`, outside quotes.
+    let q: u8 = 0
+    while i < v.len() {
+        let c: u8 = v[i]
+        if q != 0 { if c == q { q = 0 } }
+        else if c == '"' || c == '\'' { q = c }
+        else if c == '[' || c == '>' { break }
+        i += 1
+    }
+    let head: str = lossy(v.view_of()[at + 9..i])
+    let ok: bool = true
+    let ext: Option<u64> = match (try head.find("SYSTEM")).ok() { .Some(k) => .Some(k), .None => (try head.find("PUBLIC")).ok() }
+    if ext is .Some(k) {
+        let lits: Vec<str> = quoted_literals(head[k..head.len()].clone())
+        let system: str = if lits.len() > 0 { lits[lits.len() - 1].clone() } else { "" }
+        let public: str = if head[k..head.len()].starts_with("PUBLIC") && lits.len() > 0 { lits[0].clone() } else { "" }
+        let well_known: bool = public.starts_with("-//W3C//DTD SVG") && (system.starts_with("http://www.w3.org/") || system.starts_with("https://www.w3.org/"))
+        if !well_known {
+            out.offences.push("${prefix}DOCTYPE with an external DTD (${shorten(system, 80)})")
+            ok = false
+        }
+    }
+    if i >= v.len() || v[i] != '[' { return ok }
+    i += 1
+    loop {
+        while i < v.len() && is_ascii_ws(v[i]) { i += 1 }
+        if i >= v.len() {
+            out.offences.push("${prefix}document cannot be verified: the DOCTYPE is not closed")
+            return false
+        }
+        if v[i] == ']' { return ok }
+        let rest: str = lossy(v.view_of()[i..std.num.min(v.len(), i + 4)])
+        if rest.starts_with("<!--") {
+            let after: str = lossy(v.view_of()[i + 4..v.len()])
+            let .Some(e) = (try after.find("-->")).ok() else {
+                out.offences.push("${prefix}document cannot be verified: a comment in the DOCTYPE is not closed")
+                return false
+            }
+            i = i + 4 + e + 3
+            continue
+        }
+        let end: u64 = i + decl_end(lossy(v.view_of()[i..v.len()]))
+        let decl: str = lossy(v.view_of()[i..std.num.min(v.len(), end + 1)])
+        i = end + 1
+        if !decl.starts_with("<!ENTITY") {
+            out.offences.push("${prefix}DOCTYPE declaration ${shorten(decl, 100)} is not allowed; only <!ENTITY name \"text\"> is")
+            ok = false
+            continue
+        }
+        let words: Vec<str> = std.text.split_whitespace(decl[8..decl.len() - 1].clone())
+        if words.len() > 0 && words[0] == "%" {
+            out.offences.push("${prefix}DOCTYPE declares a parameter entity: ${shorten(decl, 100)}")
+            ok = false
+            continue
+        }
+        if words.len() > 1 && (words[1].starts_with("SYSTEM") || words[1].starts_with("PUBLIC")) {
+            out.offences.push("${prefix}DOCTYPE declares an external entity: ${shorten(decl, 100)}")
+            ok = false
+            continue
+        }
+        let lits: Vec<str> = quoted_literals(decl)
+        if words.len() < 2 || lits.len() != 1 {
+            out.offences.push("${prefix}DOCTYPE entity ${shorten(decl, 100)} is not <!ENTITY name \"text\">")
+            ok = false
+            continue
+        }
+        let val: str = lits[0].clone()
+        if val.contains("<") || val.contains("&") || val.contains("%") {
+            out.offences.push("${prefix}DOCTYPE entity ${words[0]} holds markup or references (<, & or %), which cannot be verified")
+            ok = false
+            continue
+        }
+        // The first declaration of a name is the one XML uses.
+        if !entities.contains(words[0]) { entities.insert(words[0].clone(), val) }
+    }
+}
+
+/// Where the declaration starting `s` ends: its `>` outside quotes.
+priv fn decl_end(s: str) -> u64 {
+    let v = std.bytes.of_str(s)
+    let q: u8 = 0
+    for i in 0..v.len() {
+        let c: u8 = v[i]
+        if q != 0 { if c == q { q = 0 } }
+        else if c == '"' || c == '\'' { q = c }
+        else if c == '>' { return i }
+    }
+    v.len()
+}
+
+priv fn quoted_literals(s: str) -> Vec<str> {
+    let v = std.bytes.of_str(s)
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < v.len() {
+        let c: u8 = v[i]
+        if c == '"' || c == '\'' {
+            let j: u64 = i + 1
+            while j < v.len() && v[j] != c { j += 1 }
+            if j >= v.len() { break }
+            out.push(lossy(v.view_of()[i + 1..j]))
+            i = j + 1
+            continue
+        }
+        i += 1
+    }
+    out
+}
+
+// ---- CSS. Nothing in Blood's library tokenizes CSS; this finds what Inkscape would fetch.
+
+priv fn may_hold_css_ref(v: str) -> bool {
+    if v.len() < 4 { return false }
+    let l: str = std.text.ascii_lower_str(v)
+    v.contains("\\") || l.contains("url") || l.contains("import") || l.contains("image(") || l.contains("image-set") || l.contains("src")
+}
+
+priv struct CssHits {
+    /// The text with CSS escapes decoded; `refs` index into it.
+    work: str
+    refs: Vec<(u64, u64, str)>
+    hard: Vec<str>
+}
+
+priv fn css_refs(text: str) -> CssHits {
+    let work: str = css_unescape(text)
+    let lower: str = std.text.ascii_lower_str(work)
+    let hits = CssHits { work: work.clone(), refs: [], hard: [] }
+    for f in ["image(", "image-set(", "cross-fade(", "element("] {
+        if lower.contains(f) { hits.hard.push("CSS ${f} is not allowed") }
+    }
+    let b = std.bytes.of_str(work)
+    let l = std.bytes.of_str(lower)
+    let i: u64 = 0
+    while i < b.len() {
+        if word_at(l.view_of(), i, "url(") {
+            let j: u64 = i + 4
+            while j < b.len() && is_ascii_ws(b[j]) { j += 1 }
+            let start: u64 = j
+            let end: u64 = j
+            let next: u64 = j
+            if j < b.len() && (b[j] == '"' || b[j] == '\'') {
+                let qc: u8 = b[j]
+                start = j + 1
+                end = start
+                while end < b.len() && b[end] != qc { end += 1 }
+                next = end + 1
+            } else {
+                while end < b.len() && b[end] != ')' { end += 1 }
+                next = end
+            }
+            let s2: u64 = start
+            let e2: u64 = end
+            while s2 < e2 && is_ascii_ws(b[s2]) { s2 += 1 }
+            while e2 > s2 && is_ascii_ws(b[e2 - 1]) { e2 -= 1 }
+            hits.refs.push((s2, e2, lossy(b.view_of()[s2..e2])))
+            i = std.num.max(next, i + 4)
+            continue
+        }
+        if word_at(l.view_of(), i, "@import") {
+            let j: u64 = i + 7
+            while j < b.len() && is_ascii_ws(b[j]) { j += 1 }
+            if j < b.len() && (b[j] == '"' || b[j] == '\'') {
+                let qc: u8 = b[j]
+                let s: u64 = j + 1
+                let e: u64 = s
+                while e < b.len() && b[e] != qc { e += 1 }
+                hits.refs.push((s, e, lossy(b.view_of()[s..e])))
+                i = e + 1
+                continue
+            } else if !word_at(l.view_of(), j, "url(") {
+                hits.hard.push("@import without a parseable target")
+            }
+            i = std.num.max(j, i + 7)
+            continue
+        }
+        i += 1
+    }
+    hits
+}
+
+priv fn word_at(l: [u8], i: u64, w: str) -> bool {
+    let x = std.bytes.of_str(w)
+    if i + x.len() > l.len() { return false }
+    for k in 0..x.len() { if l[i + k] != x[k] { return false } }
+    true
+}
+
+priv fn hex_val(b: u8) -> u32 {
+    if b >= '0' && b <= '9' { (b - '0').to_u32() } else if b >= 'a' && b <= 'f' { (b - 'a' + 10).to_u32() } else { (b - 'A' + 10).to_u32() }
+}
+
+/// CSS escapes decoded: `\75 rl(` is `url(`, `\(` is `(`.
+pub fn css_unescape(s: str) -> str {
+    if !s.contains("\\") { return s.clone() }
+    let v = std.bytes.of_str(s)
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < v.len() {
+        if v[i] != '\\' { out.push(v[i]); i += 1; continue }
+        i += 1
+        let h: u64 = i
+        let cp: u32 = 0
+        while i < v.len() && i - h < 6 && std.text.is_ascii_hexdigit(v[i]) { cp = cp * 16 + hex_val(v[i]); i += 1 }
+        if i == h {
+            // `\` then a newline or the end is nothing; any other character is itself.
+            if i < v.len() && v[i] != '\n' { out.push(v[i]) }
+            if i < v.len() { i += 1 }
+        } else {
+            if i < v.len() && is_ascii_ws(v[i]) { i += 1 }
+            let ok: bool = cp != 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff)
+            push_scalar(mut out, if ok { cp } else { 0xfffd })
+        }
+    }
+    lossy(out.view_of())
+}
+
+priv fn push_scalar(mut out: Vec<u8>, cp: u32) {
+    if cp < 0x80 { out.push(cp.to_u8()) }
+    else if cp < 0x800 { out.push((0xc0 | (cp >> 6)).to_u8()); out.push((0x80 | (cp & 0x3f)).to_u8()) }
+    else if cp < 0x10000 { out.push((0xe0 | (cp >> 12)).to_u8()); out.push((0x80 | ((cp >> 6) & 0x3f)).to_u8()); out.push((0x80 | (cp & 0x3f)).to_u8()) }
+    else { out.push((0xf0 | (cp >> 18)).to_u8()); out.push((0x80 | ((cp >> 12) & 0x3f)).to_u8()); out.push((0x80 | ((cp >> 6) & 0x3f)).to_u8()); out.push((0x80 | (cp & 0x3f)).to_u8()) }
+}
+
+priv fn utf8_len(b: u8) -> u64 { if b < 0x80 { 1 } else if b >= 0xf0 { 4 } else if b >= 0xe0 { 3 } else if b >= 0xc0 { 2 } else { 1 } }
+
+priv fn pi_href(value: str) -> Option<str> {
+    let l: str = std.text.ascii_lower_str(value)
+    let v = std.bytes.of_str(value)
+    let from: u64 = 0
+    loop {
+        let .Some(k) = (try l[from..l.len()].find("href")).ok() else { return .None }
+        let i: u64 = from + k + 4
+        while i < v.len() && is_ascii_ws(v[i]) { i += 1 }
+        if i < v.len() && v[i] == '=' {
+            i += 1
+            while i < v.len() && is_ascii_ws(v[i]) { i += 1 }
+            if i >= v.len() { return .None }
+            let qc: u8 = v[i]
+            if qc == '"' || qc == '\'' {
+                let j: u64 = i + 1
+                while j < v.len() && v[j] != qc { j += 1 }
+                if j >= v.len() { return .None }
+                return .Some(lossy(v.view_of()[i + 1..j]))
+            }
+        }
+        from = from + k + 4
+    }
+}
+
+// ---- paths and encodings
+
+priv fn scheme_len(r: str) -> Option<u64> {
+    let v = std.bytes.of_str(r)
+    if v.len() == 0 || !std.text.is_ascii_alpha(v[0]) { return .None }
+    for i in 1..v.len() {
+        let c: u8 = v[i]
+        if c == ':' { return .Some(i) }
+        if !(std.text.is_ascii_alnum(c) || c == '+' || c == '-' || c == '.') { return .None }
+    }
+    .None
+}
+
+priv fn is_file_as_written(base: Option<str>, raw: str) -> bool needs { std.sys.Fs } {
+    let joined: str = match base {
+        .Some(b) => if raw.starts_with("/") { raw.clone() } else { "${b}/${raw}" },
+        .None => if raw.starts_with("/") { raw.clone() } else { return false },
+    }
+    let .Some(p) = normalize(joined) else { return false }
+    let st: Result<std.sys.Stat, std.sys.IoError> = try std.sys.Fs.stat(p)
+    match st {
+        .Ok(m) => {
+            if m.kind is std.sys.FileKind.Symlink {
+                let k: Option<str> = kernel_path(p)
+                match k { .Some(t) => (try std.sys.Fs.stat(t)).ok() is .Some(s2) && s2.kind is std.sys.FileKind.File, .None => false }
+            } else { m.kind is std.sys.FileKind.File }
+        },
+        .Err(_) => false,
+    }
+}
+
+/// The file an `<image href>` names, as the scan reads it.
+pub fn image_path(base: Option<str>, href: str) -> Option<str> needs { std.sys.Fs } {
+    let join = |p: str| -> str { match base { .Some(b) => if p.starts_with("/") { p.clone() } else { "${b}/${p}" }, .None => p.clone() } }
+    if scheme_len(href) is .None && is_file_as_written(base, href) { return .Some(join(href)) }
+    let u: str = if href.starts_with("file://") { let p: str = href[7..href.len()].clone(); if p.starts_with("localhost") { p[9..p.len()].clone() } else { p } } else { href.clone() }
+    let v = std.bytes.of_str(u)
+    let end: u64 = 0
+    while end < v.len() && v[end] != '?' && v[end] != '#' { end += 1 }
+    let .Some(b) = percent_decode(lossy(v.view_of()[0..end])) else { return .None }
+    let d: Result<str, std.Malformed> = try std.text.from_utf8(b)
+    match d { .Ok(p) => .Some(join(p)), .Err(_) => .None }
+}
+
+/// Everything but unreserved characters and `/` escaped, so that Inkscape decodes it to exactly `s`.
+priv fn url_encode_path(s: str) -> str {
+    let v = std.bytes.of_str(s)
+    let out: Vec<u8> = []
+    for i in 0..v.len() {
+        let c: u8 = v[i]
+        if c >= 0x80 || std.text.is_ascii_alnum(c) || c == '-' || c == '.' || c == '_' || c == '~' || c == '/' { out.push(c) } else { push_hex(mut out, c) }
+    }
+    lossy(out.view_of())
+}
+
+priv fn push_hex(mut out: Vec<u8>, c: u8) {
+    let x = std.bytes.of_str("0123456789ABCDEF")
+    out.push('%')
+    out.push(x[(c / 16).to_u64()])
+    out.push(x[(c % 16).to_u64()])
+}
+
+/// The characters a URL reference cannot hold as they are.
+priv fn percent_encode_path(s: str) -> str {
+    let v = std.bytes.of_str(s)
+    let out: Vec<u8> = []
+    for i in 0..v.len() {
+        let c: u8 = v[i]
+        if c == ' ' || c == '%' || c == '#' || c == '?' || c == '"' || c == '<' || c == '>' || c == '(' || c == ')' || c == '\'' { push_hex(mut out, c) } else { out.push(c) }
+    }
+    lossy(out.view_of())
+}
+
+/// `file` as seen from the directory `from`. Symlinked directories are resolved, because `..` is
+/// taken from where they really are.
+priv fn relative_path(file: str, from: str) -> str needs { std.sys.Fs } {
+    let real_from: str = lexical_path(from)
+    let dir: str = std.path.parent(file) ?? "/"
+    let name: str = std.path.file_name(file) ?? ""
+    let real_file: str = std.path.join(lexical_path(dir), name)
+    std.path.relative(real_from, real_file)
+}
+
+priv fn data_uri_of(file: str) -> Option<str> needs { std.sys.Fs } {
+    let r: Result<std.bytes.Bytes, std.sys.IoError> = try std.sys.Fs.read_regular_bounded(file, MAX_NESTED_BYTES)
+    let .Ok(data) = r else { return .None }
+    let data: [u8] = data.view_of()
+    if data.len() < 12 { return .None }
+    let kind: str = if data[0] == 0x89 && data[1] == 'P' && data[2] == 'N' && data[3] == 'G' { "png" }
+        else if data[0] == 0xff && data[1] == 0xd8 && data[2] == 0xff { "jpeg" }
+        else if data[0] == 'G' && data[1] == 'I' && data[2] == 'F' && data[3] == '8' { "gif" }
+        else if data[0] == 'R' && data[1] == 'I' && data[2] == 'F' && data[3] == 'F' && data[8] == 'W' && data[9] == 'E' && data[10] == 'B' && data[11] == 'P' { "webp" }
+        else { return .None }
+    .Some("data:image/${kind};base64,${std.enc.base64_str(data, std.enc.Base64.Standard)}")
+}

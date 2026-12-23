@@ -1,0 +1,154 @@
+namespace svgdom
+
+/// The size of a document as its root element states it.
+pub struct Meta {
+    pub view_box: [f64; 4]
+    pub has_view_box: bool
+    pub width_px: f64
+    pub height_px: f64
+    pub width_attr: Option<str>
+    pub height_attr: Option<str>
+    /// Elements below the root.
+    pub items: u64
+}
+
+/// Size in user units: the viewBox's when there is one.
+pub fn Meta.user_size(m: Meta) -> (f64, f64) {
+    if m.has_view_box { (m.view_box[2], m.view_box[3]) } else { (m.width_px, m.height_px) }
+}
+
+priv fn num_of(s: str) -> Option<f64> { try { .Some(std.num.parse_f64(s)?) } catch { std.Malformed { .. } => .None } }
+
+priv fn is_num_char(c: u8) -> bool { (c >= '0' && c <= '9') || c == '.' || c == '+' || c == '-' }
+
+/// `12.5mm` → (12.5, "mm"); the unit lower-cased, without surrounding space.
+pub fn parse_length(s: str) -> Option<(f64, str)> {
+    let t: str = std.text.trim(s)
+    let b: Vec<u8> = std.bytes.of_str(t)
+    let end: u64 = b.len()
+    for i in 0..b.len() {
+        let c: u8 = b[i]
+        if is_num_char(c) { continue }
+        if (c == 'e' || c == 'E') && i + 1 < b.len() && ((b[i + 1] >= '0' && b[i + 1] <= '9') || b[i + 1] == '-' || b[i + 1] == '+') { continue }
+        end = i
+        break
+    }
+    let .Some(n) = num_of(t[0..end].clone()) else { return .None }
+    if !n.is_finite() { return .None }
+    .Some((n, std.text.ascii_lower_str(std.text.trim(t[end..t.len()].clone()))))
+}
+
+/// CSS pixels in one `unit`.
+pub fn unit_to_px(unit: str) -> Option<f64> {
+    match unit {
+        "" | "px" => .Some(1.0),
+        "mm" => .Some(96.0 / 25.4),
+        "cm" => .Some(96.0 / 2.54),
+        "q" => .Some(96.0 / 101.6),
+        "in" => .Some(96.0),
+        "pt" => .Some(96.0 / 72.0),
+        "pc" => .Some(16.0),
+        "em" => .Some(16.0),
+        "ex" => .Some(8.0),
+        _ => .None,
+    }
+}
+
+priv fn root_element(d: Dom) -> u64 {
+    if d.nodes.len() == 0 { return NONE }
+    for k in d.nodes[0].kids {
+        if d.nodes[k].kind == ELEMENT { return k }
+    }
+    NONE
+}
+
+priv fn root_attr(d: Dom, root: u64, name: str) -> Option<str> {
+    if root == NONE { return .None }
+    match attr_of(d, root, name) { .Some(a) => .Some(d.nodes[root].avals[a].clone()), .None => .None }
+}
+
+pub fn dom_meta(d: Dom) -> Meta {
+    let root: u64 = root_element(d)
+    let vb: Option<[f64; 4]> = .None
+    if root_attr(d, root, "viewBox") is .Some(v) {
+        let nums: Vec<f64> = []
+        let bad: bool = false
+        for part in std.text.split(std.text.replace(std.text.replace(std.text.replace(std.text.replace(v, ",", " "), "\t", " "), "\n", " "), "\r", " "), " ") {
+            if part.len() == 0 { continue }
+            match num_of(part) { .Some(n) => nums.push(n), .None => { bad = true } }
+        }
+        if !bad && nums.len() == 4 && nums[2] > 0.0 && nums[3] > 0.0 { vb = .Some([nums[0], nums[1], nums[2], nums[3]]) }
+    }
+    let (wf, hf): (f64, f64) = match vb { .Some(v) => (v[2], v[3]), .None => (100.0, 100.0) }
+    let width_px: f64 = dim(root_attr(d, root, "width"), wf)
+    let height_px: f64 = dim(root_attr(d, root, "height"), hf)
+    let es: Vec<u64> = []
+    if root != NONE { walk_elems(d, root, mut es) }
+    Meta {
+        view_box: vb ?? [0.0, 0.0, width_px, height_px],
+        has_view_box: vb is .Some(_),
+        width_px,
+        height_px,
+        width_attr: root_attr(d, root, "width"),
+        height_attr: root_attr(d, root, "height"),
+        items: es.len(),
+    }
+}
+
+priv fn dim(attr: Option<str>, fallback: f64) -> f64 {
+    let .Some(a) = attr else { return fallback }
+    let .Some((n, u)) = parse_length(a) else { return fallback }
+    let .Some(f) = unit_to_px(u) else { return fallback }
+    let v: f64 = n * f
+    if v > 0.0 { v } else { fallback }
+}
+
+/// The unit a user unit stands for: "mm" for `width="297mm"` with a viewBox 297 wide, else "px".
+pub fn page_unit(width_attr: Option<str>, user_width: f64) -> str {
+    let attr: str = std.text.trim(width_attr ?? "")
+    for u in ["mm", "cm", "in", "pt", "pc"] {
+        if !attr.ends_with(u) { continue }
+        let .Some(n) = num_of(std.text.trim(attr[0..(attr.len() - u.len())].clone())) else { continue }
+        let scale: f64 = if n.abs() > 1.0 { n.abs() } else { 1.0 }
+        if (n - user_width).abs() < 0.000001 * scale { return u.clone() }
+    }
+    "px"
+}
+
+/// A whole number without a fraction, else the shortest text that reads back as `n`.
+pub fn fmt_num(n: f64) -> str {
+    if n.trunc() == n && n.abs() < 1e15 { return std.text.show(n.to_i64()) }
+    std.text.show(n)
+}
+
+priv fn size_ok(v: f64) -> bool { v.is_finite() && v > 0.0 && v <= 10000000.0 }
+
+priv fn valid_css_color(s: str) -> bool {
+    if s.len() == 0 || s.len() > 64 { return false }
+    for c in std.bytes.of_str(s) {
+        let ok: bool = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '#' || c == '(' || c == ')' || c == ',' || c == '.' || c == '%' || c == ' ' || c == '/' || c == '-'
+        if !ok { return false }
+    }
+    true
+}
+
+/// The text of a new, empty document; the error says which value is wrong.
+pub fn blank_document(width: f64, height: f64, units: Option<str>, background: Option<str>) -> Result<str, str> {
+    if !size_ok(width) || !size_ok(height) { return .Err("width and height must be positive numbers") }
+    let unit: str = units ?? "px"
+    if unit != "px" && unit != "mm" && unit != "cm" && unit != "in" && unit != "pt" && unit != "pc" { return .Err("unknown unit '${unit}' (px, mm, cm, in, pt, pc)") }
+    let w: str = fmt_num(width)
+    let h: str = fmt_num(height)
+    let suffix: str = if unit == "px" { "" } else { unit.clone() }
+    let body: str = ""
+    match background {
+        .None => {},
+        .Some(c) => {
+            if c != "transparent" && c != "none" {
+                if !valid_css_color(c) { return .Err("'${c}' is not a CSS colour") }
+                body = "\n  <rect id=\"background\" x=\"0\" y=\"0\" width=\"${w}\" height=\"${h}\" fill=\"${c}\"/>"
+            }
+        },
+    }
+    .Ok("<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" xmlns:sodipodi=\"http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd\" width=\"${w}${suffix}\" height=\"${h}${suffix}\" viewBox=\"0 0 ${w} ${h}\">${body}\n</svg>\n")
+}
