@@ -1,0 +1,65 @@
+--- a/src/builtin/array.blood
++++ b/src/builtin/array.blood
+@@ -456,6 +456,8 @@
+         return true
+     }
+     if i > 4294967295u64 { return false }
++    // A sparse element is a property: fill or map over a large array must reach the heap limit.
++    if !bi_arr_charge(mut vm, HEAP_PROPERTY_BYTES) { return false }
+     ops_set_elem(mut vm, s, val_u32(i.to_u32()), v)
+ }
+ 
+@@ -1604,6 +1606,23 @@
+ }
+ 
+ /// `fill(value, start, end)`.
++/// `new Array(n).fill(v)`: a sparse array that holds no element yet, filled over its whole length, becomes
++/// dense, so it costs an element each rather than a property and its index string each.
++priv fn bi_arr_fill_densify(mut vm: Vm, s: Slot, len: u64, value: Slot) -> bool {
++    if !val_is_obj(s) { return false }
++    let id: u32 = val_as_id(s)
++    let at: u64 = id.to_u64()
++    if vm.heap.objs[at].kind != KIND_ARRAY { return false }
++    if (vm.heap.objs[at].flags & OBJ_SPARSE) == 0u8 { return false }
++    if vm.heap.objs[at].props.len() != 1u64 || len > vm.limits.max_array_length { return false }
++    if ops_arr_len(vm, id) != len { return false }
++    if obj_delete_prop(mut vm.heap, id, ATOM_LENGTH, false) != 1i32 { return false }
++    let p: u64 = bi_arr_payload(vm, s)
++    vm.heap.arrays[p] = Vec.filled<Slot>(len, value)
++    vm.heap.objs[at].flags = vm.heap.objs[at].flags & (0xffu8 ^ OBJ_SPARSE)
++    true
++}
++
+ priv fn bi_arr_fill(mut vm: Vm, this_val: Slot, args: Vec<Slot>) -> Slot needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
+     if bi_arr_check_writable(mut vm, this_val, false, 0i64) { return SLOT_UNDEF }
+     // An array-like receiver's length, conversions and writes run user code, which collects while
+@@ -1661,6 +1680,12 @@
+         bi_arr_drop(mut vm, this_val, keep_recv)
+         return this_val
+     }
++    if begin == 0u64 && stop == live && bi_arr_fill_densify(mut vm, this_val, stop, value) {
++        // The array grew at once, past what the meter was charged: measure it while it is still held.
++        let ok: bool = !vm.limits.has_max_heap_bytes || vm_check_heap_limit(mut vm)
++        bi_arr_drop(mut vm, this_val, keep_recv)
++        return if ok { this_val } else { SLOT_UNDEF }
++    }
+     let k: u64 = 0
+     while begin + k < stop {
+         if (k & 63u64) == 0u64 && !vm_check_limits(mut vm, 256u64) {
+--- a/src/vm/gc.blood
++++ b/src/vm/gc.blood
+@@ -199,10 +199,12 @@
+         let color: u8 = marks.colors[oid]
+         if color != GC_GREY && color != GC_BLACK { continue }
+         let flags: u8 = heap.objs[oid].flags
+-        if (flags & OBJ_BUILTIN) != 0u8 { continue }
++        let kind: u8 = heap.objs[oid].kind
++        // Past the watermark an array carries OBJ_BUILTIN only while an array built-in holds it: it is
++        // the script's data, and the elements fill or map are writing into it must count.
++        if (flags & OBJ_BUILTIN) != 0u8 && kind != KIND_ARRAY { continue }
+         total += HEAP_OBJECT_BYTES
+         total += heap.objs[oid].props.len() * HEAP_PROPERTY_BYTES
+-        let kind: u8 = heap.objs[oid].kind
+         let payload: u64 = heap.objs[oid].payload.to_u64()
+         total += gc_kind_bytes(heap, kind, payload, mut counted)
+     }

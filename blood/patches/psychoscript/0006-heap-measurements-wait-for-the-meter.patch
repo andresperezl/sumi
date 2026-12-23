@@ -1,0 +1,79 @@
+--- a/src/vm.blood
++++ b/src/vm.blood
+@@ -3931,9 +3931,24 @@ priv fn vm_str_concat_checked(mut vm: Vm, a: u32, b: u32) -> Option<u32> needs {
+     .Some(joined)
+ }
+ 
++/// The object count the meter paces by (sumi fix). With a `maxHeapBytes` budget it is the live
++/// objects, because an allocation that refills a freed slot leaves the arena length as it was and is
++/// not charged: counting the length, a script that churns garbage could grow its live heap
++/// unmeasured. Without a budget the arena length, as upstream.
++priv fn vm_meter_objs(vm: Vm) -> u64 {
++    if !vm.limits.has_max_heap_bytes { return vm.heap.objs.len() }
++    let n: u64 = vm.heap.objs.len()
++    let free: u64 = vm.heap.free_objs.len()
++    if free < n { n - free } else { 0u64 }
++}
++
++/// Whether the meter says the heap grew enough since the last measurement to be measured again.
++@inline
++priv fn vm_heap_measure_due(vm: Vm) -> bool { gc_meter_needs_measure(vm.meter, vm_meter_objs(vm), vm.strs.entries.len()) }
++
+ /// Collects when the meter says the heap grew enough to be worth a walk.
+ priv fn vm_gc_if_needed(mut vm: Vm) {
+-    if !gc_meter_needs_measure(vm.meter, vm.heap.objs.len(), vm.strs.entries.len()) {
++    if !gc_meter_needs_measure(vm.meter, vm_meter_objs(vm), vm.strs.entries.len()) {
+         return
+     }
+     let roots: Vec<Slot> = vm_collect_roots(vm)
+@@ -3956,7 +3971,7 @@ priv fn vm_gc_if_needed(mut vm: Vm) {
+     let queued: u64 = vm_job_queue_bytes(vm)
+     let lbytes: u64 = if vm.labels.live { vm.labels.table.bytes } else { 0u64 }
+     let measured: u64 = gc_measure_bytes(vm.heap, vm.strs, vm.cells, again, vm.log_bytes + queued + lbytes)
+-    let over: bool = gc_meter_record(mut vm.meter, measured, vm.heap.objs.len(), vm.strs.entries.len())
++    let over: bool = gc_meter_record(mut vm.meter, measured, vm_meter_objs(vm), vm.strs.entries.len())
+     if over {
+         vm_set_heap_fatal(mut vm)
+     }
+@@ -3991,9 +4006,12 @@ priv fn vm_budget_point_slow(mut vm: Vm) -> bool needs { std.sys.Clock } {
+ 
+ /// Final rooted heap-limit check for a single-call builtin returning `val`: pushes `val` as a
+ /// temporary root, measures the reachable heap if due (or enforces `max_heap_bytes`), and pops it.
++/// Measured only when the meter says so (sumi fix): a walk on every call made `for...in`, spread
++/// and `Object.assign` cost the whole live heap each, quadratic in a loop that builds data.
+ priv fn vm_heap_point_slot(mut vm: Vm, val: Slot) -> bool {
+     if !vm.limits.has_max_heap_bytes { return true }
+     if vm.has_fatal { return false }
++    if !vm_heap_measure_due(vm) { return true }
+     let mark: u64 = vm.stack.len()
+     vm.stack.push(val)
+     let ok: bool = vm_check_heap_limit(mut vm)
+@@ -4011,7 +4029,7 @@ priv fn vm_check_heap_limit(mut vm: Vm) -> bool {
+     let log_bytes: u64 = vm.log_bytes + queued + lbytes
+     let roots: Vec<Slot> = vm_collect_roots(vm)
+     let measured: u64 = gc_measure_bytes(vm.heap, vm.strs, vm.cells, roots, log_bytes)
+-    let over: bool = gc_meter_record(mut vm.meter, measured, vm.heap.objs.len(), vm.strs.entries.len())
++    let over: bool = gc_meter_record(mut vm.meter, measured, vm_meter_objs(vm), vm.strs.entries.len())
+     if over || measured > vm.limits.max_heap_bytes {
+         vm_set_heap_fatal(mut vm)
+         return false
+@@ -5031,7 +5049,9 @@ priv fn vm_exec_loop(mut vm: Vm, stop: u64) needs { ps.Host, ps.Secrets, ps.OsAb
+             let round: u64 = vm.steps >> 16u64
+             if round != heap_round {
+                 heap_round = round
+-                if !vm_check_heap_limit(mut vm) {
++                // Only when the meter says so (sumi fix): a walk every 65,536 steps was quadratic
++                // in a script that keeps what it builds.
++                if vm.limits.has_max_heap_bytes && vm_heap_measure_due(vm) && !vm_check_heap_limit(mut vm) {
+                     fuel = fuel_batch
+                     break
+                 }
+@@ -8193,7 +8213,7 @@ priv fn vm_exec_loop(mut vm: Vm, stop: u64) needs { ps.Host, ps.Secrets, ps.OsAb
+         if !vm.has_fatal {
+             vm_gc_if_needed(mut vm)
+         }
+-        if !vm.has_fatal && (vm.steps >> 16u64) != heap_round {
++        if !vm.has_fatal && (vm.steps >> 16u64) != heap_round && vm.limits.has_max_heap_bytes && vm_heap_measure_due(vm) {
+             let _: bool = vm_check_heap_limit(mut vm)
+         }
+     }

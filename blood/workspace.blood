@@ -1,0 +1,3 @@
+Workspace {
+    members: ["sumi", "conform", "svgdom", "refs", "e2e", "vendor/psychoscript"]
+}

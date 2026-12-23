@@ -1,0 +1,190 @@
+--- a/src/vm.blood
++++ b/src/vm.blood
+@@ -3889,8 +3889,31 @@
+     .Some(str_slice_utf16(mut vm.strs, id, lo, end))
+ }
+ 
++/// A join this long has the limits looked at right after it (sumi fix: a run of 85 ms joins
++/// otherwise waited 4096 instructions, minutes, for its deadline or stop).
++priv const LARGE_JOIN_UNITS: u64 = 1_048_576u64
++
++/// Whether `a` with an integer's digits appended fits `MAX_STRING_LEN`.
++priv fn vm_join_int_fits(vm: Vm, a: u32) -> bool { str_len_utf16(vm.strs, a) + 12u64 <= MAX_STRING_LEN }
++
++/// The dispatch loop's fuel after `joined` = `a` ++ something: one instruction per 4096 code units
++/// copied, so the clock and stop flag are read within a batch of bytes as well as of instructions.
++/// An append in place onto `a`'s buffer copied only the right side.
++priv fn vm_join_fuel(vm: Vm, fuel: u32, a: u32, joined: u32) -> u32 {
++    let lj: u64 = str_len_utf16(vm.strs, joined)
++    if lj <= 65536u64 { return fuel }
++    let ai: u64 = a.to_u64()
++    let oi: u64 = joined.to_u64()
++    let copied: u64 = if ai < vm.strs.grow_refs.len() && oi < vm.strs.grow_refs.len() && vm.strs.grow_refs[ai].buf_id != STR_NO_GROW
++        && vm.strs.grow_refs[ai].buf_id != vm.strs.arena_id && vm.strs.grow_refs[ai].buf_id == vm.strs.grow_refs[oi].buf_id {
++        lj - str_len_utf16(vm.strs, a)
++    } else { lj }
++    let c: u64 = copied >> 12
++    if c >= fuel.to_u64() { 1u32 } else { fuel - c.to_u32() }
++}
++
+ /// Concatenates `a` and `b` with `MAX_STRING_LEN`, `max_strings`, and `max_heap_bytes` checks.
+-priv fn vm_str_concat_checked(mut vm: Vm, a: u32, b: u32) -> Option<u32> {
++priv fn vm_str_concat_checked(mut vm: Vm, a: u32, b: u32) -> Option<u32> needs { std.sys.Clock } {
+     let la: u64 = str_len_utf16(vm.strs, a)
+     let lb: u64 = str_len_utf16(vm.strs, b)
+     if la + lb > MAX_STRING_LEN {
+@@ -3903,7 +3926,9 @@
+     if vm.limits.has_max_heap_bytes {
+         gc_meter_charge(mut vm.meter, STRING_BYTES + la + lb)
+     }
+-    .Some(str_concat(mut vm.strs, a, b))
++    let joined: u32 = str_concat(mut vm.strs, a, b)
++    if la + lb > LARGE_JOIN_UNITS && !vm_check_limits(mut vm, 0u64) { return .None }
++    .Some(joined)
+ }
+ 
+ /// Collects when the meter says the heap grew enough to be worth a walk.
+@@ -5413,11 +5438,16 @@
+                 if !vm.limits.has_max_heap_bytes && !vm.limits.has_max_strings && val_is_str(lhs) {
+                     if val_is_str(rhs) {
+                         let joined: u32 = str_concat(mut vm.strs, val_as_id(lhs), val_as_id(rhs))
+-                        vm.stack[n - 2u64] = val_str(joined)
+-                        vm.stack.truncate(n - 1u64)
+-                        continue
++                        // Past MAX_STRING_LEN the cold path throws instead of keeping the cut string.
++                        if !vm.strs.overlong {
++                            fuel = vm_join_fuel(vm, fuel, val_as_id(lhs), joined)
++                            vm.stack[n - 2u64] = val_str(joined)
++                            vm.stack.truncate(n - 1u64)
++                            continue
++                        }
++                        vm.strs.overlong = false
+                     }
+-                    if vm_val_is_num(rhs) {
++                    if vm_val_is_num(rhs) && vm_join_int_fits(vm, val_as_id(lhs)) {
+                         let x: f64 = vm_val_as_num(rhs)
+                         if x >= -2147483648.0f64 && x <= 2147483647.0f64 && x.trunc() == x {
+                             let joined: u32 = str_concat_str_i64(mut vm.strs, val_as_id(lhs), x.to_i64())
+@@ -5578,11 +5608,15 @@
+                     // cold path so the heap meter accounts for every concatenated grow buffer.
+                     if !vm.limits.has_max_strings && val_is_str(lhs) && val_is_str(rhs) {
+                         let joined: u32 = str_concat(mut vm.strs, val_as_id(lhs), val_as_id(rhs))
+-                        vm.stack[n - 2u64] = val_str(joined)
+-                        vm.stack.truncate(n - 1u64)
+-                        continue
++                        if !vm.strs.overlong {
++                            fuel = vm_join_fuel(vm, fuel, val_as_id(lhs), joined)
++                            vm.stack[n - 2u64] = val_str(joined)
++                            vm.stack.truncate(n - 1u64)
++                            continue
++                        }
++                        vm.strs.overlong = false
+                     }
+-                    if !vm.limits.has_max_strings && val_is_str(lhs) && vm_val_is_num(rhs) {
++                    if !vm.limits.has_max_strings && val_is_str(lhs) && vm_val_is_num(rhs) && vm_join_int_fits(vm, val_as_id(lhs)) {
+                         let x: f64 = vm_val_as_num(rhs)
+                         if x >= -2147483648.0f64 && x <= 2147483647.0f64 && x.trunc() == x {
+                             let joined: u32 = str_concat_str_i64(mut vm.strs, val_as_id(lhs), x.to_i64())
+@@ -6108,10 +6142,15 @@
+                 }
+                 if !vm.limits.has_max_heap_bytes && !vm.limits.has_max_strings && val_is_str(cur) {
+                     if val_is_str(rhs) {
+-                        vm.stack[slot] = val_str(str_concat(mut vm.strs, val_as_id(cur), val_as_id(rhs)))
+-                        continue
++                        let joined: u32 = str_concat(mut vm.strs, val_as_id(cur), val_as_id(rhs))
++                        if !vm.strs.overlong {
++                            fuel = vm_join_fuel(vm, fuel, val_as_id(cur), joined)
++                            vm.stack[slot] = val_str(joined)
++                            continue
++                        }
++                        vm.strs.overlong = false
+                     }
+-                    if vm_val_is_num(rhs) {
++                    if vm_val_is_num(rhs) && vm_join_int_fits(vm, val_as_id(cur)) {
+                         let x: f64 = vm_val_as_num(rhs)
+                         if x >= -2147483648.0f64 && x <= 2147483647.0f64 && x.trunc() == x {
+                             vm.stack[slot] = val_str(str_concat_str_i64(mut vm.strs, val_as_id(cur), x.to_i64()))
+@@ -6520,11 +6559,15 @@
+                         } else {
+                             str_concat(mut vm.strs, val_as_id(cur), val_as_id(rhs))
+                         }
+-                        vm.stack[slot] = val_str(joined)
+-                        vm.stack.truncate(n - 1u64)
+-                        continue
++                        if !vm.strs.overlong {
++                            fuel = vm_join_fuel(vm, fuel, val_as_id(cur), joined)
++                            vm.stack[slot] = val_str(joined)
++                            vm.stack.truncate(n - 1u64)
++                            continue
++                        }
++                        vm.strs.overlong = false
+                     }
+-                    if !vm.limits.has_max_heap_bytes && !vm.limits.has_max_strings && val_is_str(cur) && vm_val_is_num(rhs) {
++                    if !vm.limits.has_max_heap_bytes && !vm.limits.has_max_strings && val_is_str(cur) && vm_val_is_num(rhs) && vm_join_int_fits(vm, val_as_id(cur)) {
+                         let x: f64 = vm_val_as_num(rhs)
+                         if x >= -2147483648.0f64 && x <= 2147483647.0f64 && x.trunc() == x {
+                             let joined: u32 = str_concat_str_i64(mut vm.strs, val_as_id(cur), x.to_i64())
+--- a/src/vm/ops.blood
++++ b/src/vm/ops.blood
+@@ -1433,8 +1433,15 @@
+                 if vm.has_fatal { return .None }
+             }
+         }
++        let units: u64 = str_len_utf16(vm.strs, ia) + str_len_utf16(vm.strs, ib)
++        if units > MAX_STRING_LEN {
++            vm_throw_range(mut vm, "Invalid string length")
++            return .None
++        }
+         if !vm_check_str_limit(mut vm) { return .None }
+-        return .Some(val_str(str_concat(mut vm.strs, ia, ib)))
++        let joined: u32 = str_concat(mut vm.strs, ia, ib)
++        if units > LARGE_JOIN_UNITS && !vm_check_limits(mut vm, 0u64) { return .None }
++        return .Some(val_str(joined))
+     }
+     // A string plus an integer in the i32 range appends its digits where the string already lives,
+     // so the result takes no formatter and no second text allocation.
+@@ -1443,7 +1450,7 @@
+         if x >= -2147483648.0 && x <= 2147483647.0 && x.trunc() == x {
+             let ia: u32 = val_as_id(a)
+             // The digits appended are 12 bytes at most: a sign, an i32's ten digits and slack.
+-            if !vm.limits.has_max_heap_bytes || str_len_utf16(vm.strs, ia) + 12u64 <= vm.limits.max_heap_bytes {
++            if (!vm.limits.has_max_heap_bytes || str_len_utf16(vm.strs, ia) + 12u64 <= vm.limits.max_heap_bytes) && vm_join_int_fits(vm, ia) {
+                 if !vm_check_str_limit(mut vm) { return .None }
+                 if vm.limits.has_max_heap_bytes {
+                     if gc_meter_charge(mut vm.meter, STRING_BYTES + 12u64) {
+@@ -1493,8 +1500,15 @@
+                 if vm.has_fatal { return .None }
+             }
+         }
++        let units: u64 = str_len_utf16(vm.strs, ia) + str_len_utf16(vm.strs, ib)
++        if units > MAX_STRING_LEN {
++            vm_throw_range(mut vm, "Invalid string length")
++            return .None
++        }
+         if !vm_check_str_limit(mut vm) { return .None }
+-        return .Some(val_str(str_concat(mut vm.strs, ia, ib)))
++        let joined: u32 = str_concat(mut vm.strs, ia, ib)
++        if units > LARGE_JOIN_UNITS && !vm_check_limits(mut vm, 0u64) { return .None }
++        return .Some(val_str(joined))
+     }
+     let na: Option<Slot> = ops_to_numeric(mut vm, x)
+     if na is .None { return .None }
+--- a/src/strings.blood
++++ b/src/strings.blood
+@@ -129,6 +129,8 @@
+     grow_free: Vec<u32>,
+     /// The shared block small concatenations append to, or `STR_NO_GROW` before the first one.
+     arena_id: u32,
++    /// Set by a concatenation that was cut to `MAX_STRING_LEN`, for a caller that throws instead.
++    overlong: bool = false,
+ 
+     /// The id of the one-character string for each ASCII byte, filled in on first use so the atom
+     /// table stays the `ATOM_BASE_COUNT` entries the rest of the runtime indexes.
+@@ -601,6 +603,7 @@
+     if ascii && la + lb <= MAX_STRING_LEN {
+         return str_concat_ascii(mut tbl, a, b, la, lb)
+     }
++    if la + lb > MAX_STRING_LEN { tbl.overlong = true }
+     let units: Vec<u16> = str_units_concat(tbl, a, b, la + lb)
+     if ascii || units.len() > MAX_STRING_LEN {
+         return str_alloc_utf16(mut tbl, move units)

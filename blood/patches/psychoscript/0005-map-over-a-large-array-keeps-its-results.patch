@@ -1,0 +1,57 @@
+--- a/src/builtin/array.blood
++++ b/src/builtin/array.blood
+@@ -501,6 +501,22 @@
+ 
+ /// A fresh array of `n` holes: dense up to 65,536 elements, sparse above that so large
+ /// `max_array_length` (up to 2^30) stays O(1) memory until elements are actually materialized.
++/// A fresh dense array of `n` holes, whatever `n`: for a result whose every index will be written,
++/// such as `map` over a dense array. It is measured at once, as it is already as large as it will be.
++priv fn bi_arr_new_dense_len(mut vm: Vm, n: u64) -> Option<u32> {
++    if n > vm.limits.max_array_length {
++        vm_throw_range(mut vm, "Invalid array length")
++        return .None
++    }
++    if !bi_arr_reserve_ok(mut vm, n) { return .None }
++    if !bi_arr_charge(mut vm, bi_arr_bytes(n)) { return .None }
++    let id: u32 = bi_arr_new(mut vm)
++    let p: u64 = bi_arr_payload(vm, val_obj(id))
++    vm.heap.arrays[p] = Vec.filled<Slot>(n, SLOT_UNINIT)
++    if vm.limits.has_max_heap_bytes && !vm_heap_point_slot(mut vm, val_obj(id)) { return .None }
++    .Some(id)
++}
++
+ priv fn bi_arr_new_len(mut vm: Vm, n: u64) -> Option<u32> {
+     if n > vm.limits.max_array_length {
+         vm_throw_range(mut vm, "Invalid array length")
+@@ -2709,12 +2725,15 @@
+     let len_opt: Option<u64> = bi_arr_len_ok(mut vm, this_val)
+     if !(len_opt is .Some(_)) { return SLOT_UNDEF }
+     let len: u64 = if len_opt is .Some(x) { x } else { 0u64 }
+-    let made: Option<u32> = bi_arr_new_len(mut vm, len)
++    let dense: bool = bi_arr_is_dense(vm, this_val)
++    // A sparse result has no element list, so the writes below would be lost: map over a dense
++    // array of more than 65,536 elements makes a dense result, and a sparse one is written by index.
++    let made: Option<u32> = if dense { bi_arr_new_dense_len(mut vm, len) } else { bi_arr_new_len(mut vm, len) }
+     if made is .None { return SLOT_UNDEF }
+     let out: u32 = if made is .Some(id) { id } else { 0u32 }
+     bi_arr_pin(mut vm, out)
+     let op: u64 = bi_arr_payload(vm, val_obj(out))
+-    let dense: bool = bi_arr_is_dense(vm, this_val)
++    let out_dense: bool = bi_arr_is_dense(vm, val_obj(out))
+     let p: u64 = if dense { bi_arr_payload(vm, this_val) } else { 0u64 }
+     let keep_recv: u8 = bi_arr_hold(mut vm, this_val)
+     let keep_cb: u8 = bi_arr_hold(mut vm, cb)
+@@ -2750,7 +2769,12 @@
+                 break
+             }
+             let mapped: Slot = if res is .Some(x) { x } else { SLOT_UNDEF }
+-            if i < vm.heap.arrays[op].len() { vm.heap.arrays[op][i] = mapped }
++            if out_dense {
++                if i < vm.heap.arrays[op].len() { vm.heap.arrays[op][i] = mapped }
++            } else if !bi_arr_put(mut vm, val_obj(out), i, mapped) {
++                ok = false
++                break
++            }
+         }
+         i += 1u64
+     }

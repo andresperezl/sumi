@@ -1,0 +1,48 @@
+--- a/src/vm/ops.blood
++++ b/src/vm/ops.blood
+@@ -1429,7 +1429,7 @@
+                 return .None
+             }
+             if gc_meter_charge(mut vm.meter, STRING_BYTES + la + lb) {
+-                vm_gc_if_needed(mut vm)
++                vm_gc_if_needed_holding(mut vm, val_str(ia), val_str(ib))
+                 if vm.has_fatal { return .None }
+             }
+         }
+@@ -1454,7 +1454,7 @@
+                 if !vm_check_str_limit(mut vm) { return .None }
+                 if vm.limits.has_max_heap_bytes {
+                     if gc_meter_charge(mut vm.meter, STRING_BYTES + 12u64) {
+-                        vm_gc_if_needed(mut vm)
++                        vm_gc_if_needed_holding(mut vm, a, SLOT_UNDEF)
+                         if vm.has_fatal { return .None }
+                     }
+                 }
+@@ -1496,7 +1496,7 @@
+                 return .None
+             }
+             if gc_meter_charge(mut vm.meter, STRING_BYTES + la + lb) {
+-                vm_gc_if_needed(mut vm)
++                vm_gc_if_needed_holding(mut vm, val_str(ia), val_str(ib))
+                 if vm.has_fatal { return .None }
+             }
+         }
+--- a/src/vm.blood
++++ b/src/vm.blood
+@@ -3954,6 +3954,16 @@
+ @inline
+ priv fn vm_heap_measure_due(vm: Vm) -> bool { gc_meter_needs_measure(vm.meter, vm_meter_objs(vm), vm.strs.entries.len()) }
+ 
++/// `vm_gc_if_needed` with `a` and `b` on the stack meanwhile (sumi fix): an operator's operands may
++/// already be popped, or be fresh conversions nothing else holds, and a collection would free them.
++priv fn vm_gc_if_needed_holding(mut vm: Vm, a: Slot, b: Slot) {
++    let n: u64 = vm.stack.len()
++    vm.stack.push(a)
++    vm.stack.push(b)
++    vm_gc_if_needed(mut vm)
++    vm.stack.truncate(n)
++}
++
+ /// Collects when the meter says the heap grew enough to be worth a walk.
+ priv fn vm_gc_if_needed(mut vm: Vm) {
+     if !gc_meter_needs_measure(vm.meter, vm_meter_objs(vm), vm.strs.entries.len()) {

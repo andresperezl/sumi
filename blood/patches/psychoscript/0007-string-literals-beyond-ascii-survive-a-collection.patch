@@ -1,0 +1,17 @@
+--- a/src/vm.blood
++++ b/src/vm.blood
+@@ -3679,6 +3679,14 @@ priv fn vm_collect_roots(vm: Vm) -> Vec<Slot> {
+         roots.push(vm.program.consts[i])
+         i += 1u64
+     }
++    // String literals `OP_STR` loads (sumi fix): one with text beyond ASCII is allocated, not
++    // interned, so the intern table does not keep it and a collection freed it under the program.
++    i = 0u64
++    n = vm.program.const_strs.len()
++    while i < n {
++        roots.push(val_str(vm.program.const_strs[i]))
++        i += 1u64
++    }
+     let mc_vals: Vec<Slot> = vm.module_cache.values()
+     i = 0u64
+     n = mc_vals.len()

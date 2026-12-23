@@ -1,0 +1,26 @@
+--- a/src/vm/gc.blood
++++ b/src/vm/gc.blood
+@@ -252,10 +252,15 @@
+     }
+ }
+ 
++/// Test only (sumi fix): `true` makes every meter turn and every charge collect, to find a value the
++/// collector does not reach. Set only in a scratch copy by `scripts/gc-stress.sh`.
++priv const GC_STRESS: bool = false
++
+ /// Charge `bytes` of allocation and report whether a collection is now due. The charge cumulates
+ /// until `gc_meter_record` resets it, so many small allocations pace like one large one.
+ @inline
+ priv fn gc_meter_charge(mut m: HeapMeter, bytes: u64) -> bool {
++    if GC_STRESS { return true }
+     m.spent = gc_add_saturating(m.spent, bytes)
+     m.spent >= gc_meter_slack(m)
+ }
+@@ -263,6 +268,7 @@
+ /// Report whether the heap has grown enough since the last measurement to be worth walking again.
+ /// `heap_len` and `str_len` are the *current* arena lengths, not the last measured ones.
+ priv fn gc_meter_needs_measure(m: HeapMeter, heap_len: u64, str_len: u64) -> bool {
++    if GC_STRESS { return true }
+     let units: u64 = gc_add_saturating(heap_len, str_len)
+     let seen: u64 = gc_add_saturating(m.heap_len, m.str_len)
+     let grew: u64 = if units > seen { units - seen } else { 0u64 }

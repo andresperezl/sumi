@@ -1,0 +1,101 @@
+--- a/src/builtin/array.blood
++++ b/src/builtin/array.blood
+@@ -184,13 +184,18 @@
+     if native_id == BI_ARR_CTOR { return bi_arr_construct(mut vm, args) }
+     if native_id == BI_ARR_FROM_ASYNC { return bi_arr_static_from_async(mut vm, args) }
+     if native_id == BI_ARR_TO_STRING { return bi_arr_to_string(mut vm, this_val, args) }
+-    let ok_recv: bool = bi_arr_is_array(vm, this_val) || ((native_id == BI_ARR_VALUES || native_id == BI_ARR_KEYS || native_id == BI_ARR_ENTRIES) && val_is_obj(this_val) && ops_obj_kind(vm, val_as_id(this_val)) == KIND_ARGUMENTS)
+-    if !ok_recv {
++    // Any object is a receiver, as an array-like; a primitive is boxed first (ToObject).
++    if val_is_nullish(this_val) {
+         let mname: str = bi_arr_method_name(native_id)
+-        let desc: str = ops_describe(vm, this_val)
+-        vm_throw_type(mut vm, "Array.prototype.${mname} called on incompatible receiver ${desc}.")
++        vm_throw_type(mut vm, "Array.prototype.${mname} called on null or undefined.")
+         return SLOT_UNDEF
+     }
++    if !val_is_obj(this_val) {
++        let boxed: Option<u32> = ops_to_object(mut vm, this_val)
++        if !(boxed is .Some(_)) { return SLOT_UNDEF }
++        let bid: u32 = if boxed is .Some(b) { b } else { 0u32 }
++        return bi_arr_dispatch(mut vm, native_id, _data, val_obj(bid), args, _is_ctor)
++    }
+     // Hottest methods first, so a call costs one or two compares instead of walking the table.
+     if native_id == BI_ARR_MAP { return bi_arr_map(mut vm, this_val, args) }
+     if native_id == BI_ARR_FILTER { return bi_arr_filter(mut vm, this_val, args) }
+@@ -339,6 +344,8 @@
+     if !val_is_obj(s) { return false }
+     let oid: u32 = val_as_id(s)
+     if oid.to_u64() >= vm.heap.objs.len() { return false }
++    // An array-like's writes go through its properties, which refuse what its flags forbid.
++    if vm.heap.objs[oid.to_u64()].kind != KIND_ARRAY { return false }
+     let flags: u8 = vm.heap.objs[oid.to_u64()].flags
+     if (flags & (OBJ_NON_EXTENSIBLE | OBJ_SEALED | OBJ_FROZEN)) == 0u8 { return false }
+     let n: u64 = ops_arr_len(vm, oid)
+@@ -1555,8 +1562,10 @@
+     if bi_arr_readonly(vm, this_val) {
+         let rfl: u8 = vm.heap.objs[val_as_id(this_val).to_u64()].flags
+         if (rfl & OBJ_FROZEN) != 0u8 {
+-            let p_r: u64 = bi_arr_payload(vm, this_val)
+-            let has0: bool = !ops_arr_sparse(vm, val_as_id(this_val)) && p_r < vm.heap.arrays.len() && vm.heap.arrays[p_r].len() > 0u64 && !val_is_uninit(vm.heap.arrays[p_r][0u64])
++            let has0: bool = if bi_arr_is_dense(vm, this_val) {
++                let p_r: u64 = bi_arr_payload(vm, this_val)
++                p_r < vm.heap.arrays.len() && vm.heap.arrays[p_r].len() > 0u64 && !val_is_uninit(vm.heap.arrays[p_r][0u64])
++            } else { !val_is_uninit(bi_arr_get(mut vm, this_val, 0u64)) }
+             if has0 {
+                 vm_throw_type(mut vm, "Cannot assign to read only property '0'.")
+             } else {
+@@ -2354,11 +2363,6 @@
+ 
+ /// `join(separator)`: elements as text between separators, holes and nullish as `""`.
+ priv fn bi_arr_join(mut vm: Vm, this_val: Slot, args: Vec<Slot>) -> Slot needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
+-    if !bi_arr_is_array(vm, this_val) {
+-        let desc: str = ops_describe(vm, this_val)
+-        vm_throw_type(mut vm, "Array.prototype.join called on incompatible receiver ${desc}.")
+-        return SLOT_UNDEF
+-    }
+     let keep_recv: u8 = bi_arr_hold(mut vm, this_val)
+     let sep_slot: Slot = bi_arr_arg(args, 0u64)
+     let has_sep: bool = !val_is_undef(sep_slot)
+--- a/src/vm/iter.blood
++++ b/src/vm/iter.blood
+@@ -1092,8 +1092,21 @@
+         let out_arg: Slot = iter_yield_item(mut vm, vm.heap.iters[p].sub_kind, val_num(i.to_f64()), v_arg)
+         return .Some((out_arg, false))
+     }
+-    let sparse: bool = (vm.heap.objs[oid.to_u64()].flags & OBJ_SPARSE) != 0u8
+-    let n: u64 = if sparse { ops_arr_len(vm, oid) } else { iter_array_len(vm, oid) }
++    // An array-like (any object `Array.prototype.values` was called on) reads like a sparse array,
++    // with its `length` converted as the language says.
++    let like: bool = ops_obj_kind(vm, oid) != KIND_ARRAY
++    let sparse: bool = like || (vm.heap.objs[oid.to_u64()].flags & OBJ_SPARSE) != 0u8
++    let n: u64 = 0u64
++    if like {
++        let raw: Option<Slot> = ops_get_prop(mut vm, target, ATOM_LENGTH, false)
++        if raw is .None { return .None }
++        let rv: Slot = if raw is .Some(x) { x } else { SLOT_UNDEF }
++        if !val_is_undef(rv) {
++            let num: Option<f64> = ops_to_number(mut vm, rv)
++            if num is .None { return .None }
++            n = val_to_length(if num is .Some(x) { x } else { 0.0 })
++        }
++    } else if sparse { n = ops_arr_len(vm, oid) } else { n = iter_array_len(vm, oid) }
+     if i >= n {
+         vm.heap.iters[p].done = true
+         return .Some((SLOT_UNDEF, true))
+--- a/src/builtins_tests.blood
++++ b/src/builtins_tests.blood
+@@ -154,6 +154,13 @@
+         assert tbi_text(mut rt, "['b','a','c'].sort().join(',')") == "a,b,c"
+         assert tbi_text(mut rt, "['10','9','1'].sort().join(',')") == "1,10,9"
+         assert tbi_text(mut rt, "[10,9,1].sort((a,b)=>a-b).join(',')") == "1,9,10"
++        assert tbi_text(mut rt, "Array.prototype.map.call({length: 2, 0: 1, 1: 2}, x => x * 2).join(',')") == "2,4"
++        assert tbi_text(mut rt, "Array.prototype.join.call({length: 3, 0: 'a', 2: 'c'}, '-')") == "a--c"
++        assert tbi_text(mut rt, "(()=>{const o={length: 1, 0: 'x'}; Array.prototype.push.call(o, 'y'); return o.length + o[1]})()") == "2y"
++        assert tbi_text(mut rt, "Array.from(Array.prototype.values.call({length: 2, 0: 'p', 1: 'q'})).join('')") == "pq"
++        assert tbi_text(mut rt, "Array.prototype.map.call('ab', c => c + c).join('')") == "aabb"
++        assert tbi_text(mut rt, "(()=>{try{Array.prototype.map.call(null, x=>x); return 'no'}catch(e){return e.name}})()") == "TypeError"
++        assert tbi_text(mut rt, "(()=>{try{Array.prototype.push.call(Object.freeze({length: 0}), 1); return 'no'}catch(e){return e.name}})()") == "TypeError"
+         assert tbi_text(mut rt, "[{k:1,v:'a'},{k:1,v:'b'},{k:0,v:'c'}].sort((x,y)=>x.k-y.k).map(o=>o.v).join('')") == "cab"
+         assert tbi_text(mut rt, "(()=>{const a=[3,1,2]; const b=a.toSorted(); return b.join('')+'|'+a.join('')})()") == "123|312"
+         assert tbi_text(mut rt, "(()=>{const a=[1,2,3]; const b=a.toReversed(); return b.join('')+'|'+a.join('')})()") == "321|123"

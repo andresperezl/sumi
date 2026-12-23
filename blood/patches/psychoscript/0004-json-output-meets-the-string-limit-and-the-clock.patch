@@ -1,0 +1,48 @@
+--- a/src/builtin/json.blood
++++ b/src/builtin/json.blood
+@@ -1842,6 +1842,8 @@
+     /// a string id the clean-key cache still holds, or rewrite a property list under the walk, so
+     /// the writers compare it around each member and redo every entry-time answer when it moved.
+     user_calls: u64,
++    /// Values written so far: every 1024th checks the output length, the deadline and the stop flag.
++    ticks: u64,
+     /// A direct-mapped table of object keys already verified to be flat, escape-free ASCII text.
+     /// A key indexed by `key & BI_JSON_CLEAN_KEY_MASK` that is still the same id is written as the
+     /// quote, its bytes and `":` with no scan, no escape test and no second copy.
+@@ -2318,7 +2320,20 @@
+ }
+ 
+ /// Writes one already-prepared value at depth.
++/// A walk over a shared structure can write far more than the heap holds: it stops at the string
++/// limit, and it answers the deadline and the stop flag, rather than running until memory runs out.
++priv fn bi_json_tick(mut vm: Vm, mut st: BiJsonEmitState) -> bool needs { std.sys.Clock } {
++    st.ticks += 1u64
++    if (st.ticks & 1023u64) != 0u64 { return true }
++    if st.out.len() > MAX_STRING_LEN {
++        vm_throw_range(mut vm, "Invalid string length")
++        return false
++    }
++    vm_check_limits(mut vm, 1024u64)
++}
++
+ priv fn bi_json_write(mut vm: Vm, mut st: BiJsonEmitState, value: Slot, depth: u32) -> Option<bool> needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
++    if !bi_json_tick(mut vm, mut st) { return .None }
+     if depth > st.max_depth {
+         let text: str = val_f64_to_str(st.max_depth.to_f64())
+         bi_json_raise_range(mut vm, st.raise, "Value exceeds the maximum depth of $text.")
+@@ -2542,6 +2557,7 @@
+ /// `.false` means the write failed: the reason was raised, or `raise` is off and the whole
+ /// document must be dropped, exactly as a `.None` from `bi_json_write` means it.
+ priv fn bi_json_write_fast(mut vm: Vm, mut st: BiJsonEmitState, value: Slot, depth: u32) -> bool needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
++    if !bi_json_tick(mut vm, mut st) { return false }
+     if depth > st.max_depth {
+         let text: str = val_f64_to_str(st.max_depth.to_f64())
+         bi_json_raise_range(mut vm, st.raise, "Value exceeds the maximum depth of $text.")
+@@ -2843,6 +2859,7 @@
+         plain_obj_no_tojson: obj_no_json,
+         plain_arr_no_tojson: arr_no_json,
+         user_calls: 0u64,
++        ticks: 0u64,
+         clean_keys: clean,
+         clean_key_words: clean_words,
+         clean_key_lens: clean_lens,

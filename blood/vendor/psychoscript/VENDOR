@@ -1,0 +1,4 @@
+Psychoscript, from https://github.com/anomalyco/psychoscript at commit 02a954549d25e0fe9feaaa66fe1cdd1566300155:
+its blood/psychoscript folder, without host/ and ffi/ (sumi wires its own host and builds no C library), and its
+LICENSE. The files differ from upstream only by the patches in blood/patches/psychoscript, applied in order with
+`patch -p1` from this folder.
