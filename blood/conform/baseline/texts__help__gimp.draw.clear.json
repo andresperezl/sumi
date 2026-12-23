@@ -1,0 +1,1 @@
+{"name":"texts/help/gimp.draw.clear","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.draw.clear layer:str -> {layer}\nErase the selection (or the whole layer) to transparent\nMore: sumi describe gimp.draw.clear --full; sumi guide\n"}}

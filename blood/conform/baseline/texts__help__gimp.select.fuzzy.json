@@ -1,0 +1,1 @@
+{"name":"texts/help/gimp.select.fuzzy","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.select.fuzzy x:num y:num layer?:str threshold=15 sample_merged=false op=\"replace\" -> {empty,bounds}\nMagic wand: select the contiguous region around a point\nMore: sumi describe gimp.select.fuzzy --full; sumi guide\n"}}

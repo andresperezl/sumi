@@ -1,0 +1,1 @@
+{"name":"texts/help/gimp.color.desaturate","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.color.desaturate layer:str mode=\"luminance\" -> {layer}\nRemove colour\nMore: sumi describe gimp.color.desaturate --full; sumi guide\n"}}

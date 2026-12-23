@@ -1,0 +1,12 @@
+{
+ "#why": "DIFFERENCES.md \"session.cancel\": sumi.session.cancel is a function, refused when called, as session.close is",
+ ".result.out.result.session": {
+  "cancel": "function",
+  "close": "function",
+  "info": "function",
+  "new": "function",
+  "open": "function",
+  "ping": "function",
+  "save": "function"
+ }
+}

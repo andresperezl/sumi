@@ -1,0 +1,33 @@
+{
+ "#why": "DIFFERENCES.md \"References that cannot be decoded exactly are refused\"",
+ ".result": {
+  "exit": "1",
+  "out": {
+   "ok": false,
+   "error": {
+    "code": "SCRIPT_ERROR",
+    "message": "PERMISSION_DENIED: the document references files or URLs Inkscape must not load: <image> href=\"data:image/png;base64,iVBO*Rw0KGgo=\": data: URI whose base64 does not decode cannot be verified",
+    "fix_hint": "Remove or embed them (data: URI), or keep images under the document's directory or a script.run root (absolute paths when the document is unsaved). Nothing of this run was kept; details.stack shows where it failed.",
+    "retryable": false,
+    "details": {
+     "stack": "SumiError: the document references files or URLs Inkscape must not load: <image> href=\"data:image/png;base64,iVBO*Rw0KGgo=\": data: URI whose base64 does not decode cannot be verified\n    at flush (<sumi-svgdom>:1256:39)\n    at finish (<sumi-svgdom>:1279:11)",
+     "cause": {
+      "code": "PERMISSION_DENIED",
+      "message": "the document references files or URLs Inkscape must not load: <image> href=\"data:image/png;base64,iVBO*Rw0KGgo=\": data: URI whose base64 does not decode cannot be verified",
+      "retryable": false,
+      "fix_hint": "Remove or embed them (data: URI), or keep images under the document's directory or a script.run root (absolute paths when the document is unsaved).",
+      "details": {
+       "references": [
+        "<image> href=\"data:image/png;base64,iVBO*Rw0KGgo=\": data: URI whose base64 does not decode cannot be verified"
+       ]
+      }
+     },
+     "logs": [],
+     "files_restored": [],
+     "rolled_back": true
+    }
+   }
+  },
+  "stderr": "error: SCRIPT_ERROR: PERMISSION_DENIED: the document references files or URLs Inkscape must not load: <image> href=\"data:image/png;base64,iVBO*Rw0KGgo=\": data: URI whose base64 does not decode cannot be verified\nfix: Remove or embed them (data: URI), or keep images under the document's directory or a script.run root (absolute paths when the document is unsaved). Nothing of this run was kept; details.stack shows where it failed.\n"
+ }
+}

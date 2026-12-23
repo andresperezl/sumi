@@ -1,0 +1,1 @@
+{"name":"texts/help/inkscape.path.stroke_to_path","from":"sumi CMD --help","result":{"exit":"0","text":"inkscape.path.stroke_to_path ids:[str] -> {ids,removed,warnings}\nConvert strokes to filled outlines\nMore: sumi describe inkscape.path.stroke_to_path --full; sumi guide\n"}}

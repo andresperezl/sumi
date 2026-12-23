@@ -1,0 +1,1 @@
+{"name":"texts/help/inkscape.object.align","from":"sumi CMD --help","result":{"exit":"0","text":"inkscape.object.align ids:[str] h?:left|hcenter|right v?:top|vcenter|bottom relative_to=\"selection\" as_group=false -> {ids,removed}\nAlign elements by their visual bounding boxes\nMore: sumi describe inkscape.object.align --full; sumi guide\n"}}

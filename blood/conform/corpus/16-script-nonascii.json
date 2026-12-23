@@ -1,0 +1,122 @@
+[
+ {
+  "name": "script/nonascii/concat_2000",
+  "from": "crates/sumi-script/tests/limits.rs (quadratic on non-ASCII)",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "let s = 'abc<春'; for (let i = 0; i < 2000; i++) s += 'x' + i % 10; return [s.length, s.slice(0, 6), s.slice(-3)]",
+   "timeout_ms": 20000
+  }
+ },
+ {
+  "name": "script/nonascii/concat_8000",
+  "from": "crates/sumi-script/tests/limits.rs (quadratic on non-ASCII)",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "let s = 'abc<春'; for (let i = 0; i < 8000; i++) s += 'x' + i % 10; return [s.length, s.slice(0, 6), s.slice(-3)]",
+   "timeout_ms": 20000
+  }
+ },
+ {
+  "name": "script/nonascii/sticky_exec_2000",
+  "from": "crates/sumi-script/tests/limits.rs (quadratic on non-ASCII)",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const t = '春a'.repeat(2000); const r = /a/y; let n = 0; for (let i = 1; i < t.length; i += 2) { r.lastIndex = i; if (r.exec(t)) n++ } return [n, r.lastIndex]",
+   "timeout_ms": 20000
+  }
+ },
+ {
+  "name": "script/nonascii/global_exec_2000",
+  "from": "crates/sumi-script/tests/limits.rs (quadratic on non-ASCII)",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const t = '春a'.repeat(2000); const r = /a/g; let n = 0, last = -1; let m; while ((m = r.exec(t)) !== null) { n++; last = m.index } return [n, last]",
+   "timeout_ms": 20000
+  }
+ },
+ {
+  "name": "script/nonascii/sticky_exec_8000",
+  "from": "crates/sumi-script/tests/limits.rs (quadratic on non-ASCII)",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const t = '春a'.repeat(8000); const r = /a/y; let n = 0; for (let i = 1; i < t.length; i += 2) { r.lastIndex = i; if (r.exec(t)) n++ } return [n, r.lastIndex]",
+   "timeout_ms": 20000
+  }
+ },
+ {
+  "name": "script/nonascii/global_exec_8000",
+  "from": "crates/sumi-script/tests/limits.rs (quadratic on non-ASCII)",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const t = '春a'.repeat(8000); const r = /a/g; let n = 0, last = -1; let m; while ((m = r.exec(t)) !== null) { n++; last = m.index } return [n, last]",
+   "timeout_ms": 20000
+  }
+ }
+]

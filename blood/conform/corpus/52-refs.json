@@ -1,0 +1,82 @@
+[
+ {
+  "name": "refs/doctype-attlist",
+  "from": "crates/sumi-inkscape/src/backend/sanitize.rs",
+  "session": "r",
+  "files": {
+   "d.svg": "<?xml version=\"1.0\"?>\n<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 20010904//EN\" \"http://www.w3.org/TR/2001/REC-SVG-20010904/DTD/svg10.dtd\" [\n <!ATTLIST svg xmlns:xlink CDATA #FIXED \"http://www.w3.org/1999/xlink\">\n]>\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "doc.querySelector('#a').setAttribute('x', '2'); return 1"
+  }
+ },
+ {
+  "name": "refs/malformed-percent-escape",
+  "from": "crates/sumi-inkscape/src/backend/sanitize.rs",
+  "session": "r",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "svg.el('image', {href: 'a%zz.png', width: 1, height: 1}); return 1"
+  }
+ },
+ {
+  "name": "refs/base64-that-does-not-decode",
+  "from": "crates/sumi-inkscape/src/backend/sanitize.rs",
+  "session": "r",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "svg.el('image', {href: 'data:image/png;base64,iVBO*Rw0KGgo=', width: 1, height: 1}); return 1"
+  }
+ },
+ {
+  "name": "refs/base64-with-line-breaks",
+  "from": "crates/sumi-inkscape/src/backend/sanitize.rs",
+  "session": "r",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "svg.el('image', {href: 'data:image/png;base64,iVBO\\nRw0K\\nGgo=', width: 1, height: 1}); return 1"
+  }
+ }
+]

@@ -1,0 +1,1 @@
+{"name":"texts/help/snapshot.restore","from":"sumi CMD --help","result":{"exit":"0","text":"snapshot.restore name:str -> {name,doc,round}\nMake a named snapshot the current document\nMore: sumi describe snapshot.restore --full; sumi guide\n"}}

@@ -1,0 +1,14 @@
+{
+ "#why": "DIFFERENCES.md \"The engine's limits answer first\"",
+ ".result.out.error.code": "SCRIPT_ERROR",
+ ".result.out.error.message": "RangeError: Invalid array length",
+ ".result.out.error.fix_hint": "Fix the script using details.stack and details.logs; the document is unchanged.",
+ ".result.out.error.details": {
+  "line": 1,
+  "stack": "RangeError: Invalid array length\n    at <anonymous> (<inline>:1:125)\n    at <inline>:1:8",
+  "logs": [],
+  "files_restored": [],
+  "rolled_back": true
+ },
+ ".result.stderr": "error: SCRIPT_ERROR: RangeError: Invalid array length\nfix: Fix the script using details.stack and details.logs; the document is unchanged.\n"
+}

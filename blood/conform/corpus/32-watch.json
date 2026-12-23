@@ -1,0 +1,344 @@
+[
+ {
+  "name": "watch/rounds",
+  "from": "docs/watch.md",
+  "session": "w",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "render.preview",
+    {}
+   ]
+  ],
+  "background": {
+   "argv": [
+    "session.watch"
+   ],
+   "ready": 1,
+   "lines": 5,
+   "drop_types": [
+    "alive"
+   ],
+   "timeout_s": 20
+  },
+  "during": [
+   [
+    "script.run",
+    {
+     "code": "gimp.draw.fill({layer: 'Background', color: '#3366cc'}); return 1",
+     "post": {
+      "preview": {}
+     }
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "gimp.layer.new({name: 'top', fill: '#ff000080'}); return 1",
+   "post": {
+    "preview": {}
+   }
+  }
+ },
+ {
+  "name": "watch/undo",
+  "from": "docs/watch.md",
+  "session": "w",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "render.preview",
+    {}
+   ],
+   [
+    "script.run",
+    {
+     "code": "gimp.draw.fill({layer: 'Background', color: '#3366cc'}); return 1",
+     "post": {
+      "preview": {}
+     }
+    }
+   ]
+  ],
+  "background": {
+   "argv": [
+    "session.watch"
+   ],
+   "ready": 1,
+   "lines": 3,
+   "drop_types": [
+    "alive"
+   ],
+   "timeout_s": 20
+  },
+  "cmd": "snapshot.undo",
+  "params": {}
+ },
+ {
+  "name": "watch/restore",
+  "from": "docs/watch.md",
+  "session": "w",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "render.preview",
+    {}
+   ],
+   [
+    "snapshot.save",
+    {
+     "name": "s"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "gimp.draw.fill({layer: 'Background', color: '#3366cc'}); return 1",
+     "post": {
+      "preview": {}
+     }
+    }
+   ]
+  ],
+  "background": {
+   "argv": [
+    "session.watch"
+   ],
+   "ready": 1,
+   "lines": 3,
+   "drop_types": [
+    "alive"
+   ],
+   "timeout_s": 20
+  },
+  "cmd": "snapshot.restore",
+  "params": {
+   "name": "s"
+  }
+ },
+ {
+  "name": "watch/new-document",
+  "from": "docs/watch.md",
+  "session": "w",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "render.preview",
+    {}
+   ]
+  ],
+  "background": {
+   "argv": [
+    "session.watch"
+   ],
+   "ready": 1,
+   "lines": 3,
+   "drop_types": [
+    "alive"
+   ],
+   "timeout_s": 20
+  },
+  "during": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "render.preview",
+  "params": {}
+ },
+ {
+  "name": "watch/failed-and-probe-rounds-never-appear",
+  "from": "docs/watch.md",
+  "session": "w",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "render.preview",
+    {}
+   ]
+  ],
+  "background": {
+   "argv": [
+    "session.watch"
+   ],
+   "ready": 1,
+   "lines": 3,
+   "drop_types": [
+    "alive"
+   ],
+   "timeout_s": 20
+  },
+  "during": [
+   [
+    "script.run",
+    {
+     "code": "gimp.layer.new({name: 'x'}); throw new Error('no')"
+    },
+    {
+     "expect": "fail"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "gimp.layer.new({name: 'y'}); return 1",
+     "rollback": true
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "gimp.layer.new({name: 'top', fill: '#ff000080'}); return 1",
+   "post": {
+    "preview": {}
+   }
+  }
+ },
+ {
+  "name": "watch/command-round",
+  "from": "docs/watch.md",
+  "session": "w",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "render.preview",
+    {}
+   ]
+  ],
+  "background": {
+   "argv": [
+    "session.watch"
+   ],
+   "ready": 1,
+   "lines": 2,
+   "drop_types": [
+    "alive"
+   ],
+   "timeout_s": 20
+  },
+  "cmd": "gimp.layer.new",
+  "params": {
+   "name": "top"
+  }
+ },
+ {
+  "name": "watch/history-after",
+  "from": "docs/watch.md",
+  "session": "w",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "render.preview",
+    {}
+   ],
+   [
+    "script.run",
+    {
+     "code": "gimp.draw.fill({layer: 'Background', color: '#3366cc'}); return 1",
+     "post": {
+      "preview": {}
+     }
+    }
+   ]
+  ],
+  "cmd": "session.history",
+  "params": {
+   "limit": 3
+  }
+ },
+ {
+  "name": "watch/all-and-session-refused",
+  "from": "crates/sumi-cli/src/main.rs:session.watch",
+  "session": "w",
+  "argv": [
+   "session.watch",
+   "--all"
+  ]
+ },
+ {
+  "name": "watch/close",
+  "from": "docs/watch.md",
+  "session": "w",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "render.preview",
+    {}
+   ]
+  ],
+  "background": {
+   "argv": [
+    "session.watch"
+   ],
+   "ready": 1,
+   "lines": 2,
+   "drop_types": [
+    "alive"
+   ],
+   "timeout_s": 20
+  },
+  "cmd": "session.close",
+  "params": {}
+ }
+]

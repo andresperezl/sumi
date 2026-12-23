@@ -1,0 +1,13 @@
+{
+ "#why": "DIFFERENCES.md \"Command lines are read by std.cli\"",
+ ".result.out": {
+  "ok": false,
+  "error": {
+   "code": "VALIDATION_ERROR",
+   "message": "--name needs a value",
+   "fix_hint": "Run `sumi describe gimp.layer.new`.",
+   "retryable": false
+  }
+ },
+ ".result.stderr": "error: VALIDATION_ERROR: --name needs a value\nfix: Run `sumi describe gimp.layer.new`.\n"
+}

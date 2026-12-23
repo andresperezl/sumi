@@ -1,0 +1,24 @@
+namespace conform
+
+priv const BASELINE_16: str = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAcUlEQVR4Ae3AA6AkWZbG8f937o3IzKdyS2Oubdu2bdu2bdu2bWmMnpZKr54yMyLu+Xa3anqmhztr1a++3Af+ufm3I/j3Ifj3Ifj3Ifj3Ifj3Ifj3Ifj3Ifj3Ifj3Ifj3Ifj3Ifj3Ifj3Ifj3Ifj34R8BALcCh0G5WLsAAAAASUVORK5CYII="
+priv const PASSED_16: str = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAJ0lEQVR4nO3MMREAAAgDsR6HIzyhFk8gogvDR0CyelaGkImAgOBLcAC3Aocr+0t3AAAAAElFTkSuQmCC"
+priv const WIDE_32x16: str = "iVBORw0KGgoAAAANSUhEUgAAACAAAAAQCAYAAAB3AH1ZAAAAJklEQVR4nGMwTjvzfyAxw6gDRkNgNARGQ2A0BEZDYDQEjAe4OgYAnwzIPXVBYlYAAAAASUVORK5CYII="
+priv const BAD_CRC_16: str = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAcUlEQVV4Ae3AA6AkWZbG8f937o3IzKdyS2Oubdu2bdu2bdu2bWmMnpZKr54yMyLu+Xa3anqmhztr1a++3Af+ufm3I/j3Ifj3Ifj3Ifj3Ifj3Ifj3Ifj3Ifj3Ifj3Ifj3Ifj3Ifj3Ifj3Ifj3Ifj34R8BALcCh0G5WLsAAAAASUVORK5CYII="
+priv const JPEG_32x16: str = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P/2wBDARESEhgVGC8aGi9jQjhCY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2P/wAARCAAQACADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDLoooriPpgooooA//Z"
+
+priv fn block(mime: str, data: str) -> std.json.Value {
+    std.json.Value.parse("{\"type\":\"image\",\"mimeType\":\"${mime}\",\"data\":\"${data}\"}") catch { std.json.Bad { .. } => std.json.Value.Null }
+}
+
+test "image blocks of the same type and size compare equal whatever their bytes" {
+    assert picture_difference(block("image/png", BASELINE_16), block("image/png", PASSED_16)) is .None
+    assert differences(block("image/png", BASELINE_16), block("image/png", PASSED_16), "x.json", [], []).len() == 0u64
+}
+
+test "image blocks of another size, type or a broken file differ" {
+    assert picture_difference(block("image/png", BASELINE_16), block("image/png", WIDE_32x16)) == .Some("image image/png 16x16 vs image/png 32x16")
+    assert picture_difference(block("image/png", BASELINE_16), block("image/jpeg", JPEG_32x16)) == .Some("image image/png 16x16 vs image/jpeg 32x16")
+    assert picture_difference(block("image/png", BASELINE_16), block("image/png", BAD_CRC_16)) is .Some(_)
+    assert picture_difference(block("image/png", BASELINE_16), block("image/jpeg", BASELINE_16)) == .Some("image image/png 16x16 vs invalid (image/png data under mimeType image/jpeg)")
+    assert picture_difference(block("image/png", BASELINE_16), block("image/png", "%%")) == .Some("image image/png 16x16 vs invalid (data is not base64)")
+}

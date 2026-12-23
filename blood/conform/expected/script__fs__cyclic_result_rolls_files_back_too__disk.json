@@ -1,0 +1,14 @@
+{
+ "#why": "DIFFERENCES.md \"Engine messages and stacks\"",
+ ".setup[2].out.error.message": "TypeError: Object assignment result contains a circular value.",
+ ".setup[2].out.error.details": {
+  "line": 1,
+  "stack": "TypeError: Object assignment result contains a circular value.\n    at <anonymous> (<inline>:1:156)\n    at <inline>:1:8",
+  "logs": [],
+  "files_restored": [
+   "<ROOT>/root/a.txt"
+  ],
+  "rolled_back": true
+ },
+ ".setup[2].stderr": "error: SCRIPT_ERROR: TypeError: Object assignment result contains a circular value.\nfix: Fix the script using details.stack and details.logs; the document is unchanged.\n"
+}

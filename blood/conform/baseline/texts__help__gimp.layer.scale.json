@@ -1,0 +1,1 @@
+{"name":"texts/help/gimp.layer.scale","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.layer.scale layer:str width?:int height?:int interpolation=\"cubic\" local_origin=true -> {layer,x,y,width,height}\nScale one layer\nMore: sumi describe gimp.layer.scale --full; sumi guide\n"}}

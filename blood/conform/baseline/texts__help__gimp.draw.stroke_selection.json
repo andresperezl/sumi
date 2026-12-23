@@ -1,0 +1,1 @@
+{"name":"texts/help/gimp.draw.stroke_selection","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.draw.stroke_selection layer:str color=\"#000000\" width=2 -> {layer}\nPaint along the selection outline\nMore: sumi describe gimp.draw.stroke_selection --full; sumi guide\n"}}

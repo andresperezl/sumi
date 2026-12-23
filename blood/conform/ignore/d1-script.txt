@@ -1,0 +1,18 @@
+# script.run: run time and the session's memory figures change from one run to the next.
+.result.out.elapsed_ms
+.setup[].out.elapsed_ms
+.result.out.memory.session_bytes
+.result.out.memory.available_bytes
+.setup[].out.memory.session_bytes
+.setup[].out.memory.available_bytes
+# /proc/self resolves to the daemon's pid.
+script__fs__escapes_are_permission_denied__13.json:.result.out.error.message
+script__fs__escapes_are_permission_denied__13.json:.result.out.error.details.cause.message
+script__fs__escapes_are_permission_denied__13.json:.result.stderr
+# DIFFERENCES.md "Engine messages and stacks": stack frames are the engine's; only their kind is compared.
+~ .result.out.error.details.stack
+~ .setup[].out.error.details.stack
+~ .during[].out.error.details.stack
+~ .result.out.error.details.line
+~ .setup[].out.error.details.line
+~ .during[].out.error.details.line

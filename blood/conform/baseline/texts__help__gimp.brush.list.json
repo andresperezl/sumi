@@ -1,0 +1,1 @@
+{"name":"texts/help/gimp.brush.list","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.brush.list query?:str limit=50 -> {brushes,total,random,spacing}\nList installed brushes (names for gimp.draw.paint brush)\nMore: sumi describe gimp.brush.list --full; sumi guide\n"}}

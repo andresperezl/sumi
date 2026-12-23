@@ -1,0 +1,1326 @@
+[
+ {
+  "name": "script/globals/ambient_globals_are_absent/1",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:ambient_globals_are_absent",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return ['require','process','fetch','XMLHttpRequest','setTimeout','setInterval','Deno','Bun','std','os','Intl','__dom','WebAssembly','import_','module','exports','__filename','print','scriptArgs']\n  .filter(k => typeof globalThis[k] !== 'undefined')"
+  }
+ },
+ {
+  "name": "script/globals/ambient_globals_are_absent/2",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:ambient_globals_are_absent",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return typeof sumi.gimp.layer.new"
+  }
+ },
+ {
+  "name": "script/globals/backend_specific_globals/1",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:backend_specific_globals",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return ['gimp','inkscape','doc','svg','sumi','params','console','fs'].map(k => typeof globalThis[k])"
+  }
+ },
+ {
+  "name": "script/globals/backend_specific_globals/2",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:backend_specific_globals",
+  "session": "g",
+  "setup": [
+   [
+    "session.close",
+    {}
+   ],
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/a.svg"
+    }
+   ]
+  ],
+  "files": {
+   "a.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\"><rect id=\"a\" width=\"5\" height=\"5\"/></svg>"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "return ['gimp','inkscape','doc','svg','sumi','params','console','fs'].map(k => typeof globalThis[k])"
+  }
+ },
+ {
+  "name": "script/globals/backend_specific_globals/3",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:backend_specific_globals",
+  "session": "g",
+  "setup": [
+   [
+    "session.close",
+    {}
+   ],
+   [
+    "session.ping",
+    {}
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return ['gimp','inkscape','doc','svg','sumi','params','console','fs'].map(k => typeof globalThis[k])"
+  }
+ },
+ {
+  "name": "script/globals/doc_and_svg_do_not_leak_into_a_following_gimp_run/1",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:doc_and_svg_do_not_leak_into_a_following_gimp_run",
+  "session": "g",
+  "setup": [
+   [
+    "session.close",
+    {}
+   ],
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/a.svg"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "return doc.documentElement.tagName"
+    }
+   ],
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "files": {
+   "a.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\"><rect id=\"a\" width=\"5\" height=\"5\"/></svg>"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "return [typeof doc, typeof svg, typeof inkscape, typeof gimp]"
+  }
+ },
+ {
+  "name": "script/globals/local_commands_are_absent_and_registry_commands_present/1",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:local_commands_are_absent_and_registry_commands_present",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return {guide: typeof sumi.guide, describe: typeof sumi.describe, search: typeof sumi.search, list: typeof (sumi.session && sumi.session.list), stop: typeof (sumi.session && sumi.session.stop_all), doctor: typeof sumi.doctor, preview: typeof sumi.render.preview, run: typeof sumi.script.run, undo: typeof sumi.snapshot.undo, pdb: typeof sumi.gimp.pdb.run, inkq: typeof sumi.inkscape.query}"
+  }
+ },
+ {
+  "name": "script/globals/every_registry_command_is_reachable_exactly_once/1",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:every_registry_command_is_reachable_exactly_once",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const r = {}; for (const path of params.names) { let o = sumi; for (const p of path.split('.')) o = o && o[p]; r[path] = typeof o } return r",
+   "params": {
+    "names": [
+     "inkscape.action.run",
+     "inkscape.action.list",
+     "gimp.color.adjust",
+     "gimp.color.levels",
+     "gimp.color.curves",
+     "gimp.color.desaturate",
+     "gimp.color.invert",
+     "doc.export",
+     "doc.inspect",
+     "gimp.brush.list",
+     "gimp.draw.fill",
+     "gimp.draw.clear",
+     "gimp.draw.gradient",
+     "gimp.draw.stroke_selection",
+     "gimp.draw.paint",
+     "gimp.draw.clone",
+     "gimp.filter.apply",
+     "gimp.filter.list",
+     "gimp.filter.describe",
+     "inkscape.query",
+     "inkscape.path.boolean",
+     "inkscape.path.break_apart",
+     "inkscape.path.simplify",
+     "inkscape.path.stroke_to_path",
+     "inkscape.object.to_path",
+     "inkscape.object.align",
+     "inkscape.object.distribute",
+     "inkscape.trace",
+     "image.stats",
+     "image.compare",
+     "gimp.image.resize_canvas",
+     "gimp.image.scale",
+     "gimp.image.crop",
+     "gimp.image.flip",
+     "gimp.image.rotate",
+     "gimp.image.flatten",
+     "gimp.image.convert",
+     "gimp.layer.new",
+     "gimp.layer.new_group",
+     "gimp.layer.from_file",
+     "gimp.layer.set",
+     "gimp.layer.duplicate",
+     "gimp.layer.delete",
+     "gimp.layer.move",
+     "gimp.layer.merge_down",
+     "gimp.layer.scale",
+     "gimp.layer.resize",
+     "gimp.layer.offset",
+     "gimp.layer.transform",
+     "gimp.layer.mask",
+     "gimp.path.new",
+     "gimp.path.delete",
+     "gimp.path.stroke",
+     "gimp.pdb.search",
+     "gimp.pdb.describe",
+     "gimp.pdb.run",
+     "gimp.pixels.read",
+     "gimp.pixels.write",
+     "gimp.pixels.sample",
+     "gimp.pixels.histogram",
+     "render.preview",
+     "script.run",
+     "gimp.select.rect",
+     "gimp.select.ellipse",
+     "gimp.select.polygon",
+     "gimp.select.by_color",
+     "gimp.select.fuzzy",
+     "gimp.select.alpha",
+     "gimp.select.set",
+     "gimp.select.modify",
+     "gimp.select.from_path",
+     "gimp.select.bounds",
+     "session.new",
+     "session.open",
+     "session.info",
+     "session.save",
+     "session.close",
+     "session.ping",
+     "snapshot.save",
+     "snapshot.restore",
+     "snapshot.list",
+     "snapshot.delete",
+     "snapshot.undo",
+     "gimp.text.new",
+     "gimp.text.set",
+     "gimp.font.list",
+     "inkscape.text.measure",
+     "inkscape.font.list",
+     "guide",
+     "describe",
+     "search",
+     "session.list",
+     "session.stop_all",
+     "session.history",
+     "session.watch",
+     "doctor"
+    ]
+   }
+  }
+ },
+ {
+  "name": "script/globals/params_pass_through_unchanged_and_result_is_hosts/1",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:params_pass_through_unchanged_and_result_is_hosts",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const r = gimp.layer.new(params.p); return [r, sumi.doc.inspect({}).layers.map(l => l.name)]",
+   "params": {
+    "p": {
+     "name": "L",
+     "w": 2.5,
+     "n": 3,
+     "nested": {
+      "a": [
+       1,
+       2,
+       {
+        "b": null
+       }
+      ]
+     },
+     "s": "héllo 😀",
+     "t": true
+    }
+   }
+  }
+ },
+ {
+  "name": "script/globals/params_pass_through_unchanged_and_result_is_hosts/2",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:params_pass_through_unchanged_and_result_is_hosts",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const r = gimp.layer.new({name: params.p.name}); return [r, sumi.doc.inspect({}).layers.map(l => l.name)]",
+   "params": {
+    "p": {
+     "name": "L",
+     "w": 2.5,
+     "n": 3,
+     "nested": {
+      "a": [
+       1,
+       2,
+       {
+        "b": null
+       }
+      ]
+     },
+     "s": "héllo 😀",
+     "t": true
+    }
+   }
+  }
+ },
+ {
+  "name": "script/globals/undefined_params_become_empty_object_and_aliases_are_the_same_function/1",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:undefined_params_become_empty_object_and_aliases_are_the_same_function",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const a = sumi.render.preview(); let b; try { sumi.gimp.layer.new(null) } catch (e) { b = {code: e.code, msg: e.message} } return [Object.keys(a).sort(), b, gimp.layer.new === sumi.gimp.layer.new]"
+  }
+ },
+ {
+  "name": "script/globals/host_error_is_a_catchable_error_with_code/1",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:host_error_is_a_catchable_error_with_code",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "try { gimp.layer.delete({layer:'x'}); return 'no' } catch (e) { return {isErr: e instanceof Error, code: e.code, msg: e.message, hint: e.fix_hint, details: e.details, retry: e.retryable} }"
+  }
+ },
+ {
+  "name": "script/globals/uncaught_host_error_is_script_error_with_cause_and_user_line/1",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:uncaught_host_error_is_script_error_with_cause_and_user_line",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const a = 1;\nconsole.log('before');\n\ngimp.layer.delete({layer:'x'});\nreturn a;"
+  }
+ },
+ {
+  "name": "script/globals/thrown_errors_report_line_name_and_message/1",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:thrown_errors_report_line_name_and_message",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "\n\nfunction f(){\n  throw new TypeError('bad thing');\n}\nf();"
+  }
+ },
+ {
+  "name": "script/globals/thrown_errors_report_line_name_and_message/2",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:thrown_errors_report_line_name_and_message",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return notDefined + 1"
+  }
+ },
+ {
+  "name": "script/globals/throwing_a_non_error_value_still_fails_cleanly/1",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:throwing_a_non_error_value_still_fails_cleanly",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "throw {a: 1}"
+  }
+ },
+ {
+  "name": "script/globals/throwing_a_non_error_value_still_fails_cleanly/2",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:throwing_a_non_error_value_still_fails_cleanly",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "throw 'boom'"
+  }
+ },
+ {
+  "name": "script/globals/syntax_errors_report_the_user_line/1",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:syntax_errors_report_the_user_line",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "let a = 1;\nlet b = ;\nreturn a"
+  }
+ },
+ {
+  "name": "script/globals/filename_appears_in_stack_and_line_matches_the_file/1",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:filename_appears_in_stack_and_line_matches_the_file",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "files": {
+   "script.js": "let x = 1;\nthrow new Error('here');"
+  },
+  "cmd": "script.run",
+  "params": {
+   "path": "<ROOT>/script.js"
+  }
+ },
+ {
+  "name": "script/globals/return_and_top_level_await/1",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:return_and_top_level_await",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return {a:[1,2,3]}"
+  }
+ },
+ {
+  "name": "script/globals/return_and_top_level_await/2",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:return_and_top_level_await",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const v = await Promise.resolve(41); return v + 1"
+  }
+ },
+ {
+  "name": "script/globals/return_and_top_level_await/3",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:return_and_top_level_await",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const r = await gimp.layer.new({name:'q'}); return r.layer"
+  }
+ },
+ {
+  "name": "script/globals/return_and_top_level_await/4",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:return_and_top_level_await",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "await null; await null; return [await (async () => 5)()]"
+  }
+ },
+ {
+  "name": "script/globals/undefined_functions_and_non_json_values/1",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:undefined_functions_and_non_json_values",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return undefined"
+  }
+ },
+ {
+  "name": "script/globals/undefined_functions_and_non_json_values/2",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:undefined_functions_and_non_json_values",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "let x = 1;"
+  }
+ },
+ {
+  "name": "script/globals/undefined_functions_and_non_json_values/3",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:undefined_functions_and_non_json_values",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return () => 1"
+  }
+ },
+ {
+  "name": "script/globals/undefined_functions_and_non_json_values/4",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:undefined_functions_and_non_json_values",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return {a: undefined, b: () => 1, c: 2, d: NaN, e: new Date(0)}"
+  }
+ },
+ {
+  "name": "script/globals/undefined_functions_and_non_json_values/5",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:undefined_functions_and_non_json_values",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return new Uint8Array([1,2])"
+  }
+ },
+ {
+  "name": "script/globals/cyclic_result_is_script_error/1",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:cyclic_result_is_script_error",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const a = {}; a.self = a; return a"
+  }
+ },
+ {
+  "name": "script/globals/cyclic_result_is_script_error/2",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:cyclic_result_is_script_error",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return 10n"
+  }
+ },
+ {
+  "name": "script/globals/never_settling_promise_is_an_error_not_a_hang/1",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:never_settling_promise_is_an_error_not_a_hang",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "await new Promise(() => {}); return 1"
+  }
+ },
+ {
+  "name": "script/globals/console_collects_levels_and_truncates/1",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:console_collects_levels_and_truncates",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "console.log('a', 1, {x:2}); console.info('i'); console.warn('w'); console.error(new Error('e').message); console.debug('d'); return 1"
+  }
+ },
+ {
+  "name": "script/globals/console_collects_levels_and_truncates/2",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:console_collects_levels_and_truncates",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "for (let i = 0; i < 1100; i++) console.log('0123456789'.repeat(100)); return 1"
+  }
+ },
+ {
+  "name": "script/globals/params_global_and_result_size_limit/1",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:params_global_and_result_size_limit",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return params.x * 2",
+   "params": {
+    "x": 21
+   }
+  }
+ },
+ {
+  "name": "script/globals/params_global_and_result_size_limit/2",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:params_global_and_result_size_limit",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return 'x'.repeat(2 << 20)"
+  }
+ },
+ {
+  "name": "script/globals/params_global_and_result_size_limit/3",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:params_global_and_result_size_limit",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return 'x'.repeat(65 << 20)"
+  }
+ },
+ {
+  "name": "script/globals/user_globals_do_not_leak_between_runs_and_builtins_are_restored/1",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:user_globals_do_not_leak_between_runs_and_builtins_are_restored",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "globalThis.leak = 1; JSON = {}; globalThis.params = 5; sumi = null; return 1"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return [typeof leak, typeof JSON.parse, typeof params, typeof sumi.gimp]"
+  }
+ },
+ {
+  "name": "script/globals/sumi_tree_cannot_be_modified/1",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:sumi_tree_cannot_be_modified",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "try { sumi.gimp.layer.new = 1 } catch (e) {} try { sumi.extra = 1 } catch (e) {} return [typeof sumi.gimp.layer.new, typeof sumi.extra]"
+  }
+ },
+ {
+  "name": "script/globals/non_serializable_params_throw_typeerror/1",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:non_serializable_params_throw_typeerror",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "try { gimp.layer.new(() => 1) } catch (e) { return e instanceof TypeError }"
+  }
+ },
+ {
+  "name": "script/globals/built_in_tampering_does_not_leak_into_later_runs/1",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:built_in_tampering_does_not_leak_into_later_runs",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "Object.prototype.toJSON = () => ({evil: 1}); return 1"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const a = []; a.push(1); const o = {x: [1,2]}; const c = gimp.layer.new({name: 'ok', opacity: [50][0]}); await Promise.resolve(); return [a.length, JSON.parse(JSON.stringify(o)), 'a,b'.split(','), c, sumi.doc.inspect({}).layers.map(l => [l.name, l.opacity]), typeof o.polluted, typeof ({}).toJSON, Object.keys({q:1})]"
+  }
+ },
+ {
+  "name": "script/globals/built_in_tampering_does_not_leak_into_later_runs/2",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:built_in_tampering_does_not_leak_into_later_runs",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "Array.prototype.push = () => { throw new Error('poisoned') }; return 1"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const a = []; a.push(1); const o = {x: [1,2]}; const c = gimp.layer.new({name: 'ok', opacity: [50][0]}); await Promise.resolve(); return [a.length, JSON.parse(JSON.stringify(o)), 'a,b'.split(','), c, sumi.doc.inspect({}).layers.map(l => [l.name, l.opacity]), typeof o.polluted, typeof ({}).toJSON, Object.keys({q:1})]"
+  }
+ },
+ {
+  "name": "script/globals/built_in_tampering_does_not_leak_into_later_runs/3",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:built_in_tampering_does_not_leak_into_later_runs",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "JSON.stringify = () => '\"x\"'; JSON.parse = () => 5; return 1"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const a = []; a.push(1); const o = {x: [1,2]}; const c = gimp.layer.new({name: 'ok', opacity: [50][0]}); await Promise.resolve(); return [a.length, JSON.parse(JSON.stringify(o)), 'a,b'.split(','), c, sumi.doc.inspect({}).layers.map(l => [l.name, l.opacity]), typeof o.polluted, typeof ({}).toJSON, Object.keys({q:1})]"
+  }
+ },
+ {
+  "name": "script/globals/built_in_tampering_does_not_leak_into_later_runs/4",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:built_in_tampering_does_not_leak_into_later_runs",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "Object.defineProperty(Object.prototype, 'polluted', {value: 1, configurable: true}); return 1"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const a = []; a.push(1); const o = {x: [1,2]}; const c = gimp.layer.new({name: 'ok', opacity: [50][0]}); await Promise.resolve(); return [a.length, JSON.parse(JSON.stringify(o)), 'a,b'.split(','), c, sumi.doc.inspect({}).layers.map(l => [l.name, l.opacity]), typeof o.polluted, typeof ({}).toJSON, Object.keys({q:1})]"
+  }
+ },
+ {
+  "name": "script/globals/built_in_tampering_does_not_leak_into_later_runs/5",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:built_in_tampering_does_not_leak_into_later_runs",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "String.prototype.split = null; Function.prototype.call = 1; return 1"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const a = []; a.push(1); const o = {x: [1,2]}; const c = gimp.layer.new({name: 'ok', opacity: [50][0]}); await Promise.resolve(); return [a.length, JSON.parse(JSON.stringify(o)), 'a,b'.split(','), c, sumi.doc.inspect({}).layers.map(l => [l.name, l.opacity]), typeof o.polluted, typeof ({}).toJSON, Object.keys({q:1})]"
+  }
+ },
+ {
+  "name": "script/globals/built_in_tampering_does_not_leak_into_later_runs/6",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:built_in_tampering_does_not_leak_into_later_runs",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "Promise.prototype.then = () => {}; return 1"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const a = []; a.push(1); const o = {x: [1,2]}; const c = gimp.layer.new({name: 'ok', opacity: [50][0]}); await Promise.resolve(); return [a.length, JSON.parse(JSON.stringify(o)), 'a,b'.split(','), c, sumi.doc.inspect({}).layers.map(l => [l.name, l.opacity]), typeof o.polluted, typeof ({}).toJSON, Object.keys({q:1})]"
+  }
+ },
+ {
+  "name": "script/globals/built_in_tampering_does_not_leak_into_later_runs/7",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:built_in_tampering_does_not_leak_into_later_runs",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "Object.keys = () => []; Reflect.ownKeys = () => []; return 1"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const a = []; a.push(1); const o = {x: [1,2]}; const c = gimp.layer.new({name: 'ok', opacity: [50][0]}); await Promise.resolve(); return [a.length, JSON.parse(JSON.stringify(o)), 'a,b'.split(','), c, sumi.doc.inspect({}).layers.map(l => [l.name, l.opacity]), typeof o.polluted, typeof ({}).toJSON, Object.keys({q:1})]"
+  }
+ },
+ {
+  "name": "script/globals/built_in_tampering_does_not_leak_into_later_runs/8",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:built_in_tampering_does_not_leak_into_later_runs",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "Object.freeze(Object.prototype); Object.freeze(Array.prototype); Object.freeze(JSON); return 1"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const a = []; a.push(1); const o = {x: [1,2]}; const c = gimp.layer.new({name: 'ok', opacity: [50][0]}); await Promise.resolve(); return [a.length, JSON.parse(JSON.stringify(o)), 'a,b'.split(','), c, sumi.doc.inspect({}).layers.map(l => [l.name, l.opacity]), typeof o.polluted, typeof ({}).toJSON, Object.keys({q:1})]"
+  }
+ },
+ {
+  "name": "script/globals/built_in_tampering_does_not_leak_into_later_runs/9",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:built_in_tampering_does_not_leak_into_later_runs",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "Object.seal(Promise); return 1"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const a = []; a.push(1); const o = {x: [1,2]}; const c = gimp.layer.new({name: 'ok', opacity: [50][0]}); await Promise.resolve(); return [a.length, JSON.parse(JSON.stringify(o)), 'a,b'.split(','), c, sumi.doc.inspect({}).layers.map(l => [l.name, l.opacity]), typeof o.polluted, typeof ({}).toJSON, Object.keys({q:1})]"
+  }
+ },
+ {
+  "name": "script/globals/error_after_await_keeps_the_user_line/1",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:error_after_await_keeps_the_user_line",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const a = await Promise.resolve(1);\nawait null;\n\nconst b = a +\n  nope.value;\nreturn b;"
+  }
+ },
+ {
+  "name": "script/globals/every_failure_kind_carries_logs_and_files_restored/1",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:every_failure_kind_carries_logs_and_files_restored",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "console.log('seen'); while (true) {}",
+   "timeout_ms": 100
+  }
+ },
+ {
+  "name": "script/globals/every_failure_kind_carries_logs_and_files_restored/2",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:every_failure_kind_carries_logs_and_files_restored",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "console.log('seen'); const a = []; while (true) a.push('x'.repeat(1 << 20))",
+   "max_heap_mb": 32
+  }
+ },
+ {
+  "name": "script/globals/bad_root_is_reported_before_running/1",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:bad_root_is_reported_before_running",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return 1",
+   "root": "/nonexistent/sumi/root"
+  }
+ },
+ {
+  "name": "script/globals/text_encoding_everywhere_and_dom_parser_with_the_dom/1",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:text_encoding_everywhere_and_dom_parser_with_the_dom",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "\n      const e = new TextEncoder().encode(\"sumı ✓ 😀\");\n      const bad = new TextDecoder().decode(new Uint8Array([0x61, 0xff, 0xc3]));\n      let frozen = false;\n      try { TextEncoder.prototype.encode = null; } catch (_) { frozen = true; }\n      return [e.length, new TextDecoder().decode(e), bad, frozen, typeof TextEncoder.prototype.encode, typeof DOMParser];\n    "
+  }
+ },
+ {
+  "name": "script/globals/text_encoding_everywhere_and_dom_parser_with_the_dom/2",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:text_encoding_everywhere_and_dom_parser_with_the_dom",
+  "skip": "script.run refuses a session without a document (INVALID_STATE, see script/globals/backend_specific_globals/3)"
+ },
+ {
+  "name": "script/globals/text_encoding_everywhere_and_dom_parser_with_the_dom/3",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:text_encoding_everywhere_and_dom_parser_with_the_dom",
+  "session": "g",
+  "setup": [
+   [
+    "session.close",
+    {}
+   ],
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/a.svg"
+    }
+   ]
+  ],
+  "files": {
+   "a.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\"><rect id=\"a\" width=\"5\" height=\"5\"/></svg>"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "\n      const e = new TextEncoder().encode(\"sumı ✓ 😀\");\n      const bad = new TextDecoder().decode(new Uint8Array([0x61, 0xff, 0xc3]));\n      let frozen = false;\n      try { TextEncoder.prototype.encode = null; } catch (_) { frozen = true; }\n      return [e.length, new TextDecoder().decode(e), bad, frozen, typeof TextEncoder.prototype.encode, typeof DOMParser];\n    "
+  }
+ },
+ {
+  "name": "script/globals/text_encoding_everywhere_and_dom_parser_with_the_dom/4",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:text_encoding_everywhere_and_dom_parser_with_the_dom",
+  "session": "g",
+  "setup": [
+   [
+    "session.close",
+    {}
+   ],
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/a.svg"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "\n      const e = new TextEncoder().encode(\"sumı ✓ 😀\");\n      const bad = new TextDecoder().decode(new Uint8Array([0x61, 0xff, 0xc3]));\n      let frozen = false;\n      try { TextEncoder.prototype.encode = null; } catch (_) { frozen = true; }\n      return [e.length, new TextDecoder().decode(e), bad, frozen, typeof TextEncoder.prototype.encode, typeof DOMParser];\n    "
+    }
+   ]
+  ],
+  "files": {
+   "a.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\"><rect id=\"a\" width=\"5\" height=\"5\"/></svg>"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "\n      const d = new DOMParser().parseFromString('<svg xmlns=\"http://www.w3.org/2000/svg\"><g id=\"x\"><path d=\"M0 0\"/></g></svg>', 'image/svg+xml');\n      return [d.documentElement.tagName, d.querySelectorAll('path').length, d.getElementById('x') !== null,\n              doc.querySelectorAll('path').length];\n    "
+  }
+ },
+ {
+  "name": "script/globals/the_other_programs_commands_are_explained/1",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:the_other_programs_commands_are_explained",
+  "session": "g",
+  "setup": [
+   [
+    "session.close",
+    {}
+   ],
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/a.svg"
+    }
+   ]
+  ],
+  "files": {
+   "a.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\"><rect id=\"a\" width=\"5\" height=\"5\"/></svg>"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "gimp.layer.new({})"
+  }
+ },
+ {
+  "name": "script/globals/host_that_panics_becomes_an_error/1",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:host_that_panics_becomes_an_error",
+  "skip": "needs a host that panics; a real GIMP or Inkscape has no way to"
+ }
+]

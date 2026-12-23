@@ -1,0 +1,680 @@
+namespace conform
+
+const USAGE: str = "usage: conform record SUMI CORPUS_DIR OUT_DIR WORK_DIR | conform compare A_DIR B_DIR [IGNORE_FILE_OR_DIR] | conform fold DIR...\n"
+
+priv fn jstr(s: str) -> std.json.Value { std.json.Value.Str { value: s.clone() } }
+
+priv fn get_str(v: std.json.Value, key: str) -> Option<str> {
+    match v.get_view(key) { .Some(x) => x.as_str(), .None => .None }
+}
+
+priv fn get(v: std.json.Value, key: str) -> Option<std.json.Value> {
+    match v.get_view(key) { .Some(x) => .Some(x.to_owned()), .None => .None }
+}
+
+priv fn say(s: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out(s) catch { std.sys.IoError { .. } => {} }
+}
+
+priv fn read_json(path: str) -> Option<std.json.Value> needs { std.sys.Fs } {
+    let t: str = std.sys.Fs.read_text(path) catch { std.sys.IoError { .. } => return .None, std.Malformed { .. } => return .None }
+    let v: std.json.Value = std.json.Value.parse(t) catch { std.json.Bad { .. } => return .None }
+    .Some(v)
+}
+
+priv fn json_files(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let es: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return out }
+    for e in es {
+        if e.name.ends_with(".json") { out.push(e.name.clone()) }
+    }
+    out.sort()
+    out
+}
+
+priv fn safe(name: str) -> str {
+    std.text.replace(std.text.replace(name, "/", "__"), " ", "_")
+}
+
+/// The caller's environment for the CLI, without what would change its answers: every `SUMI_*` setting (the
+/// caller's session, runtime and history settings, `SUMI_ORIGIN_ENV`) and the variables `SUMI_ORIGIN_ENV` names,
+/// which would label every change with the caller's origin. Then `extra`.
+pub fn inherited(vars: Vec<(str, str)>, extra: Vec<str>) -> Vec<str> {
+    let origin: Vec<str> = []
+    for kv in vars {
+        if kv.0 == "SUMI_ORIGIN_ENV" {
+            for n in kv.1.split(",") { if n.trim().len() > 0u64 { origin.push(n.trim()) } }
+        }
+    }
+    let out: Vec<str> = []
+    for kv in vars {
+        let drop: bool = kv.0.starts_with("SUMI_")
+        for n in origin { if n == kv.0 { drop = true } }
+        for e in extra { if e.starts_with("${kv.0}=") { drop = true } }
+        if !drop { out.push("${kv.0}=${kv.1}") }
+    }
+    for e in extra { out.push(e.clone()) }
+    out
+}
+
+priv fn env_with(extra: Vec<str>) -> Vec<str> needs { std.sys.Env } {
+    inherited(std.sys.Env.vars(), extra)
+}
+
+priv struct Paths {
+    sumi: str
+    work: str
+    rt: str
+    home: str
+    /// The case's own `env` entries (`NAME=VALUE`).
+    env: Vec<str>
+    /// The case's `bare`: argv is passed as written, without `--session`.
+    bare: bool
+}
+
+priv fn norm(p: Paths, root: str, t: str) -> str {
+    let a: str = std.text.replace(t, root, "<ROOT>")
+    let b: str = std.text.replace(a, p.rt, "<RT>")
+    let c: str = std.text.replace(b, p.work, "<WORK>")
+    std.text.replace(c, p.home, "<HOME>")
+}
+
+/// `<ROOT>` in the case's own entries is the case's directory.
+priv fn case_env(p: Paths, root: str) -> Vec<str> {
+    let out: Vec<str> = [
+        "SUMI_RUNTIME_DIR=${p.rt}", "HOME=${p.home}", "XDG_CONFIG_HOME=${p.home}/.config",
+        "XDG_CACHE_HOME=${p.home}/.cache", "XDG_DATA_HOME=${p.home}/.local/share", "XDG_STATE_HOME=${p.home}/.local/state",
+    ]
+    // A case's own entry replaces the default of the same name.
+    let own: Vec<str> = []
+    for e in p.env { own.push(std.text.replace(e, "<ROOT>", root)) }
+    let kept: Vec<str> = []
+    for d in out {
+        let name: str = d.split("=")[0]
+        let replaced: bool = false
+        for e in own { if e.starts_with("${name}=") { replaced = true } }
+        if !replaced { kept.push(d.clone()) }
+    }
+    for e in own { kept.push(e.clone()) }
+    kept
+}
+
+priv fn command(p: Paths, session: str, argv: Vec<str>, root: str) -> std.sys.Command needs { std.sys.Env } {
+    let args: Vec<str> = if p.bare { [] } else { ["--session", session.clone()] }
+    for a in argv { args.push(a.clone()) }
+    std.sys.Command {
+        program: p.sumi.clone(),
+        args: args,
+        cwd: root.clone(),
+        env: .Some(env_with(case_env(p, root))),
+        stdout: std.sys.Stream.Capture,
+        stderr: std.sys.Stream.Capture,
+        timeout_ns: 300000000000u64,
+    }
+}
+
+priv fn could_not_run(kind: std.sys.IoKind, path: str) -> std.json.Value {
+    let r = std.json.object()
+    r.push("exit", jstr("could not run: ${std.text.show(kind)} ${path}"))
+    r.finish()
+}
+
+/// `out` is one JSON document, or with `lines` one JSON value per line; else it is kept as text.
+priv fn answer(p: Paths, root: str, o: std.sys.Output, stdout: str, lines: bool) -> std.json.Value {
+    let code: str = match o.status {
+        std.sys.Exit.Code { code } => "${code}",
+        std.sys.Exit.Signal { number } => "signal ${number}",
+        std.sys.Exit.Unknown => "unknown",
+    }
+    let out: str = norm(p, root, stdout)
+    let r = std.json.object()
+    r.push("exit", jstr(if o.timed_out { "timed out" } else { code }))
+    let parsed: Option<std.json.Value> = if lines {
+        let items: buf<std.json.Value> = std.buf.new<std.json.Value>()
+        let ok: bool = true
+        for l in out.lines() {
+            if l.trim().len() == 0u64 { continue }
+            let v: Option<std.json.Value> = try { .Some(std.json.Value.parse(l.trim())?) } catch { std.json.Bad { .. } => .None }
+            match v { .Some(x) => items.push(x), .None => ok = false }
+        }
+        if ok { .Some(std.json.Value.List { items: items }) } else { .None }
+    } else {
+        try { .Some(std.json.Value.parse(out.trim())?) } catch { std.json.Bad { .. } => .None }
+    }
+    match parsed {
+        .Some(v) => r.push("out", v),
+        .None => r.push("text", jstr(out)),
+    }
+    let err: str = norm(p, root, o.stderr)
+    if err.len() > 0u64 { r.push("stderr", jstr(err)) }
+    r.finish()
+}
+
+/// What one CLI call answered, with this run's paths replaced by placeholders.
+priv fn call(p: Paths, session: str, argv: Vec<str>, root: str) -> std.json.Value needs { std.sys.Process, std.sys.Env } {
+    let o = std.sys.Process.run_status(command(p, session, argv, root)) catch { std.sys.IoError { kind, path } => return could_not_run(kind, path) }
+    answer(p, root, o, o.stdout, false)
+}
+
+/// A request: a line with a non-null `id` and a `method`, which is answered with one line.
+priv fn awaits_answer(line: str) -> bool {
+    let v: std.json.Value = std.json.Value.parse(line) catch { std.json.Bad { .. } => return false }
+    let has_id: bool = match v.get_view("id") { .Some(x) => !(x.to_owned() is std.json.Value.Null), .None => false }
+    has_id && v.get_view("method") is .Some(_)
+}
+
+priv fn count_newlines(b: std.bytes.Bytes) -> u64 {
+    let n: u64 = 0u64
+    for c in b.view_of() { if c == '\n' { n += 1u64 } }
+    n
+}
+
+/// Writes `input` to the call's stdin a line at a time; after a request it waits for one more line of answer, so the
+/// answers come in the order asked whatever threads the program answers them on.
+priv fn call_stdin(p: Paths, session: str, argv: Vec<str>, root: str, input: str) -> std.json.Value needs { std.sys.Process, std.sys.Env } {
+    let child = std.sys.spawn_io(command(p, session, argv, root), std.sys.SpawnOptions.piped()) catch { std.sys.IoError { kind, path } => return could_not_run(kind, path) }
+    let got = std.bytes.Bytes.new()
+    for line in input.lines() {
+        if line.trim().len() == 0u64 { continue }
+        let want: u64 = count_newlines(got) + 1u64
+        child.write_all(std.bytes.of_str("${line}\n").view_of()) catch { std.sys.IoError { .. } => break }
+        if !awaits_answer(line) { continue }
+        loop (left: u64 = 120u64) {
+            if count_newlines(got) >= want || left == 0u64 { break }
+            let n: u64 = child.read_stdout_within(mut got, 1000000000u64) catch { std.sys.IoError { .. } => continue(left - 1u64) }
+            if n == 0u64 { break }
+            continue(left)
+        }
+    }
+    let o = child.close() catch { std.sys.IoError { kind, path } => return could_not_run(kind, path) }
+    got.push_str(o.stdout)
+    answer(p, root, o, std.text.from_utf8_lossy(got.view_of()), true)
+}
+
+priv fn params_text(v: std.json.Value, root: str) -> str {
+    std.text.replace(v.encode(), "<ROOT>", root)
+}
+
+/// Whether a setup step's exit matched what the case expects of it: `.Some(note)` when not. A step marked
+/// `["cmd", {...}, {"expect": "fail"}]` is expected to fail; any other step to succeed.
+pub fn setup_mismatch(i: u64, cmd: str, expect_fail: bool, exit: str) -> Option<str> {
+    if expect_fail && exit == "0" { return .Some("setup step ${i} (${cmd}) was expected to fail and did not") }
+    if !expect_fail && exit != "0" { return .Some("setup step ${i} (${cmd}) failed with exit ${exit}") }
+    .None
+}
+
+/// The complete lines of a background child's output, as JSON where they parse, leaving out JSON objects whose
+/// `type` is one of `drop` (such as `alive`).
+pub fn kept_lines(text: str, drop: Vec<str>) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    let k: u64 = text.rfind("\n") catch { NotFound => return out }
+    let complete: str = "${text[0..k]}"
+    for l in complete.lines() {
+        if l.trim().len() == 0u64 { continue }
+        let v: std.json.Value = std.json.Value.parse(l.trim()) catch { std.json.Bad { .. } => jstr(l) }
+        let t: str = get_str(v, "type") ?? ""
+        let dropped: bool = false
+        for d in drop { if d == t { dropped = true } }
+        if !dropped { out.push(v) }
+    }
+    out
+}
+
+priv fn strings(v: Option<std.json.Value>) -> Vec<str> {
+    let out: Vec<str> = []
+    if v is .Some(a) { for k in 0..a.len() { out.push((a.at(k) catch { NotFound => jstr("") }).as_str() ?? "") } }
+    out
+}
+
+priv fn number(v: std.json.Value, key: str, fallback: u64) -> u64 {
+    match v.get_view(key) { .Some(x) => x.as_u64() ?? fallback, .None => fallback }
+}
+
+/// Reads the child's output until `want` lines are kept or `seconds` pass; whether they were.
+priv fn wait_lines(mut child: std.sys.IoChild, mut got: std.bytes.Bytes, drop: Vec<str>, want: u64, seconds: u64) -> bool {
+    loop (left: u64 = seconds) {
+        if kept_lines(std.text.from_utf8_lossy(got.view_of()), drop).len() >= want { return true }
+        if left == 0u64 { return false }
+        let n: u64 = child.read_stdout_within(mut got, 1000000000u64) catch { std.sys.IoError { .. } => continue(left - 1u64) }
+        if n == 0u64 { return kept_lines(std.text.from_utf8_lossy(got.view_of()), drop).len() >= want }
+        continue(left)
+    }
+}
+
+priv fn places(p: Paths, root: str) -> Places { Places { root: root.clone(), rt: p.rt.clone(), work: p.work.clone(), home: p.home.clone() } }
+
+/// Reads the child's output until a kept line has every field `until` names, or `seconds` pass; whether one did.
+priv fn wait_match(mut child: std.sys.IoChild, mut got: std.bytes.Bytes, drop: Vec<str>, until: std.json.Value, seconds: u64, pl: Places) -> bool needs { std.sys.Fs } {
+    let r = std.json.object()
+    r.push("each", jstr("/l"))
+    r.push("where", until.clone())
+    r.push("min", std.json.Value.parse("1") catch { std.json.Bad { .. } => std.json.Value.Null })
+    let rules: buf<std.json.Value> = std.buf.new<std.json.Value>()
+    rules.push(r.finish())
+    let rule = std.json.Value.List { items: rules }
+    loop (left: u64 = seconds) {
+        let lines: Vec<std.json.Value> = kept_lines(std.text.from_utf8_lossy(got.view_of()), drop)
+        let items: buf<std.json.Value> = std.buf.new<std.json.Value>()
+        for l in lines { items.push(l.clone()) }
+        let o = std.json.object()
+        o.push("l", std.json.Value.List { items: items })
+        if broken_rules(o.finish(), rule, pl).len() == 0u64 { return true }
+        if left == 0u64 { return false }
+        let n: u64 = child.read_stdout_within(mut got, 1000000000u64) catch { std.sys.IoError { .. } => continue(left - 1u64) }
+        if n == 0u64 { return false }
+        continue(left)
+    }
+}
+
+/// An argv entry `{"from": PTR, "add": N}`: the number at PTR in the setup's answers, plus N.
+priv fn argument_from(done: std.json.Value, item: std.json.Value) -> str {
+    let at: str = get_str(item, "from") ?? ""
+    let n: i64 = match pointer(done, at) { .Some(v) => v.as_i64() ?? 0i64, .None => 0i64 }
+    let add: i64 = match item.get_view("add") { .Some(v) => v.as_i64() ?? 0i64, .None => 0i64 }
+    "${n + add}"
+}
+
+/// `p` for a step, which always names the case's session.
+priv fn stepping(p: Paths) -> Paths { Paths { sumi: p.sumi.clone(), work: p.work.clone(), rt: p.rt.clone(), home: p.home.clone(), env: p.env.clone(), bare: false } }
+
+/// Runs a case's steps. A step that does not end as marked (a marked one that succeeds, an unmarked one that
+/// fails) goes into `notes`, and so into the record as `unexpected`.
+priv fn steps(p: Paths, name: str, session: str, root: str, list: Option<std.json.Value>, mut notes: Vec<str>) -> buf<std.json.Value> needs { std.sys.Process, std.sys.Env, std.sys.Stdio } {
+    let out: buf<std.json.Value> = std.buf.new<std.json.Value>()
+    if list is .Some(steps) {
+        for s in 0..steps.len() {
+            let st: std.json.Value = steps.at(s) catch { NotFound => continue }
+            let sc: str = (st.at(0u64) catch { NotFound => jstr("") }).as_str() ?? ""
+            let sp: std.json.Value = st.at(1u64) catch { NotFound => std.json.object().finish() }
+            let opts: std.json.Value = st.at(2u64) catch { NotFound => std.json.object().finish() }
+            let r: std.json.Value = call(stepping(p), session, [sc.clone(), "--json", params_text(sp, root)], root)
+            let exit: str = get_str(r, "exit") ?? ""
+            let marked: bool = (get_str(opts, "expect") ?? "") == "fail"
+            if setup_mismatch(s, sc, marked, exit) is .Some(note) {
+                notes.push(note)
+            }
+            out.push(r)
+        }
+    }
+    out
+}
+
+priv fn main_call(p: Paths, session: str, argv: Vec<str>, root: str, c: std.json.Value) -> std.json.Value needs { std.sys.Process, std.sys.Env } {
+    match get_str(c, "stdin") {
+        .Some(input) => call_stdin(p, session, argv, root, std.text.replace(input, "<ROOT>", root)),
+        .None => call(p, session, argv, root),
+    }
+}
+
+/// A case with a `background` child (`{"argv": [...], "ready": N, "lines": N, "drop_types": [...], "timeout_s": S}`):
+/// started after setup, waited for until it has said `ready` lines, then the `during` steps and the case's call run,
+/// then it is stopped once it has said `lines` lines (or after `timeout_s`). Returns during, result and its lines.
+/// With `"until": {PTR: SPEC}` it is stopped once a kept line matches instead, and every line it said is kept.
+priv fn beside(p: Paths, name: str, session: str, root: str, c: std.json.Value, b: std.json.Value, argv: Vec<str>, mut notes: Vec<str>) -> (Option<std.json.Value>, std.json.Value, std.json.Value) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio } {
+    let until: Option<std.json.Value> = get(b, "until")
+    let drop: Vec<str> = strings(get(b, "drop_types"))
+    let want: u64 = number(b, "lines", 1u64)
+    let seconds: u64 = number(b, "timeout_s", 30u64)
+    let bargv: Vec<str> = []
+    for a in strings(get(b, "argv")) { bargv.push(std.text.replace(a, "<ROOT>", root)) }
+    let got = std.bytes.Bytes.new()
+    let complete: bool = false
+    let during: buf<std.json.Value> = std.buf.new<std.json.Value>()
+    let result: std.json.Value = std.json.Value.Null
+    let spawned: Option<std.sys.IoChild> = try { .Some(std.sys.spawn_io(command(p, session, bargv, root), std.sys.SpawnOptions.piped())?) } catch { std.sys.IoError { .. } => .None }
+    match spawned {
+        .Some(child) => {
+            if !wait_lines(mut child, mut got, drop, number(b, "ready", 1u64), seconds) { notes.push("the background child did not get ready") }
+            during = steps(p, name, session, root, get(c, "during"), mut notes)
+            result = main_call(p, session, argv, root, c)
+            complete = match until {
+                .Some(u) => wait_match(mut child, mut got, drop, u, seconds, places(p, root)),
+                .None => wait_lines(mut child, mut got, drop, want, seconds),
+            }
+            std.sys.IoChild.abort(move child)
+        },
+        .None => {
+            notes.push("the background child did not start")
+            during = steps(p, name, session, root, get(c, "during"), mut notes)
+            result = main_call(p, session, argv, root, c)
+        },
+    }
+    let lines: Vec<std.json.Value> = kept_lines(norm(p, root, std.text.from_utf8_lossy(got.view_of())), drop)
+    let items: buf<std.json.Value> = std.buf.new<std.json.Value>()
+    let keep: u64 = if until is .Some(_) { lines.len() } else { std.num.min(lines.len(), want) }
+    for k in 0..keep { items.push(lines[k].clone()) }
+    let br = std.json.object()
+    br.push("lines", std.json.Value.List { items: items })
+    if !complete {
+        br.push("complete", std.json.Value.Bool { value: false })
+        notes.push(if until is .Some(_) { "no background line matched `until`" } else { "the background child gave fewer than ${want} lines" })
+    }
+    let d: Option<std.json.Value> = if std.buf.len(during) > 0u64 { .Some(std.json.Value.List { items: during }) } else { .None }
+    (d, result, br.finish())
+}
+
+priv fn record(run: Paths, corpus: str, out_dir: str) -> u8 needs { std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio } {
+    std.sys.Fs.make_dir_all(out_dir) catch { std.sys.IoError { .. } => return 1 }
+    let sessions: Vec<str> = []
+    let n: u64 = 0u64
+    let skipped: u64 = 0u64
+    let failed: u64 = 0u64
+    for f in json_files(corpus) {
+        let cases: std.json.Value = match read_json("${corpus}/${f}") {
+            .Some(v) => v,
+            .None => { say("bad corpus file ${f}\n"); return 1 },
+        }
+        for i in 0..cases.len() {
+            let c: std.json.Value = cases.at(i) catch { NotFound => continue }
+            let name: str = get_str(c, "name") ?? "${f}#${i}"
+            if get_str(c, "skip") is .Some(_) { skipped += 1u64; continue }
+            n += 1u64
+            let session: str = get_str(c, "session") ?? "c"
+            let p = Paths { sumi: run.sumi.clone(), work: run.work.clone(), rt: run.rt.clone(), home: run.home.clone(), env: strings(get(c, "env")), bare: get(c, "bare") is .Some(std.json.Value.Bool { value: true }) }
+            let known: bool = false
+            for s in sessions { if s == session { known = true } }
+            if !known { sessions.push(session.clone()) }
+            let root: str = "${p.work}/${safe(name)}"
+            std.sys.Fs.remove_tree(root) catch { std.sys.IoError { .. } => {} }
+            std.sys.Fs.make_dir_all(root) catch { std.sys.IoError { .. } => return 1 }
+            if get(c, "files") is .Some(files) {
+                if files is std.json.Value.Object { keys, values } {
+                    for k in 0..std.buf.len(keys) {
+                        let body: str = values[k].as_str() ?? ""
+                        let path: str = "${root}/${keys[k]}"
+                        std.sys.Fs.make_dir_all(std.text.replace(path, "/${std.path.file_name(path) ?? ""}", "")) catch { std.sys.IoError { .. } => {} }
+                        std.sys.write_text(path, std.text.replace(body, "<ROOT>", root)) catch { std.sys.IoError { .. } => {} }
+                    }
+                }
+            }
+            if get(c, "links") is .Some(links) {
+                if links is std.json.Value.Object { keys, values } {
+                    for k in 0..std.buf.len(keys) {
+                        let path: str = "${root}/${keys[k]}"
+                        std.sys.Fs.make_dir_all(std.text.replace(path, "/${std.path.file_name(path) ?? ""}", "")) catch { std.sys.IoError { .. } => {} }
+                        std.os.symlink(std.text.replace(values[k].as_str() ?? "", "<ROOT>", root), path) catch {
+                            std.os.Errno { .. } => say("${name}: could not link ${keys[k]}\n"),
+                        }
+                    }
+                }
+            }
+            let rec = std.json.object()
+            rec.push("name", jstr(name))
+            rec.push("from", jstr(get_str(c, "from") ?? ""))
+            let notes: Vec<str> = []
+            let setup_out: buf<std.json.Value> = steps(p, name, session, root, get(c, "setup"), mut notes)
+            if std.buf.len(setup_out) > 0u64 { rec.push("setup", std.json.Value.List { items: setup_out.clone() }) }
+            let argv: Vec<str> = []
+            match get(c, "argv") {
+                .Some(a) => {
+                    let so_far = std.json.object()
+                    so_far.push("setup", std.json.Value.List { items: setup_out.clone() })
+                    let done: std.json.Value = so_far.finish()
+                    for k in 0..a.len() {
+                        let item: std.json.Value = a.at(k) catch { NotFound => jstr("") }
+                        argv.push(match item.as_str() {
+                            .Some(s) => std.text.replace(s, "<ROOT>", root),
+                            .None => argument_from(done, item),
+                        })
+                    }
+                },
+                .None => {
+                    argv.push(get_str(c, "cmd") ?? "script.run")
+                    argv.push("--json")
+                    argv.push(params_text(get(c, "params") ?? std.json.object().finish(), root))
+                },
+            }
+            match get(c, "background") {
+                .Some(b) => {
+                    let r = beside(p, name, session, root, c, b, argv, mut notes)
+                    if r.0 is .Some(d) { rec.push("during", d) }
+                    rec.push("result", r.1)
+                    rec.push("background", r.2)
+                },
+                .None => rec.push("result", main_call(p, session, argv, root, c)),
+            }
+            let whole: std.json.Value = rec.finish()
+            let kept = std.json.object()
+            match get(c, "contract") {
+                .Some(rules) => {
+                    // Only the broken rules are the record; the whole answer stays in the case's work directory.
+                    std.sys.write_text("${root}/record.json", "${whole.encode()}\n") catch { std.sys.IoError { .. } => {} }
+                    kept.push("name", jstr(name))
+                    kept.push("from", jstr(get_str(c, "from") ?? ""))
+                    let items: buf<std.json.Value> = std.buf.new<std.json.Value>()
+                    for b in broken_rules(whole, rules, places(p, root)) { notes.push("contract: ${b}"); items.push(jstr(b)) }
+                    kept.push("broken", std.json.Value.List { items: items })
+                },
+                .None => {
+                    if fold(whole) is std.json.Value.Object { keys, values } { for k in 0..std.buf.len(keys) { kept.push(keys[k].clone(), values[k].clone()) } }
+                },
+            }
+            if notes.len() > 0u64 {
+                let items: buf<std.json.Value> = std.buf.new<std.json.Value>()
+                for nt in notes { say("${name}: ${nt}\n"); items.push(jstr(nt)) }
+                let listed: std.json.Value = std.json.Value.List { items: items }
+                if !expected_unexpected(corpus, name, listed) { failed += 1u64 }
+                kept.push("unexpected", listed)
+            }
+            std.sys.write_text("${out_dir}/${safe(name)}.json", "${kept.finish().encode()}\n") catch { std.sys.IoError { .. } => return 1 }
+        }
+    }
+    for s in sessions {
+        let _bye: std.json.Value = call(run, s, ["session.close", "--json", "{}"], run.work)
+    }
+    say("recorded ${n} cases, skipped ${skipped}\n")
+    if failed > 0u64 { say("${failed} cases did not run as written (see `unexpected` in their records)\n"); return 1 }
+    0
+}
+
+/// Whether the case's expected record gives exactly these `unexpected` notes: a chosen difference, not a fault.
+priv fn expected_unexpected(corpus: str, name: str, notes: std.json.Value) -> bool needs { std.sys.Fs } {
+    let .Some(e) = read_json("${corpus}/../expected/${safe(name)}.json") else { return false }
+    let want: str = notes.encode()
+    if get(e, ".unexpected") is .Some(v) { if v.encode() == want { return true } }
+    if get(e, "") is .Some(whole) {
+        if get(whole, "unexpected") is .Some(v) { if v.encode() == want { return true } }
+    }
+    false
+}
+
+priv fn shape(path: str) -> str {
+    let out: str = ""
+    let in_index: bool = false
+    for ch in path.chars() {
+        if ch == '[' { in_index = true; out.push("[]") }
+        else if ch == ']' { in_index = false }
+        else if !in_index { out.push_char(ch) }
+    }
+    out
+}
+
+priv fn short(v: std.json.Value) -> str {
+    let t: str = v.encode()
+    if t.len() > 160u64 { "${std.text.from_utf8_lossy(std.bytes.of_str(t).view_of()[0..160])}..." } else { t }
+}
+
+/// What kind of JSON value `v` is: null, bool, number, string, list or object.
+pub fn kind(v: std.json.Value) -> str {
+    let t: str = v.encode()
+    if t.starts_with("n") { "null" } else if t.starts_with("t") || t.starts_with("f") { "bool" }
+    else if t.starts_with("\"") { "string" } else if t.starts_with("[") { "list" } else if t.starts_with("{") { "object" } else { "number" }
+}
+
+priv fn listed(entries: Vec<str>, file: str, s: str) -> bool {
+    for e in entries { if e == s || e == "${file}:${s}" { return true } }
+    false
+}
+
+/// `by_shape` paths depend on the machine (the memory sumi runs under, its disk): there only the kind of value is compared.
+priv fn diff(path: str, a: std.json.Value, b: std.json.Value, file: str, by_shape: Vec<str>, mut out: Vec<(str, str)>) {
+    if listed(by_shape, file, shape(path)) {
+        if kind(a) != kind(b) { out.push(("${path}", "a ${kind(a)} vs a ${kind(b)}: ${short(a)} vs ${short(b)}")) }
+        return
+    }
+    if is_image_block(a) && is_image_block(b) {
+        if picture_difference(a, b) is .Some(d) { out.push(("${path}", d)) }
+        return
+    }
+    match a {
+        std.json.Value.Object { keys, values } => {
+            if b is std.json.Value.Object { keys: bk, values: bv } {
+                let exit_chosen: bool = script_exit_chosen(a, b, by_shape)
+                for i in 0..std.buf.len(keys) {
+                    let k: str = keys[i].clone()
+                    if exit_chosen && k == "exit" { continue }
+                    match b.get_view(k) {
+                        .Some(x) => diff("${path}.${k}", values[i].clone(), x.to_owned(), file, by_shape, mut out),
+                        .None => out.push(("${path}.${k}", "only in A: ${short(values[i].clone())}")),
+                    }
+                }
+                for i in 0..std.buf.len(bk) {
+                    if a.get_view(bk[i]) is .None { out.push(("${path}.${bk[i]}", "only in B: ${short(bv[i].clone())}")) }
+                }
+                return
+            }
+        },
+        std.json.Value.List { items } => {
+            if b is std.json.Value.List { items: bi } {
+                if std.buf.len(items) != std.buf.len(bi) {
+                    out.push(("${path}", "length ${std.buf.len(items)} vs ${std.buf.len(bi)}: ${short(a)} vs ${short(b)}"))
+                    return
+                }
+                for i in 0..std.buf.len(items) { diff("${path}[${i}]", items[i].clone(), bi[i].clone(), file, by_shape, mut out) }
+                return
+            }
+        },
+        _ => {},
+    }
+    if a.encode() != b.encode() {
+        if !numbers_agree(a, b, by_shape) { out.push(("${path}", "${short(a)} vs ${short(b)}")) }
+    }
+}
+
+/// With `@ numbers TOL` in an ignore list, two numbers agree when they are equal to TOL relative: `16.0` and `16` agree.
+pub fn numbers_agree(a: std.json.Value, b: std.json.Value, by_shape: Vec<str>) -> bool {
+    let tol: Option<f64> = number_tolerance(by_shape)
+    let .Some(t) = tol else { return false }
+    if !a.is_number() || !b.is_number() { return false }
+    let .Some(x) = a.as_f64() else { return false }
+    let .Some(y) = b.as_f64() else { return false }
+    if x == y { return true }
+    let scale: f64 = if x.abs() > y.abs() { x.abs() } else { y.abs() }
+    (x - y).abs() <= t * scale
+}
+
+/// With `@ script-error-exit N` in an ignore list, a script whose uncaught host call failed may exit N where A
+/// exited with the cause's status: both must be a SCRIPT_ERROR with a cause, and B's exit exactly N.
+pub fn script_exit_chosen(a: std.json.Value, b: std.json.Value, by_shape: Vec<str>) -> bool {
+    let want: Option<str> = .None
+    for e in by_shape { if e.starts_with("@script-error-exit ") { want = .Some(e[19..e.len()].trim()) } }
+    let .Some(n) = want else { return false }
+    let ea: std.json.Value = get(get(a, "out") ?? std.json.Value.Null, "error") ?? std.json.Value.Null
+    let eb: std.json.Value = get(get(b, "out") ?? std.json.Value.Null, "error") ?? std.json.Value.Null
+    let caused: bool = get_str(get(get(ea, "details") ?? std.json.Value.Null, "cause") ?? std.json.Value.Null, "code") is .Some(_)
+    get_str(ea, "code") == .Some("SCRIPT_ERROR") && get_str(eb, "code") == .Some("SCRIPT_ERROR") && caused && get_str(b, "exit") == .Some(n)
+}
+
+priv fn number_tolerance(by_shape: Vec<str>) -> Option<f64> {
+    for e in by_shape {
+        if e.starts_with("@numbers ") { return .Some(std.num.parse_f64(e[9..e.len()].trim()) ?? 0.0) }
+    }
+    .None
+}
+
+/// The differences of two records of case `file` that are not ignored, one line each.
+pub fn differences(a: std.json.Value, b: std.json.Value, file: str, ignore: Vec<str>, by_shape: Vec<str>) -> Vec<str> {
+    let found: Vec<(str, str)> = []
+    diff("", a, b, file, by_shape, mut found)
+    let kept: Vec<str> = []
+    for d in found {
+        let s: str = shape(d.0)
+        if !listed(ignore, file, s) { kept.push("  ${s}  (${d.0}) ${d.1}") }
+    }
+    kept
+}
+
+priv fn compare(a_dir: str, b_dir: str, ignore_file: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let ignore: Vec<str> = []
+    let by_shape: Vec<str> = []
+    let sources: Vec<str> = []
+    if ignore_file.len() > 0u64 {
+        let listed: Vec<std.sys.DirEntry> = std.sys.Fs.list(ignore_file) catch { std.sys.IoError { .. } => [] }
+        if listed.len() == 0u64 { sources.push(ignore_file.clone()) }
+        for e in listed { if e.name.ends_with(".txt") { sources.push("${ignore_file}/${e.name}") } }
+    }
+    for src in sources {
+        let t: str = std.sys.Fs.read_text(src) catch { std.sys.IoError { .. } => "", std.Malformed { .. } => "" }
+        for l in t.lines() {
+            let s: str = l.trim()
+            if s.starts_with("~ ") { by_shape.push("${s[2..s.len()]}".trim()) }
+            else if s.starts_with("@ numbers ") { by_shape.push("@numbers ${s[10..s.len()]}") }
+            else if s.starts_with("@ script-error-exit ") { by_shape.push("@script-error-exit ${s[20..s.len()]}") }
+            else if s.len() > 0u64 && !s.starts_with("#") { ignore.push(s) }
+        }
+    }
+    let total: u64 = 0u64
+    let differing: u64 = 0u64
+    for f in json_files(a_dir) {
+        total += 1u64
+        let a: std.json.Value = read_json("${a_dir}/${f}") ?? std.json.Value.Null
+        let b: std.json.Value = match read_json("${b_dir}/${f}") {
+            .Some(v) => fold(v),
+            .None => { differing += 1u64; say("${f}: missing in B\n"); continue },
+        }
+        // A chosen 0.5.0 answer beside the baseline replaces 0.4.1's for its fields.
+        let wanted: std.json.Value = match read_json("${a_dir}/../expected/${f}") {
+            .Some(x) => match with_expected(a, x) {
+                .Ok(v) => v,
+                .Err(m) => { differing += 1u64; say("${f}: expected/${f}: ${m}\n"); continue },
+            },
+            .None => a,
+        }
+        let kept: Vec<str> = differences(fold(wanted), b, f, ignore, by_shape)
+        if kept.len() > 0u64 {
+            differing += 1u64
+            say("${f}\n")
+            for k in kept { say("${k}\n") }
+        }
+    }
+    say("${differing} of ${total} cases differ\n")
+    if differing > 0u64 { 1 } else { 0 }
+}
+
+pub fn main() -> u8 needs { std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } {
+    let mode: str = std.sys.Env.arg(0u64) ?? ""
+    if mode == "record" {
+        let p = Paths {
+            sumi: std.sys.Env.arg(1u64) ?? "",
+            work: std.sys.Env.arg(4u64) ?? "",
+            rt: "${std.sys.Env.arg(4u64) ?? ""}/rt",
+            home: "${std.sys.Env.arg(4u64) ?? ""}/home",
+            env: [],
+            bare: false,
+        }
+        if p.sumi.len() == 0u64 || p.work.len() == 0u64 { say(USAGE); return 2 }
+        std.sys.Fs.make_dir_all(p.rt) catch { std.sys.IoError { .. } => return 1 }
+        std.sys.Fs.make_dir_all(p.home) catch { std.sys.IoError { .. } => return 1 }
+        return record(p, std.sys.Env.arg(2u64) ?? "", std.sys.Env.arg(3u64) ?? "")
+    }
+    if mode == "fold" {
+        let i: u64 = 1u64
+        while std.sys.Env.arg(i) is .Some(d) {
+            for f in json_files(d) {
+                let v: std.json.Value = read_json("${d}/${f}") ?? std.json.Value.Null
+                let folded: std.json.Value = fold(v)
+                if folded.encode() != v.encode() {
+                    std.sys.write_text("${d}/${f}", "${folded.encode()}\n") catch { std.sys.IoError { .. } => return 1 }
+                    say("folded ${d}/${f}\n")
+                }
+            }
+            i += 1u64
+        }
+        return 0
+    }
+    if mode == "compare" {
+        return compare(std.sys.Env.arg(1u64) ?? "", std.sys.Env.arg(2u64) ?? "", std.sys.Env.arg(3u64) ?? "")
+    }
+    say(USAGE)
+    2
+}

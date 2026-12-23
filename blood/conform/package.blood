@@ -1,0 +1,8 @@
+/// `conform`: runs a corpus of sumi calls through a sumi binary's CLI, records what it answers, and compares two records.
+Package {
+    name: "conform"
+    src: "src"
+    entry: "conform.main"
+    ffi: Ffi {}
+    deps: [Dep { name: "image", source: .Blood, caps: [] }]
+}

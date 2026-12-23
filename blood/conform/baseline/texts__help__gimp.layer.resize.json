@@ -1,0 +1,1 @@
+{"name":"texts/help/gimp.layer.resize","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.layer.resize layer:str width:int height:int offset_x=0 offset_y=0 -> {layer}\nChange a layer's boundary without scaling\nMore: sumi describe gimp.layer.resize --full; sumi guide\n"}}

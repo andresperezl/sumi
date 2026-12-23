@@ -1,0 +1,3393 @@
+[
+ {
+  "name": "inkscape-cmd/inkscape.query/ids",
+  "from": "sumi describe inkscape.query --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.query",
+  "params": {
+   "ids": [
+    "a",
+    "c"
+   ]
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.query/all",
+  "from": "sumi describe inkscape.query --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.query",
+  "params": {}
+ },
+ {
+  "name": "inkscape-cmd/inkscape.query/selector",
+  "from": "sumi describe inkscape.query --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.query",
+  "params": {
+   "selector": "rect"
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.query/not-found",
+  "from": "sumi describe inkscape.query --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.query",
+  "params": {
+   "ids": [
+    "nope"
+   ]
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.query/bad-type",
+  "from": "sumi describe inkscape.query --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.query",
+  "params": {
+   "ids": "a"
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.query/unknown-param",
+  "from": "sumi describe inkscape.query --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.query",
+  "params": {
+   "ids": [
+    "a"
+   ],
+   "bogus": 1
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.path.boolean/union",
+  "from": "sumi describe inkscape.path.boolean --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.path.boolean",
+  "params": {
+   "op": "union",
+   "ids": [
+    "a",
+    "c"
+   ]
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.path.boolean/difference",
+  "from": "sumi describe inkscape.path.boolean --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.path.boolean",
+  "params": {
+   "op": "difference",
+   "ids": [
+    "a",
+    "c"
+   ]
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.path.boolean/bad-op",
+  "from": "sumi describe inkscape.path.boolean --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.path.boolean",
+  "params": {
+   "op": "xor",
+   "ids": [
+    "a",
+    "c"
+   ]
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.path.boolean/one-id",
+  "from": "sumi describe inkscape.path.boolean --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.path.boolean",
+  "params": {
+   "op": "union",
+   "ids": [
+    "a"
+   ]
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.path.boolean/missing-op",
+  "from": "sumi describe inkscape.path.boolean --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.path.boolean",
+  "params": {
+   "ids": [
+    "a",
+    "c"
+   ]
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.path.boolean/missing-ids",
+  "from": "sumi describe inkscape.path.boolean --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.path.boolean",
+  "params": {
+   "op": "union"
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.path.boolean/unknown-param",
+  "from": "sumi describe inkscape.path.boolean --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.path.boolean",
+  "params": {
+   "op": "union",
+   "ids": [
+    "a",
+    "c"
+   ],
+   "bogus": 1
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.path.break_apart/minimal",
+  "from": "sumi describe inkscape.path.break_apart --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.path.break_apart",
+  "params": {
+   "ids": [
+    "p2"
+   ]
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.path.break_apart/not-found",
+  "from": "sumi describe inkscape.path.break_apart --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.path.break_apart",
+  "params": {
+   "ids": [
+    "nope"
+   ]
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.path.break_apart/missing-ids",
+  "from": "sumi describe inkscape.path.break_apart --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.path.break_apart",
+  "params": {}
+ },
+ {
+  "name": "inkscape-cmd/inkscape.path.break_apart/unknown-param",
+  "from": "sumi describe inkscape.path.break_apart --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.path.break_apart",
+  "params": {
+   "ids": [
+    "p2"
+   ],
+   "bogus": 1
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.path.simplify/minimal",
+  "from": "sumi describe inkscape.path.simplify --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.path.simplify",
+  "params": {
+   "ids": [
+    "p"
+   ]
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.path.simplify/not-found",
+  "from": "sumi describe inkscape.path.simplify --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.path.simplify",
+  "params": {
+   "ids": [
+    "nope"
+   ]
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.path.simplify/missing-ids",
+  "from": "sumi describe inkscape.path.simplify --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.path.simplify",
+  "params": {}
+ },
+ {
+  "name": "inkscape-cmd/inkscape.path.simplify/unknown-param",
+  "from": "sumi describe inkscape.path.simplify --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.path.simplify",
+  "params": {
+   "ids": [
+    "p"
+   ],
+   "bogus": 1
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.path.stroke_to_path/minimal",
+  "from": "sumi describe inkscape.path.stroke_to_path --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.path.stroke_to_path",
+  "params": {
+   "ids": [
+    "p"
+   ]
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.path.stroke_to_path/not-found",
+  "from": "sumi describe inkscape.path.stroke_to_path --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.path.stroke_to_path",
+  "params": {
+   "ids": [
+    "nope"
+   ]
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.path.stroke_to_path/missing-ids",
+  "from": "sumi describe inkscape.path.stroke_to_path --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.path.stroke_to_path",
+  "params": {}
+ },
+ {
+  "name": "inkscape-cmd/inkscape.path.stroke_to_path/unknown-param",
+  "from": "sumi describe inkscape.path.stroke_to_path --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.path.stroke_to_path",
+  "params": {
+   "ids": [
+    "p"
+   ],
+   "bogus": 1
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.object.to_path/minimal",
+  "from": "sumi describe inkscape.object.to_path --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.object.to_path",
+  "params": {
+   "ids": [
+    "a",
+    "t"
+   ]
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.object.to_path/not-found",
+  "from": "sumi describe inkscape.object.to_path --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.object.to_path",
+  "params": {
+   "ids": [
+    "nope"
+   ]
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.object.to_path/missing-ids",
+  "from": "sumi describe inkscape.object.to_path --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.object.to_path",
+  "params": {}
+ },
+ {
+  "name": "inkscape-cmd/inkscape.object.to_path/unknown-param",
+  "from": "sumi describe inkscape.object.to_path --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.object.to_path",
+  "params": {
+   "ids": [
+    "a",
+    "t"
+   ],
+   "bogus": 1
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.object.align/vcenter",
+  "from": "sumi describe inkscape.object.align --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.object.align",
+  "params": {
+   "ids": [
+    "a",
+    "c"
+   ],
+   "v": "vcenter"
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.object.align/page",
+  "from": "sumi describe inkscape.object.align --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.object.align",
+  "params": {
+   "ids": [
+    "e"
+   ],
+   "h": "right",
+   "relative_to": "page"
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.object.align/bad-h",
+  "from": "sumi describe inkscape.object.align --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.object.align",
+  "params": {
+   "ids": [
+    "a",
+    "c"
+   ],
+   "h": "middle"
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.object.align/missing-ids",
+  "from": "sumi describe inkscape.object.align --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.object.align",
+  "params": {
+   "v": "vcenter"
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.object.align/unknown-param",
+  "from": "sumi describe inkscape.object.align --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.object.align",
+  "params": {
+   "ids": [
+    "a",
+    "c"
+   ],
+   "v": "vcenter",
+   "bogus": 1
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.object.distribute/hgap",
+  "from": "sumi describe inkscape.object.distribute --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.object.distribute",
+  "params": {
+   "ids": [
+    "a",
+    "c",
+    "e"
+   ],
+   "mode": "hgap"
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.object.distribute/two-ids",
+  "from": "sumi describe inkscape.object.distribute --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.object.distribute",
+  "params": {
+   "ids": [
+    "a",
+    "c"
+   ],
+   "mode": "hgap"
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.object.distribute/missing-ids",
+  "from": "sumi describe inkscape.object.distribute --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.object.distribute",
+  "params": {
+   "mode": "hgap"
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.object.distribute/missing-mode",
+  "from": "sumi describe inkscape.object.distribute --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.object.distribute",
+  "params": {
+   "ids": [
+    "a",
+    "c",
+    "e"
+   ]
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.object.distribute/unknown-param",
+  "from": "sumi describe inkscape.object.distribute --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.object.distribute",
+  "params": {
+   "ids": [
+    "a",
+    "c",
+    "e"
+   ],
+   "mode": "hgap",
+   "bogus": 1
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.trace/threshold",
+  "from": "sumi describe inkscape.trace --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "doc.export",
+    {
+     "path": "<ROOT>/ink.png"
+    }
+   ]
+  ],
+  "cmd": "inkscape.trace",
+  "params": {
+   "path": "<ROOT>/ink.png",
+   "threshold": 0.5,
+   "turdsize": 4,
+   "color": "#1a1816",
+   "id": "ink",
+   "width": 100
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.trace/levels",
+  "from": "sumi describe inkscape.trace --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "doc.export",
+    {
+     "path": "<ROOT>/ink.png"
+    }
+   ]
+  ],
+  "cmd": "inkscape.trace",
+  "params": {
+   "path": "<ROOT>/ink.png",
+   "levels": [
+    {
+     "threshold": 0.3
+    },
+    {
+     "threshold": 0.6
+    },
+    {
+     "threshold": 0.85
+    }
+   ],
+   "color": "#223344",
+   "id": "wash"
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.trace/no-ink",
+  "from": "sumi describe inkscape.trace --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "doc.export",
+    {
+     "path": "<ROOT>/ink.png"
+    }
+   ]
+  ],
+  "cmd": "inkscape.trace",
+  "params": {
+   "path": "<ROOT>/ink.png",
+   "threshold": 0.0
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.trace/missing-file",
+  "from": "sumi describe inkscape.trace --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.trace",
+  "params": {
+   "path": "<ROOT>/none.png"
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.trace/missing-path",
+  "from": "sumi describe inkscape.trace --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "doc.export",
+    {
+     "path": "<ROOT>/ink.png"
+    }
+   ]
+  ],
+  "cmd": "inkscape.trace",
+  "params": {}
+ },
+ {
+  "name": "inkscape-cmd/inkscape.trace/unknown-param",
+  "from": "sumi describe inkscape.trace --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "doc.export",
+    {
+     "path": "<ROOT>/ink.png"
+    }
+   ]
+  ],
+  "cmd": "inkscape.trace",
+  "params": {
+   "path": "<ROOT>/ink.png",
+   "bogus": 1
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.action.run/example",
+  "from": "sumi describe inkscape.action.run --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.action.run",
+  "params": {
+   "actions": [
+    "select-by-id:a,c",
+    "path-exclusion",
+    "select-clear"
+   ]
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.action.run/refused",
+  "from": "sumi describe inkscape.action.run --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.action.run",
+  "params": {
+   "actions": [
+    "export-do"
+   ]
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.action.run/unknown-action",
+  "from": "sumi describe inkscape.action.run --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.action.run",
+  "params": {
+   "actions": [
+    "no-such-action"
+   ]
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.action.run/missing-actions",
+  "from": "sumi describe inkscape.action.run --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.action.run",
+  "params": {}
+ },
+ {
+  "name": "inkscape-cmd/inkscape.action.run/unknown-param",
+  "from": "sumi describe inkscape.action.run --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.action.run",
+  "params": {
+   "actions": [
+    "select-clear"
+   ],
+   "bogus": 1
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.action.list/query",
+  "from": "sumi describe inkscape.action.list --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.action.list",
+  "params": {
+   "query": "path-union"
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.action.list/allowed-only",
+  "from": "sumi describe inkscape.action.list --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.action.list",
+  "params": {
+   "query": "object-to",
+   "allowed_only": true
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.action.list/all",
+  "from": "sumi describe inkscape.action.list --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.action.list",
+  "params": {}
+ },
+ {
+  "name": "inkscape-cmd/inkscape.action.list/unknown-param",
+  "from": "sumi describe inkscape.action.list --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.action.list",
+  "params": {
+   "query": "path",
+   "bogus": 1
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.text.measure/example",
+  "from": "sumi describe inkscape.text.measure --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.text.measure",
+  "params": {
+   "items": [
+    {
+     "text": "Headline",
+     "attrs": {
+      "font-size": 32,
+      "font-family": "serif"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.text.measure/several",
+  "from": "sumi describe inkscape.text.measure --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.text.measure",
+  "params": {
+   "items": [
+    {
+     "text": "a"
+    },
+    {
+     "text": "WWW",
+     "attrs": {
+      "font-family": "DejaVu Sans",
+      "font-size": 10
+     }
+    },
+    {
+     "text": ""
+    }
+   ]
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.text.measure/parent",
+  "from": "sumi describe inkscape.text.measure --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.text.measure",
+  "params": {
+   "items": [
+    {
+     "text": "M",
+     "attrs": {
+      "font-family": "DejaVu Sans"
+     },
+     "parent": "layer1"
+    }
+   ]
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.text.measure/empty-items",
+  "from": "sumi describe inkscape.text.measure --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.text.measure",
+  "params": {
+   "items": []
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.text.measure/missing-items",
+  "from": "sumi describe inkscape.text.measure --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.text.measure",
+  "params": {}
+ },
+ {
+  "name": "inkscape-cmd/inkscape.text.measure/unknown-param",
+  "from": "sumi describe inkscape.text.measure --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.text.measure",
+  "params": {
+   "items": [
+    {
+     "text": "a"
+    }
+   ],
+   "bogus": 1
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.font.list/query",
+  "from": "sumi describe inkscape.font.list --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.font.list",
+  "params": {
+   "query": "dejavu"
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.font.list/text",
+  "from": "sumi describe inkscape.font.list --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.font.list",
+  "params": {
+   "text": "漢字かな",
+   "limit": 10
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.font.list/limit",
+  "from": "sumi describe inkscape.font.list --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.font.list",
+  "params": {
+   "limit": 3
+  }
+ },
+ {
+  "name": "inkscape-cmd/inkscape.font.list/unknown-param",
+  "from": "sumi describe inkscape.font.list --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.font.list",
+  "params": {
+   "query": "dejavu",
+   "bogus": 1
+  }
+ },
+ {
+  "name": "inkscape-cmd/doc.inspect/minimal",
+  "from": "sumi describe doc.inspect --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "doc.inspect",
+  "params": {}
+ },
+ {
+  "name": "inkscape-cmd/doc.inspect/depth-limit",
+  "from": "sumi describe doc.inspect --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "doc.inspect",
+  "params": {
+   "depth": 1,
+   "limit": 3
+  }
+ },
+ {
+  "name": "inkscape-cmd/doc.inspect/root",
+  "from": "sumi describe doc.inspect --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "doc.inspect",
+  "params": {
+   "root": "layer1"
+  }
+ },
+ {
+  "name": "inkscape-cmd/doc.inspect/bad-type",
+  "from": "sumi describe doc.inspect --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "doc.inspect",
+  "params": {
+   "depth": "x"
+  }
+ },
+ {
+  "name": "inkscape-cmd/doc.inspect/unknown-param",
+  "from": "sumi describe doc.inspect --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "doc.inspect",
+  "params": {
+   "bogus": 1
+  }
+ },
+ {
+  "name": "inkscape-cmd/doc.export/png",
+  "from": "sumi describe doc.export --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "doc.export",
+  "params": {
+   "path": "<ROOT>/out.png"
+  }
+ },
+ {
+  "name": "inkscape-cmd/doc.export/png-ids",
+  "from": "sumi describe doc.export --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "doc.export",
+  "params": {
+   "path": "<ROOT>/icon.png",
+   "width": 256,
+   "ids": [
+    "a"
+   ]
+  }
+ },
+ {
+  "name": "inkscape-cmd/doc.export/pdf",
+  "from": "sumi describe doc.export --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "doc.export",
+  "params": {
+   "path": "<ROOT>/logo.pdf",
+   "text_to_path": true
+  }
+ },
+ {
+  "name": "inkscape-cmd/doc.export/plain-svg-clean",
+  "from": "sumi describe doc.export --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "doc.export",
+  "params": {
+   "path": "<ROOT>/logo.min.svg",
+   "format": "plain-svg",
+   "clean": true,
+   "precision": 2
+  }
+ },
+ {
+  "name": "inkscape-cmd/doc.export/svg",
+  "from": "sumi describe doc.export --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "doc.export",
+  "params": {
+   "path": "<ROOT>/copy.svg"
+  }
+ },
+ {
+  "name": "inkscape-cmd/doc.export/eps",
+  "from": "sumi describe doc.export --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "doc.export",
+  "params": {
+   "path": "<ROOT>/out.eps"
+  }
+ },
+ {
+  "name": "inkscape-cmd/doc.export/ps",
+  "from": "sumi describe doc.export --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "doc.export",
+  "params": {
+   "path": "<ROOT>/out.ps"
+  }
+ },
+ {
+  "name": "inkscape-cmd/doc.export/page-2",
+  "from": "sumi describe doc.export --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "doc.export",
+  "params": {
+   "path": "<ROOT>/page2.svg",
+   "page": 2
+  }
+ },
+ {
+  "name": "inkscape-cmd/doc.export/exists",
+  "from": "sumi describe doc.export --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "doc.export",
+  "params": {
+   "path": "<ROOT>/d.svg"
+  }
+ },
+ {
+  "name": "inkscape-cmd/doc.export/gimp-only-param",
+  "from": "sumi describe doc.export --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "doc.export",
+  "params": {
+   "path": "<ROOT>/out.jpg",
+   "quality": 85
+  }
+ },
+ {
+  "name": "inkscape-cmd/doc.export/bad-format",
+  "from": "sumi describe doc.export --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "doc.export",
+  "params": {
+   "path": "<ROOT>/out.xyz"
+  }
+ },
+ {
+  "name": "inkscape-cmd/doc.export/missing-path",
+  "from": "sumi describe doc.export --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "doc.export",
+  "params": {}
+ },
+ {
+  "name": "inkscape-cmd/doc.export/unknown-param",
+  "from": "sumi describe doc.export --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "doc.export",
+  "params": {
+   "path": "<ROOT>/out2.png",
+   "bogus": 1
+  }
+ },
+ {
+  "name": "inkscape-cmd/render.preview/default",
+  "from": "sumi describe render.preview --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "render.preview",
+  "params": {}
+ },
+ {
+  "name": "inkscape-cmd/render.preview/path",
+  "from": "sumi describe render.preview --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "render.preview",
+  "params": {
+   "path": "<ROOT>/p.png",
+   "max_size": 200
+  }
+ },
+ {
+  "name": "inkscape-cmd/render.preview/region",
+  "from": "sumi describe render.preview --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "render.preview",
+  "params": {
+   "path": "<ROOT>/r.png",
+   "max_size": 128,
+   "region": {
+    "x": 0,
+    "y": 0,
+    "width": 40,
+    "height": 30
+   }
+  }
+ },
+ {
+  "name": "inkscape-cmd/render.preview/page-2",
+  "from": "sumi describe render.preview --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "render.preview",
+  "params": {
+   "page": 2
+  }
+ },
+ {
+  "name": "inkscape-cmd/render.preview/reference",
+  "from": "sumi describe render.preview --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "doc.export",
+    {
+     "path": "<ROOT>/ink.png"
+    }
+   ]
+  ],
+  "cmd": "render.preview",
+  "params": {
+   "path": "<ROOT>/q.png",
+   "reference": "<ROOT>/ink.png",
+   "attach": "full"
+  }
+ },
+ {
+  "name": "inkscape-cmd/render.preview/exists",
+  "from": "sumi describe render.preview --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "doc.export",
+    {
+     "path": "<ROOT>/ink.png"
+    }
+   ]
+  ],
+  "cmd": "render.preview",
+  "params": {
+   "path": "<ROOT>/ink.png"
+  }
+ },
+ {
+  "name": "inkscape-cmd/render.preview/unknown-param",
+  "from": "sumi describe render.preview --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "render.preview",
+  "params": {
+   "path": "<ROOT>/p2.png",
+   "bogus": 1
+  }
+ },
+ {
+  "name": "inkscape-cmd/script.run/minimal",
+  "from": "sumi describe script.run --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return 1"
+  }
+ },
+ {
+  "name": "inkscape-cmd/script.run/no-code",
+  "from": "sumi describe script.run --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {}
+ },
+ {
+  "name": "inkscape-cmd/script.run/code-and-path",
+  "from": "sumi describe script.run --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return 1",
+   "path": "<ROOT>/x.js"
+  }
+ },
+ {
+  "name": "inkscape-cmd/script.run/unknown-param",
+  "from": "sumi describe script.run --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return 1",
+   "bogus": 1
+  }
+ },
+ {
+  "name": "inkscape-cmd/session.new/minimal",
+  "from": "sumi describe session.new --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [],
+  "cmd": "session.new",
+  "params": {
+   "backend": "inkscape",
+   "width": 100,
+   "height": 50
+  }
+ },
+ {
+  "name": "inkscape-cmd/session.new/mm",
+  "from": "sumi describe session.new --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [],
+  "cmd": "session.new",
+  "params": {
+   "backend": "inkscape",
+   "width": 210,
+   "height": 297,
+   "units": "mm"
+  }
+ },
+ {
+  "name": "inkscape-cmd/session.new/background",
+  "from": "sumi describe session.new --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [],
+  "cmd": "session.new",
+  "params": {
+   "backend": "inkscape",
+   "width": 40,
+   "height": 30,
+   "background": "white"
+  }
+ },
+ {
+  "name": "inkscape-cmd/session.new/missing-backend",
+  "from": "sumi describe session.new --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [],
+  "cmd": "session.new",
+  "params": {
+   "width": 100,
+   "height": 50
+  }
+ },
+ {
+  "name": "inkscape-cmd/session.new/missing-width",
+  "from": "sumi describe session.new --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [],
+  "cmd": "session.new",
+  "params": {
+   "backend": "inkscape",
+   "height": 50
+  }
+ },
+ {
+  "name": "inkscape-cmd/session.new/missing-height",
+  "from": "sumi describe session.new --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [],
+  "cmd": "session.new",
+  "params": {
+   "backend": "inkscape",
+   "width": 100
+  }
+ },
+ {
+  "name": "inkscape-cmd/session.new/unknown-param",
+  "from": "sumi describe session.new --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [],
+  "cmd": "session.new",
+  "params": {
+   "backend": "inkscape",
+   "width": 100,
+   "height": 50,
+   "bogus": 1
+  }
+ },
+ {
+  "name": "inkscape-cmd/session.open/svg",
+  "from": "sumi describe session.open --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [],
+  "cmd": "session.open",
+  "params": {
+   "path": "<ROOT>/d.svg"
+  }
+ },
+ {
+  "name": "inkscape-cmd/session.open/missing-file",
+  "from": "sumi describe session.open --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [],
+  "cmd": "session.open",
+  "params": {
+   "path": "<ROOT>/none.svg"
+  }
+ },
+ {
+  "name": "inkscape-cmd/session.open/missing-path",
+  "from": "sumi describe session.open --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [],
+  "cmd": "session.open",
+  "params": {}
+ },
+ {
+  "name": "inkscape-cmd/session.open/unknown-param",
+  "from": "sumi describe session.open --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [],
+  "cmd": "session.open",
+  "params": {
+   "path": "<ROOT>/d.svg",
+   "bogus": 1
+  }
+ },
+ {
+  "name": "inkscape-cmd/session.info/minimal",
+  "from": "sumi describe session.info --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "session.info",
+  "params": {}
+ },
+ {
+  "name": "inkscape-cmd/session.info/unknown-param",
+  "from": "sumi describe session.info --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "session.info",
+  "params": {
+   "bogus": 1
+  }
+ },
+ {
+  "name": "inkscape-cmd/session.save/path",
+  "from": "sumi describe session.save --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "session.save",
+  "params": {
+   "path": "<ROOT>/saved.svg"
+  }
+ },
+ {
+  "name": "inkscape-cmd/session.save/current",
+  "from": "sumi describe session.save --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "svg.byId('a').setAttribute('x', '6')"
+    }
+   ]
+  ],
+  "cmd": "session.save",
+  "params": {}
+ },
+ {
+  "name": "inkscape-cmd/session.save/exists",
+  "from": "sumi describe session.save --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>",
+   "other.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"/>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "session.save",
+  "params": {
+   "path": "<ROOT>/other.svg"
+  }
+ },
+ {
+  "name": "inkscape-cmd/session.save/wrong-format",
+  "from": "sumi describe session.save --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "session.save",
+  "params": {
+   "path": "<ROOT>/saved.png"
+  }
+ },
+ {
+  "name": "inkscape-cmd/session.save/unknown-param",
+  "from": "sumi describe session.save --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "session.save",
+  "params": {
+   "path": "<ROOT>/saved2.svg",
+   "bogus": 1
+  }
+ },
+ {
+  "name": "inkscape-cmd/session.ping/minimal",
+  "from": "sumi describe session.ping --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "session.ping",
+  "params": {}
+ },
+ {
+  "name": "inkscape-cmd/session.ping/unknown-param",
+  "from": "sumi describe session.ping --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "session.ping",
+  "params": {
+   "bogus": 1
+  }
+ },
+ {
+  "name": "inkscape-cmd/session.list/minimal",
+  "from": "sumi describe session.list --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "session.list",
+  "params": {},
+  "env": [
+   "SUMI_RUNTIME_DIR=<ROOT>/rt"
+  ]
+ },
+ {
+  "name": "inkscape-cmd/session.list/all",
+  "from": "sumi describe session.list --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "session.list",
+  "params": {
+   "all": true
+  },
+  "env": [
+   "SUMI_RUNTIME_DIR=<ROOT>/rt"
+  ]
+ },
+ {
+  "name": "inkscape-cmd/session.list/unknown-param",
+  "from": "sumi describe session.list --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "session.list",
+  "params": {
+   "bogus": 1
+  }
+ },
+ {
+  "name": "inkscape-cmd/session.close/unknown-param",
+  "from": "sumi describe session.close --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "session.close",
+  "params": {
+   "bogus": 1
+  }
+ },
+ {
+  "name": "inkscape-cmd/session.close/minimal",
+  "from": "sumi describe session.close --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "session.close",
+  "params": {}
+ },
+ {
+  "name": "inkscape-cmd/session.close/not-running",
+  "from": "sumi describe session.close --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "session.close",
+    {}
+   ]
+  ],
+  "cmd": "session.close",
+  "params": {},
+  "env": [
+   "SUMI_RUNTIME_DIR=<ROOT>/rt"
+  ]
+ },
+ {
+  "name": "inkscape-cmd/session.stop_all/unknown-param",
+  "from": "sumi describe session.stop_all --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "session.stop_all",
+  "params": {
+   "bogus": 1
+  }
+ },
+ {
+  "name": "inkscape-cmd/session.stop_all/minimal",
+  "from": "sumi describe session.stop_all --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "session.stop_all",
+  "params": {},
+  "env": [
+   "SUMI_RUNTIME_DIR=<ROOT>/rt"
+  ]
+ },
+ {
+  "name": "inkscape-cmd/snapshot.save/minimal",
+  "from": "sumi describe snapshot.save --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "snapshot.save",
+  "params": {
+   "name": "s1"
+  }
+ },
+ {
+  "name": "inkscape-cmd/snapshot.save/exists",
+  "from": "sumi describe snapshot.save --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "snapshot.save",
+    {
+     "name": "s1"
+    }
+   ]
+  ],
+  "cmd": "snapshot.save",
+  "params": {
+   "name": "s1"
+  }
+ },
+ {
+  "name": "inkscape-cmd/snapshot.save/missing-name",
+  "from": "sumi describe snapshot.save --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "snapshot.save",
+  "params": {}
+ },
+ {
+  "name": "inkscape-cmd/snapshot.save/unknown-param",
+  "from": "sumi describe snapshot.save --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "snapshot.save",
+  "params": {
+   "name": "s1",
+   "bogus": 1
+  }
+ },
+ {
+  "name": "inkscape-cmd/snapshot.list/minimal",
+  "from": "sumi describe snapshot.list --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "snapshot.save",
+    {
+     "name": "s1"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "svg.byId('a').setAttribute('x', '9')"
+    }
+   ]
+  ],
+  "cmd": "snapshot.list",
+  "params": {}
+ },
+ {
+  "name": "inkscape-cmd/snapshot.list/unknown-param",
+  "from": "sumi describe snapshot.list --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "snapshot.list",
+  "params": {
+   "bogus": 1
+  }
+ },
+ {
+  "name": "inkscape-cmd/snapshot.restore/minimal",
+  "from": "sumi describe snapshot.restore --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "snapshot.save",
+    {
+     "name": "s1"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "svg.byId('a').setAttribute('x', '9')"
+    }
+   ]
+  ],
+  "cmd": "snapshot.restore",
+  "params": {
+   "name": "s1"
+  }
+ },
+ {
+  "name": "inkscape-cmd/snapshot.restore/not-found",
+  "from": "sumi describe snapshot.restore --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "snapshot.restore",
+  "params": {
+   "name": "nope"
+  }
+ },
+ {
+  "name": "inkscape-cmd/snapshot.restore/missing-name",
+  "from": "sumi describe snapshot.restore --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "snapshot.save",
+    {
+     "name": "s1"
+    }
+   ]
+  ],
+  "cmd": "snapshot.restore",
+  "params": {}
+ },
+ {
+  "name": "inkscape-cmd/snapshot.restore/unknown-param",
+  "from": "sumi describe snapshot.restore --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "snapshot.save",
+    {
+     "name": "s1"
+    }
+   ]
+  ],
+  "cmd": "snapshot.restore",
+  "params": {
+   "name": "s1",
+   "bogus": 1
+  }
+ },
+ {
+  "name": "inkscape-cmd/snapshot.delete/minimal",
+  "from": "sumi describe snapshot.delete --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "snapshot.save",
+    {
+     "name": "s1"
+    }
+   ]
+  ],
+  "cmd": "snapshot.delete",
+  "params": {
+   "name": "s1"
+  }
+ },
+ {
+  "name": "inkscape-cmd/snapshot.delete/not-found",
+  "from": "sumi describe snapshot.delete --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "snapshot.delete",
+  "params": {
+   "name": "nope"
+  }
+ },
+ {
+  "name": "inkscape-cmd/snapshot.delete/missing-name",
+  "from": "sumi describe snapshot.delete --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "snapshot.save",
+    {
+     "name": "s1"
+    }
+   ]
+  ],
+  "cmd": "snapshot.delete",
+  "params": {}
+ },
+ {
+  "name": "inkscape-cmd/snapshot.delete/unknown-param",
+  "from": "sumi describe snapshot.delete --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "snapshot.save",
+    {
+     "name": "s1"
+    }
+   ]
+  ],
+  "cmd": "snapshot.delete",
+  "params": {
+   "name": "s1",
+   "bogus": 1
+  }
+ },
+ {
+  "name": "inkscape-cmd/snapshot.undo/minimal",
+  "from": "sumi describe snapshot.undo --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "svg.byId('a').setAttribute('x', '9')"
+    }
+   ]
+  ],
+  "cmd": "snapshot.undo",
+  "params": {}
+ },
+ {
+  "name": "inkscape-cmd/snapshot.undo/nothing",
+  "from": "sumi describe snapshot.undo --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "snapshot.undo",
+  "params": {}
+ },
+ {
+  "name": "inkscape-cmd/snapshot.undo/steps",
+  "from": "sumi describe snapshot.undo --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "svg.byId('a').setAttribute('x', '9')"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "svg.byId('a').setAttribute('x', '11')"
+    }
+   ]
+  ],
+  "cmd": "snapshot.undo",
+  "params": {
+   "steps": 2
+  }
+ },
+ {
+  "name": "inkscape-cmd/snapshot.undo/unknown-param",
+  "from": "sumi describe snapshot.undo --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "svg.byId('a').setAttribute('x', '9')"
+    }
+   ]
+  ],
+  "cmd": "snapshot.undo",
+  "params": {
+   "bogus": 1
+  }
+ },
+ {
+  "name": "inkscape-cmd/image.stats/minimal",
+  "from": "sumi describe image.stats --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "doc.export",
+    {
+     "path": "<ROOT>/ink.png"
+    }
+   ]
+  ],
+  "cmd": "image.stats",
+  "params": {
+   "path": "<ROOT>/ink.png"
+  }
+ },
+ {
+  "name": "inkscape-cmd/image.stats/missing-path",
+  "from": "sumi describe image.stats --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "doc.export",
+    {
+     "path": "<ROOT>/ink.png"
+    }
+   ]
+  ],
+  "cmd": "image.stats",
+  "params": {}
+ },
+ {
+  "name": "inkscape-cmd/image.stats/unknown-param",
+  "from": "sumi describe image.stats --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "doc.export",
+    {
+     "path": "<ROOT>/ink.png"
+    }
+   ]
+  ],
+  "cmd": "image.stats",
+  "params": {
+   "path": "<ROOT>/ink.png",
+   "bogus": 1
+  }
+ },
+ {
+  "name": "inkscape-cmd/image.compare/minimal",
+  "from": "sumi describe image.compare --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "doc.export",
+    {
+     "path": "<ROOT>/ink.png"
+    }
+   ]
+  ],
+  "cmd": "image.compare",
+  "params": {
+   "a": "<ROOT>/ink.png",
+   "b": "<ROOT>/ink.png"
+  }
+ },
+ {
+  "name": "inkscape-cmd/image.compare/missing-a",
+  "from": "sumi describe image.compare --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "doc.export",
+    {
+     "path": "<ROOT>/ink.png"
+    }
+   ]
+  ],
+  "cmd": "image.compare",
+  "params": {
+   "b": "<ROOT>/ink.png"
+  }
+ },
+ {
+  "name": "inkscape-cmd/image.compare/missing-b",
+  "from": "sumi describe image.compare --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "doc.export",
+    {
+     "path": "<ROOT>/ink.png"
+    }
+   ]
+  ],
+  "cmd": "image.compare",
+  "params": {
+   "a": "<ROOT>/ink.png"
+  }
+ },
+ {
+  "name": "inkscape-cmd/image.compare/unknown-param",
+  "from": "sumi describe image.compare --full",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "doc.export",
+    {
+     "path": "<ROOT>/ink.png"
+    }
+   ]
+  ],
+  "cmd": "image.compare",
+  "params": {
+   "a": "<ROOT>/ink.png",
+   "b": "<ROOT>/ink.png",
+   "bogus": 1
+  }
+ },
+ {
+  "name": "inkscape-cmd/cli/query-flags",
+  "from": "sumi CLI",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "argv": [
+   "inkscape.query",
+   "--ids",
+   "[\"a\"]"
+  ]
+ },
+ {
+  "name": "inkscape-cmd/cli/boolean-flags",
+  "from": "sumi CLI",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "argv": [
+   "inkscape.path.boolean",
+   "--op",
+   "union",
+   "--ids",
+   "[\"a\",\"c\"]"
+  ]
+ },
+ {
+  "name": "inkscape-cmd/cli/font-list-flags",
+  "from": "sumi CLI",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "argv": [
+   "inkscape.font.list",
+   "--text",
+   "Zażółć",
+   "--limit",
+   "5"
+  ]
+ },
+ {
+  "name": "inkscape-cmd/cli/export-flags",
+  "from": "sumi CLI",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "argv": [
+   "doc.export",
+   "--path",
+   "out.png",
+   "--width",
+   "64",
+   "--overwrite"
+  ]
+ },
+ {
+  "name": "inkscape-cmd/cli/export-bare-flag",
+  "from": "sumi CLI",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "argv": [
+   "doc.export",
+   "--path",
+   "<ROOT>/clean.svg",
+   "--format",
+   "plain-svg",
+   "--clean",
+   "--precision",
+   "2"
+  ]
+ },
+ {
+  "name": "inkscape-cmd/cli/help",
+  "from": "sumi CLI",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "argv": [
+   "inkscape.query",
+   "--help"
+  ]
+ },
+ {
+  "name": "inkscape-cmd/cli/unknown-flag",
+  "from": "sumi CLI",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "argv": [
+   "inkscape.query",
+   "--nope",
+   "1"
+  ]
+ },
+ {
+  "name": "inkscape-cmd/cli/bad-json",
+  "from": "sumi CLI",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "argv": [
+   "inkscape.query",
+   "--json",
+   "{"
+  ]
+ },
+ {
+  "name": "inkscape-cmd/cli/unknown-command",
+  "from": "sumi CLI",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><rect id=\"bg\" x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#ffffff\"/><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"5\" y=\"5\" width=\"30\" height=\"20\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"30\" cy=\"25\" r=\"10\" fill=\"#0000ff\"/><rect id=\"e\" x=\"70\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00aa00\"/><path id=\"p\" d=\"M 40 40 C 45 30 50 45 55 40 C 60 35 62 45 66 42\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\"/><path id=\"p2\" d=\"M 0 0 h 5 v 5 z M 10 10 h 5 v 5 z\" fill=\"#333333\"/><text id=\"t\" x=\"5\" y=\"45\" font-family=\"DejaVu Sans\" font-size=\"8\">Hello</text></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "argv": [
+   "inkscape.nope"
+  ]
+ }
+]

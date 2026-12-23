@@ -1,0 +1,1 @@
+{"name":"texts/help/gimp.layer.delete","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.layer.delete layer:str -> {deleted}\nRemove a layer (and a group's children)\nMore: sumi describe gimp.layer.delete --full; sumi guide\n"}}

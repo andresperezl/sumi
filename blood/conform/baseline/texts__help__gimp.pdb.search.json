@@ -1,0 +1,1 @@
+{"name":"texts/help/gimp.pdb.search","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.pdb.search query:str limit=50 -> {procedures,total}\nSearch allowed GIMP procedures\nMore: sumi describe gimp.pdb.search --full; sumi guide\n"}}

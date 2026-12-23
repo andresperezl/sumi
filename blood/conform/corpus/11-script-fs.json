@@ -1,0 +1,2682 @@
+[
+ {
+  "name": "script/fs/write_creates_parents_and_read_roundtrips/1",
+  "from": "crates/sumi-script/tests/fs.rs:write_creates_parents_and_read_roundtrips",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.write('a/b/c.txt', 'héllo'); return [fs.read('a/b/c.txt'), fs.exists('a/b/c.txt'), fs.exists('a/nope')]",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/write_creates_parents_and_read_roundtrips/disk",
+  "from": "crates/sumi-script/tests/fs.rs:write_creates_parents_and_read_roundtrips",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "fs.write('a/b/c.txt', 'héllo'); return 1",
+     "root": "<ROOT>/root"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "root": "<ROOT>",
+   "code": "return fs.read('root/a/b/c.txt')"
+  }
+ },
+ {
+  "name": "script/fs/escapes_are_permission_denied/1",
+  "from": "crates/sumi-script/tests/fs.rs:escapes_are_permission_denied",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "x": "secret",
+   "outside.txt": "secret"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.read('../x')",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/escapes_are_permission_denied/2",
+  "from": "crates/sumi-script/tests/fs.rs:escapes_are_permission_denied",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "x": "secret",
+   "outside.txt": "secret"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.read('a/../../x')",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/escapes_are_permission_denied/3",
+  "from": "crates/sumi-script/tests/fs.rs:escapes_are_permission_denied",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "x": "secret",
+   "outside.txt": "secret"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.write('../pwned', 'x')",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/escapes_are_permission_denied/4",
+  "from": "crates/sumi-script/tests/fs.rs:escapes_are_permission_denied",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "x": "secret",
+   "outside.txt": "secret"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.read('/etc/passwd')",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/escapes_are_permission_denied/5",
+  "from": "crates/sumi-script/tests/fs.rs:escapes_are_permission_denied",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "x": "secret",
+   "outside.txt": "secret"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.list('..')",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/escapes_are_permission_denied/6",
+  "from": "crates/sumi-script/tests/fs.rs:escapes_are_permission_denied",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "x": "secret",
+   "outside.txt": "secret"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.list('/')",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/escapes_are_permission_denied/7",
+  "from": "crates/sumi-script/tests/fs.rs:escapes_are_permission_denied",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "x": "secret",
+   "outside.txt": "secret"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.exists('../x')",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/escapes_are_permission_denied/8",
+  "from": "crates/sumi-script/tests/fs.rs:escapes_are_permission_denied",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "x": "secret",
+   "outside.txt": "secret"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.stat('../x')",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/escapes_are_permission_denied/9",
+  "from": "crates/sumi-script/tests/fs.rs:escapes_are_permission_denied",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "x": "secret",
+   "outside.txt": "secret"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.mkdir('../newdir')",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/escapes_are_permission_denied/10",
+  "from": "crates/sumi-script/tests/fs.rs:escapes_are_permission_denied",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "x": "secret",
+   "outside.txt": "secret"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.remove('../x')",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/escapes_are_permission_denied/11",
+  "from": "crates/sumi-script/tests/fs.rs:escapes_are_permission_denied",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "x": "secret",
+   "outside.txt": "secret"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.read_bytes('../x')",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/escapes_are_permission_denied/12",
+  "from": "crates/sumi-script/tests/fs.rs:escapes_are_permission_denied",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "x": "secret",
+   "outside.txt": "secret"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.write_bytes('../x', new Uint8Array([1]))",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/escapes_are_permission_denied/13",
+  "from": "crates/sumi-script/tests/fs.rs:escapes_are_permission_denied",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "x": "secret",
+   "outside.txt": "secret"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.read('/proc/self/environ')",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/escapes_are_permission_denied/disk",
+  "from": "crates/sumi-script/tests/fs.rs:escapes_are_permission_denied",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "fs.write('../pwned', 'x')",
+     "root": "<ROOT>/root"
+    },
+    {
+     "expect": "fail"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "fs.mkdir('../newdir')",
+     "root": "<ROOT>/root"
+    },
+    {
+     "expect": "fail"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "fs.remove('../x')",
+     "root": "<ROOT>/root"
+    },
+    {
+     "expect": "fail"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "fs.write_bytes('../x', new Uint8Array([1]))",
+     "root": "<ROOT>/root"
+    },
+    {
+     "expect": "fail"
+    }
+   ]
+  ],
+  "files": {
+   "x": "secret",
+   "outside.txt": "secret"
+  },
+  "cmd": "script.run",
+  "params": {
+   "root": "<ROOT>",
+   "code": "return [fs.read('x'), fs.exists('pwned'), fs.exists('newdir')]"
+  }
+ },
+ {
+  "name": "script/fs/symlink_escapes_are_refused_for_every_operation/1",
+  "from": "crates/sumi-script/tests/fs.rs:symlink_escapes_are_refused_for_every_operation",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "files": {
+   "outside/secret.txt": "secret"
+  },
+  "links": {
+   "root/dirlink": "<ROOT>/outside",
+   "root/filelink": "<ROOT>/outside/secret.txt",
+   "root/dangling": "<ROOT>/not-yet",
+   "root/dangdir": "<ROOT>/not-yet-dir",
+   "root/up": ".."
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "const out = []; for (const f of [() => fs.read('dirlink/secret.txt'), () => fs.read('filelink'), () => fs.list('dirlink'), () => fs.write('dirlink/new.txt', 'x'), () => fs.write('filelink', 'overwritten'), () => fs.write('dangling', 'x'), () => fs.write_bytes('dangling', new Uint8Array([1])), () => fs.write('dangdir/x.txt', 'x'), () => fs.mkdir('dangdir/sub'), () => fs.mkdir('dangling'), () => fs.remove('filelink'), () => fs.remove('dangling'), () => fs.read('up/outside/secret.txt'), () => fs.write('up/pwned', 'x'), () => fs.stat('filelink'), () => fs.exists('dirlink')]) { try { f(); out.push('ok') } catch (e) { out.push(e.code) } } return out",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/symlink_escapes_are_refused_for_every_operation/2",
+  "from": "crates/sumi-script/tests/fs.rs:symlink_escapes_are_refused_for_every_operation",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "const out = []; for (const f of [() => fs.read('dirlink/secret.txt'), () => fs.read('filelink'), () => fs.list('dirlink'), () => fs.write('dirlink/new.txt', 'x'), () => fs.write('filelink', 'overwritten'), () => fs.write('dangling', 'x'), () => fs.write_bytes('dangling', new Uint8Array([1])), () => fs.write('dangdir/x.txt', 'x'), () => fs.mkdir('dangdir/sub'), () => fs.mkdir('dangling'), () => fs.remove('filelink'), () => fs.remove('dangling'), () => fs.read('up/outside/secret.txt'), () => fs.write('up/pwned', 'x'), () => fs.stat('filelink'), () => fs.exists('dirlink')]) { try { f(); out.push('ok') } catch (e) { out.push(e.code) } } return out",
+     "root": "<ROOT>/root"
+    }
+   ]
+  ],
+  "files": {
+   "outside/secret.txt": "secret"
+  },
+  "links": {
+   "root/dirlink": "<ROOT>/outside",
+   "root/filelink": "<ROOT>/outside/secret.txt",
+   "root/dangling": "<ROOT>/not-yet",
+   "root/dangdir": "<ROOT>/not-yet-dir",
+   "root/up": ".."
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "return [fs.read('outside/secret.txt'), fs.exists('outside/new.txt'), fs.exists('not-yet'), fs.exists('not-yet-dir'), fs.exists('pwned'), fs.list('root').map(e => e.name).sort()]",
+   "root": "<ROOT>"
+  }
+ },
+ {
+  "name": "script/fs/symlink_inside_root_to_inside_root_works_for_reads/1",
+  "from": "crates/sumi-script/tests/fs.rs:symlink_inside_root_to_inside_root_works_for_reads",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "files": {
+   "root/real.txt": "ok"
+  },
+  "links": {
+   "root/alias.txt": "<ROOT>/root/real.txt"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "return fs.read('alias.txt')",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/no_root_means_every_call_is_denied/1",
+  "from": "crates/sumi-script/tests/fs.rs:no_root_means_every_call_is_denied",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.read('a')"
+  }
+ },
+ {
+  "name": "script/fs/no_root_means_every_call_is_denied/2",
+  "from": "crates/sumi-script/tests/fs.rs:no_root_means_every_call_is_denied",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.read_bytes('a')"
+  }
+ },
+ {
+  "name": "script/fs/no_root_means_every_call_is_denied/3",
+  "from": "crates/sumi-script/tests/fs.rs:no_root_means_every_call_is_denied",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.write('a','x')"
+  }
+ },
+ {
+  "name": "script/fs/no_root_means_every_call_is_denied/4",
+  "from": "crates/sumi-script/tests/fs.rs:no_root_means_every_call_is_denied",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.write_bytes('a', new Uint8Array(1))"
+  }
+ },
+ {
+  "name": "script/fs/no_root_means_every_call_is_denied/5",
+  "from": "crates/sumi-script/tests/fs.rs:no_root_means_every_call_is_denied",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.list('.')"
+  }
+ },
+ {
+  "name": "script/fs/no_root_means_every_call_is_denied/6",
+  "from": "crates/sumi-script/tests/fs.rs:no_root_means_every_call_is_denied",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.exists('a')"
+  }
+ },
+ {
+  "name": "script/fs/no_root_means_every_call_is_denied/7",
+  "from": "crates/sumi-script/tests/fs.rs:no_root_means_every_call_is_denied",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.stat('a')"
+  }
+ },
+ {
+  "name": "script/fs/no_root_means_every_call_is_denied/8",
+  "from": "crates/sumi-script/tests/fs.rs:no_root_means_every_call_is_denied",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.mkdir('a')"
+  }
+ },
+ {
+  "name": "script/fs/no_root_means_every_call_is_denied/9",
+  "from": "crates/sumi-script/tests/fs.rs:no_root_means_every_call_is_denied",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.remove('a')"
+  }
+ },
+ {
+  "name": "script/fs/no_root_means_every_call_is_denied/10",
+  "from": "crates/sumi-script/tests/fs.rs:no_root_means_every_call_is_denied",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.read('/etc/passwd')"
+  }
+ },
+ {
+  "name": "script/fs/no_root_means_every_call_is_denied/11",
+  "from": "crates/sumi-script/tests/fs.rs:no_root_means_every_call_is_denied",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "try { fs.read('a') } catch (e) { return [e.code, e instanceof Error] }"
+  }
+ },
+ {
+  "name": "script/fs/failure_restores_prior_content_and_absence/1",
+  "from": "crates/sumi-script/tests/fs.rs:failure_restores_prior_content_and_absence",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "root/keep.txt": "original",
+   "root/gone.txt": "to be removed"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.write('keep.txt', 'changed'); fs.write('keep.txt', 'changed twice'); fs.write('new/deep/f.txt', 'x'); fs.write_bytes('b.bin', new Uint8Array([1,2,3])); fs.remove('gone.txt'); fs.mkdir('emptydir/x'); throw new Error('boom')",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/failure_restores_prior_content_and_absence/disk",
+  "from": "crates/sumi-script/tests/fs.rs:failure_restores_prior_content_and_absence",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "fs.write('keep.txt', 'changed'); fs.write('keep.txt', 'changed twice'); fs.write('new/deep/f.txt', 'x'); fs.write_bytes('b.bin', new Uint8Array([1,2,3])); fs.remove('gone.txt'); fs.mkdir('emptydir/x'); throw new Error('boom')",
+     "root": "<ROOT>/root"
+    },
+    {
+     "expect": "fail"
+    }
+   ]
+  ],
+  "files": {
+   "root/keep.txt": "original",
+   "root/gone.txt": "to be removed"
+  },
+  "cmd": "script.run",
+  "params": {
+   "root": "<ROOT>/root",
+   "code": "return [fs.read('keep.txt'), fs.read('gone.txt'), fs.exists('new'), fs.exists('b.bin'), fs.exists('emptydir')]"
+  }
+ },
+ {
+  "name": "script/fs/timeout_and_oom_also_restore_files/1",
+  "from": "crates/sumi-script/tests/fs.rs:timeout_and_oom_also_restore_files",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "root/f.txt": "before"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.write('f.txt', 'after'); fs.write('g.txt', 'new'); while (true) {}",
+   "root": "<ROOT>/root",
+   "timeout_ms": 200
+  }
+ },
+ {
+  "name": "script/fs/timeout_and_oom_also_restore_files/1-disk",
+  "from": "crates/sumi-script/tests/fs.rs:timeout_and_oom_also_restore_files",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "fs.write('f.txt', 'after'); fs.write('g.txt', 'new'); while (true) {}",
+     "root": "<ROOT>/root",
+     "timeout_ms": 200
+    },
+    {
+     "expect": "fail"
+    }
+   ]
+  ],
+  "files": {
+   "root/f.txt": "before"
+  },
+  "cmd": "script.run",
+  "params": {
+   "root": "<ROOT>/root",
+   "code": "return [fs.read('f.txt'), fs.exists('g.txt')]"
+  }
+ },
+ {
+  "name": "script/fs/timeout_and_oom_also_restore_files/2",
+  "from": "crates/sumi-script/tests/fs.rs:timeout_and_oom_also_restore_files",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "root/f.txt": "before"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.write('f.txt', 'after'); const a = []; while (true) a.push('x'.repeat(1 << 20))",
+   "root": "<ROOT>/root",
+   "max_heap_mb": 64
+  }
+ },
+ {
+  "name": "script/fs/timeout_and_oom_also_restore_files/2-disk",
+  "from": "crates/sumi-script/tests/fs.rs:timeout_and_oom_also_restore_files",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "fs.write('f.txt', 'after'); const a = []; while (true) a.push('x'.repeat(1 << 20))",
+     "root": "<ROOT>/root",
+     "max_heap_mb": 64
+    },
+    {
+     "expect": "fail"
+    }
+   ]
+  ],
+  "files": {
+   "root/f.txt": "before"
+  },
+  "cmd": "script.run",
+  "params": {
+   "root": "<ROOT>/root",
+   "code": "return fs.read('f.txt')"
+  }
+ },
+ {
+  "name": "script/fs/cyclic_result_rolls_files_back_too/1",
+  "from": "crates/sumi-script/tests/fs.rs:cyclic_result_rolls_files_back_too",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.write('a.txt', 'x'); const o = {}; o.o = o; return o",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/cyclic_result_rolls_files_back_too/disk",
+  "from": "crates/sumi-script/tests/fs.rs:cyclic_result_rolls_files_back_too",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "fs.write('a.txt', 'x'); const o = {}; o.o = o; return o",
+     "root": "<ROOT>/root"
+    },
+    {
+     "expect": "fail"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "root": "<ROOT>/root",
+   "code": "return fs.exists('a.txt')"
+  }
+ },
+ {
+  "name": "script/fs/success_keeps_files_and_probe_restores_them/1",
+  "from": "crates/sumi-script/tests/fs.rs:success_keeps_files_and_probe_restores_them",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "root/f.txt": "before"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.write('f.txt', 'after'); fs.write('n.txt', 'n'); return 1",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/success_keeps_files_and_probe_restores_them/2",
+  "from": "crates/sumi-script/tests/fs.rs:success_keeps_files_and_probe_restores_them",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "fs.write('f.txt', 'after'); fs.write('n.txt', 'n'); return 1",
+     "root": "<ROOT>/root"
+    }
+   ]
+  ],
+  "files": {
+   "root/f.txt": "before"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.write('f.txt', 'probe'); fs.write('p/q.txt', 'n'); fs.remove('n.txt'); return fs.read('f.txt')",
+   "root": "<ROOT>/root",
+   "rollback": true
+  }
+ },
+ {
+  "name": "script/fs/success_keeps_files_and_probe_restores_them/disk",
+  "from": "crates/sumi-script/tests/fs.rs:success_keeps_files_and_probe_restores_them",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "fs.write('f.txt', 'after'); fs.write('n.txt', 'n'); return 1",
+     "root": "<ROOT>/root"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "fs.write('f.txt', 'probe'); fs.write('p/q.txt', 'n'); fs.remove('n.txt'); return fs.read('f.txt')",
+     "root": "<ROOT>/root",
+     "rollback": true
+    }
+   ]
+  ],
+  "files": {
+   "root/f.txt": "before"
+  },
+  "cmd": "script.run",
+  "params": {
+   "root": "<ROOT>/root",
+   "code": "return [fs.read('f.txt'), fs.read('n.txt'), fs.exists('p')]"
+  }
+ },
+ {
+  "name": "script/fs/caught_fs_errors_do_not_trigger_rollback/1",
+  "from": "crates/sumi-script/tests/fs.rs:caught_fs_errors_do_not_trigger_rollback",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.write('ok.txt','1'); try { fs.read('missing.txt') } catch (e) { return e.code }",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/caught_fs_errors_do_not_trigger_rollback/disk",
+  "from": "crates/sumi-script/tests/fs.rs:caught_fs_errors_do_not_trigger_rollback",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "fs.write('ok.txt','1'); try { fs.read('missing.txt') } catch (e) { return e.code }",
+     "root": "<ROOT>/root"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "root": "<ROOT>/root",
+   "code": "return fs.exists('ok.txt')"
+  }
+ },
+ {
+  "name": "script/fs/read_bytes_offset_length_and_binary_roundtrip/1",
+  "from": "crates/sumi-script/tests/fs.rs:read_bytes_offset_length_and_binary_roundtrip",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');fs.write_bytes('root/d.bin', new Uint8Array(256).map((_, i) => i));"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const a = fs.read_bytes('d.bin', {offset: 250}); const b = fs.read_bytes('d.bin', {offset: 10, length: 3}); const c = fs.read_bytes('d.bin'); const z = fs.read_bytes('d.bin', {offset: 1000});\n         return {a: Array.from(a), b: Array.from(b), n: c.length, isU8: c instanceof Uint8Array, z: z.length}",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/read_bytes_offset_length_and_binary_roundtrip/2",
+  "from": "crates/sumi-script/tests/fs.rs:read_bytes_offset_length_and_binary_roundtrip",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const u = new Uint8Array([0,255,7]); fs.write_bytes('w.bin', u); fs.write_bytes('w2.bin', u.buffer); const big = new Uint8Array(8).map((_, i) => i); fs.write_bytes('w3.bin', big.subarray(2, 5)); return 1",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/read_bytes_offset_length_and_binary_roundtrip/2-disk",
+  "from": "crates/sumi-script/tests/fs.rs:read_bytes_offset_length_and_binary_roundtrip",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "const u = new Uint8Array([0,255,7]); fs.write_bytes('w.bin', u); fs.write_bytes('w2.bin', u.buffer); const big = new Uint8Array(8).map((_, i) => i); fs.write_bytes('w3.bin', big.subarray(2, 5)); return 1",
+     "root": "<ROOT>/root"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "root": "<ROOT>/root",
+   "code": "return ['w.bin', 'w2.bin', 'w3.bin'].map(f => Array.from(fs.read_bytes(f)))"
+  }
+ },
+ {
+  "name": "script/fs/list_stat_exists_remove_mkdir/1",
+  "from": "crates/sumi-script/tests/fs.rs:list_stat_exists_remove_mkdir",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');fs.mkdir('root/sub');"
+    }
+   ]
+  ],
+  "files": {
+   "root/b.txt": "12345",
+   "root/a.txt": ""
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "const l = fs.list('.'); const s = fs.stat('b.txt'); const d = fs.stat('sub');\n         fs.mkdir('x/y/z'); fs.mkdir('x/y/z'); const had = fs.exists('x/y/z');\n         fs.remove('a.txt'); fs.remove('x/y/z');\n         return {l, s: {kind: s.kind, bytes: s.bytes, recent: Math.abs(s.mtime_ms - Date.now()) < 60000}, d: d.kind, had, gone: fs.exists('a.txt'), z: fs.exists('x/y/z'), y: fs.exists('x/y')}",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/remove_refuses_nonempty_dirs_the_root_and_missing_files/1",
+  "from": "crates/sumi-script/tests/fs.rs:remove_refuses_nonempty_dirs_the_root_and_missing_files",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "root/d/f": "x"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.remove('d')",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/remove_refuses_nonempty_dirs_the_root_and_missing_files/2",
+  "from": "crates/sumi-script/tests/fs.rs:remove_refuses_nonempty_dirs_the_root_and_missing_files",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "root/d/f": "x"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.remove('.')",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/remove_refuses_nonempty_dirs_the_root_and_missing_files/3",
+  "from": "crates/sumi-script/tests/fs.rs:remove_refuses_nonempty_dirs_the_root_and_missing_files",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "root/d/f": "x"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.remove('')",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/remove_refuses_nonempty_dirs_the_root_and_missing_files/4",
+  "from": "crates/sumi-script/tests/fs.rs:remove_refuses_nonempty_dirs_the_root_and_missing_files",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "root/d/f": "x"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.remove('nope')",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/remove_refuses_nonempty_dirs_the_root_and_missing_files/disk",
+  "from": "crates/sumi-script/tests/fs.rs:remove_refuses_nonempty_dirs_the_root_and_missing_files",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "fs.remove('d')",
+     "root": "<ROOT>/root"
+    },
+    {
+     "expect": "fail"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "fs.remove('.')",
+     "root": "<ROOT>/root"
+    },
+    {
+     "expect": "fail"
+    }
+   ]
+  ],
+  "files": {
+   "root/d/f": "x"
+  },
+  "cmd": "script.run",
+  "params": {
+   "root": "<ROOT>/root",
+   "code": "return fs.read('d/f')"
+  }
+ },
+ {
+  "name": "script/fs/removing_an_empty_dir_is_rolled_back/1",
+  "from": "crates/sumi-script/tests/fs.rs:removing_an_empty_dir_is_rolled_back",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');fs.mkdir('root/keepdir');"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.remove('keepdir'); throw 1",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/removing_an_empty_dir_is_rolled_back/disk",
+  "from": "crates/sumi-script/tests/fs.rs:removing_an_empty_dir_is_rolled_back",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');fs.mkdir('root/keepdir');"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "fs.remove('keepdir'); throw 1",
+     "root": "<ROOT>/root"
+    },
+    {
+     "expect": "fail"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "root": "<ROOT>/root",
+   "code": "return fs.stat('keepdir').kind"
+  }
+ },
+ {
+  "name": "script/fs/bad_arguments_are_type_errors/1",
+  "from": "crates/sumi-script/tests/fs.rs:bad_arguments_are_type_errors",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "try { fs.read(5) } catch (e) { return e instanceof TypeError }",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/bad_arguments_are_type_errors/2",
+  "from": "crates/sumi-script/tests/fs.rs:bad_arguments_are_type_errors",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "try { fs.write('a', 5) } catch (e) { return e instanceof TypeError }",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/bad_arguments_are_type_errors/3",
+  "from": "crates/sumi-script/tests/fs.rs:bad_arguments_are_type_errors",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "try { fs.write_bytes('a', 'str') } catch (e) { return e instanceof TypeError }",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/bad_arguments_are_type_errors/4",
+  "from": "crates/sumi-script/tests/fs.rs:bad_arguments_are_type_errors",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "try { fs.read_bytes('a', {offset: -1}) } catch (e) { return e instanceof TypeError }",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/bad_arguments_are_type_errors/5",
+  "from": "crates/sumi-script/tests/fs.rs:bad_arguments_are_type_errors",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.read('a\\u0000b')",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/reading_a_file_bigger_than_half_the_heap_is_refused_before_allocating/1",
+  "from": "crates/sumi-script/tests/fs.rs:reading_a_file_bigger_than_half_the_heap_is_refused_before_allocating",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');fs.write_bytes('root/big.bin', new Uint8Array(16 << 20).fill(7));"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return fs.read_bytes('big.bin').length",
+   "root": "<ROOT>/root",
+   "max_heap_mb": 16
+  }
+ },
+ {
+  "name": "script/fs/reading_a_file_bigger_than_half_the_heap_is_refused_before_allocating/2",
+  "from": "crates/sumi-script/tests/fs.rs:reading_a_file_bigger_than_half_the_heap_is_refused_before_allocating",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');fs.write_bytes('root/big.bin', new Uint8Array(16 << 20).fill(7));"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return fs.read_bytes('big.bin', {length: 1024}).length",
+   "root": "<ROOT>/root",
+   "max_heap_mb": 16
+  }
+ },
+ {
+  "name": "script/fs/invalid_utf8_text_read_points_at_read_bytes/1",
+  "from": "crates/sumi-script/tests/fs.rs:invalid_utf8_text_read_points_at_read_bytes",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');fs.write_bytes('root/b', new Uint8Array([0xff, 0xfe, 0xfd]));"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.read('b')",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/module_paths_are_not_writable_through_fs/1",
+  "from": "crates/sumi-script/tests/fs.rs:module_paths_are_not_writable_through_fs",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "lib/h.js": "export const f = 1;"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "const t = fs.read(\"<ROOT>/lib/h.js\"); let w = 'no'; try { fs.write(\"<ROOT>/lib/h.js\", 'x') } catch (e) { w = e.code } return [t, w]",
+   "root": "<ROOT>/root",
+   "module_paths": [
+    "<ROOT>/lib"
+   ]
+  }
+ },
+ {
+  "name": "script/fs/relative_paths_resolve_against_root_not_cwd/1",
+  "from": "crates/sumi-script/tests/fs.rs:relative_paths_resolve_against_root_not_cwd",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.write('rel.txt', 'x'); return 1",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/relative_paths_resolve_against_root_not_cwd/disk",
+  "from": "crates/sumi-script/tests/fs.rs:relative_paths_resolve_against_root_not_cwd",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "fs.write('rel.txt', 'x'); return 1",
+     "root": "<ROOT>/root"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "root": "<ROOT>",
+   "code": "return [fs.exists('root/rel.txt'), fs.exists('rel.txt')]"
+  }
+ },
+ {
+  "name": "script/fs/odd_path_spellings_stay_confined/1",
+  "from": "crates/sumi-script/tests/fs.rs:odd_path_spellings_stay_confined",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "x": "secret",
+   "root/a/f.txt": "in"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "return fs.read(\"a/f.txt\")",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/odd_path_spellings_stay_confined/2",
+  "from": "crates/sumi-script/tests/fs.rs:odd_path_spellings_stay_confined",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "x": "secret",
+   "root/a/f.txt": "in"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "return fs.read(\"./a/f.txt\")",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/odd_path_spellings_stay_confined/3",
+  "from": "crates/sumi-script/tests/fs.rs:odd_path_spellings_stay_confined",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "x": "secret",
+   "root/a/f.txt": "in"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "return fs.read(\"a//f.txt\")",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/odd_path_spellings_stay_confined/4",
+  "from": "crates/sumi-script/tests/fs.rs:odd_path_spellings_stay_confined",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "x": "secret",
+   "root/a/f.txt": "in"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "return fs.read(\"a/./f.txt\")",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/odd_path_spellings_stay_confined/5",
+  "from": "crates/sumi-script/tests/fs.rs:odd_path_spellings_stay_confined",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "x": "secret",
+   "root/a/f.txt": "in"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "return fs.read(\"a/../a/f.txt\")",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/odd_path_spellings_stay_confined/6",
+  "from": "crates/sumi-script/tests/fs.rs:odd_path_spellings_stay_confined",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "x": "secret",
+   "root/a/f.txt": "in"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "return fs.read(\"a/f.txt/../f.txt\")",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/odd_path_spellings_stay_confined/7",
+  "from": "crates/sumi-script/tests/fs.rs:odd_path_spellings_stay_confined",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "x": "secret",
+   "root/a/f.txt": "in"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "return fs.read(\"<ROOT>/root/a/f.txt\")",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/odd_path_spellings_stay_confined/8",
+  "from": "crates/sumi-script/tests/fs.rs:odd_path_spellings_stay_confined",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "x": "secret",
+   "root/a/f.txt": "in"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "return fs.read(\"a/../../x\")",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/odd_path_spellings_stay_confined/9",
+  "from": "crates/sumi-script/tests/fs.rs:odd_path_spellings_stay_confined",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "x": "secret",
+   "root/a/f.txt": "in"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "return fs.read(\"a/../..//x\")",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/odd_path_spellings_stay_confined/10",
+  "from": "crates/sumi-script/tests/fs.rs:odd_path_spellings_stay_confined",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "x": "secret",
+   "root/a/f.txt": "in"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "return fs.read(\"./../x\")",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/odd_path_spellings_stay_confined/11",
+  "from": "crates/sumi-script/tests/fs.rs:odd_path_spellings_stay_confined",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "x": "secret",
+   "root/a/f.txt": "in"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "return fs.read(\"a/f.txt/../../../x\")",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/odd_path_spellings_stay_confined/12",
+  "from": "crates/sumi-script/tests/fs.rs:odd_path_spellings_stay_confined",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "x": "secret",
+   "root/a/f.txt": "in"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "return fs.read(\"..\")",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/odd_path_spellings_stay_confined/13",
+  "from": "crates/sumi-script/tests/fs.rs:odd_path_spellings_stay_confined",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "x": "secret",
+   "root/a/f.txt": "in"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "return fs.read(\"../root/../x\")",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/odd_path_spellings_stay_confined/14",
+  "from": "crates/sumi-script/tests/fs.rs:odd_path_spellings_stay_confined",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "x": "secret",
+   "root/a/f.txt": "in"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "return fs.read(\"//etc/passwd\")",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/odd_path_spellings_stay_confined/15",
+  "from": "crates/sumi-script/tests/fs.rs:odd_path_spellings_stay_confined",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "x": "secret",
+   "root/a/f.txt": "in"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "return fs.read(\"a/\\\\u0000\")",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/odd_path_spellings_stay_confined/16",
+  "from": "crates/sumi-script/tests/fs.rs:odd_path_spellings_stay_confined",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "x": "secret",
+   "root/a/f.txt": "in"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "return fs.read(\"~/x\")",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/odd_path_spellings_stay_confined/17",
+  "from": "crates/sumi-script/tests/fs.rs:odd_path_spellings_stay_confined",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "x": "secret",
+   "root/a/f.txt": "in"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "return fs.read(\"$HOME/x\")",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/odd_path_spellings_stay_confined/18",
+  "from": "crates/sumi-script/tests/fs.rs:odd_path_spellings_stay_confined",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "x": "secret",
+   "root/a/f.txt": "in"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.write('.', 'x')",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/odd_path_spellings_stay_confined/19",
+  "from": "crates/sumi-script/tests/fs.rs:odd_path_spellings_stay_confined",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "x": "secret",
+   "root/a/f.txt": "in"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.write('a', 'x')",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/odd_path_spellings_stay_confined/disk",
+  "from": "crates/sumi-script/tests/fs.rs:odd_path_spellings_stay_confined",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "fs.write('.', 'x')",
+     "root": "<ROOT>/root"
+    },
+    {
+     "expect": "fail"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "fs.write('a', 'x')",
+     "root": "<ROOT>/root"
+    },
+    {
+     "expect": "fail"
+    }
+   ]
+  ],
+  "files": {
+   "x": "secret",
+   "root/a/f.txt": "in"
+  },
+  "cmd": "script.run",
+  "params": {
+   "root": "<ROOT>/root",
+   "code": "return fs.read('a/f.txt')"
+  }
+ },
+ {
+  "name": "script/fs/no_path_in_the_error_leaks_file_contents_and_denied_means_denied_even_if_missing/1",
+  "from": "crates/sumi-script/tests/fs.rs:no_path_in_the_error_leaks_file_contents_and_denied_means_denied_even_if_missing",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.read('/nonexistent/very/deep/path')",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/no_path_in_the_error_leaks_file_contents_and_denied_means_denied_even_if_missing/2",
+  "from": "crates/sumi-script/tests/fs.rs:no_path_in_the_error_leaks_file_contents_and_denied_means_denied_even_if_missing",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "fs.exists('/etc/shadow')",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/fs/data_uri_embeds_images_by_their_content/1",
+  "from": "crates/sumi-script/tests/fs.rs:data_uri_embeds_images_by_their_content",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');const b = new Uint8Array(20008); b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]); for (let i = 0; i < 20000; i++) b[8 + i] = (i * 7) & 255; fs.write_bytes('root/a.dat', b);"
+    }
+   ]
+  ],
+  "files": {
+   "root/t.png": "not an image"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "const u = fs.data_uri('a.dat'); const [head, data] = u.split(','); const s = atob(data);\n         let same = s.length === 20008; fs.read_bytes('a.dat').forEach((v, i) => { same = same && s.charCodeAt(i) === v });\n         let no; try { fs.data_uri('t.png') } catch (e) { no = e.code + ' ' + e.message }\n         return {head, same, no}",
+   "root": "<ROOT>/root"
+  }
+ }
+]

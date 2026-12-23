@@ -1,0 +1,32 @@
+namespace conform
+
+priv fn long_text(n: u64) -> str {
+    let s: str = ""
+    for _i in 0..n { s.push("x") }
+    s
+}
+
+test "long strings and lists are kept as their length and hash, the rest as it is" {
+    let long: str = long_text(LONG + 1u64)
+    let v: std.json.Value = parse("{\"a\":\"${long}\",\"b\":\"short\",\"c\":{\"d\":[\"${long}\"]},\"e\":[1,2]}")
+    let f: std.json.Value = fold(v)
+    let marker: str = long_marker(long)
+    assert marker.starts_with("#long 65537 bytes sha256:") && marker.len() == 25u64 + 64u64
+    assert get_str(f, "a") == .Some(marker)
+    assert get_str(f, "b") == .Some("short")
+    assert get_str(get(f, "c") ?? std.json.Value.Null, "d") is .Some(_)
+    assert (get(f, "e") ?? std.json.Value.Null).encode() == "[1,2]"
+    assert fold(f).encode() == f.encode()
+}
+
+test "a folded record still differs where the long output does" {
+    let a: std.json.Value = fold(parse("{\"out\":\"${long_text(LONG + 1u64)}\"}"))
+    let b: std.json.Value = fold(parse("{\"out\":\"${long_text(LONG + 2u64)}\"}"))
+    assert differences(a, a, "x.json", [], []).len() == 0u64
+    assert differences(a, b, "x.json", [], []).len() == 1u64
+}
+
+test "an image block keeps its data however long" {
+    let v: std.json.Value = parse("{\"type\":\"image\",\"mimeType\":\"image/png\",\"data\":\"${long_text(LONG + 1u64)}\"}")
+    assert fold(v).encode() == v.encode()
+}

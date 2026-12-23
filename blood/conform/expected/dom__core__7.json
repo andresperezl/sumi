@@ -1,0 +1,5 @@
+{
+ "#why": "blood/svgdom/DIFFERENCES.md: \"A command that replaces the document while `doc` has edits not yet written stops the run with …\"",
+ ".result.out.error.message": "SumiError: snapshot.restore replaced the document while doc had edits not yet written, so they would be lost and the run was stopped; call snapshot.restore before editing doc, or edit after it",
+ ".result.stderr": "error: SCRIPT_ERROR: SumiError: snapshot.restore replaced the document while doc had edits not yet written, so they would be lost and the run was stopped; call snapshot.restore before editing doc, or edit after it\nfix: Fix the script using details.stack and details.logs; the document is unchanged.\n"
+}

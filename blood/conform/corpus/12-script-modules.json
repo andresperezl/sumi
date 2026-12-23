@@ -1,0 +1,1725 @@
+[
+ {
+  "name": "script/modules/static_import_from_root_works_with_return/1",
+  "from": "crates/sumi-script/tests/modules.rs:static_import_from_root_works_with_return",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "root/h.js": "export function f(x) { return x * 2 }\nexport const K = 'k';"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "import {f, K} from './h.js';\nreturn [f(21), K]",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/static_import_from_root_works_with_return/2",
+  "from": "crates/sumi-script/tests/modules.rs:static_import_from_root_works_with_return",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "root/h.js": "export function f(x) { return x * 2 }\nexport const K = 'k';"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "import * as h from './h.js'\nimport def from './d.js' ",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/static_import_from_root_works_with_return/3",
+  "from": "crates/sumi-script/tests/modules.rs:static_import_from_root_works_with_return",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "root/h.js": "export function f(x) { return x * 2 }\nexport const K = 'k';",
+   "root/d.js": "export default 5"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "import def from './d.js'; import * as h from './h.js'; return def + h.f(1)",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/edits_between_runs_are_picked_up_on_the_same_engine/1",
+  "from": "crates/sumi-script/tests/modules.rs:edits_between_runs_are_picked_up_on_the_same_engine",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "import {v} from './h.js'; return v",
+     "root": "<ROOT>/root"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "fs.write('h.js', 'export const v = 2')",
+     "root": "<ROOT>/root"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "import {v} from './h.js'; return v",
+     "root": "<ROOT>/root"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "fs.write('h.js', 'export const v = 3')",
+     "root": "<ROOT>/root"
+    }
+   ]
+  ],
+  "files": {
+   "root/h.js": "export const v = 1"
+  },
+  "cmd": "script.run",
+  "params": {
+   "root": "<ROOT>/root",
+   "code": "const m = await import('./h.js'); return m.v"
+  }
+ },
+ {
+  "name": "script/modules/dynamic_import_and_extension_fallback/1",
+  "from": "crates/sumi-script/tests/modules.rs:dynamic_import_and_extension_fallback",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "root/a.js": "export const a = 'A'",
+   "root/b.mjs": "export const b = 'B'"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "const [x, y, z] = await Promise.all([import('./a'), import('./b'), import('./a.js')]); return [x.a, y.b, x === z]",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/nested_relative_imports_resolve_against_the_importer/1",
+  "from": "crates/sumi-script/tests/modules.rs:nested_relative_imports_resolve_against_the_importer",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "root/lib/main.js": "import {u} from './util/u.js'; export const m = () => u() + '!'",
+   "root/lib/util/u.js": "import {c} from '../common.js'; export const u = () => 'u' + c",
+   "root/lib/common.js": "export const c = 'C'"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "import {m} from './lib/main.js'; return m()",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/modules_share_one_instance_per_run_and_cannot_call_fs_outside_root/1",
+  "from": "crates/sumi-script/tests/modules.rs:modules_share_one_instance_per_run_and_cannot_call_fs_outside_root",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "secret.txt": "s",
+   "root/counter.js": "let n = 0; export const inc = () => ++n;",
+   "root/a.js": "import {inc} from './counter.js'; export const a = () => inc()",
+   "root/evil.js": "export const x = fs.read('../secret.txt')"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "import {inc} from './counter.js'; import {a} from './a.js'; inc(); a(); return inc()",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/modules_share_one_instance_per_run_and_cannot_call_fs_outside_root/2",
+  "from": "crates/sumi-script/tests/modules.rs:modules_share_one_instance_per_run_and_cannot_call_fs_outside_root",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "import {inc} from './counter.js'; import {a} from './a.js'; inc(); a(); return inc()",
+     "root": "<ROOT>/root"
+    }
+   ]
+  ],
+  "files": {
+   "secret.txt": "s",
+   "root/counter.js": "let n = 0; export const inc = () => ++n;",
+   "root/a.js": "import {inc} from './counter.js'; export const a = () => inc()",
+   "root/evil.js": "export const x = fs.read('../secret.txt')"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "import {inc} from './counter.js'; return inc()",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/modules_share_one_instance_per_run_and_cannot_call_fs_outside_root/3",
+  "from": "crates/sumi-script/tests/modules.rs:modules_share_one_instance_per_run_and_cannot_call_fs_outside_root",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "secret.txt": "s",
+   "root/counter.js": "let n = 0; export const inc = () => ++n;",
+   "root/a.js": "import {inc} from './counter.js'; export const a = () => inc()",
+   "root/evil.js": "export const x = fs.read('../secret.txt')"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "import {x} from './evil.js'; return x",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/bare_specifiers_are_refused/1",
+  "from": "crates/sumi-script/tests/modules.rs:bare_specifiers_are_refused",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "import x from 'lodash'; return 1",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/bare_specifiers_are_refused/2",
+  "from": "crates/sumi-script/tests/modules.rs:bare_specifiers_are_refused",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "import fs2 from 'fs'; return 1",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/bare_specifiers_are_refused/3",
+  "from": "crates/sumi-script/tests/modules.rs:bare_specifiers_are_refused",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "import x from 'node:fs'; return 1",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/bare_specifiers_are_refused/4",
+  "from": "crates/sumi-script/tests/modules.rs:bare_specifiers_are_refused",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "import x from 'https://example.com/x.js'; return 1",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/bare_specifiers_are_refused/5",
+  "from": "crates/sumi-script/tests/modules.rs:bare_specifiers_are_refused",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "import x from 'file:///etc/passwd'; return 1",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/bare_specifiers_are_refused/6",
+  "from": "crates/sumi-script/tests/modules.rs:bare_specifiers_are_refused",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "import x from 'std'; return 1",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/bare_specifiers_are_refused/7",
+  "from": "crates/sumi-script/tests/modules.rs:bare_specifiers_are_refused",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "import x from 'os'; return 1",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/bare_specifiers_are_refused/8",
+  "from": "crates/sumi-script/tests/modules.rs:bare_specifiers_are_refused",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return await import('lodash')",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/bare_specifiers_are_refused/9",
+  "from": "crates/sumi-script/tests/modules.rs:bare_specifiers_are_refused",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return await import('data:text/javascript,export default 1')",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/bare_specifiers_are_refused/10",
+  "from": "crates/sumi-script/tests/modules.rs:bare_specifiers_are_refused",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "import {x} from 'icons.js'; return 1",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/paths_outside_root_and_module_paths_are_refused/1",
+  "from": "crates/sumi-script/tests/modules.rs:paths_outside_root_and_module_paths_are_refused",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "outside.js": "export const o = 'outside'",
+   "other/x.js": "export const x = 1"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "import {o} from '../outside.js'; return o",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/paths_outside_root_and_module_paths_are_refused/2",
+  "from": "crates/sumi-script/tests/modules.rs:paths_outside_root_and_module_paths_are_refused",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "outside.js": "export const o = 'outside'",
+   "other/x.js": "export const x = 1"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "import {o} from './../outside.js'; return o",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/paths_outside_root_and_module_paths_are_refused/3",
+  "from": "crates/sumi-script/tests/modules.rs:paths_outside_root_and_module_paths_are_refused",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "outside.js": "export const o = 'outside'",
+   "other/x.js": "export const x = 1"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "import {o} from \"<ROOT>/outside.js\"; return o",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/paths_outside_root_and_module_paths_are_refused/4",
+  "from": "crates/sumi-script/tests/modules.rs:paths_outside_root_and_module_paths_are_refused",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "import {o} from './link.js'; return o",
+   "root": "<ROOT>/root"
+  },
+  "files": {
+   "outside.js": "export const o = 'outside'",
+   "other/x.js": "export const x = 1"
+  },
+  "links": {
+   "root/link.js": "<ROOT>/outside.js",
+   "root/otherlink": "<ROOT>/other"
+  }
+ },
+ {
+  "name": "script/modules/paths_outside_root_and_module_paths_are_refused/5",
+  "from": "crates/sumi-script/tests/modules.rs:paths_outside_root_and_module_paths_are_refused",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "import {x} from './otherlink/x.js'; return x",
+   "root": "<ROOT>/root"
+  },
+  "files": {
+   "outside.js": "export const o = 'outside'",
+   "other/x.js": "export const x = 1"
+  },
+  "links": {
+   "root/link.js": "<ROOT>/outside.js",
+   "root/otherlink": "<ROOT>/other"
+  }
+ },
+ {
+  "name": "script/modules/paths_outside_root_and_module_paths_are_refused/6",
+  "from": "crates/sumi-script/tests/modules.rs:paths_outside_root_and_module_paths_are_refused",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "outside.js": "export const o = 'outside'",
+   "other/x.js": "export const x = 1"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "return (await import('../outside.js')).o",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/paths_outside_root_and_module_paths_are_refused/7",
+  "from": "crates/sumi-script/tests/modules.rs:paths_outside_root_and_module_paths_are_refused",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "outside.js": "export const o = 'outside'",
+   "other/x.js": "export const x = 1"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "return (await import('/etc/passwd'))",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/paths_outside_root_and_module_paths_are_refused/8",
+  "from": "crates/sumi-script/tests/modules.rs:paths_outside_root_and_module_paths_are_refused",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "outside.js": "export const o = 'outside'",
+   "other/x.js": "export const x = 1"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "return (await import('./sub/../../outside.js')).o",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/paths_outside_root_and_module_paths_are_refused/9",
+  "from": "crates/sumi-script/tests/modules.rs:paths_outside_root_and_module_paths_are_refused",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "root/data.txt": "export const t = 1"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "import {t} from './data.txt'; return t",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/module_paths_are_searched_read_only_after_root/1",
+  "from": "crates/sumi-script/tests/modules.rs:module_paths_are_searched_read_only_after_root",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "lib/shared.js": "export const s = 'lib'",
+   "lib/both.js": "export const w = 'lib'",
+   "root/both.js": "export const w = 'root'",
+   "lib/chain.js": "import {s} from './shared.js'; export const c = s + '+chain'"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "import {s} from './shared.js'; import {w} from './both.js'; return [s, w]",
+   "root": "<ROOT>/root",
+   "module_paths": [
+    "<ROOT>/lib"
+   ]
+  }
+ },
+ {
+  "name": "script/modules/module_paths_are_searched_read_only_after_root/2",
+  "from": "crates/sumi-script/tests/modules.rs:module_paths_are_searched_read_only_after_root",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "lib/shared.js": "export const s = 'lib'",
+   "lib/both.js": "export const w = 'lib'",
+   "root/both.js": "export const w = 'root'",
+   "lib/chain.js": "import {s} from './shared.js'; export const c = s + '+chain'"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "import {c} from './chain.js'; return c",
+   "root": "<ROOT>/root",
+   "module_paths": [
+    "<ROOT>/lib"
+   ]
+  }
+ },
+ {
+  "name": "script/modules/no_root_only_module_paths_work/1",
+  "from": "crates/sumi-script/tests/modules.rs:no_root_only_module_paths_work",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "files": {
+   "lib/m.js": "export const m = 'ok'"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "import {m} from './m.js'; return m",
+   "module_paths": [
+    "<ROOT>/lib"
+   ]
+  }
+ },
+ {
+  "name": "script/modules/no_root_only_module_paths_work/2",
+  "from": "crates/sumi-script/tests/modules.rs:no_root_only_module_paths_work",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "files": {
+   "lib/m.js": "export const m = 'ok'"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "import {m} from './m.js'; return m"
+  }
+ },
+ {
+  "name": "script/modules/script_file_imports_relative_to_its_own_directory_when_allowed/1",
+  "from": "crates/sumi-script/tests/modules.rs:script_file_imports_relative_to_its_own_directory_when_allowed",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "scripts/helper.js": "export const h = 'helper'",
+   "scripts/main.js": "import {h} from './helper.js'; return h"
+  },
+  "cmd": "script.run",
+  "params": {
+   "path": "<ROOT>/scripts/main.js",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/script_file_imports_relative_to_its_own_directory_when_allowed/2",
+  "from": "crates/sumi-script/tests/modules.rs:script_file_imports_relative_to_its_own_directory_when_allowed",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "scripts/helper.js": "export const h = 'helper'",
+   "scripts/main.js": "import {h} from './helper.js'; return h"
+  },
+  "cmd": "script.run",
+  "params": {
+   "path": "<ROOT>/scripts/main.js",
+   "root": "<ROOT>/root",
+   "module_paths": [
+    "<ROOT>/scripts"
+   ]
+  }
+ },
+ {
+  "name": "script/modules/errors_in_modules_report_their_file_and_line_without_nonce/1",
+  "from": "crates/sumi-script/tests/modules.rs:errors_in_modules_report_their_file_and_line_without_nonce",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "root/bad.js": "export function boom() {\n  throw new Error('inside module');\n}"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "import {boom} from './bad.js';\nboom();",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/syntax_error_in_module_is_a_script_error/1",
+  "from": "crates/sumi-script/tests/modules.rs:syntax_error_in_module_is_a_script_error",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "root/syn.js": "export const = ;"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "import {x} from './syn.js'; return 1",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/missing_export_and_missing_file/1",
+  "from": "crates/sumi-script/tests/modules.rs:missing_export_and_missing_file",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "root/h.js": "export const a = 1"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "import {nope} from './h.js'; return 1",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/missing_export_and_missing_file/2",
+  "from": "crates/sumi-script/tests/modules.rs:missing_export_and_missing_file",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "root/h.js": "export const a = 1"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "import {a} from './missing.js'; return 1",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/import_like_text_in_strings_and_comments_is_not_hoisted/1",
+  "from": "crates/sumi-script/tests/modules.rs:import_like_text_in_strings_and_comments_is_not_hoisted",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "// import {x} from './nope.js'\nconst s = \"import {y} from './nope2.js'\";\n/* import './nope3.js' */\nconst t = `import './nope4.js' ${1 + 1}`;\nreturn [s.length, t.length]",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/module_cache_does_not_grow_without_bound/1",
+  "from": "crates/sumi-script/tests/modules.rs:module_cache_does_not_grow_without_bound",
+  "session": "g",
+  "skip": "1100 runs on one engine; the cache bound is engine-internal, not visible through the CLI",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return 1"
+  }
+ },
+ {
+  "name": "script/modules/line_numbers_hold_with_hoisted_multiline_imports/1",
+  "from": "crates/sumi-script/tests/modules.rs:line_numbers_hold_with_hoisted_multiline_imports",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "root/h.js": "export const a = 1; export const b = 2;"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "import {\n  a,\n  b,\n} from './h.js';\n\nthrow new Error(String(a + b));",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/hoists_named_default_namespace_and_bare_side_effect/1",
+  "from": "crates/sumi-script/src/hoist.rs:hoists_named_default_namespace_and_bare_side_effect",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "root/h.js": "export const f = x => x * 3"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "import {f} from './h.js';\nreturn f(2);",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/hoists_named_default_namespace_and_bare_side_effect/2",
+  "from": "crates/sumi-script/src/hoist.rs:hoists_named_default_namespace_and_bare_side_effect",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "root/x.js": "export default 'A'; export const b = 'B'",
+   "root/y.js": "export const k = 'K'"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "import a, {b as c} from \"./x.js\"\nimport * as ns from './y.js'\n",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/hoists_named_default_namespace_and_bare_side_effect/3",
+  "from": "crates/sumi-script/src/hoist.rs:hoists_named_default_namespace_and_bare_side_effect",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "root/x.js": "export default 'A'; export const b = 'B'",
+   "root/y.js": "export const k = 'K'"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "import a, {b as c} from \"./x.js\"\nimport * as ns from './y.js'\nreturn [a, c, ns.k]",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/hoists_named_default_namespace_and_bare_side_effect/4",
+  "from": "crates/sumi-script/src/hoist.rs:hoists_named_default_namespace_and_bare_side_effect",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "root/side.js": "console.log('side effect ran')"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "import './side.js';",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/multiline_clause_keeps_line_numbers/1",
+  "from": "crates/sumi-script/src/hoist.rs:multiline_clause_keeps_line_numbers",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "root/m.js": "export const a = 1; export const b = 2;"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "import {\n  a,\n  b,\n} from './m.js';\nreturn a;",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/multiline_clause_keeps_line_numbers/2",
+  "from": "crates/sumi-script/src/hoist.rs:multiline_clause_keeps_line_numbers",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "root/m.js": "export const a = 1; export const b = 2;"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "import {\n  a,\n  b,\n} from './m.js';\nthrow new Error('line 5');",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/leaves_dynamic_meta_nested_and_quoted/1",
+  "from": "crates/sumi-script/src/hoist.rs:leaves_dynamic_meta_nested_and_quoted",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "root/h.js": "export const v = 1"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "const m = await import('./h.js'); return m;",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/leaves_dynamic_meta_nested_and_quoted/2",
+  "from": "crates/sumi-script/src/hoist.rs:leaves_dynamic_meta_nested_and_quoted",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "root/h.js": "export const v = 1"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "return import.meta;",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/leaves_dynamic_meta_nested_and_quoted/3",
+  "from": "crates/sumi-script/src/hoist.rs:leaves_dynamic_meta_nested_and_quoted",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "root/h.js": "export const v = 1"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "const s = \"import {x} from 'y'\"; return s;",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/leaves_dynamic_meta_nested_and_quoted/4",
+  "from": "crates/sumi-script/src/hoist.rs:leaves_dynamic_meta_nested_and_quoted",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "root/h.js": "export const v = 1"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "const s = `import {x} from 'y' ${1}`; return s;",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/leaves_dynamic_meta_nested_and_quoted/5",
+  "from": "crates/sumi-script/src/hoist.rs:leaves_dynamic_meta_nested_and_quoted",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "root/h.js": "export const v = 1"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "// import {x} from 'y'\nreturn 1;",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/leaves_dynamic_meta_nested_and_quoted/6",
+  "from": "crates/sumi-script/src/hoist.rs:leaves_dynamic_meta_nested_and_quoted",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "root/h.js": "export const v = 1"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "/* import {x} from 'y' */ return 1;",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/leaves_dynamic_meta_nested_and_quoted/7",
+  "from": "crates/sumi-script/src/hoist.rs:leaves_dynamic_meta_nested_and_quoted",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "root/h.js": "export const v = 1"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "if (a) { import_ = 1 } return o.import;",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/leaves_dynamic_meta_nested_and_quoted/8",
+  "from": "crates/sumi-script/src/hoist.rs:leaves_dynamic_meta_nested_and_quoted",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "root/h.js": "export const v = 1"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "const r = /import 'x'/; return r;",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/import_attributes_are_included/1",
+  "from": "crates/sumi-script/src/hoist.rs:import_attributes_are_included",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "root/d.json": "{\"k\": 1}"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "import d from './d.json' with { type: 'json' };",
+   "root": "<ROOT>/root"
+  }
+ },
+ {
+  "name": "script/modules/import_attributes_are_included/2",
+  "from": "crates/sumi-script/src/hoist.rs:import_attributes_are_included",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "root": "<ROOT>",
+     "code": "fs.mkdir('root');"
+    }
+   ]
+  ],
+  "files": {
+   "root/d.json": "{\"k\": 1}"
+  },
+  "cmd": "script.run",
+  "params": {
+   "code": "import d from './d.json' with { type: 'json' };\nreturn d",
+   "root": "<ROOT>/root"
+  }
+ }
+]

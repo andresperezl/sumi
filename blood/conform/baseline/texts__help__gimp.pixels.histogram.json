@@ -1,0 +1,1 @@
+{"name":"texts/help/gimp.pixels.histogram","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.pixels.histogram layer?:str channel=\"value\" -> {mean,std_dev,median,pixels,count}\nStatistics of a channel over a layer or the selection\nMore: sumi describe gimp.pixels.histogram --full; sumi guide\n"}}

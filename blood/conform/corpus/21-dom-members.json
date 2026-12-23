@@ -1,0 +1,191 @@
+[
+ {
+  "name": "dom-members/collections",
+  "from": "file:skills/sumi/references/svg.md",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><defs id=\"defs\"><linearGradient id=\"lg\"><stop offset=\"0\" stop-color=\"#fff\"/></linearGradient></defs><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"r\" class=\"k\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" style=\"fill:#f00\"/><text id=\"t\" x=\"5\" y=\"20\">Hi <tspan id=\"ts\" x=\"5\" dy=\"1.2em\">there</tspan></text><path id=\"p\" d=\"M0 0 L10 10\"/><use id=\"u\" href=\"#r\" x=\"40\"/><image id=\"im\" x=\"0\" y=\"0\" width=\"1\" height=\"1\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "\nconst kind = (o, p, n) => {\n  const d = Object.getOwnPropertyDescriptor(p, n);\n  if ('value' in d) return typeof d.value;\n  let t = (d.get ? 'get' : '') + (d.set ? 'set' : '');\n  try { t += ':' + typeof o[n]; } catch (e) { t += ':throws'; }\n  return t;\n};\nconst chain = (o) => {\n  const out = [];\n  let depth = 0;\n  for (let p = o; p !== null && p !== undefined && p !== Object.prototype && p !== Function.prototype; p = Object.getPrototypeOf(p)) {\n    const m = {};\n    for (const n of Object.getOwnPropertyNames(p).sort()) m[n] = kind(o, p, n);\n    out.push({depth: depth++, count: Object.keys(m).length, symbols: Object.getOwnPropertySymbols(p).length, members: m});\n  }\n  return out;\n};\nconst all = (o) => {\n  const m = Object.create(null);\n  for (const level of chain(o)) for (const n in level.members) if (!(n in m)) m[n] = level.members[n].replace(/^(get|set|getset):/, '');\n  const sorted = {};\n  for (const n of Object.keys(m).sort()) sorted[n] = m[n];\n  return {count: Object.keys(sorted).length, members: sorted};\n};\nconst both = (o) => ({all: all(o), chain: chain(o)});\nconst tree = (o) => {\n  const m = {};\n  for (const n of Object.getOwnPropertyNames(o).sort()) {\n    const v = o[n];\n    m[n] = v !== null && typeof v === 'object' ? tree(v) : typeof v;\n  }\n  return m;\n};\nreturn {children: both(doc.querySelector('#layer1').children), childNodes: both(doc.querySelector('#layer1').childNodes), attributes: both(doc.querySelector('#r').attributes), classList: both(doc.querySelector('#r').classList), style: both(doc.querySelector('#r').style), querySelectorAll: both(doc.querySelectorAll('rect')), getElementsByTagName: both(doc.getElementsByTagName('g'))};",
+   "rollback": true
+  }
+ },
+ {
+  "name": "dom-members/svg-helpers",
+  "from": "file:crates/sumi-script/js/svg_prelude.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><defs id=\"defs\"><linearGradient id=\"lg\"><stop offset=\"0\" stop-color=\"#fff\"/></linearGradient></defs><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"r\" class=\"k\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" style=\"fill:#f00\"/><text id=\"t\" x=\"5\" y=\"20\">Hi <tspan id=\"ts\" x=\"5\" dy=\"1.2em\">there</tspan></text><path id=\"p\" d=\"M0 0 L10 10\"/><use id=\"u\" href=\"#r\" x=\"40\"/><image id=\"im\" x=\"0\" y=\"0\" width=\"1\" height=\"1\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "\nconst kind = (o, p, n) => {\n  const d = Object.getOwnPropertyDescriptor(p, n);\n  if ('value' in d) return typeof d.value;\n  let t = (d.get ? 'get' : '') + (d.set ? 'set' : '');\n  try { t += ':' + typeof o[n]; } catch (e) { t += ':throws'; }\n  return t;\n};\nconst chain = (o) => {\n  const out = [];\n  let depth = 0;\n  for (let p = o; p !== null && p !== undefined && p !== Object.prototype && p !== Function.prototype; p = Object.getPrototypeOf(p)) {\n    const m = {};\n    for (const n of Object.getOwnPropertyNames(p).sort()) m[n] = kind(o, p, n);\n    out.push({depth: depth++, count: Object.keys(m).length, symbols: Object.getOwnPropertySymbols(p).length, members: m});\n  }\n  return out;\n};\nconst all = (o) => {\n  const m = Object.create(null);\n  for (const level of chain(o)) for (const n in level.members) if (!(n in m)) m[n] = level.members[n].replace(/^(get|set|getset):/, '');\n  const sorted = {};\n  for (const n of Object.keys(m).sort()) sorted[n] = m[n];\n  return {count: Object.keys(sorted).length, members: sorted};\n};\nconst both = (o) => ({all: all(o), chain: chain(o)});\nconst tree = (o) => {\n  const m = {};\n  for (const n of Object.getOwnPropertyNames(o).sort()) {\n    const v = o[n];\n    m[n] = v !== null && typeof v === 'object' ? tree(v) : typeof v;\n  }\n  return m;\n};\nreturn {members: both(svg), tree: tree(svg), root: svg.root === doc.documentElement};",
+   "rollback": true
+  }
+ },
+ {
+  "name": "dom-members/inkscape",
+  "from": "file:crates/sumi-script/src/core.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><defs id=\"defs\"><linearGradient id=\"lg\"><stop offset=\"0\" stop-color=\"#fff\"/></linearGradient></defs><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"r\" class=\"k\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" style=\"fill:#f00\"/><text id=\"t\" x=\"5\" y=\"20\">Hi <tspan id=\"ts\" x=\"5\" dy=\"1.2em\">there</tspan></text><path id=\"p\" d=\"M0 0 L10 10\"/><use id=\"u\" href=\"#r\" x=\"40\"/><image id=\"im\" x=\"0\" y=\"0\" width=\"1\" height=\"1\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "\nconst kind = (o, p, n) => {\n  const d = Object.getOwnPropertyDescriptor(p, n);\n  if ('value' in d) return typeof d.value;\n  let t = (d.get ? 'get' : '') + (d.set ? 'set' : '');\n  try { t += ':' + typeof o[n]; } catch (e) { t += ':throws'; }\n  return t;\n};\nconst chain = (o) => {\n  const out = [];\n  let depth = 0;\n  for (let p = o; p !== null && p !== undefined && p !== Object.prototype && p !== Function.prototype; p = Object.getPrototypeOf(p)) {\n    const m = {};\n    for (const n of Object.getOwnPropertyNames(p).sort()) m[n] = kind(o, p, n);\n    out.push({depth: depth++, count: Object.keys(m).length, symbols: Object.getOwnPropertySymbols(p).length, members: m});\n  }\n  return out;\n};\nconst all = (o) => {\n  const m = Object.create(null);\n  for (const level of chain(o)) for (const n in level.members) if (!(n in m)) m[n] = level.members[n].replace(/^(get|set|getset):/, '');\n  const sorted = {};\n  for (const n of Object.keys(m).sort()) sorted[n] = m[n];\n  return {count: Object.keys(sorted).length, members: sorted};\n};\nconst both = (o) => ({all: all(o), chain: chain(o)});\nconst tree = (o) => {\n  const m = {};\n  for (const n of Object.getOwnPropertyNames(o).sort()) {\n    const v = o[n];\n    m[n] = v !== null && typeof v === 'object' ? tree(v) : typeof v;\n  }\n  return m;\n};\nreturn tree(inkscape);",
+   "rollback": true
+  }
+ },
+ {
+  "name": "dom-members/sumi",
+  "from": "file:crates/sumi-script/src/core.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><defs id=\"defs\"><linearGradient id=\"lg\"><stop offset=\"0\" stop-color=\"#fff\"/></linearGradient></defs><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"r\" class=\"k\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" style=\"fill:#f00\"/><text id=\"t\" x=\"5\" y=\"20\">Hi <tspan id=\"ts\" x=\"5\" dy=\"1.2em\">there</tspan></text><path id=\"p\" d=\"M0 0 L10 10\"/><use id=\"u\" href=\"#r\" x=\"40\"/><image id=\"im\" x=\"0\" y=\"0\" width=\"1\" height=\"1\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "\nconst kind = (o, p, n) => {\n  const d = Object.getOwnPropertyDescriptor(p, n);\n  if ('value' in d) return typeof d.value;\n  let t = (d.get ? 'get' : '') + (d.set ? 'set' : '');\n  try { t += ':' + typeof o[n]; } catch (e) { t += ':throws'; }\n  return t;\n};\nconst chain = (o) => {\n  const out = [];\n  let depth = 0;\n  for (let p = o; p !== null && p !== undefined && p !== Object.prototype && p !== Function.prototype; p = Object.getPrototypeOf(p)) {\n    const m = {};\n    for (const n of Object.getOwnPropertyNames(p).sort()) m[n] = kind(o, p, n);\n    out.push({depth: depth++, count: Object.keys(m).length, symbols: Object.getOwnPropertySymbols(p).length, members: m});\n  }\n  return out;\n};\nconst all = (o) => {\n  const m = Object.create(null);\n  for (const level of chain(o)) for (const n in level.members) if (!(n in m)) m[n] = level.members[n].replace(/^(get|set|getset):/, '');\n  const sorted = {};\n  for (const n of Object.keys(m).sort()) sorted[n] = m[n];\n  return {count: Object.keys(sorted).length, members: sorted};\n};\nconst both = (o) => ({all: all(o), chain: chain(o)});\nconst tree = (o) => {\n  const m = {};\n  for (const n of Object.getOwnPropertyNames(o).sort()) {\n    const v = o[n];\n    m[n] = v !== null && typeof v === 'object' ? tree(v) : typeof v;\n  }\n  return m;\n};\nreturn tree(sumi);",
+   "rollback": true
+  }
+ },
+ {
+  "name": "dom-members/globals",
+  "from": "file:crates/sumi-script/src/core.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><defs id=\"defs\"><linearGradient id=\"lg\"><stop offset=\"0\" stop-color=\"#fff\"/></linearGradient></defs><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"r\" class=\"k\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" style=\"fill:#f00\"/><text id=\"t\" x=\"5\" y=\"20\">Hi <tspan id=\"ts\" x=\"5\" dy=\"1.2em\">there</tspan></text><path id=\"p\" d=\"M0 0 L10 10\"/><use id=\"u\" href=\"#r\" x=\"40\"/><image id=\"im\" x=\"0\" y=\"0\" width=\"1\" height=\"1\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "\nconst kind = (o, p, n) => {\n  const d = Object.getOwnPropertyDescriptor(p, n);\n  if ('value' in d) return typeof d.value;\n  let t = (d.get ? 'get' : '') + (d.set ? 'set' : '');\n  try { t += ':' + typeof o[n]; } catch (e) { t += ':throws'; }\n  return t;\n};\nconst chain = (o) => {\n  const out = [];\n  let depth = 0;\n  for (let p = o; p !== null && p !== undefined && p !== Object.prototype && p !== Function.prototype; p = Object.getPrototypeOf(p)) {\n    const m = {};\n    for (const n of Object.getOwnPropertyNames(p).sort()) m[n] = kind(o, p, n);\n    out.push({depth: depth++, count: Object.keys(m).length, symbols: Object.getOwnPropertySymbols(p).length, members: m});\n  }\n  return out;\n};\nconst all = (o) => {\n  const m = Object.create(null);\n  for (const level of chain(o)) for (const n in level.members) if (!(n in m)) m[n] = level.members[n].replace(/^(get|set|getset):/, '');\n  const sorted = {};\n  for (const n of Object.keys(m).sort()) sorted[n] = m[n];\n  return {count: Object.keys(sorted).length, members: sorted};\n};\nconst both = (o) => ({all: all(o), chain: chain(o)});\nconst tree = (o) => {\n  const m = {};\n  for (const n of Object.getOwnPropertyNames(o).sort()) {\n    const v = o[n];\n    m[n] = v !== null && typeof v === 'object' ? tree(v) : typeof v;\n  }\n  return m;\n};\nreturn (() => { const m = {}; for (const n of Object.getOwnPropertyNames(globalThis).sort()) { const d = Object.getOwnPropertyDescriptor(globalThis, n); m[n] = ('value' in d ? typeof d.value : 'get:' + typeof globalThis[n]) + (d.enumerable ? ',enumerable' : '') + (d.writable === false ? ',readonly' : ''); } return m; })();",
+   "rollback": true
+  }
+ },
+ {
+  "name": "dom-members/console-fs-params",
+  "from": "file:crates/sumi-script/src/core.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><defs id=\"defs\"><linearGradient id=\"lg\"><stop offset=\"0\" stop-color=\"#fff\"/></linearGradient></defs><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"r\" class=\"k\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" style=\"fill:#f00\"/><text id=\"t\" x=\"5\" y=\"20\">Hi <tspan id=\"ts\" x=\"5\" dy=\"1.2em\">there</tspan></text><path id=\"p\" d=\"M0 0 L10 10\"/><use id=\"u\" href=\"#r\" x=\"40\"/><image id=\"im\" x=\"0\" y=\"0\" width=\"1\" height=\"1\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "\nconst kind = (o, p, n) => {\n  const d = Object.getOwnPropertyDescriptor(p, n);\n  if ('value' in d) return typeof d.value;\n  let t = (d.get ? 'get' : '') + (d.set ? 'set' : '');\n  try { t += ':' + typeof o[n]; } catch (e) { t += ':throws'; }\n  return t;\n};\nconst chain = (o) => {\n  const out = [];\n  let depth = 0;\n  for (let p = o; p !== null && p !== undefined && p !== Object.prototype && p !== Function.prototype; p = Object.getPrototypeOf(p)) {\n    const m = {};\n    for (const n of Object.getOwnPropertyNames(p).sort()) m[n] = kind(o, p, n);\n    out.push({depth: depth++, count: Object.keys(m).length, symbols: Object.getOwnPropertySymbols(p).length, members: m});\n  }\n  return out;\n};\nconst all = (o) => {\n  const m = Object.create(null);\n  for (const level of chain(o)) for (const n in level.members) if (!(n in m)) m[n] = level.members[n].replace(/^(get|set|getset):/, '');\n  const sorted = {};\n  for (const n of Object.keys(m).sort()) sorted[n] = m[n];\n  return {count: Object.keys(sorted).length, members: sorted};\n};\nconst both = (o) => ({all: all(o), chain: chain(o)});\nconst tree = (o) => {\n  const m = {};\n  for (const n of Object.getOwnPropertyNames(o).sort()) {\n    const v = o[n];\n    m[n] = v !== null && typeof v === 'object' ? tree(v) : typeof v;\n  }\n  return m;\n};\nreturn {console: tree(console), fs: tree(fs), params: tree(params), frozen: [Object.isFrozen(console), Object.isFrozen(fs), Object.isFrozen(inkscape), Object.isFrozen(sumi)]};",
+   "rollback": true
+  }
+ },
+ {
+  "name": "dom-members/constructors",
+  "from": "file:crates/sumi-script/src/core.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><defs id=\"defs\"><linearGradient id=\"lg\"><stop offset=\"0\" stop-color=\"#fff\"/></linearGradient></defs><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"r\" class=\"k\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" style=\"fill:#f00\"/><text id=\"t\" x=\"5\" y=\"20\">Hi <tspan id=\"ts\" x=\"5\" dy=\"1.2em\">there</tspan></text><path id=\"p\" d=\"M0 0 L10 10\"/><use id=\"u\" href=\"#r\" x=\"40\"/><image id=\"im\" x=\"0\" y=\"0\" width=\"1\" height=\"1\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "\nconst kind = (o, p, n) => {\n  const d = Object.getOwnPropertyDescriptor(p, n);\n  if ('value' in d) return typeof d.value;\n  let t = (d.get ? 'get' : '') + (d.set ? 'set' : '');\n  try { t += ':' + typeof o[n]; } catch (e) { t += ':throws'; }\n  return t;\n};\nconst chain = (o) => {\n  const out = [];\n  let depth = 0;\n  for (let p = o; p !== null && p !== undefined && p !== Object.prototype && p !== Function.prototype; p = Object.getPrototypeOf(p)) {\n    const m = {};\n    for (const n of Object.getOwnPropertyNames(p).sort()) m[n] = kind(o, p, n);\n    out.push({depth: depth++, count: Object.keys(m).length, symbols: Object.getOwnPropertySymbols(p).length, members: m});\n  }\n  return out;\n};\nconst all = (o) => {\n  const m = Object.create(null);\n  for (const level of chain(o)) for (const n in level.members) if (!(n in m)) m[n] = level.members[n].replace(/^(get|set|getset):/, '');\n  const sorted = {};\n  for (const n of Object.keys(m).sort()) sorted[n] = m[n];\n  return {count: Object.keys(sorted).length, members: sorted};\n};\nconst both = (o) => ({all: all(o), chain: chain(o)});\nconst tree = (o) => {\n  const m = {};\n  for (const n of Object.getOwnPropertyNames(o).sort()) {\n    const v = o[n];\n    m[n] = v !== null && typeof v === 'object' ? tree(v) : typeof v;\n  }\n  return m;\n};\nreturn {DOMParser: both(new DOMParser()), TextEncoder: both(new TextEncoder()), TextDecoder: both(new TextDecoder())};",
+   "rollback": true
+  }
+ },
+ {
+  "name": "dom-members/command-error",
+  "from": "file:crates/sumi-script/src/core.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><defs id=\"defs\"><linearGradient id=\"lg\"><stop offset=\"0\" stop-color=\"#fff\"/></linearGradient></defs><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"r\" class=\"k\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" style=\"fill:#f00\"/><text id=\"t\" x=\"5\" y=\"20\">Hi <tspan id=\"ts\" x=\"5\" dy=\"1.2em\">there</tspan></text><path id=\"p\" d=\"M0 0 L10 10\"/><use id=\"u\" href=\"#r\" x=\"40\"/><image id=\"im\" x=\"0\" y=\"0\" width=\"1\" height=\"1\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "\nconst kind = (o, p, n) => {\n  const d = Object.getOwnPropertyDescriptor(p, n);\n  if ('value' in d) return typeof d.value;\n  let t = (d.get ? 'get' : '') + (d.set ? 'set' : '');\n  try { t += ':' + typeof o[n]; } catch (e) { t += ':throws'; }\n  return t;\n};\nconst chain = (o) => {\n  const out = [];\n  let depth = 0;\n  for (let p = o; p !== null && p !== undefined && p !== Object.prototype && p !== Function.prototype; p = Object.getPrototypeOf(p)) {\n    const m = {};\n    for (const n of Object.getOwnPropertyNames(p).sort()) m[n] = kind(o, p, n);\n    out.push({depth: depth++, count: Object.keys(m).length, symbols: Object.getOwnPropertySymbols(p).length, members: m});\n  }\n  return out;\n};\nconst all = (o) => {\n  const m = Object.create(null);\n  for (const level of chain(o)) for (const n in level.members) if (!(n in m)) m[n] = level.members[n].replace(/^(get|set|getset):/, '');\n  const sorted = {};\n  for (const n of Object.keys(m).sort()) sorted[n] = m[n];\n  return {count: Object.keys(sorted).length, members: sorted};\n};\nconst both = (o) => ({all: all(o), chain: chain(o)});\nconst tree = (o) => {\n  const m = {};\n  for (const n of Object.getOwnPropertyNames(o).sort()) {\n    const v = o[n];\n    m[n] = v !== null && typeof v === 'object' ? tree(v) : typeof v;\n  }\n  return m;\n};\nreturn (() => { try { inkscape.query({ids: 5}); } catch (e) { return {chain: both(e), name: e.name, code: e.code, retryable: e.retryable, sumi: e.sumi, details: e.details, fix_hint: e.fix_hint, isError: e instanceof Error}; } })();",
+   "rollback": true
+  }
+ },
+ {
+  "name": "dom-members/stale-error",
+  "from": "file:crates/sumi-script/src/core.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><defs id=\"defs\"><linearGradient id=\"lg\"><stop offset=\"0\" stop-color=\"#fff\"/></linearGradient></defs><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"r\" class=\"k\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" style=\"fill:#f00\"/><text id=\"t\" x=\"5\" y=\"20\">Hi <tspan id=\"ts\" x=\"5\" dy=\"1.2em\">there</tspan></text><path id=\"p\" d=\"M0 0 L10 10\"/><use id=\"u\" href=\"#r\" x=\"40\"/><image id=\"im\" x=\"0\" y=\"0\" width=\"1\" height=\"1\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "\nconst kind = (o, p, n) => {\n  const d = Object.getOwnPropertyDescriptor(p, n);\n  if ('value' in d) return typeof d.value;\n  let t = (d.get ? 'get' : '') + (d.set ? 'set' : '');\n  try { t += ':' + typeof o[n]; } catch (e) { t += ':throws'; }\n  return t;\n};\nconst chain = (o) => {\n  const out = [];\n  let depth = 0;\n  for (let p = o; p !== null && p !== undefined && p !== Object.prototype && p !== Function.prototype; p = Object.getPrototypeOf(p)) {\n    const m = {};\n    for (const n of Object.getOwnPropertyNames(p).sort()) m[n] = kind(o, p, n);\n    out.push({depth: depth++, count: Object.keys(m).length, symbols: Object.getOwnPropertySymbols(p).length, members: m});\n  }\n  return out;\n};\nconst all = (o) => {\n  const m = Object.create(null);\n  for (const level of chain(o)) for (const n in level.members) if (!(n in m)) m[n] = level.members[n].replace(/^(get|set|getset):/, '');\n  const sorted = {};\n  for (const n of Object.keys(m).sort()) sorted[n] = m[n];\n  return {count: Object.keys(sorted).length, members: sorted};\n};\nconst both = (o) => ({all: all(o), chain: chain(o)});\nconst tree = (o) => {\n  const m = {};\n  for (const n of Object.getOwnPropertyNames(o).sort()) {\n    const v = o[n];\n    m[n] = v !== null && typeof v === 'object' ? tree(v) : typeof v;\n  }\n  return m;\n};\nreturn (() => { const old = svg.byId('r'); inkscape.path.boolean({op: 'union', ids: ['r', 'p']}); try { old.setAttribute('x', '1'); } catch (e) { return {chain: both(e), name: e.name, code: e.code, message: e.message}; } })();",
+   "rollback": true
+  }
+ }
+]

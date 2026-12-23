@@ -1,0 +1,4 @@
+{
+ "#why": "DIFFERENCES.md \"A session answers while a round runs\": session.ping adds busy while a round runs",
+ ".result.text": "session.ping  -> {pong,protocol,build,busy}\nCheck the daemon answers\nMore: sumi describe session.ping --full; sumi guide\n"
+}

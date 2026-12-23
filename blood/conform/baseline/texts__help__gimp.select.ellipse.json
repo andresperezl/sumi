@@ -1,0 +1,1 @@
+{"name":"texts/help/gimp.select.ellipse","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.select.ellipse x:num y:num width:num height:num op=\"replace\" feather=0 -> {empty,bounds}\nSelect an ellipse inscribed in a rectangle\nMore: sumi describe gimp.select.ellipse --full; sumi guide\n"}}

@@ -1,0 +1,1 @@
+{"name":"texts/help/gimp.select.bounds","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.select.bounds  -> {empty,bounds}\nReport the selection bounds\nMore: sumi describe gimp.select.bounds --full; sumi guide\n"}}

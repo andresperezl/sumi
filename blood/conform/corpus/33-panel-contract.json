@@ -1,0 +1,697 @@
+[
+ {
+  "name": "panel/version",
+  "from": "docs/panel-contract.md",
+  "session": "pc",
+  "bare": true,
+  "argv": [
+   "--version"
+  ],
+  "contract": [
+   {
+    "at": "/result",
+    "fields": {
+     "/exit": {
+      "eq": "0"
+     },
+     "/text": "sumi-version"
+    }
+   }
+  ]
+ },
+ {
+  "name": "panel/origin-from-mcp-meta",
+  "from": "docs/panel-contract.md",
+  "session": "pc",
+  "env": [
+   "SUMI_ORIGIN_ENV=OPENCODE_SESSION_ID",
+   "OPENCODE_SESSION_ID=ses_panel_contract"
+  ],
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "render.preview",
+    {}
+   ]
+  ],
+  "argv": [
+   "mcp"
+  ],
+  "stdin": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"initialize\", \"params\": {\"protocolVersion\": \"2025-06-18\", \"capabilities\": {}, \"clientInfo\": {\"name\": \"conform\", \"version\": \"0\"}}}\n{\"jsonrpc\": \"2.0\", \"method\": \"notifications/initialized\"}\n{\"jsonrpc\": \"2.0\", \"id\": 2, \"method\": \"tools/call\", \"params\": {\"name\": \"script_run\", \"arguments\": {\"code\": \"gimp.layer.new({name: 'mcp'}); return 1\", \"post\": {\"preview\": {\"max_size\": 64}}}, \"_meta\": {\"ai.opencode/sessionID\": \"ses_mcp_contract\"}}}\n",
+  "contract": [
+   {
+    "at": "/result",
+    "fields": {
+     "/exit": {
+      "eq": "0"
+     },
+     "/out/1/result/isError": "bool|absent"
+    }
+   },
+   {
+    "at": "/result/out/1",
+    "fields": {
+     "/error": "absent"
+    }
+   }
+  ]
+ },
+ {
+  "name": "panel/watch-all",
+  "from": "docs/panel-contract.md",
+  "session": "pc",
+  "bare": true,
+  "env": [
+   "SUMI_ORIGIN_ENV=OPENCODE_SESSION_ID",
+   "OPENCODE_SESSION_ID=ses_panel_contract"
+  ],
+  "background": {
+   "argv": [
+    "session.watch",
+    "--all"
+   ],
+   "ready": 1,
+   "until": {
+    "/session": {
+     "eq": "pc"
+    },
+    "/type": {
+     "eq": "frame"
+    }
+   },
+   "timeout_s": 20
+  },
+  "argv": [
+   "--session",
+   "pc",
+   "script.run",
+   "--json",
+   "{\"code\": \"gimp.draw.fill({layer: 'Background', color: '#3366cc'}); return 1\", \"post\": {\"preview\": {}}}"
+  ],
+  "contract": [
+   {
+    "each": "/background/lines",
+    "fields": {
+     "/watch": {
+      "eq": 1
+     },
+     "/session": "string|absent",
+     "/type": "string"
+    },
+    "min": 1
+   },
+   {
+    "each": "/background/lines",
+    "where": {
+     "/type": {
+      "eq": "session"
+     }
+    },
+    "fields": {
+     "/state": "string",
+     "/name": "string|null",
+     "/at_ms": "number",
+     "/seq": "integer",
+     "/origin": "object|null",
+     "/frame": "object|null"
+    },
+    "min": 1
+   },
+   {
+    "each": "/background/lines",
+    "where": {
+     "/type": {
+      "eq": "session"
+     },
+     "/frame": "object"
+    },
+    "fields": {
+     "/frame/seq": "integer",
+     "/frame/path": "absolute-readable-path",
+     "/frame/width": "integer",
+     "/frame/height": "integer"
+    }
+   },
+   {
+    "each": "/background/lines",
+    "where": {
+     "/type": {
+      "eq": "change"
+     }
+    },
+    "fields": {
+     "/seq": "integer",
+     "/at_ms": "number",
+     "/origin": "object|null"
+    }
+   },
+   {
+    "each": "/background/lines",
+    "where": {
+     "/type": {
+      "eq": "frame"
+     }
+    },
+    "fields": {
+     "/seq": "integer",
+     "/path": "absolute-readable-path",
+     "/width": "integer",
+     "/height": "integer"
+    }
+   },
+   {
+    "each": "/background/lines",
+    "where": {
+     "/type": {
+      "eq": "error"
+     }
+    },
+    "fields": {
+     "/error/code": "string",
+     "/session": "string"
+    }
+   },
+   {
+    "each": "/background/lines",
+    "where": {
+     "/type": {
+      "eq": "session"
+     },
+     "/session": {
+      "eq": "pc"
+     }
+    },
+    "fields": {
+     "/state": {
+      "eq": "running"
+     },
+     "/frame": "object"
+    },
+    "min": 1
+   },
+   {
+    "each": "/background/lines",
+    "where": {
+     "/type": {
+      "eq": "change"
+     },
+     "/session": {
+      "eq": "pc"
+     }
+    },
+    "fields": {
+     "/origin": {
+      "has": {
+       "OPENCODE_SESSION_ID": "ses_panel_contract"
+      }
+     }
+    },
+    "min": 1
+   },
+   {
+    "each": "/background/lines",
+    "where": {
+     "/type": {
+      "eq": "frame"
+     },
+     "/session": {
+      "eq": "pc"
+     }
+    },
+    "fields": {},
+    "min": 1
+   }
+  ]
+ },
+ {
+  "name": "panel/history-10000",
+  "from": "docs/panel-contract.md",
+  "session": "pc",
+  "bare": true,
+  "env": [
+   "SUMI_ORIGIN_ENV=OPENCODE_SESSION_ID",
+   "OPENCODE_SESSION_ID=ses_panel_contract"
+  ],
+  "setup": [
+   [
+    "snapshot.save",
+    {
+     "name": "s"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "gimp.layer.new({name: 'h'}); return 1"
+    }
+   ],
+   [
+    "snapshot.undo",
+    {}
+   ],
+   [
+    "snapshot.restore",
+    {
+     "name": "s"
+    }
+   ]
+  ],
+  "argv": [
+   "session.history",
+   "--session",
+   "pc",
+   "--limit",
+   "10000"
+  ],
+  "contract": [
+   {
+    "at": "/result",
+    "fields": {
+     "/exit": {
+      "eq": "0"
+     },
+     "/out/changes": "list"
+    }
+   },
+   {
+    "ascending": "/result/out/changes",
+    "by": "/seq"
+   },
+   {
+    "each": "/result/out/changes",
+    "fields": {
+     "/seq": "integer",
+     "/doc": "integer",
+     "/kind": "string",
+     "/round": "integer|null",
+     "/origin": "object|null",
+     "/at_ms": "number",
+     "/same_as": "integer|null",
+     "/frame": "object|null"
+    },
+    "min": 1
+   },
+   {
+    "each": "/result/out/changes",
+    "where": {
+     "/frame": "object"
+    },
+    "fields": {
+     "/frame/path": "string",
+     "/frame/width": "integer",
+     "/frame/height": "integer"
+    }
+   },
+   {
+    "each": "/result/out/changes",
+    "where": {
+     "/kind": {
+      "eq": "recovered"
+     }
+    },
+    "fields": {
+     "/lost_rounds": "integer"
+    }
+   },
+   {
+    "each": "/result/out/changes",
+    "where": {
+     "/kind": {
+      "eq": "new"
+     }
+    },
+    "fields": {},
+    "min": 1
+   },
+   {
+    "each": "/result/out/changes",
+    "where": {
+     "/kind": {
+      "eq": "undo"
+     }
+    },
+    "fields": {},
+    "min": 1
+   },
+   {
+    "each": "/result/out/changes",
+    "where": {
+     "/kind": {
+      "eq": "restore"
+     }
+    },
+    "fields": {},
+    "min": 1
+   },
+   {
+    "each": "/result/out/changes",
+    "where": {
+     "/origin": {
+      "has": {
+       "ai.opencode/sessionID": "ses_mcp_contract"
+      }
+     }
+    },
+    "fields": {},
+    "min": 1
+   },
+   {
+    "each": "/result/out/changes",
+    "where": {
+     "/origin": {
+      "has": {
+       "OPENCODE_SESSION_ID": "ses_panel_contract"
+      }
+     }
+    },
+    "fields": {},
+    "min": 1
+   },
+   {
+    "each": "/result/out/changes",
+    "where": {
+     "/frame": "object"
+    },
+    "fields": {},
+    "min": 1
+   }
+  ]
+ },
+ {
+  "name": "panel/history-1000",
+  "from": "docs/panel-contract.md",
+  "session": "pc",
+  "bare": true,
+  "argv": [
+   "session.history",
+   "--session",
+   "pc",
+   "--limit",
+   "1000"
+  ],
+  "contract": [
+   {
+    "at": "/result",
+    "fields": {
+     "/exit": {
+      "eq": "0"
+     },
+     "/out/changes": "list"
+    }
+   },
+   {
+    "ascending": "/result/out/changes",
+    "by": "/seq"
+   },
+   {
+    "each": "/result/out/changes",
+    "fields": {
+     "/seq": "integer",
+     "/doc": "integer",
+     "/kind": "string",
+     "/round": "integer|null",
+     "/origin": "object|null",
+     "/at_ms": "number",
+     "/same_as": "integer|null",
+     "/frame": "object|null"
+    },
+    "min": 1
+   },
+   {
+    "each": "/result/out/changes",
+    "where": {
+     "/frame": "object"
+    },
+    "fields": {
+     "/frame/path": "string",
+     "/frame/width": "integer",
+     "/frame/height": "integer"
+    }
+   },
+   {
+    "each": "/result/out/changes",
+    "where": {
+     "/kind": {
+      "eq": "recovered"
+     }
+    },
+    "fields": {
+     "/lost_rounds": "integer"
+    }
+   }
+  ]
+ },
+ {
+  "name": "panel/history-before-is-exclusive",
+  "from": "docs/panel-contract.md",
+  "session": "pc",
+  "bare": true,
+  "setup": [
+   [
+    "session.history",
+    {
+     "limit": 2
+    }
+   ]
+  ],
+  "argv": [
+   "session.history",
+   "--session",
+   "pc",
+   "--before",
+   {
+    "from": "/setup/0/out/changes/0/seq",
+    "add": 1
+   },
+   "--limit",
+   "1"
+  ],
+  "contract": [
+   {
+    "at": "/result",
+    "fields": {
+     "/exit": {
+      "eq": "0"
+     },
+     "/out/changes": "list"
+    }
+   },
+   {
+    "ascending": "/result/out/changes",
+    "by": "/seq"
+   },
+   {
+    "each": "/result/out/changes",
+    "fields": {
+     "/seq": "integer",
+     "/doc": "integer",
+     "/kind": "string",
+     "/round": "integer|null",
+     "/origin": "object|null",
+     "/at_ms": "number",
+     "/same_as": "integer|null",
+     "/frame": "object|null"
+    },
+    "min": 1
+   },
+   {
+    "each": "/result/out/changes",
+    "where": {
+     "/frame": "object"
+    },
+    "fields": {
+     "/frame/path": "string",
+     "/frame/width": "integer",
+     "/frame/height": "integer"
+    }
+   },
+   {
+    "each": "/result/out/changes",
+    "where": {
+     "/kind": {
+      "eq": "recovered"
+     }
+    },
+    "fields": {
+     "/lost_rounds": "integer"
+    }
+   },
+   {
+    "same": [
+     "/setup/0/out/changes/0/seq",
+     "/result/out/changes/0/seq"
+    ]
+   },
+   {
+    "at": "/result/out/changes",
+    "fields": {
+     "/1": "absent"
+    }
+   }
+  ]
+ },
+ {
+  "name": "panel/history-not-found",
+  "from": "docs/panel-contract.md",
+  "session": "pc",
+  "bare": true,
+  "argv": [
+   "session.history",
+   "--session",
+   "pc-never-opened",
+   "--limit",
+   "1000"
+  ],
+  "contract": [
+   {
+    "at": "/result",
+    "fields": {
+     "/exit": "nonzero-exit",
+     "/out/error/code": {
+      "eq": "NOT_FOUND"
+     },
+     "/out/error/message": "string"
+    }
+   }
+  ]
+ },
+ {
+  "name": "panel/watch-close",
+  "from": "docs/panel-contract.md",
+  "session": "pc",
+  "bare": true,
+  "background": {
+   "argv": [
+    "session.watch",
+    "--all"
+   ],
+   "ready": 1,
+   "until": {
+    "/session": {
+     "eq": "pc"
+    },
+    "/type": {
+     "eq": "session"
+    },
+    "/state": {
+     "eq": "closed"
+    }
+   },
+   "timeout_s": 20
+  },
+  "argv": [
+   "--session",
+   "pc",
+   "session.close",
+   "--json",
+   "{}"
+  ],
+  "contract": [
+   {
+    "each": "/background/lines",
+    "fields": {
+     "/watch": {
+      "eq": 1
+     },
+     "/session": "string|absent",
+     "/type": "string"
+    },
+    "min": 1
+   },
+   {
+    "each": "/background/lines",
+    "where": {
+     "/type": {
+      "eq": "session"
+     }
+    },
+    "fields": {
+     "/state": "string",
+     "/name": "string|null",
+     "/at_ms": "number",
+     "/seq": "integer",
+     "/origin": "object|null",
+     "/frame": "object|null"
+    },
+    "min": 1
+   },
+   {
+    "each": "/background/lines",
+    "where": {
+     "/type": {
+      "eq": "session"
+     },
+     "/frame": "object"
+    },
+    "fields": {
+     "/frame/seq": "integer",
+     "/frame/path": "absolute-readable-path",
+     "/frame/width": "integer",
+     "/frame/height": "integer"
+    }
+   },
+   {
+    "each": "/background/lines",
+    "where": {
+     "/type": {
+      "eq": "change"
+     }
+    },
+    "fields": {
+     "/seq": "integer",
+     "/at_ms": "number",
+     "/origin": "object|null"
+    }
+   },
+   {
+    "each": "/background/lines",
+    "where": {
+     "/type": {
+      "eq": "frame"
+     }
+    },
+    "fields": {
+     "/seq": "integer",
+     "/path": "absolute-readable-path",
+     "/width": "integer",
+     "/height": "integer"
+    }
+   },
+   {
+    "each": "/background/lines",
+    "where": {
+     "/type": {
+      "eq": "error"
+     }
+    },
+    "fields": {
+     "/error/code": "string",
+     "/session": "string"
+    }
+   },
+   {
+    "each": "/background/lines",
+    "where": {
+     "/type": {
+      "eq": "session"
+     },
+     "/session": {
+      "eq": "pc"
+     },
+     "/state": {
+      "eq": "closed"
+     }
+    },
+    "fields": {},
+    "min": 1
+   }
+  ]
+ }
+]

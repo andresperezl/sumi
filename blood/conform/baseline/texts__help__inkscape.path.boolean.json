@@ -1,0 +1,1 @@
+{"name":"texts/help/inkscape.path.boolean","from":"sumi CMD --help","result":{"exit":"0","text":"inkscape.path.boolean op:str ids:[str] -> {ids,removed,warnings}\nPath boolean operations\ne.g. {\"op\":\"union\",\"ids\":[\"a\",\"b\"]}  (Union two shapes into one path)\nMore: sumi describe inkscape.path.boolean --full; sumi guide\n"}}

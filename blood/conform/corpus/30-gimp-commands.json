@@ -1,0 +1,2390 @@
+[
+ {
+  "name": "commands/gimp.brush.list/valid",
+  "from": "sumi gimp.brush.list",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.brush.list",
+  "params": {
+   "limit": 3
+  }
+ },
+ {
+  "name": "commands/gimp.brush.list/invalid",
+  "from": "sumi gimp.brush.list",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.brush.list",
+  "params": {
+   "nosuch": 1
+  }
+ },
+ {
+  "name": "commands/gimp.color.adjust/valid",
+  "from": "sumi gimp.color.adjust",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.color.adjust",
+  "params": {
+   "layer": "Background",
+   "brightness": 0.1
+  }
+ },
+ {
+  "name": "commands/gimp.color.adjust/invalid",
+  "from": "sumi gimp.color.adjust",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.color.adjust",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.color.curves/valid",
+  "from": "sumi gimp.color.curves",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.color.curves",
+  "params": {
+   "layer": "Background",
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     0.5,
+     0.6
+    ],
+    [
+     1,
+     1
+    ]
+   ]
+  }
+ },
+ {
+  "name": "commands/gimp.color.curves/invalid",
+  "from": "sumi gimp.color.curves",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.color.curves",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.color.desaturate/valid",
+  "from": "sumi gimp.color.desaturate",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.color.desaturate",
+  "params": {
+   "layer": "Background"
+  }
+ },
+ {
+  "name": "commands/gimp.color.desaturate/invalid",
+  "from": "sumi gimp.color.desaturate",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.color.desaturate",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.color.invert/valid",
+  "from": "sumi gimp.color.invert",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.color.invert",
+  "params": {
+   "layer": "Background"
+  }
+ },
+ {
+  "name": "commands/gimp.color.invert/invalid",
+  "from": "sumi gimp.color.invert",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.color.invert",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.color.levels/valid",
+  "from": "sumi gimp.color.levels",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.color.levels",
+  "params": {
+   "layer": "Background",
+   "gamma": 1.2
+  }
+ },
+ {
+  "name": "commands/gimp.color.levels/invalid",
+  "from": "sumi gimp.color.levels",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.color.levels",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.draw.clear/valid",
+  "from": "sumi gimp.draw.clear",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.draw.clear",
+  "params": {
+   "layer": "Background"
+  }
+ },
+ {
+  "name": "commands/gimp.draw.clear/invalid",
+  "from": "sumi gimp.draw.clear",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.draw.clear",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.draw.clone/valid",
+  "from": "sumi gimp.draw.clone (describe --full example, smaller)",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.draw.clone",
+  "params": {
+   "layer": "Background",
+   "source": [
+    4,
+    4
+   ],
+   "points": [
+    [
+     10,
+     10
+    ]
+   ],
+   "size": 4
+  }
+ },
+ {
+  "name": "commands/gimp.draw.clone/invalid",
+  "from": "sumi gimp.draw.clone",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.draw.clone",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.draw.fill/valid",
+  "from": "sumi gimp.draw.fill",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.draw.fill",
+  "params": {
+   "layer": "Background",
+   "color": "#ff0000"
+  }
+ },
+ {
+  "name": "commands/gimp.draw.fill/invalid",
+  "from": "sumi gimp.draw.fill",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.draw.fill",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.draw.gradient/valid",
+  "from": "sumi gimp.draw.gradient (describe --full example)",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.draw.gradient",
+  "params": {
+   "layer": "Background",
+   "start": [
+    0,
+    0
+   ],
+   "end": [
+    0,
+    15
+   ],
+   "colors": [
+    "#1b2a5a",
+    "#f4a25c"
+   ]
+  }
+ },
+ {
+  "name": "commands/gimp.draw.gradient/invalid",
+  "from": "sumi gimp.draw.gradient",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.draw.gradient",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.draw.stroke_selection/valid",
+  "from": "sumi gimp.draw.stroke_selection",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "gimp.select.rect",
+    {
+     "x": 2,
+     "y": 2,
+     "width": 8,
+     "height": 8
+    }
+   ]
+  ],
+  "cmd": "gimp.draw.stroke_selection",
+  "params": {
+   "layer": "Background",
+   "color": "#000000",
+   "width": 1
+  }
+ },
+ {
+  "name": "commands/gimp.draw.stroke_selection/invalid",
+  "from": "sumi gimp.draw.stroke_selection",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "gimp.select.rect",
+    {
+     "x": 2,
+     "y": 2,
+     "width": 8,
+     "height": 8
+    }
+   ]
+  ],
+  "cmd": "gimp.draw.stroke_selection",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.draw.paint/valid",
+  "from": "sumi gimp.draw.paint (describe --full example, smaller)",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.draw.paint",
+  "params": {
+   "layer": "Background",
+   "points": [
+    [
+     2,
+     8
+    ],
+    [
+     8,
+     4
+    ],
+    [
+     14,
+     9
+    ]
+   ],
+   "size": 3,
+   "color": "#1a1816"
+  }
+ },
+ {
+  "name": "commands/gimp.draw.paint/invalid",
+  "from": "sumi gimp.draw.paint",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.draw.paint",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.filter.apply/valid",
+  "from": "sumi gimp.filter.apply (describe --full example)",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.filter.apply",
+  "params": {
+   "layer": "Background",
+   "op": "gegl:gaussian-blur",
+   "props": {
+    "std-dev-x": 1,
+    "std-dev-y": 1
+   }
+  }
+ },
+ {
+  "name": "commands/gimp.filter.apply/invalid",
+  "from": "sumi gimp.filter.apply",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.filter.apply",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.filter.describe/valid",
+  "from": "sumi gimp.filter.describe",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.filter.describe",
+  "params": {
+   "op": "gegl:gaussian-blur"
+  }
+ },
+ {
+  "name": "commands/gimp.filter.describe/invalid",
+  "from": "sumi gimp.filter.describe",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.filter.describe",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.filter.list/valid",
+  "from": "sumi gimp.filter.list",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.filter.list",
+  "params": {
+   "query": "blur",
+   "limit": 3
+  }
+ },
+ {
+  "name": "commands/gimp.filter.list/invalid",
+  "from": "sumi gimp.filter.list",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.filter.list",
+  "params": {
+   "nosuch": 1
+  }
+ },
+ {
+  "name": "commands/gimp.font.list/valid",
+  "from": "sumi gimp.font.list",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.font.list",
+  "params": {
+   "limit": 3
+  }
+ },
+ {
+  "name": "commands/gimp.font.list/invalid",
+  "from": "sumi gimp.font.list",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.font.list",
+  "params": {
+   "nosuch": 1
+  }
+ },
+ {
+  "name": "commands/gimp.image.convert/valid",
+  "from": "sumi gimp.image.convert",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.image.convert",
+  "params": {
+   "mode": "gray"
+  }
+ },
+ {
+  "name": "commands/gimp.image.convert/invalid",
+  "from": "sumi gimp.image.convert",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.image.convert",
+  "params": {
+   "nosuch": 1
+  }
+ },
+ {
+  "name": "commands/gimp.image.crop/valid",
+  "from": "sumi gimp.image.crop",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.image.crop",
+  "params": {
+   "x": 0,
+   "y": 0,
+   "width": 8,
+   "height": 8
+  }
+ },
+ {
+  "name": "commands/gimp.image.crop/invalid",
+  "from": "sumi gimp.image.crop",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.image.crop",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.image.flatten/valid",
+  "from": "sumi gimp.image.flatten",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.image.flatten",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.image.flatten/invalid",
+  "from": "sumi gimp.image.flatten",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.image.flatten",
+  "params": {
+   "nosuch": 1
+  }
+ },
+ {
+  "name": "commands/gimp.image.flip/valid",
+  "from": "sumi gimp.image.flip",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.image.flip",
+  "params": {
+   "axis": "horizontal"
+  }
+ },
+ {
+  "name": "commands/gimp.image.flip/invalid",
+  "from": "sumi gimp.image.flip",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.image.flip",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.image.resize_canvas/valid",
+  "from": "sumi gimp.image.resize_canvas",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.image.resize_canvas",
+  "params": {
+   "width": 20,
+   "height": 20
+  }
+ },
+ {
+  "name": "commands/gimp.image.resize_canvas/invalid",
+  "from": "sumi gimp.image.resize_canvas",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.image.resize_canvas",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.image.rotate/valid",
+  "from": "sumi gimp.image.rotate",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.image.rotate",
+  "params": {
+   "angle": 90
+  }
+ },
+ {
+  "name": "commands/gimp.image.rotate/invalid",
+  "from": "sumi gimp.image.rotate",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.image.rotate",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.image.scale/valid",
+  "from": "sumi gimp.image.scale",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.image.scale",
+  "params": {
+   "width": 8,
+   "height": 8
+  }
+ },
+ {
+  "name": "commands/gimp.image.scale/invalid",
+  "from": "sumi gimp.image.scale",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.image.scale",
+  "params": {
+   "nosuch": 1
+  }
+ },
+ {
+  "name": "commands/gimp.layer.delete/valid",
+  "from": "sumi gimp.layer.delete",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "gimp.layer.new",
+    {
+     "name": "top",
+     "fill": "#ff000080"
+    }
+   ]
+  ],
+  "cmd": "gimp.layer.delete",
+  "params": {
+   "layer": "top"
+  }
+ },
+ {
+  "name": "commands/gimp.layer.delete/invalid",
+  "from": "sumi gimp.layer.delete",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "gimp.layer.new",
+    {
+     "name": "top",
+     "fill": "#ff000080"
+    }
+   ]
+  ],
+  "cmd": "gimp.layer.delete",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.layer.duplicate/valid",
+  "from": "sumi gimp.layer.duplicate",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.layer.duplicate",
+  "params": {
+   "layer": "Background"
+  }
+ },
+ {
+  "name": "commands/gimp.layer.duplicate/invalid",
+  "from": "sumi gimp.layer.duplicate",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.layer.duplicate",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.layer.from_file/valid",
+  "from": "sumi gimp.layer.from_file",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "doc.export",
+    {
+     "path": "<ROOT>/a.png"
+    }
+   ]
+  ],
+  "cmd": "gimp.layer.from_file",
+  "params": {
+   "path": "<ROOT>/a.png"
+  }
+ },
+ {
+  "name": "commands/gimp.layer.from_file/invalid",
+  "from": "sumi gimp.layer.from_file",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "doc.export",
+    {
+     "path": "<ROOT>/a.png"
+    }
+   ]
+  ],
+  "cmd": "gimp.layer.from_file",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.layer.mask/valid",
+  "from": "sumi gimp.layer.mask",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.layer.mask",
+  "params": {
+   "layer": "Background",
+   "action": "add"
+  }
+ },
+ {
+  "name": "commands/gimp.layer.mask/invalid",
+  "from": "sumi gimp.layer.mask",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.layer.mask",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.layer.merge_down/valid",
+  "from": "sumi gimp.layer.merge_down",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "gimp.layer.new",
+    {
+     "name": "top",
+     "fill": "#ff000080"
+    }
+   ]
+  ],
+  "cmd": "gimp.layer.merge_down",
+  "params": {
+   "layer": "top"
+  }
+ },
+ {
+  "name": "commands/gimp.layer.merge_down/invalid",
+  "from": "sumi gimp.layer.merge_down",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "gimp.layer.new",
+    {
+     "name": "top",
+     "fill": "#ff000080"
+    }
+   ]
+  ],
+  "cmd": "gimp.layer.merge_down",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.layer.move/valid",
+  "from": "sumi gimp.layer.move",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "gimp.layer.new",
+    {
+     "name": "top",
+     "fill": "#ff000080"
+    }
+   ]
+  ],
+  "cmd": "gimp.layer.move",
+  "params": {
+   "layer": "Background",
+   "position": 0
+  }
+ },
+ {
+  "name": "commands/gimp.layer.move/invalid",
+  "from": "sumi gimp.layer.move",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "gimp.layer.new",
+    {
+     "name": "top",
+     "fill": "#ff000080"
+    }
+   ]
+  ],
+  "cmd": "gimp.layer.move",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.layer.new/valid",
+  "from": "sumi gimp.layer.new (describe --full example)",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.layer.new",
+  "params": {
+   "name": "shade",
+   "fill": "#00000080",
+   "mode": "multiply",
+   "opacity": 60
+  }
+ },
+ {
+  "name": "commands/gimp.layer.new/invalid",
+  "from": "sumi gimp.layer.new",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.layer.new",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.layer.new_group/valid",
+  "from": "sumi gimp.layer.new_group",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.layer.new_group",
+  "params": {
+   "name": "grp"
+  }
+ },
+ {
+  "name": "commands/gimp.layer.new_group/invalid",
+  "from": "sumi gimp.layer.new_group",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.layer.new_group",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.layer.offset/valid",
+  "from": "sumi gimp.layer.offset (describe --full example, smaller)",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.layer.offset",
+  "params": {
+   "layer": "Background",
+   "x": 4,
+   "y": 4
+  }
+ },
+ {
+  "name": "commands/gimp.layer.offset/invalid",
+  "from": "sumi gimp.layer.offset",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.layer.offset",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.layer.resize/valid",
+  "from": "sumi gimp.layer.resize",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.layer.resize",
+  "params": {
+   "layer": "Background",
+   "width": 8,
+   "height": 8
+  }
+ },
+ {
+  "name": "commands/gimp.layer.resize/invalid",
+  "from": "sumi gimp.layer.resize",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.layer.resize",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.layer.scale/valid",
+  "from": "sumi gimp.layer.scale",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.layer.scale",
+  "params": {
+   "layer": "Background",
+   "width": 8,
+   "height": 8
+  }
+ },
+ {
+  "name": "commands/gimp.layer.scale/invalid",
+  "from": "sumi gimp.layer.scale",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.layer.scale",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.layer.set/valid",
+  "from": "sumi gimp.layer.set",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.layer.set",
+  "params": {
+   "layer": "Background",
+   "opacity": 50
+  }
+ },
+ {
+  "name": "commands/gimp.layer.set/invalid",
+  "from": "sumi gimp.layer.set",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.layer.set",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.layer.transform/valid",
+  "from": "sumi gimp.layer.transform",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.layer.transform",
+  "params": {
+   "layer": "Background",
+   "flip": "horizontal"
+  }
+ },
+ {
+  "name": "commands/gimp.layer.transform/invalid",
+  "from": "sumi gimp.layer.transform",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.layer.transform",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.path.delete/valid",
+  "from": "sumi gimp.path.delete",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "gimp.path.new",
+    {
+     "name": "tri",
+     "d": "M 2 2 L 14 2 L 8 14 Z"
+    }
+   ]
+  ],
+  "cmd": "gimp.path.delete",
+  "params": {
+   "path": "tri"
+  }
+ },
+ {
+  "name": "commands/gimp.path.delete/invalid",
+  "from": "sumi gimp.path.delete",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "gimp.path.new",
+    {
+     "name": "tri",
+     "d": "M 2 2 L 14 2 L 8 14 Z"
+    }
+   ]
+  ],
+  "cmd": "gimp.path.delete",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.path.new/valid",
+  "from": "sumi gimp.path.new (describe --full example, smaller)",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.path.new",
+  "params": {
+   "name": "tri",
+   "d": "M 2 2 L 14 2 L 8 14 Z"
+  }
+ },
+ {
+  "name": "commands/gimp.path.new/invalid",
+  "from": "sumi gimp.path.new",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.path.new",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.path.stroke/valid",
+  "from": "sumi gimp.path.stroke (describe --full example)",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "gimp.path.new",
+    {
+     "name": "tri",
+     "d": "M 2 2 L 14 2 L 8 14 Z"
+    }
+   ]
+  ],
+  "cmd": "gimp.path.stroke",
+  "params": {
+   "path": "tri",
+   "layer": "Background",
+   "color": "#1a1816",
+   "width": 2
+  }
+ },
+ {
+  "name": "commands/gimp.path.stroke/invalid",
+  "from": "sumi gimp.path.stroke",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "gimp.path.new",
+    {
+     "name": "tri",
+     "d": "M 2 2 L 14 2 L 8 14 Z"
+    }
+   ]
+  ],
+  "cmd": "gimp.path.stroke",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.pdb.describe/valid",
+  "from": "sumi gimp.pdb.describe",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.pdb.describe",
+  "params": {
+   "procedure": "gimp-drawable-invert"
+  }
+ },
+ {
+  "name": "commands/gimp.pdb.describe/invalid",
+  "from": "sumi gimp.pdb.describe",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.pdb.describe",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.pdb.run/valid",
+  "from": "sumi gimp.pdb.run (describe --full example)",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.pdb.run",
+  "params": {
+   "procedure": "gimp-drawable-levels-stretch",
+   "args": {
+    "drawable": "Background"
+   }
+  }
+ },
+ {
+  "name": "commands/gimp.pdb.run/invalid",
+  "from": "sumi gimp.pdb.run",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.pdb.run",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.pdb.search/valid",
+  "from": "sumi gimp.pdb.search",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.pdb.search",
+  "params": {
+   "query": "invert",
+   "limit": 3
+  }
+ },
+ {
+  "name": "commands/gimp.pdb.search/invalid",
+  "from": "sumi gimp.pdb.search",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.pdb.search",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.pixels.histogram/valid",
+  "from": "sumi gimp.pixels.histogram",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.pixels.histogram",
+  "params": {
+   "layer": "Background"
+  }
+ },
+ {
+  "name": "commands/gimp.pixels.histogram/invalid",
+  "from": "sumi gimp.pixels.histogram",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.pixels.histogram",
+  "params": {
+   "nosuch": 1
+  }
+ },
+ {
+  "name": "commands/gimp.pixels.read/valid",
+  "from": "sumi gimp.pixels.read",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.pixels.read",
+  "params": {
+   "x": 0,
+   "y": 0,
+   "width": 2,
+   "height": 2
+  }
+ },
+ {
+  "name": "commands/gimp.pixels.read/invalid",
+  "from": "sumi gimp.pixels.read",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.pixels.read",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.pixels.sample/valid",
+  "from": "sumi gimp.pixels.sample",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.pixels.sample",
+  "params": {
+   "x": 1,
+   "y": 1
+  }
+ },
+ {
+  "name": "commands/gimp.pixels.sample/invalid",
+  "from": "sumi gimp.pixels.sample",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.pixels.sample",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.pixels.write/valid",
+  "from": "sumi gimp.pixels.write",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.pixels.write",
+  "params": {
+   "layer": "Background",
+   "x": 0,
+   "y": 0,
+   "width": 1,
+   "height": 1,
+   "data": "/wAA/w=="
+  }
+ },
+ {
+  "name": "commands/gimp.pixels.write/invalid",
+  "from": "sumi gimp.pixels.write",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.pixels.write",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.select.alpha/valid",
+  "from": "sumi gimp.select.alpha",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.select.alpha",
+  "params": {
+   "layer": "Background"
+  }
+ },
+ {
+  "name": "commands/gimp.select.alpha/invalid",
+  "from": "sumi gimp.select.alpha",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.select.alpha",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.select.bounds/valid",
+  "from": "sumi gimp.select.bounds",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "gimp.select.rect",
+    {
+     "x": 2,
+     "y": 2,
+     "width": 8,
+     "height": 8
+    }
+   ]
+  ],
+  "cmd": "gimp.select.bounds",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.select.bounds/invalid",
+  "from": "sumi gimp.select.bounds",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "gimp.select.rect",
+    {
+     "x": 2,
+     "y": 2,
+     "width": 8,
+     "height": 8
+    }
+   ]
+  ],
+  "cmd": "gimp.select.bounds",
+  "params": {
+   "nosuch": 1
+  }
+ },
+ {
+  "name": "commands/gimp.select.by_color/valid",
+  "from": "sumi gimp.select.by_color",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.select.by_color",
+  "params": {
+   "color": "#ffffff"
+  }
+ },
+ {
+  "name": "commands/gimp.select.by_color/invalid",
+  "from": "sumi gimp.select.by_color",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.select.by_color",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.select.ellipse/valid",
+  "from": "sumi gimp.select.ellipse",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.select.ellipse",
+  "params": {
+   "x": 2,
+   "y": 2,
+   "width": 8,
+   "height": 8
+  }
+ },
+ {
+  "name": "commands/gimp.select.ellipse/invalid",
+  "from": "sumi gimp.select.ellipse",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.select.ellipse",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.select.from_path/valid",
+  "from": "sumi gimp.select.from_path (describe --full example)",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "gimp.path.new",
+    {
+     "name": "tri",
+     "d": "M 2 2 L 14 2 L 8 14 Z"
+    }
+   ]
+  ],
+  "cmd": "gimp.select.from_path",
+  "params": {
+   "path": "tri"
+  }
+ },
+ {
+  "name": "commands/gimp.select.from_path/invalid",
+  "from": "sumi gimp.select.from_path",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "gimp.path.new",
+    {
+     "name": "tri",
+     "d": "M 2 2 L 14 2 L 8 14 Z"
+    }
+   ]
+  ],
+  "cmd": "gimp.select.from_path",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.select.fuzzy/valid",
+  "from": "sumi gimp.select.fuzzy",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.select.fuzzy",
+  "params": {
+   "x": 1,
+   "y": 1
+  }
+ },
+ {
+  "name": "commands/gimp.select.fuzzy/invalid",
+  "from": "sumi gimp.select.fuzzy",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.select.fuzzy",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.select.modify/valid",
+  "from": "sumi gimp.select.modify",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "gimp.select.rect",
+    {
+     "x": 2,
+     "y": 2,
+     "width": 8,
+     "height": 8
+    }
+   ]
+  ],
+  "cmd": "gimp.select.modify",
+  "params": {
+   "action": "grow",
+   "radius": 1
+  }
+ },
+ {
+  "name": "commands/gimp.select.modify/invalid",
+  "from": "sumi gimp.select.modify",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "gimp.select.rect",
+    {
+     "x": 2,
+     "y": 2,
+     "width": 8,
+     "height": 8
+    }
+   ]
+  ],
+  "cmd": "gimp.select.modify",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.select.polygon/valid",
+  "from": "sumi gimp.select.polygon",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.select.polygon",
+  "params": {
+   "points": [
+    [
+     1,
+     1
+    ],
+    [
+     10,
+     1
+    ],
+    [
+     5,
+     10
+    ]
+   ]
+  }
+ },
+ {
+  "name": "commands/gimp.select.polygon/invalid",
+  "from": "sumi gimp.select.polygon",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.select.polygon",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.select.rect/valid",
+  "from": "sumi gimp.select.rect",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.select.rect",
+  "params": {
+   "x": 2,
+   "y": 2,
+   "width": 8,
+   "height": 8
+  }
+ },
+ {
+  "name": "commands/gimp.select.rect/invalid",
+  "from": "sumi gimp.select.rect",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.select.rect",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.select.set/valid",
+  "from": "sumi gimp.select.set",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.select.set",
+  "params": {
+   "action": "all"
+  }
+ },
+ {
+  "name": "commands/gimp.select.set/invalid",
+  "from": "sumi gimp.select.set",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.select.set",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.text.new/valid",
+  "from": "sumi gimp.text.new (describe --full example, smaller)",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.text.new",
+  "params": {
+   "text": "Hello",
+   "x": 1,
+   "y": 1,
+   "size": 8,
+   "font": "Sans-serif Bold",
+   "color": "#ffffff"
+  }
+ },
+ {
+  "name": "commands/gimp.text.new/invalid",
+  "from": "sumi gimp.text.new",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "gimp.text.new",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.text.set/valid",
+  "from": "sumi gimp.text.set",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "return gimp.text.new({text: 'Hi', x: 1, y: 1, size: 8, name: 't'})"
+    }
+   ]
+  ],
+  "cmd": "gimp.text.set",
+  "params": {
+   "layer": "t",
+   "text": "Bye"
+  }
+ },
+ {
+  "name": "commands/gimp.text.set/invalid",
+  "from": "sumi gimp.text.set",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "return gimp.text.new({text: 'Hi', x: 1, y: 1, size: 8, name: 't'})"
+    }
+   ]
+  ],
+  "cmd": "gimp.text.set",
+  "params": {}
+ }
+]

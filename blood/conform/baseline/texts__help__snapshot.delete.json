@@ -1,0 +1,1 @@
+{"name":"texts/help/snapshot.delete","from":"sumi CMD --help","result":{"exit":"0","text":"snapshot.delete name:str -> {deleted}\nDrop a named snapshot\nMore: sumi describe snapshot.delete --full; sumi guide\n"}}

@@ -1,0 +1,1025 @@
+[
+ {
+  "name": "commands/session.new/valid",
+  "from": "sumi session.new (describe --full example, smaller)",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "session.new",
+  "params": {
+   "backend": "gimp",
+   "width": 32,
+   "height": 24
+  }
+ },
+ {
+  "name": "commands/session.new/invalid",
+  "from": "sumi session.new",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "session.new",
+  "params": {
+   "backend": "gimp"
+  }
+ },
+ {
+  "name": "commands/session.open/valid",
+  "from": "sumi session.open",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "doc.export",
+    {
+     "path": "<ROOT>/a.png"
+    }
+   ]
+  ],
+  "cmd": "session.open",
+  "params": {
+   "path": "<ROOT>/a.png"
+  }
+ },
+ {
+  "name": "commands/session.open/invalid",
+  "from": "sumi session.open",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "doc.export",
+    {
+     "path": "<ROOT>/a.png"
+    }
+   ]
+  ],
+  "cmd": "session.open",
+  "params": {}
+ },
+ {
+  "name": "commands/session.info/valid",
+  "from": "sumi session.info",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "session.info",
+  "params": {}
+ },
+ {
+  "name": "commands/session.info/invalid",
+  "from": "sumi session.info",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "session.info",
+  "params": {
+   "nosuch": 1
+  }
+ },
+ {
+  "name": "commands/session.save/valid",
+  "from": "sumi session.save (describe --full example)",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "session.save",
+  "params": {
+   "path": "<ROOT>/a.xcf"
+  }
+ },
+ {
+  "name": "commands/session.save/invalid",
+  "from": "sumi session.save",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "session.save",
+  "params": {
+   "nosuch": 1
+  }
+ },
+ {
+  "name": "commands/session.ping/valid",
+  "from": "sumi session.ping",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "session.ping",
+  "params": {}
+ },
+ {
+  "name": "commands/session.ping/invalid",
+  "from": "sumi session.ping",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "session.ping",
+  "params": {
+   "nosuch": 1
+  }
+ },
+ {
+  "name": "commands/snapshot.save/valid",
+  "from": "sumi snapshot.save",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "snapshot.save",
+  "params": {
+   "name": "s1"
+  }
+ },
+ {
+  "name": "commands/snapshot.save/invalid",
+  "from": "sumi snapshot.save",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "snapshot.save",
+  "params": {}
+ },
+ {
+  "name": "commands/snapshot.restore/valid",
+  "from": "sumi snapshot.restore",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "snapshot.save",
+    {
+     "name": "s1"
+    }
+   ],
+   [
+    "gimp.layer.new",
+    {
+     "name": "top",
+     "fill": "#ff000080"
+    }
+   ]
+  ],
+  "cmd": "snapshot.restore",
+  "params": {
+   "name": "s1"
+  }
+ },
+ {
+  "name": "commands/snapshot.restore/invalid",
+  "from": "sumi snapshot.restore",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "snapshot.save",
+    {
+     "name": "s1"
+    }
+   ],
+   [
+    "gimp.layer.new",
+    {
+     "name": "top",
+     "fill": "#ff000080"
+    }
+   ]
+  ],
+  "cmd": "snapshot.restore",
+  "params": {}
+ },
+ {
+  "name": "commands/snapshot.list/valid",
+  "from": "sumi snapshot.list",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "snapshot.save",
+    {
+     "name": "s1"
+    }
+   ]
+  ],
+  "cmd": "snapshot.list",
+  "params": {}
+ },
+ {
+  "name": "commands/snapshot.list/invalid",
+  "from": "sumi snapshot.list",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "snapshot.save",
+    {
+     "name": "s1"
+    }
+   ]
+  ],
+  "cmd": "snapshot.list",
+  "params": {
+   "nosuch": 1
+  }
+ },
+ {
+  "name": "commands/snapshot.delete/valid",
+  "from": "sumi snapshot.delete",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "snapshot.save",
+    {
+     "name": "s1"
+    }
+   ]
+  ],
+  "cmd": "snapshot.delete",
+  "params": {
+   "name": "s1"
+  }
+ },
+ {
+  "name": "commands/snapshot.delete/invalid",
+  "from": "sumi snapshot.delete",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "snapshot.save",
+    {
+     "name": "s1"
+    }
+   ]
+  ],
+  "cmd": "snapshot.delete",
+  "params": {}
+ },
+ {
+  "name": "commands/snapshot.undo/valid",
+  "from": "sumi snapshot.undo",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "gimp.layer.new",
+    {
+     "name": "top",
+     "fill": "#ff000080"
+    }
+   ]
+  ],
+  "cmd": "snapshot.undo",
+  "params": {
+   "steps": 1
+  }
+ },
+ {
+  "name": "commands/snapshot.undo/invalid",
+  "from": "sumi snapshot.undo",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "gimp.layer.new",
+    {
+     "name": "top",
+     "fill": "#ff000080"
+    }
+   ]
+  ],
+  "cmd": "snapshot.undo",
+  "params": {
+   "nosuch": 1
+  }
+ },
+ {
+  "name": "commands/doc.inspect/valid",
+  "from": "sumi doc.inspect",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "gimp.layer.new",
+    {
+     "name": "top",
+     "fill": "#ff000080"
+    }
+   ]
+  ],
+  "cmd": "doc.inspect",
+  "params": {}
+ },
+ {
+  "name": "commands/doc.inspect/invalid",
+  "from": "sumi doc.inspect",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "gimp.layer.new",
+    {
+     "name": "top",
+     "fill": "#ff000080"
+    }
+   ]
+  ],
+  "cmd": "doc.inspect",
+  "params": {
+   "nosuch": 1
+  }
+ },
+ {
+  "name": "commands/doc.export/valid",
+  "from": "sumi doc.export (describe --full example)",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "doc.export",
+  "params": {
+   "path": "<ROOT>/out.png"
+  }
+ },
+ {
+  "name": "commands/doc.export/invalid",
+  "from": "sumi doc.export",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "doc.export",
+  "params": {}
+ },
+ {
+  "name": "commands/render.preview/valid",
+  "from": "sumi render.preview (describe --full example)",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "render.preview",
+  "params": {}
+ },
+ {
+  "name": "commands/render.preview/invalid",
+  "from": "sumi render.preview",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "render.preview",
+  "params": {
+   "nosuch": 1
+  }
+ },
+ {
+  "name": "commands/image.stats/valid",
+  "from": "sumi image.stats",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "doc.export",
+    {
+     "path": "<ROOT>/a.png"
+    }
+   ]
+  ],
+  "cmd": "image.stats",
+  "params": {
+   "path": "<ROOT>/a.png"
+  }
+ },
+ {
+  "name": "commands/image.stats/invalid",
+  "from": "sumi image.stats",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "doc.export",
+    {
+     "path": "<ROOT>/a.png"
+    }
+   ]
+  ],
+  "cmd": "image.stats",
+  "params": {}
+ },
+ {
+  "name": "commands/image.compare/valid",
+  "from": "sumi image.compare",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "doc.export",
+    {
+     "path": "<ROOT>/a.png"
+    }
+   ],
+   [
+    "gimp.draw.fill",
+    {
+     "layer": "Background",
+     "color": "#000000"
+    }
+   ],
+   [
+    "doc.export",
+    {
+     "path": "<ROOT>/b.png"
+    }
+   ]
+  ],
+  "cmd": "image.compare",
+  "params": {
+   "a": "<ROOT>/a.png",
+   "b": "<ROOT>/b.png"
+  }
+ },
+ {
+  "name": "commands/image.compare/invalid",
+  "from": "sumi image.compare",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "doc.export",
+    {
+     "path": "<ROOT>/a.png"
+    }
+   ],
+   [
+    "gimp.draw.fill",
+    {
+     "layer": "Background",
+     "color": "#000000"
+    }
+   ],
+   [
+    "doc.export",
+    {
+     "path": "<ROOT>/b.png"
+    }
+   ]
+  ],
+  "cmd": "image.compare",
+  "params": {}
+ },
+ {
+  "name": "commands/script.run/valid",
+  "from": "sumi script.run (describe --full example)",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "gimp.layer.new({name:'glow', fill:'transparent'}); gimp.filter.apply({layer:'glow', op:'gegl:gaussian-blur', props:{'std-dev-x':8,'std-dev-y':8}}); return sumi.doc.inspect({}).layers.length",
+   "post": {
+    "preview": {}
+   }
+  }
+ },
+ {
+  "name": "commands/script.run/invalid",
+  "from": "sumi script.run",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {}
+ },
+ {
+  "name": "commands/session.history/valid",
+  "from": "sumi session.history (describe --full example)",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "gimp.layer.new",
+    {
+     "name": "top",
+     "fill": "#ff000080"
+    }
+   ]
+  ],
+  "cmd": "session.history",
+  "params": {
+   "limit": 10
+  }
+ },
+ {
+  "name": "commands/session.history/invalid",
+  "from": "sumi session.history",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "gimp.layer.new",
+    {
+     "name": "top",
+     "fill": "#ff000080"
+    }
+   ]
+  ],
+  "cmd": "session.history",
+  "params": {
+   "limit": 0
+  }
+ },
+ {
+  "name": "commands/session.list/valid",
+  "from": "sumi session.list",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "session.list",
+  "params": {}
+ },
+ {
+  "name": "commands/session.list/invalid",
+  "from": "sumi session.list",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "session.list",
+  "params": {
+   "nosuch": 1
+  }
+ },
+ {
+  "name": "commands/doctor/valid",
+  "from": "sumi doctor",
+  "session": "g",
+  "argv": [
+   "doctor"
+  ]
+ },
+ {
+  "name": "commands/doctor/invalid",
+  "from": "sumi doctor",
+  "session": "g",
+  "argv": [
+   "doctor",
+   "--nosuch",
+   "1"
+  ]
+ },
+ {
+  "name": "commands/session.stop_all/valid",
+  "from": "sumi session.stop_all",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "session.stop_all",
+  "params": {}
+ },
+ {
+  "name": "commands/session.stop_all/invalid",
+  "from": "sumi session.stop_all",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "session.stop_all",
+  "params": {
+   "nosuch": 1
+  }
+ },
+ {
+  "name": "commands/script.run/no-document",
+  "from": "sumi script.run",
+  "session": "g",
+  "setup": [
+   [
+    "session.close",
+    {}
+   ],
+   [
+    "session.ping",
+    {}
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return 1"
+  }
+ },
+ {
+  "name": "commands/gimp.layer.new/no-document",
+  "from": "sumi gimp.layer.new",
+  "session": "g",
+  "setup": [
+   [
+    "session.close",
+    {}
+   ],
+   [
+    "session.ping",
+    {}
+   ]
+  ],
+  "cmd": "gimp.layer.new",
+  "params": {}
+ },
+ {
+  "name": "commands/gimp.filter.list/no-document",
+  "from": "sumi gimp.filter.list",
+  "session": "g",
+  "setup": [
+   [
+    "session.close",
+    {}
+   ],
+   [
+    "session.ping",
+    {}
+   ]
+  ],
+  "cmd": "gimp.filter.list",
+  "params": {
+   "limit": 2
+  }
+ },
+ {
+  "name": "commands/session.close/valid",
+  "from": "sumi session.close",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "session.close",
+  "params": {}
+ },
+ {
+  "name": "commands/session.close/invalid",
+  "from": "sumi session.close",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "session.close",
+  "params": {
+   "nosuch": 1
+  }
+ },
+ {
+  "name": "commands/session.close/not-running",
+  "from": "sumi session.close",
+  "session": "g",
+  "setup": [
+   [
+    "session.close",
+    {}
+   ]
+  ],
+  "cmd": "session.close",
+  "params": {}
+ },
+ {
+  "name": "commands/session.cancel/idle",
+  "from": "sumi session.cancel",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "session.cancel",
+  "params": {}
+ },
+ {
+  "name": "commands/session.cancel/invalid",
+  "from": "sumi session.cancel",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ],
+  "cmd": "session.cancel",
+  "params": {
+   "nosuch": 1
+  }
+ },
+ {
+  "name": "commands/session.cancel/not-running",
+  "from": "sumi session.cancel",
+  "session": "g",
+  "setup": [
+   [
+    "session.close",
+    {}
+   ]
+  ],
+  "cmd": "session.cancel",
+  "params": {}
+ }
+]

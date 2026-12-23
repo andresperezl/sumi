@@ -1,0 +1,5 @@
+{
+ "#why": "DIFFERENCES.md \"JSON errors are worded by std.json\"",
+ ".result.out.error.message": "--json is not valid JSON: expected a string, found the end of the text at line 1 column 2",
+ ".result.stderr": "error: PARSE_ERROR: --json is not valid JSON: expected a string, found the end of the text at line 1 column 2\nfix: Send a JSON object; on the CLI pass --json '{...}' or --key value pairs.\n"
+}

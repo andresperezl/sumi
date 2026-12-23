@@ -1,0 +1,1 @@
+{"name":"inkscape-cmd/session.new/background","from":"sumi describe session.new --full","result":{"exit":"0","out":{"backend":"inkscape","path":null,"format":null,"width":40,"height":30,"units":"px","resolution":null,"items":1,"extra":{"physical_width":"40","physical_height":"30","width_px":40.0,"height_px":30.0,"view_box":[0.0,0.0,40.0,30.0]}}}}

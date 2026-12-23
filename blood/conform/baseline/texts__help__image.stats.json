@@ -1,0 +1,1 @@
+{"name":"texts/help/image.stats","from":"sumi CMD --help","result":{"exit":"0","text":"image.stats path:str region?:{x,y,width,height} -> {width,height,mean_luma,mean_alpha,clipped_pct,blank}\nMeasure a PNG/JPEG: size, mean luma, alpha, clipping\nMore: sumi describe image.stats --full; sumi guide\n"}}

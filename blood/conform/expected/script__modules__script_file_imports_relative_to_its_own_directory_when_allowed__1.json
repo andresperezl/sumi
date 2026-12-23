@@ -1,0 +1,16 @@
+{
+ "#why": "DIFFERENCES.md \"Engine messages and stacks\"",
+ ".result.out.error.details": {
+  "line": 1,
+  "stack": "SumiError: import './helper.js' resolves to <ROOT>/scripts/helper.js which is outside the script root and module_paths\n    at <anonymous> (<ROOT>/scripts/main.js:1:249)\n    at <ROOT>/scripts/main.js:1:26",
+  "cause": {
+   "code": "PERMISSION_DENIED",
+   "message": "import './helper.js' resolves to <ROOT>/scripts/helper.js which is outside the script root and module_paths",
+   "retryable": false,
+   "fix_hint": "Keep paths under the script root; use the allowlisted commands listed by `sumi describe`."
+  },
+  "logs": [],
+  "files_restored": [],
+  "rolled_back": true
+ }
+}

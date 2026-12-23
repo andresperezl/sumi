@@ -1,0 +1,79 @@
+{
+ "#why": "blood/svgdom/DIFFERENCES.md, doc (0.4.1: linkedom): \"Listing an object's members (`Object.getOwnPropertyNames`, `for…in`, walking its prototypes) does not give linkedom's list, in members, order or prototype\"; the removed members throw and the collections are plain arrays (same section)",
+ ".result.out.result": {
+  "chain": {
+   "all": {
+    "count": 10,
+    "members": {
+     "code": "string",
+     "constructor": "function",
+     "details": "object",
+     "fix_hint": "string",
+     "message": "string",
+     "name": "string",
+     "retryable": "boolean",
+     "stack": "string",
+     "sumi": "object",
+     "toString": "function"
+    }
+   },
+   "chain": [
+    {
+     "depth": 0,
+     "count": 8,
+     "symbols": 0,
+     "members": {
+      "code": "string",
+      "details": "object",
+      "fix_hint": "string",
+      "message": "string",
+      "name": "string",
+      "retryable": "boolean",
+      "stack": "string",
+      "sumi": "object"
+     }
+    },
+    {
+     "depth": 1,
+     "count": 1,
+     "symbols": 0,
+     "members": {
+      "constructor": "function"
+     }
+    },
+    {
+     "depth": 2,
+     "count": 4,
+     "symbols": 0,
+     "members": {
+      "constructor": "function",
+      "message": "string",
+      "name": "string",
+      "toString": "function"
+     }
+    }
+   ]
+  },
+  "name": "SumiError",
+  "code": "VALIDATION_ERROR",
+  "retryable": false,
+  "sumi": {
+   "code": "VALIDATION_ERROR",
+   "message": "inkscape.query: params.ids: expected array, got 5",
+   "retryable": false,
+   "fix_hint": "Run `sumi describe inkscape.query` for the parameters.",
+   "details": {
+    "errors": [
+     "params.ids: expected array, got 5"
+    ]
+   }
+  },
+  "details": {
+   "errors": [
+    "params.ids: expected array, got 5"
+   ]
+  },
+  "fix_hint": "Run `sumi describe inkscape.query` for the parameters.",
+  "isError": true
+ }
+}

@@ -1,0 +1,1 @@
+{"name":"texts/help/gimp.layer.new_group","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.layer.new_group name:str parent?:str position=0 mode=\"normal\" opacity=100 -> {layer}\nAdd a layer group\nMore: sumi describe gimp.layer.new_group --full; sumi guide\n"}}

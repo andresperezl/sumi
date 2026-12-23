@@ -1,0 +1,1 @@
+{"name":"texts/help/snapshot.undo","from":"sumi CMD --help","result":{"exit":"0","text":"snapshot.undo steps=1 -> {undone,round,doc}\nStep back over committed rounds\nMore: sumi describe snapshot.undo --full; sumi guide\n"}}

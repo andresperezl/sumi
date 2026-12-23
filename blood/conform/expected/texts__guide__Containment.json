@@ -1,0 +1,4 @@
+{
+ "#why": "DIFFERENCES.md \"Exit status of a failed script\" and \"Texts describe this build\": the guide and errors text",
+ ".result.text": "## Containment\n\nAgent code is confined: Psychoscript has no network, processes or ambient files; `fs` is limited to `root`; GIMP\nprocedures and GEGL operations, Inkscape actions and SVG references pass allowlists. GIMP and Inkscape themselves\nrun as the user and are not sandboxed, as with Baku's local Blender: do not open untrusted files expecting isolation.\nTop-level CLI and MCP calls may name any absolute path.\n"
+}

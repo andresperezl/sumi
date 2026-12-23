@@ -1,0 +1,50 @@
+namespace conform
+
+// MCP image blocks are compared as pictures: another encoder gives other bytes, so the same type and
+// size and a valid file of that type count as the same.
+
+/// What an image block's data is: its type and size, or why it is no valid file of its mimeType.
+pub struct Picture {
+    pub mime: str
+    pub width: u64
+    pub height: u64
+}
+
+pub fn is_image_block(v: std.json.Value) -> bool {
+    get_str(v, "type") == .Some("image") && get_str(v, "mimeType") is .Some(_) && get_str(v, "data") is .Some(_)
+}
+
+/// The picture an image block carries, or what is wrong with it.
+pub fn picture(v: std.json.Value) -> Result<Picture, str> {
+    let mime: str = get_str(v, "mimeType") ?? ""
+    let data: str = get_str(v, "data") ?? ""
+    let bytes: buf<u8> = std.buf.new<u8>()
+    let n: u64 = std.enc.base64_decode(std.bytes.of_str(data).view_of(), std.enc.Base64.Standard, mut bytes) catch {
+        std.Malformed { .. } => return .Err("data is not base64"),
+    }
+    let file: [u8] = std.buf.slice_u8(bytes, 0u64, n)
+    let .Some(h) = image.probe(file, image.Caps.default()) else { return .Err("not an image pkg/image reads") }
+    if h.format.mime() != mime { return .Err("${h.format.mime()} data under mimeType ${mime}") }
+    // Decoding all of it is what shows the file is whole.
+    let _img: image.Image = image.decode(file, image.Caps.default()) catch { e => return .Err("does not decode: ${std.text.show(e)}") }
+    .Ok(Picture { mime: mime, width: h.w.to_u64(), height: h.h.to_u64() })
+}
+
+priv fn picture_text(p: Result<Picture, str>) -> str {
+    match p {
+        .Ok(x) => "${x.mime} ${x.width}x${x.height}",
+        .Err(m) => "invalid (${m})",
+    }
+}
+
+/// How two image blocks differ as pictures; .None when they show the same type and size.
+pub fn picture_difference(a: std.json.Value, b: std.json.Value) -> Option<str> {
+    let pa: Result<Picture, str> = picture(a)
+    let pb: Result<Picture, str> = picture(b)
+    if pa is .Ok(x) {
+        if pb is .Ok(y) {
+            if x.mime == y.mime && x.width == y.width && x.height == y.height { return .None }
+        }
+    }
+    .Some("image ${picture_text(pa)} vs ${picture_text(pb)}")
+}

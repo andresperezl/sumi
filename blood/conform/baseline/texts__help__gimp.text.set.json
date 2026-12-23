@@ -1,0 +1,1 @@
+{"name":"texts/help/gimp.text.set","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.text.set layer:str text?:str font?:str size?:num color?:str justify?:left|right|center|fill line_spacing?:num letter_spacing?:num box?:{width,height} -> {layer,width,height,baseline}\nChange an existing text layer\nMore: sumi describe gimp.text.set --full; sumi guide\n"}}

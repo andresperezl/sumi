@@ -1,0 +1,205 @@
+namespace conform
+
+// A case with `"contract": [RULE, ...]` is checked by rules, not compared field by field: its record keeps only the
+// rules it broke, so whatever the rules do not name is free to change. Paths are JSON pointers (`/result/out/seq`).
+// RULE:
+//   {"at": PTR, "fields": {PTR: SPEC}}                    the value at `at` (default the record) has these fields;
+//   {"each": PTR, "where": {PTR: SPEC}, "fields": {...}, "min": N}
+//                                                         every item of the list at `each` that matches `where` has
+//                                                         them, and at least N items match (default 0);
+//   {"ascending": PTR, "by": PTR}                         the list's items' `by` values strictly increase;
+//   {"same": [PTR, PTR]}                                  both values are there and equal.
+// SPEC: a string of kinds joined by `|` (null bool number integer string list object any absent, plus
+// absolute-readable-path, sumi-version, nonzero-exit), or {"eq": VALUE}, or {"has": {KEY: VALUE}}.
+
+/// What path placeholders in a record stand for, so a recorded path can be looked at on disk.
+pub struct Places {
+    pub root: str
+    pub rt: str
+    pub work: str
+    pub home: str
+}
+
+priv fn unescape_token(t: str) -> str { std.text.replace(std.text.replace(t, "~1", "/"), "~0", "~") }
+
+/// The value at a JSON pointer, if there is one.
+pub fn pointer(v: std.json.Value, ptr: str) -> Option<std.json.Value> {
+    if ptr.len() == 0u64 { return .Some(v.clone()) }
+    if !ptr.starts_with("/") { return .None }
+    let cur: std.json.Value = v.clone()
+    for raw in "${ptr[1u64..ptr.len()]}".split("/") {
+        let t: str = unescape_token(raw)
+        cur = match cur {
+            std.json.Value.Object { keys, values } => {
+                let found: Option<std.json.Value> = .None
+                for i in 0..std.buf.len(keys) { if keys[i] == t { found = .Some(values[i].clone()) } }
+                found?
+            },
+            std.json.Value.List { items } => {
+                let n: u64 = std.text.parse_u64(t) ?? return .None
+                if n >= std.buf.len(items) { return .None }
+                items[n].clone()
+            },
+            _ => return .None,
+        }
+    }
+    .Some(cur)
+}
+
+priv fn placed(pl: Places, s: str) -> str {
+    let a: str = std.text.replace(s, "<ROOT>", pl.root)
+    let b: str = std.text.replace(a, "<RT>", pl.rt)
+    let c: str = std.text.replace(b, "<WORK>", pl.work)
+    std.text.replace(c, "<HOME>", pl.home)
+}
+
+priv fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+/// `sumi X.Y.Z…` with no three-part number before it, and not older than 0.2.
+pub fn sumi_version_ok(text: str) -> bool {
+    let b: [u8] = std.bytes.of_str(text.trim()).view_of()
+    let start: u64 = 0u64
+    let parts: Vec<u64> = []
+    let i: u64 = 0u64
+    while i < b.len() {
+        if !is_digit(b[i]) { i += 1u64; continue }
+        let at: u64 = i
+        let nums: Vec<u64> = []
+        let j: u64 = i
+        loop {
+            let n: u64 = 0u64
+            let k: u64 = j
+            while k < b.len() && is_digit(b[k]) { n = n * 10u64 + (b[k] - '0').to_u64(); k += 1u64 }
+            if k == j { break }
+            nums.push(n)
+            if nums.len() == 3u64 || k + 1u64 >= b.len() || b[k] != '.' || !is_digit(b[k + 1u64]) { j = k; break }
+            j = k + 1u64
+        }
+        if nums.len() == 3u64 { start = at; parts = nums; break }
+        i = if j > i { j } else { i + 1u64 }
+    }
+    if parts.len() != 3u64 { return false }
+    if !text.trim().starts_with("sumi ") || start != 5u64 { return false }
+    !(parts[0] == 0u64 && parts[1] < 2u64)
+}
+
+priv fn one_kind(v: Option<std.json.Value>, k: str, pl: Places) -> bool needs { std.sys.Fs } {
+    if k == "absent" { return v is .None }
+    let x: std.json.Value = match v { .Some(x) => x, .None => return false }
+    let got: str = kind(x)
+    if k == "any" { return true }
+    if k == "integer" { return got == "number" && x.as_i64() is .Some(_) }
+    if k == "nonzero-exit" { return got == "string" && (x.as_str() ?? "0") != "0" }
+    if k == "sumi-version" { return got == "string" && sumi_version_ok(x.as_str() ?? "") }
+    if k == "absolute-readable-path" {
+        let p: str = placed(pl, x.as_str() ?? "")
+        if got != "string" || !p.starts_with("/") { return false }
+        let st: std.sys.Stat = std.sys.Fs.stat(p) catch { std.sys.IoError { .. } => return false }
+        return st.kind is std.sys.FileKind.File
+    }
+    got == k
+}
+
+priv fn holds(v: Option<std.json.Value>, spec: std.json.Value, pl: Places) -> bool needs { std.sys.Fs } {
+    if spec.as_str() is .Some(kinds) {
+        for k in kinds.split("|") { if one_kind(v, k.trim(), pl) { return true } }
+        return false
+    }
+    let x: std.json.Value = match v { .Some(x) => x, .None => return false }
+    if get(spec, "eq") is .Some(want) { return x.encode() == want.encode() }
+    if get(spec, "has") is .Some(want) {
+        let std.json.Value.Object { keys, values } = want else { return false }
+        for i in 0..std.buf.len(keys) {
+            match pointer(x, "/${std.text.replace(std.text.replace(keys[i], "~", "~0"), "/", "~1")}") {
+                .Some(g) => { if g.encode() != values[i].encode() { return false } },
+                .None => return false,
+            }
+        }
+        return true
+    }
+    false
+}
+
+priv fn object_entries(v: Option<std.json.Value>) -> Vec<(str, std.json.Value)> {
+    let out: Vec<(str, std.json.Value)> = []
+    if v is .Some(std.json.Value.Object { keys, values }) {
+        for i in 0..std.buf.len(keys) { out.push((keys[i].clone(), values[i].clone())) }
+    }
+    out
+}
+
+priv fn check_fields(at: str, v: std.json.Value, fields: Vec<(str, std.json.Value)>, pl: Places, mut broken: Vec<str>) needs { std.sys.Fs } {
+    for f in fields {
+        if !holds(pointer(v, f.0), f.1, pl) {
+            let got: str = match pointer(v, f.0) { .Some(x) => short_of(x), .None => "nothing" }
+            broken.push("${at}${f.0} is ${got}, not ${short_of(f.1)}")
+        }
+    }
+}
+
+priv fn short_of(v: std.json.Value) -> str {
+    let t: str = v.encode()
+    if t.len() > 120u64 { "${t[0u64..117u64]}..." } else { t }
+}
+
+priv fn matches(v: std.json.Value, wh: Vec<(str, std.json.Value)>, pl: Places) -> bool needs { std.sys.Fs } {
+    for w in wh { if !holds(pointer(v, w.0), w.1, pl) { return false } }
+    true
+}
+
+/// The rules `record` breaks, each said in one line.
+pub fn broken_rules(record: std.json.Value, rules: std.json.Value, pl: Places) -> Vec<str> needs { std.sys.Fs } {
+    let broken: Vec<str> = []
+    for r in 0..rules.len() {
+        let rule: std.json.Value = rules.at(r) catch { NotFound => continue }
+        let fields: Vec<(str, std.json.Value)> = object_entries(get(rule, "fields"))
+        if get_str(rule, "each") is .Some(each) {
+            let wh: Vec<(str, std.json.Value)> = object_entries(get(rule, "where"))
+            let list: std.json.Value = match pointer(record, each) {
+                .Some(std.json.Value.List { items }) => std.json.Value.List { items: items },
+                _ => { broken.push("rule ${r}: ${each} is not a list"); continue },
+            }
+            let n: u64 = 0u64
+            for i in 0..list.len() {
+                let item: std.json.Value = list.at(i) catch { NotFound => continue }
+                if !matches(item, wh, pl) { continue }
+                n += 1u64
+                check_fields("${each}/${i}", item, fields, pl, mut broken)
+            }
+            let min: u64 = match rule.get_view("min") { .Some(m) => m.as_u64() ?? 0u64, .None => 0u64 }
+            if n < min { broken.push("rule ${r}: ${n} items of ${each} match, fewer than ${min}") }
+        } else if get(rule, "same") is .Some(pair) {
+            let a: str = (pair.at(0u64) catch { NotFound => jstr("") }).as_str() ?? ""
+            let b: str = (pair.at(1u64) catch { NotFound => jstr("") }).as_str() ?? ""
+            match (pointer(record, a), pointer(record, b)) {
+                (.Some(x), .Some(y)) => { if x.encode() != y.encode() { broken.push("${a} is ${short_of(x)} but ${b} is ${short_of(y)}") } },
+                _ => broken.push("rule ${r}: ${a} or ${b} is missing"),
+            }
+        } else if get_str(rule, "ascending") is .Some(asc) {
+            let by: str = get_str(rule, "by") ?? ""
+            let list: std.json.Value = match pointer(record, asc) {
+                .Some(std.json.Value.List { items }) => std.json.Value.List { items: items },
+                _ => { broken.push("rule ${r}: ${asc} is not a list"); continue },
+            }
+            let prev: Option<f64> = .None
+            for i in 0..list.len() {
+                let item: std.json.Value = list.at(i) catch { NotFound => continue }
+                let x: Option<f64> = match pointer(item, by) { .Some(v) => v.as_f64(), .None => .None }
+                match x {
+                    .Some(now) => {
+                        if prev is .Some(p) { if now <= p { broken.push("${asc}/${i}${by} does not come after the item before it") } }
+                        prev = .Some(now)
+                    },
+                    .None => broken.push("${asc}/${i}${by} is not a number"),
+                }
+            }
+        } else {
+            let at: str = get_str(rule, "at") ?? ""
+            match pointer(record, at) {
+                .Some(v) => check_fields(at, v, fields, pl, mut broken),
+                .None => broken.push("rule ${r}: nothing at ${at}"),
+            }
+        }
+    }
+    broken
+}

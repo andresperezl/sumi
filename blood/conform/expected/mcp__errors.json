@@ -1,0 +1,5 @@
+{
+ "#why": "DIFFERENCES.md \"Version\": the Blood build is sumi 0.5.0; DIFFERENCES.md \"JSON errors are worded by std.json\"",
+ ".result.out[0].result.serverInfo.version": "0.5.0",
+ ".result.out[4].error.message": "parse error: expected a string, found an invalid character at line 1 column 2"
+}

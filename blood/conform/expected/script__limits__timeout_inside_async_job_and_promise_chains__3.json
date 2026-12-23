@@ -1,0 +1,14 @@
+{
+ "#why": "DIFFERENCES.md \"The engine's limits answer first\"",
+ ".result.out.error.code": "SCRIPT_ERROR",
+ ".result.out.error.message": "RangeError: Too many pending promises (limit 10000); await promises before creating more.",
+ ".result.out.error.fix_hint": "Fix the script using details.stack and details.logs; the document is unchanged.",
+ ".result.out.error.details": {
+  "line": 1,
+  "stack": "RangeError: Too many pending promises (limit 10000); await promises before creating more.\n    at f (<inline>:1:139)",
+  "logs": [],
+  "files_restored": [],
+  "rolled_back": true
+ },
+ ".result.stderr": "error: SCRIPT_ERROR: RangeError: Too many pending promises (limit 10000); await promises before creating more.\nfix: Fix the script using details.stack and details.logs; the document is unchanged.\n"
+}

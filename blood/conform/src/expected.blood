@@ -1,0 +1,85 @@
+namespace conform
+
+// `expected/CASE.json` holds 0.5.0's answer for fields whose content was chosen to differ from 0.4.1's:
+// `{"#why": "DIFFERENCES.md section", "<path>": value, ...}`, a path as compare prints it (`.result.out[1].text`).
+// Compare puts these values into the baseline record, so the fields are still compared.
+
+/// One step of a path: a member name or a list index.
+priv enum Step {
+    Key { name: str }
+    Index { at: u64 }
+}
+
+priv fn steps_of(path: str) -> Option<Vec<Step>> {
+    let out: Vec<Step> = []
+    let b: [u8] = std.bytes.of_str(path).view_of()
+    let i: u64 = 0u64
+    while i < b.len() {
+        if b[i] == '.' {
+            let j: u64 = i + 1u64
+            while j < b.len() && b[j] != '.' && b[j] != '[' { j += 1u64 }
+            if j == i + 1u64 { return .None }
+            out.push(Step.Key { name: std.text.from_utf8_lossy(b[i + 1u64..j]) })
+            i = j
+        } else if b[i] == '[' {
+            let j: u64 = i + 1u64
+            let n: u64 = 0u64
+            while j < b.len() && b[j] >= '0' && b[j] <= '9' { n = n * 10u64 + (b[j] - '0').to_u64(); j += 1u64 }
+            if j == i + 1u64 || j >= b.len() || b[j] != ']' { return .None }
+            out.push(Step.Index { at: n })
+            i = j + 1u64
+        } else {
+            return .None
+        }
+    }
+    .Some(out)
+}
+
+priv fn set_steps(v: std.json.Value, steps: Vec<Step>, k: u64, new: std.json.Value) -> Option<std.json.Value> {
+    if k == steps.len() { return .Some(new.clone()) }
+    match steps[k] {
+        Step.Key { name } => {
+            let std.json.Value.Object { keys, values } = v else { return .None }
+            let o = std.json.object()
+            let found: bool = false
+            for i in 0..std.buf.len(keys) {
+                if keys[i] == name {
+                    found = true
+                    o.push(keys[i].clone(), set_steps(values[i].clone(), steps, k + 1u64, new)?)
+                } else {
+                    o.push(keys[i].clone(), values[i].clone())
+                }
+            }
+            if !found { return .None }
+            .Some(o.finish())
+        },
+        Step.Index { at } => {
+            let std.json.Value.List { items } = v else { return .None }
+            if at >= std.buf.len(items) { return .None }
+            let out: buf<std.json.Value> = std.buf.new<std.json.Value>()
+            for i in 0..std.buf.len(items) {
+                if i == at { std.buf.push(mut out, set_steps(items[i].clone(), steps, k + 1u64, new)?) } else { std.buf.push(mut out, items[i].clone()) }
+            }
+            .Some(std.json.Value.List { items: out })
+        },
+    }
+}
+
+/// `record` with `path` set to `new`; .None when the path is malformed or not in the record.
+pub fn set_path(record: std.json.Value, path: str, new: std.json.Value) -> Option<std.json.Value> {
+    set_steps(record, steps_of(path)?, 0u64, new)
+}
+
+/// The baseline record with the expected fields put in, or what is wrong with the expected file.
+pub fn with_expected(record: std.json.Value, expected: std.json.Value) -> Result<std.json.Value, str> {
+    let std.json.Value.Object { keys, values } = expected else { return .Err("an expected file must be an object") }
+    let out: std.json.Value = record.clone()
+    for i in 0..std.buf.len(keys) {
+        if keys[i].starts_with("#") { continue }
+        out = match set_path(out, keys[i], values[i].clone()) {
+            .Some(v) => v,
+            .None => return .Err("${keys[i]} is not in the record"),
+        }
+    }
+    .Ok(out)
+}

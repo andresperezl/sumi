@@ -1,0 +1,1 @@
+{"name":"texts/search/memory","from":"sumi search","result":{"exit":"0","text":"snapshot.save          Keep the current document state under a name\nsnapshot.delete        Drop a named snapshot\n"}}

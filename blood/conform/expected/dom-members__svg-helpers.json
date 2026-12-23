@@ -1,0 +1,80 @@
+{
+ "#why": "blood/svgdom/DIFFERENCES.md, doc (0.4.1: linkedom): \"Listing an object's members (`Object.getOwnPropertyNames`, `for…in`, walking its prototypes) does not give linkedom's list, in members, order or prototype\"; the removed members throw and the collections are plain arrays (same section)",
+ ".result.out.result": {
+  "members": {
+   "all": {
+    "count": 17,
+    "members": {
+     "$": "function",
+     "$$": "function",
+     "bbox": "function",
+     "byId": "function",
+     "el": "function",
+     "fit": "function",
+     "layer": "function",
+     "layers": "function",
+     "measure": "function",
+     "path": "function",
+     "root": "object",
+     "size": "function",
+     "style": "function",
+     "text": "function",
+     "toString": "function",
+     "uid": "function",
+     "wrap": "function"
+    }
+   },
+   "chain": [
+    {
+     "depth": 0,
+     "count": 17,
+     "symbols": 0,
+     "members": {
+      "$": "function",
+      "$$": "function",
+      "bbox": "function",
+      "byId": "function",
+      "el": "function",
+      "fit": "function",
+      "layer": "function",
+      "layers": "function",
+      "measure": "function",
+      "path": "function",
+      "root": "get:object",
+      "size": "function",
+      "style": "function",
+      "text": "function",
+      "toString": "function",
+      "uid": "function",
+      "wrap": "function"
+     }
+    }
+   ]
+  },
+  "tree": {
+   "$": "function",
+   "$$": "function",
+   "bbox": "function",
+   "byId": "function",
+   "el": "function",
+   "fit": "function",
+   "layer": "function",
+   "layers": "function",
+   "measure": "function",
+   "path": "function",
+   "root": {
+    "_e": "number",
+    "_id": "number",
+    "localName": "string",
+    "nodeType": "number"
+   },
+   "size": "function",
+   "style": "function",
+   "text": "function",
+   "toString": "function",
+   "uid": "function",
+   "wrap": "function"
+  },
+  "root": true
+ }
+}

@@ -1,0 +1,32 @@
+# `~ SHAPE`: the value depends on the machine or the slot it was recorded in (the memory sumi runs under, its
+# disk, the work directory's length), so only its kind is compared: recordings from different slots compare.
+~ .result.out.memory.limit_bytes
+~ .result.out.memory.limit_is
+~ .result.out.memory.reserve_bytes
+~ .result.out.memory.undo_limit_bytes
+~ .result.out.memory.undo_limit_is
+~ .result.out.memory.session_limit_bytes
+~ .result.out.memory.swap_bytes
+~ .result.out.memory.available_bytes
+~ .result.out.memory.session_bytes
+~ .result.out.memory.host_bytes
+~ .result.out.memory.daemon_bytes
+~ .result.out.memory.disk.free_bytes
+~ .result.out.memory.disk.total_bytes
+~ .setup[].out.memory.available_bytes
+~ .setup[].out.memory.session_bytes
+~ .result.out[].result.structuredContent.memory.available_bytes
+~ .result.out[].result.structuredContent.memory.session_bytes
+~ .result.out.checks[].limit_bytes
+~ .result.out.checks[].limit_is
+~ .result.out.checks[].reserve_bytes
+~ .result.out.checks[].available_bytes
+~ .result.out.checks[].disk.free_bytes
+~ .result.out.checks[].disk.total_bytes
+# doctor says the memory it sees in words.
+~ commands__doctor__valid.json:.result.out.checks[].detail
+# QuickJS cuts a module's name at a fixed length, so how much of the work directory shows depends on its length.
+~ script__modules__missing_export_and_missing_file__1.json:.result.out.error.message
+~ script__modules__missing_export_and_missing_file__1.json:.result.stderr
+~ .during[].out.memory.available_bytes
+~ .during[].out.memory.session_bytes

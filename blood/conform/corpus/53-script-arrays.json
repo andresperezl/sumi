@@ -1,0 +1,97 @@
+[
+ {
+  "name": "script/arrays/map_over_a_large_dense_array_keeps_every_result",
+  "from": "map over an array of more than 65,536 elements keeps its results (Psychoscript patch 0005)",
+  "session": "arr",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const a = new Array(100000).fill(0).map((x, i) => i * 2); return [a.length, a[0], a[65535], a[65536], a[70000], a[99999], Object.keys(a).length, 70000 in a]"
+  }
+ },
+ {
+  "name": "script/arrays/map_over_a_large_sparse_array_keeps_its_holes_and_results",
+  "from": "map over an array of more than 65,536 elements keeps its results (Psychoscript patch 0005)",
+  "session": "arr",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const b = new Array(100000); b[5] = 1; b[70000] = 2; b[99999] = 3; const m = b.map((x, i) => x * 10 + i); return [m.length, m[5], m[70000], m[99999], 6 in m, 69999 in m, Object.keys(m).length]"
+  }
+ },
+ {
+  "name": "script/arrays/a_sort_without_a_comparator",
+  "from": "the engine's default sort is numeric for numbers (DIFFERENCES.md)",
+  "session": "arr",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const show = r => r.map(x => Object.is(x, -0) ? '-0' : typeof x === 'bigint' ? x + 'n' : String(x));\nconst holes = r => [show(Array.from(r)), r.length, ...Array.from({length: r.length}, (_, i) => i in r)];\nconst t = f => { try { return f() } catch (e) { return e.name + ': ' + e.message } };\nreturn {\n  nums: t(() => [10, 9, 1].sort()),\n  numsToSorted: t(() => [10, 9, 1].toSorted()),\n  mixed: t(() => [10, '9', 1].sort()),\n  numericStrings: t(() => ['10', '9', '1'].sort()),\n  withNull: t(() => [10, 9, 1, null].sort()),\n  withBool: t(() => [10, 9, true].sort()),\n  undefinedAndHoles: t(() => holes([3, undefined, , 1, 10].sort())),\n  undefinedAndHolesToSorted: t(() => holes([3, undefined, , 1, 10].toSorted())),\n  specials: t(() => show([NaN, 1, -0, 0, Infinity, -Infinity, 10].sort())),\n  zeros: t(() => [show([0, -0].sort()), show([-0, 0].sort())]),\n  bigint: t(() => show([10n, 9, 1n, 2.5].sort())),\n  bigintOnly: t(() => show([10n, 9n, 1n].sort())),\n  big1e21: t(() => [1e21, 2].sort()),\n  nestedArrays: t(() => [[10], [9], [1]].sort()),\n  objects: t(() => [{a: 1}, {b: 2}].sort()),\n  int32: t(() => show([...new Int32Array([10, 9, 1, -1]).sort()])),\n  float64: t(() => show([...new Float64Array([NaN, 10, -0, 0, 9, -Infinity]).sort()])),\n  float64ToSorted: t(() => show([...new Float64Array([10, 9, 1]).toSorted()])),\n  withComparator: t(() => [10, 9, 1].sort((a, b) => a - b)),\n  nanLast: t(() => show([NaN, 10, 9, -Infinity].sort())),\n};\n"
+  }
+ },
+ {
+  "name": "script/arrays/calls_with_more_than_65535_arguments",
+  "from": "calls take more than 65,535 arguments (DIFFERENCES.md)",
+  "session": "arr",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const a = Array.from({length: 100000}, (_, i) => i);\nconst t = f => { try { return f() } catch (e) { return e.name + ': ' + e.message } };\nclass F { constructor(...r) { this.n = r.length } }\nreturn [t(() => Array.of(...a).length), t(() => Math.max(...a)), t(() => Math.max.apply(null, a)), t(() => ((...r) => r.length)(...a)), t(() => new F(...a).n), t(() => String.fromCharCode(...a.map(x => 65)).length), t(() => [].concat(a).push(...a))];\n"
+  }
+ },
+ {
+  "name": "script/arrays/array_methods_take_array_like_receivers",
+  "from": "Array.prototype methods take array-like receivers (Psychoscript patch 0008)",
+  "session": "arr",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const t = f => { try { const r = f(); return r === undefined ? 'undefined' : r } catch (e) { return e.name } };\nconst L = () => ({0: 10, 1: 9, 2: 1, length: 3});\nconst A = Array.prototype;\nconst r = {};\nr.map = t(() => A.map.call(L(), x => x * 2));\nr.filter = t(() => A.filter.call(L(), x => x > 5));\nr.forEach = t(() => { let s = 0; A.forEach.call(L(), x => s += x); return s });\nr.reduce = t(() => A.reduce.call(L(), (a, b) => a + b));\nr.join = t(() => A.join.call(L(), '-'));\nr.indexOf = t(() => [A.indexOf.call(L(), 9), A.includes.call(L(), 1), A.lastIndexOf.call(L(), 10)]);\nr.slice = t(() => A.slice.call(L(), 1));\nr.find = t(() => [A.find.call(L(), x => x < 10), A.findIndex.call(L(), x => x < 10), A.findLast.call(L(), x => x > 1), A.every.call(L(), x => x > 0), A.some.call(L(), x => x > 9)]);\nr.at = t(() => [A.at.call(L(), -1), A.with.call(L(), 0, 7)]);\nr.toReversed = t(() => [A.toReversed.call(L()), A.toSpliced.call(L(), 1, 1)]);\nr.reverse = t(() => { const o = L(); A.reverse.call(o); return o });\nr.push = t(() => { const o = L(); const n = A.push.call(o, 4, 5); return [n, o] });\nr.pushEmpty = t(() => { const o = {}; A.push.call(o, 'a'); return o });\nr.pop = t(() => { const o = L(); return [A.pop.call(o), o] });\nr.shift = t(() => { const o = L(); return [A.shift.call(o), o] });\nr.unshift = t(() => { const o = L(); return [A.unshift.call(o, 0), o] });\nr.splice = t(() => { const o = L(); return [A.splice.call(o, 1, 1, 'x', 'y'), o] });\nr.fill = t(() => { const o = L(); A.fill.call(o, 0, 1); return o });\nr.copyWithin = t(() => { const o = L(); A.copyWithin.call(o, 0, 1); return o });\nr.concat = t(() => A.concat.call(L(), [1]));\nr.flat = t(() => [A.flat.call({0: [1, 2], 1: 3, length: 2}), A.flatMap.call(L(), x => [x, x])]);\nr.iter = t(() => [Array.from(A.values.call(L())), Array.from(A.keys.call(L())), Array.from(A.entries.call({0: 'a', length: 1}))]);\nr.iterForOf = t(() => { const o = []; for (const v of A.values.call({0: 'p', 1: 'q', length: 2})) o.push(v); return o });\nr.holes = t(() => [A.map.call({0: 1, 2: 3, length: 3}, x => x), A.join.call({0: 1, 2: 3, length: 3})]);\nr.string = t(() => [A.map.call('abc', c => c.toUpperCase()), A.join.call('abc', '.'), A.includes.call('abc', 'b'), Array.from(A.values.call('hi'))]);\nr.stringWrite = t(() => A.push.call('abc', 'd'));\nr.number = t(() => [A.map.call(5, x => x), A.join.call(true)]);\nr.nullRecv = t(() => A.map.call(null, x => x));\nr.frozenPush = t(() => A.push.call(Object.freeze(L()), 1));\nr.frozenReverse = t(() => A.reverse.call(Object.freeze(L())));\nr.args = t(() => (function () { return [A.map.call(arguments, x => x + 1), Array.from(A.values.call(arguments))] })(1, 2));\nr.typed = t(() => A.map.call(new Uint8Array([1, 2]), x => x * 3));\nr.lengthString = t(() => A.join.call({0: 'a', 1: 'b', length: '2'}));\nr.getter = t(() => { const o = {length: 2, get 0() { return 'g' }, 1: 'h'}; return A.slice.call(o) });\nr.arraysStill = t(() => [[3, 1, 2].map(x => x), [3, 1, 2].toSorted(), [...[1, 2].values()]]);\nreturn r;\n"
+  }
+ }
+]

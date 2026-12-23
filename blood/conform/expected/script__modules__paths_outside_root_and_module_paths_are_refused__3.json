@@ -1,0 +1,16 @@
+{
+ "#why": "DIFFERENCES.md \"Engine messages and stacks\"",
+ ".result.out.error.details": {
+  "line": 1,
+  "stack": "SumiError: import '<ROOT>/outside.js' resolves to <ROOT>/outside.js which is outside the script root and module_paths\n    at <anonymous> (<inline>:1:353)\n    at <inline>:1:26",
+  "cause": {
+   "code": "PERMISSION_DENIED",
+   "message": "import '<ROOT>/outside.js' resolves to <ROOT>/outside.js which is outside the script root and module_paths",
+   "retryable": false,
+   "fix_hint": "Keep paths under the script root; use the allowlisted commands listed by `sumi describe`."
+  },
+  "logs": [],
+  "files_restored": [],
+  "rolled_back": true
+ }
+}

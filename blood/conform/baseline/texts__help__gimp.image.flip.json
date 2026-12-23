@@ -1,0 +1,1 @@
+{"name":"texts/help/gimp.image.flip","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.image.flip axis:horizontal|vertical -> {backend,path,format,width,height,units,...}\nMirror the whole image\nMore: sumi describe gimp.image.flip --full; sumi guide\n"}}

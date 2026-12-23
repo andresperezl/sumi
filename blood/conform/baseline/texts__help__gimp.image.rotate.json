@@ -1,0 +1,1 @@
+{"name":"texts/help/gimp.image.rotate","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.image.rotate angle:90|180|270 -> {backend,path,format,width,height,units,...}\nRotate the whole image by a multiple of 90 degrees clockwise\nMore: sumi describe gimp.image.rotate --full; sumi guide\n"}}

@@ -1,0 +1,869 @@
+[
+{
+"name": "textcheck/missing-font-after-round",
+"session": "i",
+"files": {
+"d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><text id=\"t\" x=\"10\" y=\"50\" font-size=\"12\">Hello</text></svg>"
+},
+"setup": [
+[
+"session.open",
+{
+"path": "<ROOT>/d.svg"
+}
+]
+],
+"cmd": "script.run",
+"params": {
+"code": "doc.getElementById('t').setAttribute('font-family', 'NoSuchFontXyz'); return 1",
+"timeout_ms": 30000
+}
+},
+{
+"name": "textcheck/missing-font-reported-once",
+"session": "i",
+"files": {
+"d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><text id=\"t\" x=\"10\" y=\"50\" font-size=\"12\">Hello</text></svg>"
+},
+"setup": [
+[
+"session.open",
+{
+"path": "<ROOT>/d.svg"
+}
+],
+[
+"script.run",
+{
+"code": "doc.getElementById('t').setAttribute('font-family', 'NoSuchFontXyz, serif')",
+"timeout_ms": 30000
+}
+]
+],
+"cmd": "script.run",
+"params": {
+"code": "doc.getElementById('t').setAttribute('x', '11'); return 1",
+"timeout_ms": 30000
+}
+},
+{
+"name": "textcheck/missing-font-from-stylesheet",
+"session": "i",
+"files": {
+"d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><style>.k { font-family: \"Nope Sans\" }</style><g id=\"g\"><text class=\"k\" x=\"10\" y=\"50\">Hi</text></g></svg>"
+},
+"setup": [
+[
+"session.open",
+{
+"path": "<ROOT>/d.svg"
+}
+]
+],
+"cmd": "script.run",
+"params": {
+"code": "doc.getElementById('g').setAttribute('data-x', '1'); return 1",
+"timeout_ms": 30000
+}
+},
+{
+"name": "textcheck/fail-on-missing-font",
+"session": "i",
+"files": {
+"d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><text id=\"t\" x=\"10\" y=\"50\" font-size=\"12\">Hello</text></svg>"
+},
+"setup": [
+[
+"session.open",
+{
+"path": "<ROOT>/d.svg"
+}
+]
+],
+"cmd": "script.run",
+"params": {
+"code": "doc.getElementById('t').setAttribute('font-family', 'NoSuchFontXyz')",
+"timeout_ms": 30000,
+"fail_on": [
+"missing_font"
+]
+}
+},
+{
+"name": "textcheck/fail-on-off-page",
+"session": "i",
+"files": {
+"d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><text id=\"t\" x=\"10\" y=\"50\" font-size=\"12\">Hello</text></svg>"
+},
+"setup": [
+[
+"session.open",
+{
+"path": "<ROOT>/d.svg"
+}
+]
+],
+"cmd": "script.run",
+"params": {
+"code": "doc.getElementById('t').setAttribute('x', '180')",
+"timeout_ms": 30000,
+"fail_on": [
+"all"
+]
+}
+},
+{
+"name": "textcheck/preview-off-page",
+"session": "i",
+"files": {
+"d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><text id=\"t\" x=\"150\" y=\"50\" font-size=\"20\">Running past</text></svg>"
+},
+"setup": [
+[
+"session.open",
+{
+"path": "<ROOT>/d.svg"
+}
+]
+],
+"cmd": "render.preview",
+"params": {
+"max_size": 100
+}
+},
+{
+"name": "textcheck/preview-off-page-rtl",
+"session": "i",
+"files": {
+"d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><text id=\"t\" x=\"10\" y=\"50\" font-size=\"20\" direction=\"rtl\">مرحبا بالعالم</text></svg>"
+},
+"setup": [
+[
+"session.open",
+{
+"path": "<ROOT>/d.svg"
+}
+]
+],
+"cmd": "render.preview",
+"params": {
+"max_size": 100
+}
+},
+{
+"name": "textcheck/preview-outside",
+"session": "i",
+"files": {
+"d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><text id=\"t\" x=\"300\" y=\"50\" font-size=\"20\">Gone</text></svg>"
+},
+"setup": [
+[
+"session.open",
+{
+"path": "<ROOT>/d.svg"
+}
+]
+],
+"cmd": "render.preview",
+"params": {
+"max_size": 100
+}
+},
+{
+"name": "textcheck/preview-no-id-off-page",
+"session": "i",
+"files": {
+"d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><text x=\"185\" y=\"50\" font-size=\"20\">No id here</text></svg>"
+},
+"setup": [
+[
+"session.open",
+{
+"path": "<ROOT>/d.svg"
+}
+]
+],
+"cmd": "render.preview",
+"params": {
+"max_size": 100
+}
+},
+{
+"name": "textcheck/preview-in-defs",
+"session": "i",
+"files": {
+"d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><defs><text id=\"t\" x=\"300\" y=\"50\">Def</text></defs></svg>"
+},
+"setup": [
+[
+"session.open",
+{
+"path": "<ROOT>/d.svg"
+}
+]
+],
+"cmd": "render.preview",
+"params": {
+"max_size": 100
+}
+},
+{
+"name": "textcheck/preview-pages",
+"session": "i",
+"files": {
+"d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><inkscape:page id=\"p1\" x=\"0\" y=\"0\" width=\"100\" height=\"100\"/><inkscape:page id=\"p2\" x=\"100\" y=\"0\" width=\"100\" height=\"100\"/><text id=\"t\" x=\"80\" y=\"50\" font-size=\"12\">Across pages</text></svg>"
+},
+"setup": [
+[
+"session.open",
+{
+"path": "<ROOT>/d.svg"
+}
+]
+],
+"cmd": "render.preview",
+"params": {
+"max_size": 100
+}
+},
+{
+"name": "textcheck/preview-page-2",
+"session": "i",
+"files": {
+"d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><inkscape:page id=\"p1\" x=\"0\" y=\"0\" width=\"100\" height=\"100\"/><inkscape:page id=\"p2\" x=\"100\" y=\"0\" width=\"100\" height=\"100\"/><text id=\"t\" x=\"80\" y=\"50\" font-size=\"12\">Across pages</text><text id=\"u\" x=\"150\" y=\"50\" font-size=\"12\">Off two runs far</text></svg>"
+},
+"setup": [
+[
+"session.open",
+{
+"path": "<ROOT>/d.svg"
+}
+]
+],
+"cmd": "render.preview",
+"params": {
+"max_size": 100,
+"page": 2
+}
+},
+{
+"name": "textcheck/export-overflow",
+"session": "i",
+"files": {
+"d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><rect id=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"20\"/><text id=\"f\" style=\"shape-inside:url(#r);font-size:10px\">word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word </text></svg>"
+},
+"setup": [
+[
+"session.open",
+{
+"path": "<ROOT>/d.svg"
+}
+]
+],
+"cmd": "doc.export",
+"params": {
+"path": "<ROOT>/o.png"
+}
+},
+{
+"name": "textcheck/export-overflow-ids",
+"session": "i",
+"files": {
+"d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><rect id=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"20\"/><text id=\"f\" style=\"shape-inside:url(#r);font-size:10px\">word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word </text><rect id=\"o\" x=\"100\" y=\"10\" width=\"20\" height=\"20\"/></svg>"
+},
+"setup": [
+[
+"session.open",
+{
+"path": "<ROOT>/d.svg"
+}
+]
+],
+"cmd": "doc.export",
+"params": {
+"path": "<ROOT>/o.png",
+"ids": [
+"f"
+]
+}
+},
+{
+"name": "textcheck/export-overflow-other-id",
+"session": "i",
+"files": {
+"d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><rect id=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"20\"/><text id=\"f\" style=\"shape-inside:url(#r);font-size:10px\">word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word </text><rect id=\"o\" x=\"100\" y=\"10\" width=\"20\" height=\"20\"/></svg>"
+},
+"setup": [
+[
+"session.open",
+{
+"path": "<ROOT>/d.svg"
+}
+]
+],
+"cmd": "doc.export",
+"params": {
+"path": "<ROOT>/o.png",
+"ids": [
+"o"
+]
+}
+},
+{
+"name": "textcheck/flowroot-overflow",
+"session": "i",
+"files": {
+"d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><flowRoot id=\"fr\" font-size=\"10\"><flowRegion><rect x=\"10\" y=\"10\" width=\"40\" height=\"20\"/></flowRegion><flowPara>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word </flowPara></flowRoot></svg>"
+},
+"setup": [
+[
+"session.open",
+{
+"path": "<ROOT>/d.svg"
+}
+]
+],
+"cmd": "render.preview",
+"params": {
+"max_size": 100
+}
+},
+{
+"name": "textcheck/emoji-preview",
+"session": "i",
+"files": {
+"d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><text id=\"e\" x=\"10\" y=\"50\" font-size=\"20\">Moon 🌙 and ✨</text></svg>"
+},
+"setup": [
+[
+"session.open",
+{
+"path": "<ROOT>/d.svg"
+}
+]
+],
+"cmd": "render.preview",
+"params": {
+"max_size": 100
+}
+},
+{
+"name": "textcheck/emoji-pdf-live",
+"session": "i",
+"files": {
+"d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><text id=\"e\" x=\"10\" y=\"50\" font-size=\"20\">Moon 🌙 and ✨</text></svg>"
+},
+"setup": [
+[
+"session.open",
+{
+"path": "<ROOT>/d.svg"
+}
+]
+],
+"cmd": "doc.export",
+"params": {
+"path": "<ROOT>/o.pdf"
+}
+},
+{
+"name": "textcheck/emoji-pdf-outlined",
+"session": "i",
+"files": {
+"d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><text id=\"e\" x=\"10\" y=\"50\" font-size=\"20\">Moon 🌙 and ✨</text></svg>"
+},
+"setup": [
+[
+"session.open",
+{
+"path": "<ROOT>/d.svg"
+}
+]
+],
+"cmd": "doc.export",
+"params": {
+"path": "<ROOT>/o.pdf",
+"text_to_path": true
+}
+},
+{
+"name": "textcheck/emoji-no-id",
+"session": "i",
+"files": {
+"d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><text x=\"10\" y=\"50\" font-size=\"20\">🌙</text></svg>"
+},
+"setup": [
+[
+"session.open",
+{
+"path": "<ROOT>/d.svg"
+}
+]
+],
+"cmd": "render.preview",
+"params": {
+"max_size": 100
+}
+},
+{
+"name": "textcheck/glyph-fallback",
+"session": "i",
+"files": {
+"d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><text id=\"g\" x=\"10\" y=\"50\" font-family=\"DejaVu Sans Mono\">漢字 abc</text></svg>"
+},
+"setup": [
+[
+"session.open",
+{
+"path": "<ROOT>/d.svg"
+}
+]
+],
+"cmd": "script.run",
+"params": {
+"code": "doc.getElementById('g').setAttribute('y', '51'); return 1",
+"timeout_ms": 30000
+}
+},
+{
+"name": "textcheck/glyph-fallback-generic",
+"session": "i",
+"files": {
+"d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><text id=\"g\" x=\"10\" y=\"50\" font-family=\"DejaVu Sans Mono, monospace\">漢字 abc</text></svg>"
+},
+"setup": [
+[
+"session.open",
+{
+"path": "<ROOT>/d.svg"
+}
+]
+],
+"cmd": "script.run",
+"params": {
+"code": "doc.getElementById('g').setAttribute('y', '51'); return 1",
+"timeout_ms": 30000
+}
+},
+{
+"name": "textcheck/font-shorthand",
+"session": "i",
+"files": {
+"d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><text id=\"s\" x=\"10\" y=\"50\" style=\"font: italic bold 12px NoSuchFontXyz, serif\">Hi</text></svg>"
+},
+"setup": [
+[
+"session.open",
+{
+"path": "<ROOT>/d.svg"
+}
+]
+],
+"cmd": "script.run",
+"params": {
+"code": "doc.getElementById('s').setAttribute('y', '51'); return 1",
+"timeout_ms": 30000
+}
+},
+{
+"name": "textcheck/hidden-missing-font",
+"session": "i",
+"files": {
+"d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><g style=\"display:none\"><text id=\"h\" font-family=\"NoSuchFontXyz\">Hi</text></g></svg>"
+},
+"setup": [
+[
+"session.open",
+{
+"path": "<ROOT>/d.svg"
+}
+]
+],
+"cmd": "script.run",
+"params": {
+"code": "doc.documentElement.setAttribute('data-x', '1'); return 1",
+"timeout_ms": 30000
+}
+},
+{
+"name": "textcheck/unpainted-missing-font",
+"session": "i",
+"files": {
+"d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><text id=\"h\" x=\"10\" y=\"50\" fill=\"none\" font-family=\"NoSuchFontXyz\">Hi</text></svg>"
+},
+"setup": [
+[
+"session.open",
+{
+"path": "<ROOT>/d.svg"
+}
+]
+],
+"cmd": "script.run",
+"params": {
+"code": "doc.documentElement.setAttribute('data-x', '1'); return 1",
+"timeout_ms": 30000
+}
+},
+{
+"name": "textcheck/measure-missing-font",
+"session": "i",
+"files": {
+"d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><text id=\"t\" x=\"10\" y=\"50\" font-size=\"12\">Hello</text></svg>"
+},
+"setup": [
+[
+"session.open",
+{
+"path": "<ROOT>/d.svg"
+}
+]
+],
+"cmd": "inkscape.text.measure",
+"params": {
+"items": [
+{
+"text": "Hi",
+"attrs": {
+"font-family": "NoSuchFontXyz"
+}
+}
+]
+}
+},
+{
+"name": "textcheck/several-stacks",
+"session": "i",
+"files": {
+"d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><text id=\"a\" x=\"10\" y=\"20\" font-family=\"NopeA\">a</text><text id=\"b\" x=\"10\" y=\"40\" font-family=\"NopeB\">b</text><text id=\"c\" x=\"10\" y=\"60\" font-family=\"NopeA\">c</text></svg>"
+},
+"setup": [
+[
+"session.open",
+{
+"path": "<ROOT>/d.svg"
+}
+]
+],
+"cmd": "script.run",
+"params": {
+"code": "doc.documentElement.setAttribute('data-x', '1'); return 1",
+"timeout_ms": 30000
+}
+},
+{
+"name": "textcheck/outline/plain",
+"session": "i",
+"files": {
+"d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><text id=\"t\" x=\"10\" y=\"50\" font-size=\"20\" font-family=\"DejaVu Sans\">Hello</text></svg>"
+},
+"setup": [
+[
+"session.open",
+{
+"path": "<ROOT>/d.svg"
+}
+]
+],
+"cmd": "script.run",
+"params": {
+"code": "const r = sumi.doc.export({\"path\": \"<ROOT>/o.svg\", \"format\": \"svg\", \"text_to_path\": true}); return [r.warnings || [], fs.read('o.svg')]",
+"root": "<ROOT>",
+"timeout_ms": 60000
+}
+},
+{
+"name": "textcheck/outline/no-id",
+"session": "i",
+"files": {
+"d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><g id=\"g\"><text x=\"10\" y=\"50\" font-size=\"20\" font-family=\"DejaVu Sans\">Hi</text></g></svg>"
+},
+"setup": [
+[
+"session.open",
+{
+"path": "<ROOT>/d.svg"
+}
+]
+],
+"cmd": "script.run",
+"params": {
+"code": "const r = sumi.doc.export({\"path\": \"<ROOT>/o.svg\", \"format\": \"svg\", \"text_to_path\": true}); return [r.warnings || [], fs.read('o.svg')]",
+"root": "<ROOT>",
+"timeout_ms": 60000
+}
+},
+{
+"name": "textcheck/outline/opacity-attr-and-group",
+"session": "i",
+"files": {
+"d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><g id=\"g\" opacity=\"0.5\"><text id=\"t\" x=\"10\" y=\"50\" font-size=\"20\" opacity=\"0.5\" font-family=\"DejaVu Sans\">Hi</text></g></svg>"
+},
+"setup": [
+[
+"session.open",
+{
+"path": "<ROOT>/d.svg"
+}
+]
+],
+"cmd": "script.run",
+"params": {
+"code": "const r = sumi.doc.export({\"path\": \"<ROOT>/o.svg\", \"format\": \"svg\", \"text_to_path\": true}); return [r.warnings || [], fs.read('o.svg')]",
+"root": "<ROOT>",
+"timeout_ms": 60000
+}
+},
+{
+"name": "textcheck/outline/opacity-inline",
+"session": "i",
+"files": {
+"d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><text id=\"t\" x=\"10\" y=\"50\" font-size=\"20\" style=\"opacity:0.4;fill:#f00\" font-family=\"DejaVu Sans\">Hi</text></svg>"
+},
+"setup": [
+[
+"session.open",
+{
+"path": "<ROOT>/d.svg"
+}
+]
+],
+"cmd": "script.run",
+"params": {
+"code": "const r = sumi.doc.export({\"path\": \"<ROOT>/o.svg\", \"format\": \"svg\", \"text_to_path\": true}); return [r.warnings || [], fs.read('o.svg')]",
+"root": "<ROOT>",
+"timeout_ms": 60000
+}
+},
+{
+"name": "textcheck/outline/opacity-class-rule",
+"session": "i",
+"files": {
+"d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><style>.k{opacity:.3}</style><text id=\"t\" class=\"k\" x=\"10\" y=\"50\" font-size=\"20\" font-family=\"DejaVu Sans\">Hi</text></svg>"
+},
+"setup": [
+[
+"session.open",
+{
+"path": "<ROOT>/d.svg"
+}
+]
+],
+"cmd": "script.run",
+"params": {
+"code": "const r = sumi.doc.export({\"path\": \"<ROOT>/o.svg\", \"format\": \"svg\", \"text_to_path\": true}); return [r.warnings || [], fs.read('o.svg')]",
+"root": "<ROOT>",
+"timeout_ms": 60000
+}
+},
+{
+"name": "textcheck/outline/opacity-unsure",
+"session": "i",
+"files": {
+"d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><style>@media print{.k{opacity:.3}}</style><text id=\"t\" class=\"k\" x=\"10\" y=\"50\" font-size=\"20\" font-family=\"DejaVu Sans\">Hi</text></svg>"
+},
+"setup": [
+[
+"session.open",
+{
+"path": "<ROOT>/d.svg"
+}
+]
+],
+"cmd": "script.run",
+"params": {
+"code": "const r = sumi.doc.export({\"path\": \"<ROOT>/o.svg\", \"format\": \"svg\", \"text_to_path\": true}); return [r.warnings || [], fs.read('o.svg')]",
+"root": "<ROOT>",
+"timeout_ms": 60000
+}
+},
+{
+"name": "textcheck/outline/defs-use",
+"session": "i",
+"files": {
+"d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><defs><text id=\"d\" x=\"0\" y=\"20\" font-size=\"20\" font-family=\"DejaVu Sans\">Def</text></defs><use href=\"#d\" x=\"10\" y=\"30\"/></svg>"
+},
+"setup": [
+[
+"session.open",
+{
+"path": "<ROOT>/d.svg"
+}
+]
+],
+"cmd": "script.run",
+"params": {
+"code": "const r = sumi.doc.export({\"path\": \"<ROOT>/o.svg\", \"format\": \"svg\", \"text_to_path\": true}); return [r.warnings || [], fs.read('o.svg')]",
+"root": "<ROOT>",
+"timeout_ms": 60000
+}
+},
+{
+"name": "textcheck/outline/symbol",
+"session": "i",
+"files": {
+"d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><symbol id=\"s\"><text id=\"st\" x=\"0\" y=\"20\" font-size=\"20\" font-family=\"DejaVu Sans\">Sym</text></symbol><use href=\"#s\" x=\"10\" y=\"30\"/></svg>"
+},
+"setup": [
+[
+"session.open",
+{
+"path": "<ROOT>/d.svg"
+}
+]
+],
+"cmd": "script.run",
+"params": {
+"code": "const r = sumi.doc.export({\"path\": \"<ROOT>/o.svg\", \"format\": \"svg\", \"text_to_path\": true}); return [r.warnings || [], fs.read('o.svg')]",
+"root": "<ROOT>",
+"timeout_ms": 60000
+}
+},
+{
+"name": "textcheck/outline/flowroot",
+"session": "i",
+"files": {
+"d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><flowRoot id=\"fr\" font-size=\"10\" font-family=\"DejaVu Sans\"><flowRegion><rect x=\"10\" y=\"10\" width=\"80\" height=\"40\"/></flowRegion><flowPara>flowed words here</flowPara></flowRoot></svg>"
+},
+"setup": [
+[
+"session.open",
+{
+"path": "<ROOT>/d.svg"
+}
+]
+],
+"cmd": "script.run",
+"params": {
+"code": "const r = sumi.doc.export({\"path\": \"<ROOT>/o.svg\", \"format\": \"svg\", \"text_to_path\": true}); return [r.warnings || [], fs.read('o.svg')]",
+"root": "<ROOT>",
+"timeout_ms": 60000
+}
+},
+{
+"name": "textcheck/outline/prefixed",
+"session": "i",
+"files": {
+"d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><svg:text xmlns:svg=\"http://www.w3.org/2000/svg\" id=\"p\" x=\"10\" y=\"50\" font-size=\"20\" font-family=\"DejaVu Sans\">Pre</svg:text></svg>"
+},
+"setup": [
+[
+"session.open",
+{
+"path": "<ROOT>/d.svg"
+}
+]
+],
+"cmd": "script.run",
+"params": {
+"code": "const r = sumi.doc.export({\"path\": \"<ROOT>/o.svg\", \"format\": \"svg\", \"text_to_path\": true}); return [r.warnings || [], fs.read('o.svg')]",
+"root": "<ROOT>",
+"timeout_ms": 60000
+}
+},
+{
+"name": "textcheck/outline/no-text",
+"session": "i",
+"files": {
+"d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><rect id=\"r\" x=\"10\" y=\"10\" width=\"20\" height=\"20\"/></svg>"
+},
+"setup": [
+[
+"session.open",
+{
+"path": "<ROOT>/d.svg"
+}
+]
+],
+"cmd": "script.run",
+"params": {
+"code": "const r = sumi.doc.export({\"path\": \"<ROOT>/o.svg\", \"format\": \"svg\", \"text_to_path\": true}); return [r.warnings || [], fs.read('o.svg')]",
+"root": "<ROOT>",
+"timeout_ms": 60000
+}
+},
+{
+"name": "textcheck/outline/plain-svg",
+"session": "i",
+"files": {
+"d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><text id=\"t\" x=\"10\" y=\"50\" font-size=\"20\" font-family=\"DejaVu Sans\">Hello</text></svg>"
+},
+"setup": [
+[
+"session.open",
+{
+"path": "<ROOT>/d.svg"
+}
+]
+],
+"cmd": "script.run",
+"params": {
+"code": "const r = sumi.doc.export({\"path\": \"<ROOT>/o.svg\", \"format\": \"plain-svg\", \"text_to_path\": true}); return [r.warnings || [], fs.read('o.svg')]",
+"root": "<ROOT>",
+"timeout_ms": 60000
+}
+},
+{
+"name": "textcheck/outline/svg-ids",
+"session": "i",
+"files": {
+"d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><text id=\"t\" x=\"10\" y=\"50\" font-size=\"20\" font-family=\"DejaVu Sans\">Hello</text><rect id=\"r\" x=\"100\" y=\"10\" width=\"20\" height=\"20\"/></svg>"
+},
+"setup": [
+[
+"session.open",
+{
+"path": "<ROOT>/d.svg"
+}
+]
+],
+"cmd": "script.run",
+"params": {
+"code": "const r = sumi.doc.export({\"path\": \"<ROOT>/o.svg\", \"format\": \"svg\", \"text_to_path\": true, \"ids\": [\"t\", \"r\"], \"id_only\": true}); return [r.warnings || [], fs.read('o.svg')]",
+"root": "<ROOT>",
+"timeout_ms": 60000
+}
+},
+{
+"name": "textcheck/outline/pdf",
+"session": "i",
+"files": {
+"d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><text id=\"t\" x=\"10\" y=\"50\" font-size=\"20\" opacity=\"0.5\" font-family=\"DejaVu Sans\">Hello</text></svg>"
+},
+"setup": [
+[
+"session.open",
+{
+"path": "<ROOT>/d.svg"
+}
+]
+],
+"cmd": "script.run",
+"params": {
+"code": "const r = sumi.doc.export({\"path\": \"<ROOT>/o.pdf\", \"format\": \"pdf\", \"text_to_path\": true}); return [r.warnings || [], fs.exists('o.pdf')]",
+"root": "<ROOT>",
+"timeout_ms": 60000
+}
+},
+{
+"name": "textcheck/outline/png",
+"session": "i",
+"files": {
+"d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><text id=\"t\" x=\"10\" y=\"50\" font-size=\"20\" font-family=\"DejaVu Sans\">Hello</text></svg>"
+},
+"setup": [
+[
+"session.open",
+{
+"path": "<ROOT>/d.svg"
+}
+]
+],
+"cmd": "script.run",
+"params": {
+"code": "const r = sumi.doc.export({\"path\": \"<ROOT>/o.png\", \"format\": \"png\", \"text_to_path\": true}); return [r.warnings || [], fs.exists('o.png')]",
+"root": "<ROOT>",
+"timeout_ms": 60000
+}
+}
+]

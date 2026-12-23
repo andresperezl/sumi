@@ -1,0 +1,1 @@
+{"name":"texts/help/gimp.select.by_color","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.select.by_color color:str layer?:str threshold=15 criterion=\"composite\" sample_merged=false op=\"replace\" -> {empty,bounds}\nSelect every pixel near a colour\nMore: sumi describe gimp.select.by_color --full; sumi guide\n"}}

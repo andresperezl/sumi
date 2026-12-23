@@ -1,0 +1,1 @@
+{"name":"texts/help/gimp.select.set","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.select.set action:all|none|invert -> {empty,bounds}\nSelect all, nothing, or invert\nMore: sumi describe gimp.select.set --full; sumi guide\n"}}

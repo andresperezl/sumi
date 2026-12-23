@@ -1,0 +1,1 @@
+{"name":"texts/help/gimp.color.levels","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.color.levels layer:str channel=\"value\" low_input=0.0 high_input=1.0 gamma=1.0 low_output=0.0 high_output=1.0 -> {layer}\nLevels on one channel (values 0-1)\nMore: sumi describe gimp.color.levels --full; sumi guide\n"}}

@@ -1,0 +1,553 @@
+[
+ {
+  "name": "script/host/inkscape_examples_roundtrip_through_the_engine_pixel_identically/animated-clock.svg",
+  "from": "crates/sumi-script/tests/host_roundtrip.rs:inkscape_examples_roundtrip_through_the_engine_pixel_identically",
+  "session": "i",
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "/usr/share/inkscape/examples/animated-clock.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return doc.toString()",
+   "timeout_ms": 120000,
+   "max_heap_mb": 512
+  }
+ },
+ {
+  "name": "script/host/inkscape_examples_roundtrip_through_the_engine_pixel_identically/art-nouveau-P3.svg",
+  "from": "crates/sumi-script/tests/host_roundtrip.rs:inkscape_examples_roundtrip_through_the_engine_pixel_identically",
+  "session": "i",
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "/usr/share/inkscape/examples/art-nouveau-P3.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return doc.toString()",
+   "timeout_ms": 120000,
+   "max_heap_mb": 512
+  }
+ },
+ {
+  "name": "script/host/inkscape_examples_roundtrip_through_the_engine_pixel_identically/blend_modes.svg",
+  "from": "crates/sumi-script/tests/host_roundtrip.rs:inkscape_examples_roundtrip_through_the_engine_pixel_identically",
+  "session": "i",
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "/usr/share/inkscape/examples/blend_modes.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return doc.toString()",
+   "timeout_ms": 120000,
+   "max_heap_mb": 512
+  }
+ },
+ {
+  "name": "script/host/inkscape_examples_roundtrip_through_the_engine_pixel_identically/car.svgz",
+  "from": "crates/sumi-script/tests/host_roundtrip.rs:inkscape_examples_roundtrip_through_the_engine_pixel_identically",
+  "session": "i",
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "/usr/share/inkscape/examples/car.svgz"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return doc.toString()",
+   "timeout_ms": 120000,
+   "max_heap_mb": 512
+  }
+ },
+ {
+  "name": "script/host/inkscape_examples_roundtrip_through_the_engine_pixel_identically/data_uri.svg",
+  "from": "crates/sumi-script/tests/host_roundtrip.rs:inkscape_examples_roundtrip_through_the_engine_pixel_identically",
+  "session": "i",
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "/usr/share/inkscape/examples/data_uri.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return doc.toString()",
+   "timeout_ms": 120000,
+   "max_heap_mb": 512
+  }
+ },
+ {
+  "name": "script/host/inkscape_examples_roundtrip_through_the_engine_pixel_identically/eastern-motive-P4G.svg",
+  "from": "crates/sumi-script/tests/host_roundtrip.rs:inkscape_examples_roundtrip_through_the_engine_pixel_identically",
+  "session": "i",
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "/usr/share/inkscape/examples/eastern-motive-P4G.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return doc.toString()",
+   "timeout_ms": 120000,
+   "max_heap_mb": 512
+  }
+ },
+ {
+  "name": "script/host/inkscape_examples_roundtrip_through_the_engine_pixel_identically/filters.svg",
+  "from": "crates/sumi-script/tests/host_roundtrip.rs:inkscape_examples_roundtrip_through_the_engine_pixel_identically",
+  "session": "i",
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "/usr/share/inkscape/examples/filters.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return doc.toString()",
+   "timeout_ms": 120000,
+   "max_heap_mb": 512
+  }
+ },
+ {
+  "name": "script/host/inkscape_examples_roundtrip_through_the_engine_pixel_identically/flow-go.svg",
+  "from": "crates/sumi-script/tests/host_roundtrip.rs:inkscape_examples_roundtrip_through_the_engine_pixel_identically",
+  "session": "i",
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "/usr/share/inkscape/examples/flow-go.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return doc.toString()",
+   "timeout_ms": 120000,
+   "max_heap_mb": 512
+  }
+ },
+ {
+  "name": "script/host/inkscape_examples_roundtrip_through_the_engine_pixel_identically/flowsample.svg",
+  "from": "crates/sumi-script/tests/host_roundtrip.rs:inkscape_examples_roundtrip_through_the_engine_pixel_identically",
+  "session": "i",
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "/usr/share/inkscape/examples/flowsample.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return doc.toString()",
+   "timeout_ms": 120000,
+   "max_heap_mb": 512
+  }
+ },
+ {
+  "name": "script/host/inkscape_examples_roundtrip_through_the_engine_pixel_identically/gallardo.svgz",
+  "from": "crates/sumi-script/tests/host_roundtrip.rs:inkscape_examples_roundtrip_through_the_engine_pixel_identically",
+  "session": "i",
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "/usr/share/inkscape/examples/gallardo.svgz"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return doc.toString()",
+   "timeout_ms": 120000,
+   "max_heap_mb": 512
+  }
+ },
+ {
+  "name": "script/host/inkscape_examples_roundtrip_through_the_engine_pixel_identically/glass.svg",
+  "from": "crates/sumi-script/tests/host_roundtrip.rs:inkscape_examples_roundtrip_through_the_engine_pixel_identically",
+  "session": "i",
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "/usr/share/inkscape/examples/glass.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return doc.toString()",
+   "timeout_ms": 120000,
+   "max_heap_mb": 512
+  }
+ },
+ {
+  "name": "script/host/inkscape_examples_roundtrip_through_the_engine_pixel_identically/gradient-mesh-experimental.svgz",
+  "from": "crates/sumi-script/tests/host_roundtrip.rs:inkscape_examples_roundtrip_through_the_engine_pixel_identically",
+  "session": "i",
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "/usr/share/inkscape/examples/gradient-mesh-experimental.svgz"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return doc.toString()",
+   "timeout_ms": 120000,
+   "max_heap_mb": 512
+  }
+ },
+ {
+  "name": "script/host/inkscape_examples_roundtrip_through_the_engine_pixel_identically/gradient.svg",
+  "from": "crates/sumi-script/tests/host_roundtrip.rs:inkscape_examples_roundtrip_through_the_engine_pixel_identically",
+  "session": "i",
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "/usr/share/inkscape/examples/gradient.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return doc.toString()",
+   "timeout_ms": 120000,
+   "max_heap_mb": 512
+  }
+ },
+ {
+  "name": "script/host/inkscape_examples_roundtrip_through_the_engine_pixel_identically/i18n.svg",
+  "from": "crates/sumi-script/tests/host_roundtrip.rs:inkscape_examples_roundtrip_through_the_engine_pixel_identically",
+  "session": "i",
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "/usr/share/inkscape/examples/i18n.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return doc.toString()",
+   "timeout_ms": 120000,
+   "max_heap_mb": 512
+  }
+ },
+ {
+  "name": "script/host/inkscape_examples_roundtrip_through_the_engine_pixel_identically/l-systems.svgz",
+  "from": "crates/sumi-script/tests/host_roundtrip.rs:inkscape_examples_roundtrip_through_the_engine_pixel_identically",
+  "session": "i",
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "/usr/share/inkscape/examples/l-systems.svgz"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return doc.toString()",
+   "timeout_ms": 120000,
+   "max_heap_mb": 512
+  }
+ },
+ {
+  "name": "script/host/inkscape_examples_roundtrip_through_the_engine_pixel_identically/lighting_filters.svg",
+  "from": "crates/sumi-script/tests/host_roundtrip.rs:inkscape_examples_roundtrip_through_the_engine_pixel_identically",
+  "session": "i",
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "/usr/share/inkscape/examples/lighting_filters.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return doc.toString()",
+   "timeout_ms": 120000,
+   "max_heap_mb": 512
+  }
+ },
+ {
+  "name": "script/host/inkscape_examples_roundtrip_through_the_engine_pixel_identically/live-path-effects-curvestitch.svg",
+  "from": "crates/sumi-script/tests/host_roundtrip.rs:inkscape_examples_roundtrip_through_the_engine_pixel_identically",
+  "session": "i",
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "/usr/share/inkscape/examples/live-path-effects-curvestitch.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return doc.toString()",
+   "timeout_ms": 120000,
+   "max_heap_mb": 512
+  }
+ },
+ {
+  "name": "script/host/inkscape_examples_roundtrip_through_the_engine_pixel_identically/live-path-effects-gears.svg",
+  "from": "crates/sumi-script/tests/host_roundtrip.rs:inkscape_examples_roundtrip_through_the_engine_pixel_identically",
+  "session": "i",
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "/usr/share/inkscape/examples/live-path-effects-gears.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return doc.toString()",
+   "timeout_ms": 120000,
+   "max_heap_mb": 512
+  }
+ },
+ {
+  "name": "script/host/inkscape_examples_roundtrip_through_the_engine_pixel_identically/live-path-effects-pathalongpath.svg",
+  "from": "crates/sumi-script/tests/host_roundtrip.rs:inkscape_examples_roundtrip_through_the_engine_pixel_identically",
+  "session": "i",
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "/usr/share/inkscape/examples/live-path-effects-pathalongpath.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return doc.toString()",
+   "timeout_ms": 120000,
+   "max_heap_mb": 512
+  }
+ },
+ {
+  "name": "script/host/inkscape_examples_roundtrip_through_the_engine_pixel_identically/markers.svg",
+  "from": "crates/sumi-script/tests/host_roundtrip.rs:inkscape_examples_roundtrip_through_the_engine_pixel_identically",
+  "session": "i",
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "/usr/share/inkscape/examples/markers.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return doc.toString()",
+   "timeout_ms": 120000,
+   "max_heap_mb": 512
+  }
+ },
+ {
+  "name": "script/host/inkscape_examples_roundtrip_through_the_engine_pixel_identically/replace-hue.svg",
+  "from": "crates/sumi-script/tests/host_roundtrip.rs:inkscape_examples_roundtrip_through_the_engine_pixel_identically",
+  "session": "i",
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "/usr/share/inkscape/examples/replace-hue.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return doc.toString()",
+   "timeout_ms": 120000,
+   "max_heap_mb": 512
+  }
+ },
+ {
+  "name": "script/host/inkscape_examples_roundtrip_through_the_engine_pixel_identically/rope-3D.svg",
+  "from": "crates/sumi-script/tests/host_roundtrip.rs:inkscape_examples_roundtrip_through_the_engine_pixel_identically",
+  "session": "i",
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "/usr/share/inkscape/examples/rope-3D.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return doc.toString()",
+   "timeout_ms": 120000,
+   "max_heap_mb": 512
+  }
+ },
+ {
+  "name": "script/host/inkscape_examples_roundtrip_through_the_engine_pixel_identically/stars.svgz",
+  "from": "crates/sumi-script/tests/host_roundtrip.rs:inkscape_examples_roundtrip_through_the_engine_pixel_identically",
+  "session": "i",
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "/usr/share/inkscape/examples/stars.svgz"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return doc.toString()",
+   "timeout_ms": 120000,
+   "max_heap_mb": 512
+  }
+ },
+ {
+  "name": "script/host/inkscape_examples_roundtrip_through_the_engine_pixel_identically/svgfont.svg",
+  "from": "crates/sumi-script/tests/host_roundtrip.rs:inkscape_examples_roundtrip_through_the_engine_pixel_identically",
+  "session": "i",
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "/usr/share/inkscape/examples/svgfont.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return doc.toString()",
+   "timeout_ms": 120000,
+   "max_heap_mb": 512
+  }
+ },
+ {
+  "name": "script/host/inkscape_examples_roundtrip_through_the_engine_pixel_identically/tesselation-P3.svg",
+  "from": "crates/sumi-script/tests/host_roundtrip.rs:inkscape_examples_roundtrip_through_the_engine_pixel_identically",
+  "session": "i",
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "/usr/share/inkscape/examples/tesselation-P3.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return doc.toString()",
+   "timeout_ms": 120000,
+   "max_heap_mb": 512
+  }
+ },
+ {
+  "name": "script/host/inkscape_examples_roundtrip_through_the_engine_pixel_identically/text-on-path.svg",
+  "from": "crates/sumi-script/tests/host_roundtrip.rs:inkscape_examples_roundtrip_through_the_engine_pixel_identically",
+  "session": "i",
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "/usr/share/inkscape/examples/text-on-path.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return doc.toString()",
+   "timeout_ms": 120000,
+   "max_heap_mb": 512
+  }
+ },
+ {
+  "name": "script/host/inkscape_examples_roundtrip_through_the_engine_pixel_identically/tiger.svgz",
+  "from": "crates/sumi-script/tests/host_roundtrip.rs:inkscape_examples_roundtrip_through_the_engine_pixel_identically",
+  "session": "i",
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "/usr/share/inkscape/examples/tiger.svgz"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return doc.toString()",
+   "timeout_ms": 120000,
+   "max_heap_mb": 512
+  }
+ },
+ {
+  "name": "script/host/inkscape_examples_roundtrip_through_the_engine_pixel_identically/tref.svg",
+  "from": "crates/sumi-script/tests/host_roundtrip.rs:inkscape_examples_roundtrip_through_the_engine_pixel_identically",
+  "session": "i",
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "/usr/share/inkscape/examples/tref.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return doc.toString()",
+   "timeout_ms": 120000,
+   "max_heap_mb": 512
+  }
+ },
+ {
+  "name": "script/host/inkscape_examples_roundtrip_through_the_engine_pixel_identically/turbulence_filters.svg",
+  "from": "crates/sumi-script/tests/host_roundtrip.rs:inkscape_examples_roundtrip_through_the_engine_pixel_identically",
+  "session": "i",
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "/usr/share/inkscape/examples/turbulence_filters.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return doc.toString()",
+   "timeout_ms": 120000,
+   "max_heap_mb": 512
+  }
+ }
+]

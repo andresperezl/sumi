@@ -1,0 +1,1 @@
+{"name":"texts/help/gimp.image.scale","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.image.scale width?:int height?:int interpolation=\"cubic\" -> {backend,path,format,width,height,units,...}\nScale the whole image\nMore: sumi describe gimp.image.scale --full; sumi guide\n"}}

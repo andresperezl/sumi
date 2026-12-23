@@ -1,0 +1,1577 @@
+[
+ {
+  "name": "script/limits/infinite_loop_times_out_fast_and_engine_recovers/1",
+  "from": "crates/sumi-script/tests/limits.rs:infinite_loop_times_out_fast_and_engine_recovers",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "while(true){}",
+   "timeout_ms": 300
+  }
+ },
+ {
+  "name": "script/limits/infinite_loop_times_out_fast_and_engine_recovers/after",
+  "from": "crates/sumi-script/tests/limits.rs:infinite_loop_times_out_fast_and_engine_recovers",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "while(true){}",
+     "timeout_ms": 300
+    },
+    {
+     "expect": "fail"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return 1"
+  }
+ },
+ {
+  "name": "script/limits/timeout_cannot_be_caught_or_finally_escaped/1",
+  "from": "crates/sumi-script/tests/limits.rs:timeout_cannot_be_caught_or_finally_escaped",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "try { while(true){} } catch (x) { return 'caught' } finally { while(true){} }",
+   "timeout_ms": 200
+  }
+ },
+ {
+  "name": "script/limits/timeout_inside_async_job_and_promise_chains/1",
+  "from": "crates/sumi-script/tests/limits.rs:timeout_inside_async_job_and_promise_chains",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "await null; while(true){}",
+   "timeout_ms": 250
+  }
+ },
+ {
+  "name": "script/limits/timeout_inside_async_job_and_promise_chains/2",
+  "from": "crates/sumi-script/tests/limits.rs:timeout_inside_async_job_and_promise_chains",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "await Promise.resolve().then(() => { while(true){} })",
+   "timeout_ms": 250
+  }
+ },
+ {
+  "name": "script/limits/timeout_inside_async_job_and_promise_chains/3",
+  "from": "crates/sumi-script/tests/limits.rs:timeout_inside_async_job_and_promise_chains",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "function f(){ return Promise.resolve().then(f) } await f()",
+   "timeout_ms": 250
+  }
+ },
+ {
+  "name": "script/limits/timeout_inside_async_job_and_promise_chains/4",
+  "from": "crates/sumi-script/tests/limits.rs:timeout_inside_async_job_and_promise_chains",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "for(;;) { await null }",
+   "timeout_ms": 250
+  }
+ },
+ {
+  "name": "script/limits/timeout_inside_async_job_and_promise_chains/after",
+  "from": "crates/sumi-script/tests/limits.rs:timeout_inside_async_job_and_promise_chains",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "for(;;) { await null }",
+     "timeout_ms": 250
+    },
+    {
+     "expect": "fail"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return 2"
+  }
+ },
+ {
+  "name": "script/limits/expensive_builtins_are_interruptible/1",
+  "from": "crates/sumi-script/tests/limits.rs:expensive_builtins_are_interruptible",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const a = []; for (let i = 0; i < 1e9; i++) a.push(i % 7); return a.length",
+   "timeout_ms": 300,
+   "max_heap_mb": 512
+  }
+ },
+ {
+  "name": "script/limits/expensive_builtins_are_interruptible/2",
+  "from": "crates/sumi-script/tests/limits.rs:expensive_builtins_are_interruptible",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "for (;;) 'a'.repeat(100).split('').sort().join('')",
+   "timeout_ms": 300,
+   "max_heap_mb": 512
+  }
+ },
+ {
+  "name": "script/limits/expensive_builtins_are_interruptible/3",
+  "from": "crates/sumi-script/tests/limits.rs:expensive_builtins_are_interruptible",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "let s=''; for(;;){ s = JSON.parse(JSON.stringify({s})).s + 'x'; if (s.length > 1e12) break }",
+   "timeout_ms": 300,
+   "max_heap_mb": 512
+  }
+ },
+ {
+  "name": "script/limits/expensive_builtins_are_interruptible/4",
+  "from": "crates/sumi-script/tests/limits.rs:expensive_builtins_are_interruptible",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const re = /(a+)+$/; return re.test('a'.repeat(40)+'b')",
+   "timeout_ms": 300,
+   "max_heap_mb": 512
+  }
+ },
+ {
+  "name": "script/limits/expensive_builtins_are_interruptible/after",
+  "from": "crates/sumi-script/tests/limits.rs:expensive_builtins_are_interruptible",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "const a = []; for (let i = 0; i < 1e9; i++) a.push(i % 7); return a.length",
+     "timeout_ms": 300,
+     "max_heap_mb": 512
+    },
+    {
+     "expect": "fail"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return 3"
+  }
+ },
+ {
+  "name": "script/limits/allocation_bomb_is_resource_limit_and_engine_reusable/1",
+  "from": "crates/sumi-script/tests/limits.rs:allocation_bomb_is_resource_limit_and_engine_reusable",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const a = []; while (true) a.push('x'.repeat(1 << 20));",
+   "max_heap_mb": 64
+  }
+ },
+ {
+  "name": "script/limits/allocation_bomb_is_resource_limit_and_engine_reusable/1-after",
+  "from": "crates/sumi-script/tests/limits.rs:allocation_bomb_is_resource_limit_and_engine_reusable",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "const a = []; while (true) a.push('x'.repeat(1 << 20));",
+     "max_heap_mb": 64
+    },
+    {
+     "expect": "fail"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const a = new Array(1000).fill(1); return a.length"
+  }
+ },
+ {
+  "name": "script/limits/allocation_bomb_is_resource_limit_and_engine_reusable/2",
+  "from": "crates/sumi-script/tests/limits.rs:allocation_bomb_is_resource_limit_and_engine_reusable",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const a = []; while (true) a.push(new Array(1e6).fill(1));",
+   "max_heap_mb": 64
+  }
+ },
+ {
+  "name": "script/limits/allocation_bomb_is_resource_limit_and_engine_reusable/2-after",
+  "from": "crates/sumi-script/tests/limits.rs:allocation_bomb_is_resource_limit_and_engine_reusable",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "const a = []; while (true) a.push(new Array(1e6).fill(1));",
+     "max_heap_mb": 64
+    },
+    {
+     "expect": "fail"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const a = new Array(1000).fill(1); return a.length"
+  }
+ },
+ {
+  "name": "script/limits/allocation_bomb_is_resource_limit_and_engine_reusable/3",
+  "from": "crates/sumi-script/tests/limits.rs:allocation_bomb_is_resource_limit_and_engine_reusable",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "let s = 'x'; while (true) s = s + s;",
+   "max_heap_mb": 64
+  }
+ },
+ {
+  "name": "script/limits/allocation_bomb_is_resource_limit_and_engine_reusable/3-after",
+  "from": "crates/sumi-script/tests/limits.rs:allocation_bomb_is_resource_limit_and_engine_reusable",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "let s = 'x'; while (true) s = s + s;",
+     "max_heap_mb": 64
+    },
+    {
+     "expect": "fail"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const a = new Array(1000).fill(1); return a.length"
+  }
+ },
+ {
+  "name": "script/limits/allocation_bomb_is_resource_limit_and_engine_reusable/4",
+  "from": "crates/sumi-script/tests/limits.rs:allocation_bomb_is_resource_limit_and_engine_reusable",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const b = []; while (true) b.push(new ArrayBuffer(1 << 24));",
+   "max_heap_mb": 64
+  }
+ },
+ {
+  "name": "script/limits/allocation_bomb_is_resource_limit_and_engine_reusable/4-after",
+  "from": "crates/sumi-script/tests/limits.rs:allocation_bomb_is_resource_limit_and_engine_reusable",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "const b = []; while (true) b.push(new ArrayBuffer(1 << 24));",
+     "max_heap_mb": 64
+    },
+    {
+     "expect": "fail"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const a = new Array(1000).fill(1); return a.length"
+  }
+ },
+ {
+  "name": "script/limits/allocation_bomb_is_resource_limit_and_engine_reusable/5",
+  "from": "crates/sumi-script/tests/limits.rs:allocation_bomb_is_resource_limit_and_engine_reusable",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const m = new Map(); for (let i = 0; ; i++) m.set(i, {i});",
+   "max_heap_mb": 64
+  }
+ },
+ {
+  "name": "script/limits/allocation_bomb_is_resource_limit_and_engine_reusable/5-after",
+  "from": "crates/sumi-script/tests/limits.rs:allocation_bomb_is_resource_limit_and_engine_reusable",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "const m = new Map(); for (let i = 0; ; i++) m.set(i, {i});",
+     "max_heap_mb": 64
+    },
+    {
+     "expect": "fail"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const a = new Array(1000).fill(1); return a.length"
+  }
+ },
+ {
+  "name": "script/limits/allocation_bomb_is_resource_limit_and_engine_reusable/6",
+  "from": "crates/sumi-script/tests/limits.rs:allocation_bomb_is_resource_limit_and_engine_reusable",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return 'x'.repeat(1 << 30)",
+   "max_heap_mb": 64
+  }
+ },
+ {
+  "name": "script/limits/allocation_bomb_is_resource_limit_and_engine_reusable/6-after",
+  "from": "crates/sumi-script/tests/limits.rs:allocation_bomb_is_resource_limit_and_engine_reusable",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "return 'x'.repeat(1 << 30)",
+     "max_heap_mb": 64
+    },
+    {
+     "expect": "fail"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const a = new Array(1000).fill(1); return a.length"
+  }
+ },
+ {
+  "name": "script/limits/allocation_bomb_is_resource_limit_and_engine_reusable/7",
+  "from": "crates/sumi-script/tests/limits.rs:allocation_bomb_is_resource_limit_and_engine_reusable",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return new Array(1e9).fill(0).length",
+   "max_heap_mb": 64
+  }
+ },
+ {
+  "name": "script/limits/allocation_bomb_is_resource_limit_and_engine_reusable/7-after",
+  "from": "crates/sumi-script/tests/limits.rs:allocation_bomb_is_resource_limit_and_engine_reusable",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "return new Array(1e9).fill(0).length",
+     "max_heap_mb": 64
+    },
+    {
+     "expect": "fail"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const a = new Array(1000).fill(1); return a.length"
+  }
+ },
+ {
+  "name": "script/limits/caught_oom_cannot_corrupt_later_runs/1",
+  "from": "crates/sumi-script/tests/limits.rs:caught_oom_cannot_corrupt_later_runs",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const a = []; try { while (true) a.push('x'.repeat(1 << 20)) } catch (x) { a.length = 0 } return 'survived'",
+   "max_heap_mb": 64
+  }
+ },
+ {
+  "name": "script/limits/caught_oom_cannot_corrupt_later_runs/after",
+  "from": "crates/sumi-script/tests/limits.rs:caught_oom_cannot_corrupt_later_runs",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "const a = []; try { while (true) a.push('x'.repeat(1 << 20)) } catch (x) { a.length = 0 } return 'survived'",
+     "max_heap_mb": 64
+    },
+    {
+     "expect": "fail"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return 7"
+  }
+ },
+ {
+  "name": "script/limits/heap_limit_is_per_run/1",
+  "from": "crates/sumi-script/tests/limits.rs:heap_limit_is_per_run",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const a = new Array(3e6).fill(1.5); return a.length",
+   "max_heap_mb": 16
+  }
+ },
+ {
+  "name": "script/limits/heap_limit_is_per_run/2",
+  "from": "crates/sumi-script/tests/limits.rs:heap_limit_is_per_run",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "const a = new Array(3e6).fill(1.5); return a.length",
+     "max_heap_mb": 16
+    },
+    {
+     "expect": "fail"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const a = new Array(3e6).fill(1.5); return a.length",
+   "max_heap_mb": 512
+  }
+ },
+ {
+  "name": "script/limits/deep_recursion_is_an_error_not_a_crash/1",
+  "from": "crates/sumi-script/tests/limits.rs:deep_recursion_is_an_error_not_a_crash",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "function f(n){ return f(n+1) + 1 } return f(0)"
+  }
+ },
+ {
+  "name": "script/limits/deep_recursion_is_an_error_not_a_crash/2",
+  "from": "crates/sumi-script/tests/limits.rs:deep_recursion_is_an_error_not_a_crash",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "let o = {}; for (let i = 0; i < 1e6; i++) o = {o}; return o"
+  }
+ },
+ {
+  "name": "script/limits/deep_recursion_is_an_error_not_a_crash/after",
+  "from": "crates/sumi-script/tests/limits.rs:deep_recursion_is_an_error_not_a_crash",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "function f(n){ return f(n+1) + 1 } return f(0)"
+    },
+    {
+     "expect": "fail"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "let o = {}; for (let i = 0; i < 1e6; i++) o = {o}; return o"
+    },
+    {
+     "expect": "fail"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return 1"
+  }
+ },
+ {
+  "name": "script/limits/dynamic_code_has_no_extra_power/1",
+  "from": "crates/sumi-script/tests/limits.rs:dynamic_code_has_no_extra_power",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const F = (function(){}).constructor; const g = new F('return this')(); const c = [].constructor.constructor('return typeof process + typeof require + typeof fetch + typeof Deno')(); return [eval('typeof std'), c, typeof g.process]"
+  }
+ },
+ {
+  "name": "script/limits/no_timers_or_event_loop_escape/1",
+  "from": "crates/sumi-script/tests/limits.rs:no_timers_or_event_loop_escape",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "let done = false; queueMicrotask(() => { done = true }); await null; return done"
+  }
+ },
+ {
+  "name": "script/limits/no_timers_or_event_loop_escape/2",
+  "from": "crates/sumi-script/tests/limits.rs:no_timers_or_event_loop_escape",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return typeof setTimeout + typeof setImmediate + typeof setInterval + typeof clearTimeout"
+  }
+ },
+ {
+  "name": "script/limits/built_ins_that_never_come_up_for_air_end_in_time_too/1",
+  "from": "crates/sumi-script/tests/limits.rs:built_ins_that_never_come_up_for_air_end_in_time_too",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "let t = [1]; for (let i = 0; i < 40; i++) t = [t, t]; return JSON.stringify(t).length",
+   "timeout_ms": 1000,
+   "max_heap_mb": 512
+  }
+ },
+ {
+  "name": "script/limits/built_ins_that_never_come_up_for_air_end_in_time_too/1-after",
+  "from": "crates/sumi-script/tests/limits.rs:built_ins_that_never_come_up_for_air_end_in_time_too",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "let t = [1]; for (let i = 0; i < 40; i++) t = [t, t]; return JSON.stringify(t).length",
+     "timeout_ms": 1000,
+     "max_heap_mb": 512
+    },
+    {
+     "expect": "fail"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return JSON.stringify([1, {a: 2}])"
+  }
+ },
+ {
+  "name": "script/limits/built_ins_that_never_come_up_for_air_end_in_time_too/2",
+  "from": "crates/sumi-script/tests/limits.rs:built_ins_that_never_come_up_for_air_end_in_time_too",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "let t = [1]; for (let i = 0; i < 40; i++) t = [t, t]; return t",
+   "timeout_ms": 1000,
+   "max_heap_mb": 512
+  }
+ },
+ {
+  "name": "script/limits/built_ins_that_never_come_up_for_air_end_in_time_too/2-after",
+  "from": "crates/sumi-script/tests/limits.rs:built_ins_that_never_come_up_for_air_end_in_time_too",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "let t = [1]; for (let i = 0; i < 40; i++) t = [t, t]; return t",
+     "timeout_ms": 1000,
+     "max_heap_mb": 512
+    },
+    {
+     "expect": "fail"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return JSON.stringify([1, {a: 2}])"
+  }
+ },
+ {
+  "name": "script/limits/built_ins_that_never_come_up_for_air_end_in_time_too/3",
+  "from": "crates/sumi-script/tests/limits.rs:built_ins_that_never_come_up_for_air_end_in_time_too",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "let t = [1]; for (let i = 0; i < 40; i++) t = [t, t]; return t.flat(Infinity).length",
+   "timeout_ms": 1000,
+   "max_heap_mb": 512
+  }
+ },
+ {
+  "name": "script/limits/built_ins_that_never_come_up_for_air_end_in_time_too/3-after",
+  "from": "crates/sumi-script/tests/limits.rs:built_ins_that_never_come_up_for_air_end_in_time_too",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "let t = [1]; for (let i = 0; i < 40; i++) t = [t, t]; return t.flat(Infinity).length",
+     "timeout_ms": 1000,
+     "max_heap_mb": 512
+    },
+    {
+     "expect": "fail"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return JSON.stringify([1, {a: 2}])"
+  }
+ },
+ {
+  "name": "script/limits/built_ins_that_never_come_up_for_air_end_in_time_too/4",
+  "from": "crates/sumi-script/tests/limits.rs:built_ins_that_never_come_up_for_air_end_in_time_too",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "let t = [1]; for (let i = 0; i < 40; i++) t = [t, t]; return String(t)",
+   "timeout_ms": 1000,
+   "max_heap_mb": 512
+  }
+ },
+ {
+  "name": "script/limits/built_ins_that_never_come_up_for_air_end_in_time_too/4-after",
+  "from": "crates/sumi-script/tests/limits.rs:built_ins_that_never_come_up_for_air_end_in_time_too",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "let t = [1]; for (let i = 0; i < 40; i++) t = [t, t]; return String(t)",
+     "timeout_ms": 1000,
+     "max_heap_mb": 512
+    },
+    {
+     "expect": "fail"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return JSON.stringify([1, {a: 2}])"
+  }
+ },
+ {
+  "name": "script/limits/built_ins_that_never_come_up_for_air_end_in_time_too/5",
+  "from": "crates/sumi-script/tests/limits.rs:built_ins_that_never_come_up_for_air_end_in_time_too",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "let t = [1]; for (let i = 0; i < 40; i++) t = [t, t]; try { JSON.stringify(t) } catch {} return 'went on'",
+   "timeout_ms": 1000,
+   "max_heap_mb": 512
+  }
+ },
+ {
+  "name": "script/limits/built_ins_that_never_come_up_for_air_end_in_time_too/5-after",
+  "from": "crates/sumi-script/tests/limits.rs:built_ins_that_never_come_up_for_air_end_in_time_too",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "let t = [1]; for (let i = 0; i < 40; i++) t = [t, t]; try { JSON.stringify(t) } catch {} return 'went on'",
+     "timeout_ms": 1000,
+     "max_heap_mb": 512
+    },
+    {
+     "expect": "fail"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return JSON.stringify([1, {a: 2}])"
+  }
+ },
+ {
+  "name": "script/limits/built_ins_that_never_come_up_for_air_end_in_time_too/6",
+  "from": "crates/sumi-script/tests/limits.rs:built_ins_that_never_come_up_for_air_end_in_time_too",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "let t = [1]; for (let i = 0; i < 40; i++) t = [t, t]; for (;;) try { JSON.stringify(t) } catch {}",
+   "timeout_ms": 1000,
+   "max_heap_mb": 512
+  }
+ },
+ {
+  "name": "script/limits/built_ins_that_never_come_up_for_air_end_in_time_too/6-after",
+  "from": "crates/sumi-script/tests/limits.rs:built_ins_that_never_come_up_for_air_end_in_time_too",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "let t = [1]; for (let i = 0; i < 40; i++) t = [t, t]; for (;;) try { JSON.stringify(t) } catch {}",
+     "timeout_ms": 1000,
+     "max_heap_mb": 512
+    },
+    {
+     "expect": "fail"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return JSON.stringify([1, {a: 2}])"
+  }
+ },
+ {
+  "name": "script/limits/built_ins_that_never_come_up_for_air_end_in_time_too/7",
+  "from": "crates/sumi-script/tests/limits.rs:built_ins_that_never_come_up_for_air_end_in_time_too",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "let t = [1]; for (let i = 0; i < 40; i++) t = [t, t]; return 'x'.repeat(1e8).split('').map(String).sort().reverse().join(',').length",
+   "timeout_ms": 1000,
+   "max_heap_mb": 512
+  }
+ },
+ {
+  "name": "script/limits/built_ins_that_never_come_up_for_air_end_in_time_too/7-after",
+  "from": "crates/sumi-script/tests/limits.rs:built_ins_that_never_come_up_for_air_end_in_time_too",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "let t = [1]; for (let i = 0; i < 40; i++) t = [t, t]; return 'x'.repeat(1e8).split('').map(String).sort().reverse().join(',').length",
+     "timeout_ms": 1000,
+     "max_heap_mb": 512
+    },
+    {
+     "expect": "fail"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return JSON.stringify([1, {a: 2}])"
+  }
+ },
+ {
+  "name": "script/limits/built_ins_that_never_come_up_for_air_end_in_time_too/8",
+  "from": "crates/sumi-script/tests/limits.rs:built_ins_that_never_come_up_for_air_end_in_time_too",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "let t = [1]; for (let i = 0; i < 40; i++) t = [t, t]; return new Array(4294967295).indexOf(1)",
+   "timeout_ms": 1000,
+   "max_heap_mb": 512
+  }
+ },
+ {
+  "name": "script/limits/built_ins_that_never_come_up_for_air_end_in_time_too/8-after",
+  "from": "crates/sumi-script/tests/limits.rs:built_ins_that_never_come_up_for_air_end_in_time_too",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "let t = [1]; for (let i = 0; i < 40; i++) t = [t, t]; return new Array(4294967295).indexOf(1)",
+     "timeout_ms": 1000,
+     "max_heap_mb": 512
+    },
+    {
+     "expect": "fail"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return JSON.stringify([1, {a: 2}])"
+  }
+ },
+ {
+  "name": "script/limits/built_ins_that_never_come_up_for_air_end_in_time_too/9",
+  "from": "crates/sumi-script/tests/limits.rs:built_ins_that_never_come_up_for_air_end_in_time_too",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "let t = [1]; for (let i = 0; i < 40; i++) t = [t, t]; return JSON.parse('[' + '[1],'.repeat(5e7) + '1]').length",
+   "timeout_ms": 1000,
+   "max_heap_mb": 512
+  }
+ },
+ {
+  "name": "script/limits/built_ins_that_never_come_up_for_air_end_in_time_too/9-after",
+  "from": "crates/sumi-script/tests/limits.rs:built_ins_that_never_come_up_for_air_end_in_time_too",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "let t = [1]; for (let i = 0; i < 40; i++) t = [t, t]; return JSON.parse('[' + '[1],'.repeat(5e7) + '1]').length",
+     "timeout_ms": 1000,
+     "max_heap_mb": 512
+    },
+    {
+     "expect": "fail"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return JSON.stringify([1, {a: 2}])"
+  }
+ },
+ {
+  "name": "script/limits/a_result_too_large_for_the_heap_says_so/1",
+  "from": "crates/sumi-script/tests/limits.rs:a_result_too_large_for_the_heap_says_so",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const s = 'x'.repeat(1 << 20); return Array(2000).fill(s)",
+   "max_heap_mb": 128
+  }
+ },
+ {
+  "name": "script/limits/a_result_too_large_for_the_heap_says_so/2",
+  "from": "crates/sumi-script/tests/limits.rs:a_result_too_large_for_the_heap_says_so",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const a = []; for (;;) a.push('x'.repeat(1000) + a.length)",
+   "max_heap_mb": 128
+  }
+ },
+ {
+  "name": "script/limits/a_result_too_large_for_the_heap_says_so/3",
+  "from": "crates/sumi-script/tests/limits.rs:a_result_too_large_for_the_heap_says_so",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "throw null"
+  }
+ },
+ {
+  "name": "script/limits/a_result_too_large_for_the_heap_says_so/4",
+  "from": "crates/sumi-script/tests/limits.rs:a_result_too_large_for_the_heap_says_so",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "throw {}"
+  }
+ },
+ {
+  "name": "script/limits/plus_equals_200_byte_chunks_to_2mb",
+  "from": "temporary strings and objects under the default heap limit, collected as they are dropped (Psychoscript patches 0006, 0007 and 0009)",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const c = 'x'.repeat(199) + '\\n';\nlet s = '';\nwhile (s.length < 2097152) s += c;\nreturn s.length"
+  }
+ },
+ {
+  "name": "script/limits/plus_equals_200_byte_chunks_to_8mb",
+  "from": "temporary strings and objects under the default heap limit, collected as they are dropped (Psychoscript patches 0006, 0007 and 0009)",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const c = 'x'.repeat(199) + '\\n';\nlet s = '';\nwhile (s.length < 8388608) s += c;\nreturn s.length"
+  }
+ },
+ {
+  "name": "script/limits/plus_equals_beyond_ascii_to_2mb",
+  "from": "temporary strings and objects under the default heap limit, collected as they are dropped (Psychoscript patches 0006, 0007 and 0009)",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "let s = '';\nfor (let i = 0; i < 500; i++) s += String.fromCharCode(0xe0 + i % 16) + 'y'.repeat(4000);\nreturn [s.length, s.charCodeAt(4001), s.slice(-3)]"
+  }
+ },
+ {
+  "name": "script/limits/join_200_byte_chunks_to_8mb",
+  "from": "temporary strings and objects under the default heap limit, collected as they are dropped (Psychoscript patches 0006, 0007 and 0009)",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const c = 'x'.repeat(199) + '\\n';\nconst a = [];\nlet n = 0;\nwhile (n < 8388608) { a.push(c); n += 200 }\nreturn a.join('').length"
+  }
+ },
+ {
+  "name": "script/limits/json_stringify_of_a_1kb_object_100k_times",
+  "from": "temporary strings and objects under the default heap limit, collected as they are dropped (Psychoscript patches 0006, 0007 and 0009)",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const o = {};\nfor (let i = 0; i < 40; i++) o['key' + i] = 'value-' + 'v'.repeat(12) + i;\nlet t = 0;\nfor (let i = 0; i < 1e5; i++) t += JSON.stringify(o).length;\nreturn [JSON.stringify(o).length, t]"
+  }
+ },
+ {
+  "name": "script/limits/two_hundred_temporary_1mb_strings",
+  "from": "temporary strings and objects under the default heap limit, collected as they are dropped (Psychoscript patches 0006, 0007 and 0009)",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "let n = 0;\nfor (let i = 0; i < 200; i++) { const s = String.fromCharCode(65 + i % 26) + 'y'.repeat(1048575); n += s.length }\nreturn n"
+  }
+ },
+ {
+  "name": "script/limits/five_million_temporary_objects",
+  "from": "temporary strings and objects under the default heap limit, collected as they are dropped (Psychoscript patches 0006, 0007 and 0009)",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "let n = 0;\nfor (let i = 0; i < 5e6; i++) { const o = {i, s: 'x' + i}; n += o.s.length }\nreturn n"
+  }
+ },
+ {
+  "name": "script/limits/doubling_16m_and_dropping_meets_the_timeout",
+  "from": "temporary strings and objects under the default heap limit, collected as they are dropped (Psychoscript patches 0006, 0007 and 0009)",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const s = 'x'.repeat(2 ** 23);\nlet t;\nfor (;;) t = s + s",
+   "timeout_ms": 10000
+  }
+ },
+ {
+  "name": "script/limits/literals_beyond_ascii_survive_40_dropped_8mb_strings",
+  "from": "temporary strings and objects under the default heap limit, collected as they are dropped (Psychoscript patches 0006, 0007 and 0009)",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const s = 'x'.repeat(2 ** 22);\nlet t;\nfor (let i = 0; i < 40; i++) t = s + s;\nreturn ['héllo 😀', 'sumı ✓', t.length]"
+  }
+ }
+]

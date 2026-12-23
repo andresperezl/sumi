@@ -1,0 +1,29 @@
+{
+ "#why": "DIFFERENCES.md \"A session answers while a round runs\": session.ping adds busy while a round runs",
+ ".result.out.result": {
+  "type": "object",
+  "properties": {
+   "pong": {
+    "type": "boolean",
+    "description": ""
+   },
+   "protocol": {
+    "type": "integer",
+    "description": ""
+   },
+   "build": {
+    "type": "string",
+    "description": ""
+   },
+   "busy": {
+    "type": "object",
+    "description": "While a round runs: {cmd, ms}, the command and how long it has run; absent when idle"
+   }
+  },
+  "required": [
+   "pong",
+   "protocol",
+   "build"
+  ]
+ }
+}

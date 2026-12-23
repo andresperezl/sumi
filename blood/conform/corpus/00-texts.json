@@ -1,0 +1,1669 @@
+[
+ {
+  "name": "texts/help",
+  "from": "sumi --help",
+  "argv": [
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/guide",
+  "from": "sumi guide",
+  "argv": [
+   "guide"
+  ]
+ },
+ {
+  "name": "texts/describe-errors",
+  "from": "sumi describe --errors",
+  "argv": [
+   "describe",
+   "--errors"
+  ]
+ },
+ {
+  "name": "texts/guide-nosuch",
+  "from": "guide error",
+  "argv": [
+   "guide",
+   "nosuch"
+  ]
+ },
+ {
+  "name": "texts/guide/Model",
+  "from": "sumi guide TOPIC",
+  "argv": [
+   "guide",
+   "Model"
+  ]
+ },
+ {
+  "name": "texts/guide/Sessions",
+  "from": "sumi guide TOPIC",
+  "argv": [
+   "guide",
+   "Sessions"
+  ]
+ },
+ {
+  "name": "texts/guide/Scripts",
+  "from": "sumi guide TOPIC",
+  "argv": [
+   "guide",
+   "Scripts"
+  ]
+ },
+ {
+  "name": "texts/guide/GIMP",
+  "from": "sumi guide TOPIC",
+  "argv": [
+   "guide",
+   "GIMP"
+  ]
+ },
+ {
+  "name": "texts/guide/Inkscape",
+  "from": "sumi guide TOPIC",
+  "argv": [
+   "guide",
+   "Inkscape"
+  ]
+ },
+ {
+  "name": "texts/guide/Snapshots and undo",
+  "from": "sumi guide TOPIC",
+  "argv": [
+   "guide",
+   "Snapshots and undo"
+  ]
+ },
+ {
+  "name": "texts/guide/Previews",
+  "from": "sumi guide TOPIC",
+  "argv": [
+   "guide",
+   "Previews"
+  ]
+ },
+ {
+  "name": "texts/guide/Memory",
+  "from": "sumi guide TOPIC",
+  "argv": [
+   "guide",
+   "Memory"
+  ]
+ },
+ {
+  "name": "texts/guide/Errors",
+  "from": "sumi guide TOPIC",
+  "argv": [
+   "guide",
+   "Errors"
+  ]
+ },
+ {
+  "name": "texts/guide/Containment",
+  "from": "sumi guide TOPIC",
+  "argv": [
+   "guide",
+   "Containment"
+  ]
+ },
+ {
+  "name": "texts/describe/inkscape.action.run",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "inkscape.action.run",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/inkscape.action.run",
+  "from": "sumi CMD --help",
+  "argv": [
+   "inkscape.action.run",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/inkscape.action.list",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "inkscape.action.list",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/inkscape.action.list",
+  "from": "sumi CMD --help",
+  "argv": [
+   "inkscape.action.list",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.color.adjust",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.color.adjust",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.color.adjust",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.color.adjust",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.color.levels",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.color.levels",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.color.levels",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.color.levels",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.color.curves",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.color.curves",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.color.curves",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.color.curves",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.color.desaturate",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.color.desaturate",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.color.desaturate",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.color.desaturate",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.color.invert",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.color.invert",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.color.invert",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.color.invert",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/doc.export",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "doc.export",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/doc.export",
+  "from": "sumi CMD --help",
+  "argv": [
+   "doc.export",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/doc.inspect",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "doc.inspect",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/doc.inspect",
+  "from": "sumi CMD --help",
+  "argv": [
+   "doc.inspect",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.brush.list",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.brush.list",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.brush.list",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.brush.list",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.draw.fill",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.draw.fill",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.draw.fill",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.draw.fill",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.draw.clear",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.draw.clear",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.draw.clear",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.draw.clear",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.draw.gradient",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.draw.gradient",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.draw.gradient",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.draw.gradient",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.draw.stroke_selection",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.draw.stroke_selection",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.draw.stroke_selection",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.draw.stroke_selection",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.draw.paint",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.draw.paint",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.draw.paint",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.draw.paint",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.draw.clone",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.draw.clone",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.draw.clone",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.draw.clone",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.filter.apply",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.filter.apply",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.filter.apply",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.filter.apply",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.filter.list",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.filter.list",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.filter.list",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.filter.list",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.filter.describe",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.filter.describe",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.filter.describe",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.filter.describe",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/inkscape.query",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "inkscape.query",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/inkscape.query",
+  "from": "sumi CMD --help",
+  "argv": [
+   "inkscape.query",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/inkscape.path.boolean",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "inkscape.path.boolean",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/inkscape.path.boolean",
+  "from": "sumi CMD --help",
+  "argv": [
+   "inkscape.path.boolean",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/inkscape.path.break_apart",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "inkscape.path.break_apart",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/inkscape.path.break_apart",
+  "from": "sumi CMD --help",
+  "argv": [
+   "inkscape.path.break_apart",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/inkscape.path.simplify",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "inkscape.path.simplify",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/inkscape.path.simplify",
+  "from": "sumi CMD --help",
+  "argv": [
+   "inkscape.path.simplify",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/inkscape.path.stroke_to_path",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "inkscape.path.stroke_to_path",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/inkscape.path.stroke_to_path",
+  "from": "sumi CMD --help",
+  "argv": [
+   "inkscape.path.stroke_to_path",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/inkscape.object.to_path",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "inkscape.object.to_path",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/inkscape.object.to_path",
+  "from": "sumi CMD --help",
+  "argv": [
+   "inkscape.object.to_path",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/inkscape.object.align",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "inkscape.object.align",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/inkscape.object.align",
+  "from": "sumi CMD --help",
+  "argv": [
+   "inkscape.object.align",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/inkscape.object.distribute",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "inkscape.object.distribute",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/inkscape.object.distribute",
+  "from": "sumi CMD --help",
+  "argv": [
+   "inkscape.object.distribute",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/inkscape.trace",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "inkscape.trace",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/inkscape.trace",
+  "from": "sumi CMD --help",
+  "argv": [
+   "inkscape.trace",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/image.stats",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "image.stats",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/image.stats",
+  "from": "sumi CMD --help",
+  "argv": [
+   "image.stats",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/image.compare",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "image.compare",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/image.compare",
+  "from": "sumi CMD --help",
+  "argv": [
+   "image.compare",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.image.resize_canvas",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.image.resize_canvas",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.image.resize_canvas",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.image.resize_canvas",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.image.scale",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.image.scale",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.image.scale",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.image.scale",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.image.crop",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.image.crop",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.image.crop",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.image.crop",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.image.flip",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.image.flip",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.image.flip",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.image.flip",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.image.rotate",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.image.rotate",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.image.rotate",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.image.rotate",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.image.flatten",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.image.flatten",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.image.flatten",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.image.flatten",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.image.convert",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.image.convert",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.image.convert",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.image.convert",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.layer.new",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.layer.new",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.layer.new",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.layer.new",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.layer.new_group",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.layer.new_group",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.layer.new_group",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.layer.new_group",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.layer.from_file",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.layer.from_file",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.layer.from_file",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.layer.from_file",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.layer.set",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.layer.set",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.layer.set",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.layer.set",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.layer.duplicate",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.layer.duplicate",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.layer.duplicate",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.layer.duplicate",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.layer.delete",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.layer.delete",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.layer.delete",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.layer.delete",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.layer.move",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.layer.move",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.layer.move",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.layer.move",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.layer.merge_down",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.layer.merge_down",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.layer.merge_down",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.layer.merge_down",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.layer.scale",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.layer.scale",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.layer.scale",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.layer.scale",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.layer.resize",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.layer.resize",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.layer.resize",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.layer.resize",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.layer.offset",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.layer.offset",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.layer.offset",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.layer.offset",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.layer.transform",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.layer.transform",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.layer.transform",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.layer.transform",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.layer.mask",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.layer.mask",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.layer.mask",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.layer.mask",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.path.new",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.path.new",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.path.new",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.path.new",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.path.delete",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.path.delete",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.path.delete",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.path.delete",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.path.stroke",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.path.stroke",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.path.stroke",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.path.stroke",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.pdb.search",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.pdb.search",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.pdb.search",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.pdb.search",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.pdb.describe",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.pdb.describe",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.pdb.describe",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.pdb.describe",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.pdb.run",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.pdb.run",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.pdb.run",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.pdb.run",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.pixels.read",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.pixels.read",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.pixels.read",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.pixels.read",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.pixels.write",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.pixels.write",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.pixels.write",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.pixels.write",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.pixels.sample",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.pixels.sample",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.pixels.sample",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.pixels.sample",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.pixels.histogram",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.pixels.histogram",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.pixels.histogram",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.pixels.histogram",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/render.preview",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "render.preview",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/render.preview",
+  "from": "sumi CMD --help",
+  "argv": [
+   "render.preview",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/script.run",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "script.run",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/script.run",
+  "from": "sumi CMD --help",
+  "argv": [
+   "script.run",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.select.rect",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.select.rect",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.select.rect",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.select.rect",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.select.ellipse",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.select.ellipse",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.select.ellipse",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.select.ellipse",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.select.polygon",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.select.polygon",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.select.polygon",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.select.polygon",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.select.by_color",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.select.by_color",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.select.by_color",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.select.by_color",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.select.fuzzy",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.select.fuzzy",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.select.fuzzy",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.select.fuzzy",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.select.alpha",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.select.alpha",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.select.alpha",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.select.alpha",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.select.set",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.select.set",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.select.set",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.select.set",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.select.modify",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.select.modify",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.select.modify",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.select.modify",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.select.from_path",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.select.from_path",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.select.from_path",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.select.from_path",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.select.bounds",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.select.bounds",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.select.bounds",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.select.bounds",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/session.new",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "session.new",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/session.new",
+  "from": "sumi CMD --help",
+  "argv": [
+   "session.new",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/session.open",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "session.open",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/session.open",
+  "from": "sumi CMD --help",
+  "argv": [
+   "session.open",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/session.info",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "session.info",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/session.info",
+  "from": "sumi CMD --help",
+  "argv": [
+   "session.info",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/session.save",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "session.save",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/session.save",
+  "from": "sumi CMD --help",
+  "argv": [
+   "session.save",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/session.close",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "session.close",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/session.close",
+  "from": "sumi CMD --help",
+  "argv": [
+   "session.close",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/session.cancel",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "session.cancel",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/session.cancel",
+  "from": "sumi CMD --help",
+  "argv": [
+   "session.cancel",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/session.ping",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "session.ping",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/session.ping",
+  "from": "sumi CMD --help",
+  "argv": [
+   "session.ping",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/snapshot.save",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "snapshot.save",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/snapshot.save",
+  "from": "sumi CMD --help",
+  "argv": [
+   "snapshot.save",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/snapshot.restore",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "snapshot.restore",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/snapshot.restore",
+  "from": "sumi CMD --help",
+  "argv": [
+   "snapshot.restore",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/snapshot.list",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "snapshot.list",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/snapshot.list",
+  "from": "sumi CMD --help",
+  "argv": [
+   "snapshot.list",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/snapshot.delete",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "snapshot.delete",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/snapshot.delete",
+  "from": "sumi CMD --help",
+  "argv": [
+   "snapshot.delete",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/snapshot.undo",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "snapshot.undo",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/snapshot.undo",
+  "from": "sumi CMD --help",
+  "argv": [
+   "snapshot.undo",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.text.new",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.text.new",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.text.new",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.text.new",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.text.set",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.text.set",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.text.set",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.text.set",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/gimp.font.list",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "gimp.font.list",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/gimp.font.list",
+  "from": "sumi CMD --help",
+  "argv": [
+   "gimp.font.list",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/inkscape.text.measure",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "inkscape.text.measure",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/inkscape.text.measure",
+  "from": "sumi CMD --help",
+  "argv": [
+   "inkscape.text.measure",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/describe/inkscape.font.list",
+  "from": "sumi describe CMD --full",
+  "argv": [
+   "describe",
+   "inkscape.font.list",
+   "--full"
+  ]
+ },
+ {
+  "name": "texts/help/inkscape.font.list",
+  "from": "sumi CMD --help",
+  "argv": [
+   "inkscape.font.list",
+   "--help"
+  ]
+ },
+ {
+  "name": "texts/search/layer",
+  "from": "sumi search",
+  "argv": [
+   "search",
+   "layer"
+  ]
+ },
+ {
+  "name": "texts/search/export png",
+  "from": "sumi search",
+  "argv": [
+   "search",
+   "export",
+   "png"
+  ]
+ },
+ {
+  "name": "texts/search/text on a path",
+  "from": "sumi search",
+  "argv": [
+   "search",
+   "text",
+   "on",
+   "a",
+   "path"
+  ]
+ },
+ {
+  "name": "texts/search/undo",
+  "from": "sumi search",
+  "argv": [
+   "search",
+   "undo"
+  ]
+ },
+ {
+  "name": "texts/search/memory",
+  "from": "sumi search",
+  "argv": [
+   "search",
+   "memory"
+  ]
+ }
+]

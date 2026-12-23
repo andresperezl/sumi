@@ -1,0 +1,1 @@
+{"name":"texts/help/gimp.pixels.sample","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.pixels.sample x:num y:num layer?:str radius=0 -> {color,rgba}\nSample the colour at a point\nMore: sumi describe gimp.pixels.sample --full; sumi guide\n"}}

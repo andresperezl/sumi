@@ -1,0 +1,1 @@
+{"name":"texts/help/gimp.path.new","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.path.new name:str d:str -> {path}\nCreate a path from SVG path data\ne.g. {\"name\":\"tri\",\"d\":\"M 10 10 L 90 10 L 50 80 Z\"}  (A triangle)\nMore: sumi describe gimp.path.new --full; sumi guide\n"}}

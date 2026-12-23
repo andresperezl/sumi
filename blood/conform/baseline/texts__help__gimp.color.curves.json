@@ -1,0 +1,1 @@
+{"name":"texts/help/gimp.color.curves","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.color.curves layer:str points:[[num]] channel=\"value\" -> {layer}\nCurves on one channel through control points (0-1)\nMore: sumi describe gimp.color.curves --full; sumi guide\n"}}

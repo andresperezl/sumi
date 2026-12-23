@@ -1,0 +1,1 @@
+{"name":"texts/help/gimp.font.list","from":"sumi CMD --help","result":{"exit":"0","text":"gimp.font.list query?:str limit=50 -> {fonts,total}\nList installed fonts\nMore: sumi describe gimp.font.list --full; sumi guide\n"}}

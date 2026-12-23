@@ -1,0 +1,75 @@
+{
+ "#why": "DIFFERENCES.md \"Built-ins are fixed, dynamic code is not available\"",
+ "": {
+  "name": "script/globals/user_globals_do_not_leak_between_runs_and_builtins_are_restored/1",
+  "from": "crates/sumi-script/tests/globals_and_commands.rs:user_globals_do_not_leak_between_runs_and_builtins_are_restored",
+  "setup": [
+   {
+    "exit": "0",
+    "out": {
+     "backend": "gimp",
+     "path": null,
+     "format": null,
+     "width": 16,
+     "height": 16,
+     "units": "px",
+     "resolution": 72,
+     "items": 1,
+     "extra": {
+      "base_type": "rgb",
+      "precision": "u8-non-linear"
+     }
+    }
+   },
+   {
+    "exit": "1",
+    "out": {
+     "ok": false,
+     "error": {
+      "code": "SCRIPT_ERROR",
+      "message": "TypeError: Cannot assign to constant 'JSON'.",
+      "fix_hint": "Fix the script using details.stack and details.logs; the document is unchanged.",
+      "retryable": false,
+      "details": {
+       "line": 1,
+       "stack": "TypeError: Cannot assign to constant 'JSON'.\n    at <anonymous> (<inline>:1:139)\n    at <inline>:1:8",
+       "logs": [],
+       "files_restored": [],
+       "rolled_back": true
+      }
+     }
+    },
+    "stderr": "error: SCRIPT_ERROR: TypeError: Cannot assign to constant 'JSON'.\nfix: Fix the script using details.stack and details.logs; the document is unchanged.\n"
+   }
+  ],
+  "result": {
+   "exit": "0",
+   "out": {
+    "result": [
+     "undefined",
+     "function",
+     "object",
+     "object"
+    ],
+    "logs": [],
+    "logs_truncated": false,
+    "round": 0,
+    "mutated": false,
+    "elapsed_ms": 4.708572,
+    "files_written": [],
+    "host_calls": 0,
+    "previews": [],
+    "memory": {
+     "session_bytes": 115560448,
+     "available_bytes": 3082050464,
+     "document_bytes": 768,
+     "undo_bytes": 0,
+     "snapshot_bytes": 0
+    }
+   }
+  },
+  "unexpected": [
+   "setup step 1 (script.run) failed with exit 1"
+  ]
+ }
+}

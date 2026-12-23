@@ -1,0 +1,198 @@
+[
+ {
+  "name": "mcp/initialize/plain",
+  "from": "crates/sumi-mcp/src/lib.rs:initialize",
+  "session": "m",
+  "argv": [
+   "mcp"
+  ],
+  "stdin": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"initialize\", \"params\": {\"protocolVersion\": \"2025-06-18\", \"capabilities\": {}, \"clientInfo\": {\"name\": \"conform\", \"version\": \"0\"}}}\n{\"jsonrpc\": \"2.0\", \"method\": \"notifications/initialized\"}\n{\"jsonrpc\": \"2.0\", \"id\": 2, \"method\": \"resources/list\"}\n"
+ },
+ {
+  "name": "mcp/initialize/card",
+  "from": "docs/live-card.md: Negotiation",
+  "session": "m",
+  "argv": [
+   "mcp"
+  ],
+  "stdin": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"initialize\", \"params\": {\"protocolVersion\": \"2025-06-18\", \"capabilities\": {\"extensions\": {\"io.modelcontextprotocol/ui\": {\"mimeTypes\": [\"text/html;profile=mcp-app\"]}}}, \"clientInfo\": {\"name\": \"conform\", \"version\": \"0\"}}}\n{\"jsonrpc\": \"2.0\", \"method\": \"notifications/initialized\"}\n"
+ },
+ {
+  "name": "mcp/tools/list",
+  "from": "crates/sumi-mcp/src/tools.rs:list",
+  "session": "m",
+  "argv": [
+   "mcp"
+  ],
+  "stdin": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"initialize\", \"params\": {\"protocolVersion\": \"2025-06-18\", \"capabilities\": {\"extensions\": {\"io.modelcontextprotocol/ui\": {\"mimeTypes\": [\"text/html;profile=mcp-app\"]}}}, \"clientInfo\": {\"name\": \"conform\", \"version\": \"0\"}}}\n{\"jsonrpc\": \"2.0\", \"method\": \"notifications/initialized\"}\n{\"jsonrpc\": \"2.0\", \"id\": 2, \"method\": \"tools/list\"}\n"
+ },
+ {
+  "name": "mcp/resources",
+  "from": "docs/live-card.md: resources/read",
+  "session": "m",
+  "argv": [
+   "mcp"
+  ],
+  "stdin": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"initialize\", \"params\": {\"protocolVersion\": \"2025-06-18\", \"capabilities\": {\"extensions\": {\"io.modelcontextprotocol/ui\": {\"mimeTypes\": [\"text/html;profile=mcp-app\"]}}}, \"clientInfo\": {\"name\": \"conform\", \"version\": \"0\"}}}\n{\"jsonrpc\": \"2.0\", \"method\": \"notifications/initialized\"}\n{\"jsonrpc\": \"2.0\", \"id\": 2, \"method\": \"resources/list\"}\n{\"jsonrpc\": \"2.0\", \"id\": 3, \"method\": \"resources/read\", \"params\": {\"uri\": \"ui://sumi/card.html\"}}\n"
+ },
+ {
+  "name": "mcp/tools/session_new",
+  "from": "crates/sumi-mcp/src/call.rs:call_tool",
+  "session": "m",
+  "argv": [
+   "mcp"
+  ],
+  "stdin": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"initialize\", \"params\": {\"protocolVersion\": \"2025-06-18\", \"capabilities\": {\"extensions\": {\"io.modelcontextprotocol/ui\": {\"mimeTypes\": [\"text/html;profile=mcp-app\"]}}}, \"clientInfo\": {\"name\": \"conform\", \"version\": \"0\"}}}\n{\"jsonrpc\": \"2.0\", \"method\": \"notifications/initialized\"}\n{\"jsonrpc\": \"2.0\", \"id\": 2, \"method\": \"tools/call\", \"params\": {\"name\": \"session_new\", \"arguments\": {\"backend\": \"gimp\", \"width\": 16, \"height\": 16}}}\n"
+ },
+ {
+  "name": "mcp/tools/script_run",
+  "from": "crates/sumi-mcp/src/call.rs:call_tool",
+  "session": "m",
+  "argv": [
+   "mcp"
+  ],
+  "stdin": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"initialize\", \"params\": {\"protocolVersion\": \"2025-06-18\", \"capabilities\": {\"extensions\": {\"io.modelcontextprotocol/ui\": {\"mimeTypes\": [\"text/html;profile=mcp-app\"]}}}, \"clientInfo\": {\"name\": \"conform\", \"version\": \"0\"}}}\n{\"jsonrpc\": \"2.0\", \"method\": \"notifications/initialized\"}\n{\"jsonrpc\": \"2.0\", \"id\": 2, \"method\": \"tools/call\", \"params\": {\"name\": \"script_run\", \"arguments\": {\"code\": \"gimp.draw.fill({layer: 'Background', color: '#3366cc'}); return 1\", \"post\": {\"preview\": {\"max_size\": 64}}}}}\n",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ]
+ },
+ {
+  "name": "mcp/tools/sumi_exec",
+  "from": "crates/sumi-mcp/src/call.rs:call_tool",
+  "session": "m",
+  "argv": [
+   "mcp"
+  ],
+  "stdin": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"initialize\", \"params\": {\"protocolVersion\": \"2025-06-18\", \"capabilities\": {\"extensions\": {\"io.modelcontextprotocol/ui\": {\"mimeTypes\": [\"text/html;profile=mcp-app\"]}}}, \"clientInfo\": {\"name\": \"conform\", \"version\": \"0\"}}}\n{\"jsonrpc\": \"2.0\", \"method\": \"notifications/initialized\"}\n{\"jsonrpc\": \"2.0\", \"id\": 2, \"method\": \"tools/call\", \"params\": {\"name\": \"sumi_exec\", \"arguments\": {\"command\": \"gimp.layer.new\", \"params\": {\"name\": \"top\"}}}}\n",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ]
+ },
+ {
+  "name": "mcp/tools/sumi_describe",
+  "from": "crates/sumi-mcp/src/call.rs:call_tool",
+  "session": "m",
+  "argv": [
+   "mcp"
+  ],
+  "stdin": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"initialize\", \"params\": {\"protocolVersion\": \"2025-06-18\", \"capabilities\": {\"extensions\": {\"io.modelcontextprotocol/ui\": {\"mimeTypes\": [\"text/html;profile=mcp-app\"]}}}, \"clientInfo\": {\"name\": \"conform\", \"version\": \"0\"}}}\n{\"jsonrpc\": \"2.0\", \"method\": \"notifications/initialized\"}\n{\"jsonrpc\": \"2.0\", \"id\": 2, \"method\": \"tools/call\", \"params\": {\"name\": \"sumi_describe\", \"arguments\": {\"command\": \"gimp.layer.new\"}}}\n"
+ },
+ {
+  "name": "mcp/tools/session_list",
+  "from": "crates/sumi-mcp/src/call.rs:call_tool",
+  "session": "m",
+  "argv": [
+   "mcp"
+  ],
+  "stdin": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"initialize\", \"params\": {\"protocolVersion\": \"2025-06-18\", \"capabilities\": {\"extensions\": {\"io.modelcontextprotocol/ui\": {\"mimeTypes\": [\"text/html;profile=mcp-app\"]}}}, \"clientInfo\": {\"name\": \"conform\", \"version\": \"0\"}}}\n{\"jsonrpc\": \"2.0\", \"method\": \"notifications/initialized\"}\n{\"jsonrpc\": \"2.0\", \"id\": 2, \"method\": \"tools/call\", \"params\": {\"name\": \"session_list\", \"arguments\": {}}}\n",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ]
+ },
+ {
+  "name": "mcp/tools/session_history",
+  "from": "crates/sumi-mcp/src/call.rs:call_tool",
+  "session": "m",
+  "argv": [
+   "mcp"
+  ],
+  "stdin": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"initialize\", \"params\": {\"protocolVersion\": \"2025-06-18\", \"capabilities\": {\"extensions\": {\"io.modelcontextprotocol/ui\": {\"mimeTypes\": [\"text/html;profile=mcp-app\"]}}}, \"clientInfo\": {\"name\": \"conform\", \"version\": \"0\"}}}\n{\"jsonrpc\": \"2.0\", \"method\": \"notifications/initialized\"}\n{\"jsonrpc\": \"2.0\", \"id\": 2, \"method\": \"tools/call\", \"params\": {\"name\": \"session_history\", \"arguments\": {\"limit\": 10}}}\n",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "gimp.draw.fill({layer: 'Background', color: '#3366cc'}); return 1",
+     "post": {
+      "preview": {
+       "max_size": 64
+      }
+     }
+    }
+   ]
+  ]
+ },
+ {
+  "name": "mcp/tools/session_card",
+  "from": "crates/sumi-mcp/src/card.rs:answer",
+  "session": "m",
+  "argv": [
+   "mcp"
+  ],
+  "stdin": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"initialize\", \"params\": {\"protocolVersion\": \"2025-06-18\", \"capabilities\": {\"extensions\": {\"io.modelcontextprotocol/ui\": {\"mimeTypes\": [\"text/html;profile=mcp-app\"]}}}, \"clientInfo\": {\"name\": \"conform\", \"version\": \"0\"}}}\n{\"jsonrpc\": \"2.0\", \"method\": \"notifications/initialized\"}\n{\"jsonrpc\": \"2.0\", \"id\": 2, \"method\": \"tools/call\", \"params\": {\"name\": \"session_card\", \"arguments\": {\"session\": \"m\"}}}\n",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "gimp.draw.fill({layer: 'Background', color: '#3366cc'}); return 1",
+     "post": {
+      "preview": {
+       "max_size": 64
+      }
+     }
+    }
+   ],
+   [
+    "gimp.layer.new",
+    {
+     "name": "top"
+    }
+   ]
+  ]
+ },
+ {
+  "name": "mcp/errors",
+  "from": "crates/sumi-mcp/src/lib.rs:handle",
+  "session": "m",
+  "argv": [
+   "mcp"
+  ],
+  "stdin": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"initialize\", \"params\": {\"protocolVersion\": \"2025-06-18\", \"capabilities\": {\"extensions\": {\"io.modelcontextprotocol/ui\": {\"mimeTypes\": [\"text/html;profile=mcp-app\"]}}}, \"clientInfo\": {\"name\": \"conform\", \"version\": \"0\"}}}\n{\"jsonrpc\": \"2.0\", \"method\": \"notifications/initialized\"}\n{\"jsonrpc\": \"2.0\", \"id\": 2, \"method\": \"tools/call\", \"params\": {\"name\": \"no_such_tool\", \"arguments\": {}}}\n{\"jsonrpc\": \"2.0\", \"id\": 3, \"method\": \"tools/call\", \"params\": {\"name\": \"sumi_exec\", \"arguments\": {\"command\": \"gimp.layer.delete\", \"params\": {\"layer\": \"x\"}}}}\n{\"jsonrpc\": \"2.0\", \"id\": 4, \"method\": \"no/such/method\"}\n{not json\n",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 16,
+     "height": 16
+    }
+   ]
+  ]
+ }
+]

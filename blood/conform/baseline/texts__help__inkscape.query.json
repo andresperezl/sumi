@@ -1,0 +1,1 @@
+{"name":"texts/help/inkscape.query","from":"sumi CMD --help","result":{"exit":"0","text":"inkscape.query ids?:[str] selector?:str -> {items,overflow,warnings}\nVisual bounding boxes of elements (includes stroke, text metrics)\ne.g. {\"ids\":[\"title\",\"logo\"]}  (Visual bounding boxes of two elements)\nMore: sumi describe inkscape.query --full; sumi guide\n"}}

@@ -1,0 +1,105 @@
+[
+ {
+  "name": "mcp/jsonrpc-checks",
+  "from": "pkg/jsonrpc",
+  "session": "ms",
+  "argv": [
+   "mcp"
+  ],
+  "stdin": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"initialize\", \"params\": {\"protocolVersion\": \"2025-06-18\", \"capabilities\": {}, \"clientInfo\": {\"name\": \"conform\", \"version\": \"0\"}}}\n{\"id\": 2, \"method\": \"tools/call\", \"params\": {\"name\": \"sumi_describe\", \"arguments\": {\"command\": \"session.info\"}}}\n{\"jsonrpc\": \"2.0\", \"id\": 2.5, \"method\": \"ping\"}\n{\"jsonrpc\": \"2.0\", \"id\": 3, \"method\": \"ping\", \"params\": 7}\n{\"jsonrpc\": \"2.0\", \"id\": 99, \"result\": {}}\n{\"jsonrpc\": \"2.0\", \"id\": 4, \"method\": \"ping\"}\n"
+ },
+ {
+  "name": "commands/unknown-transposed",
+  "from": "crates/sumi-cli/src/main.rs:unknown command",
+  "session": "c",
+  "argv": [
+   "gimp.layre.new",
+   "--json",
+   "{}"
+  ]
+ },
+ {
+  "name": "cli/value-starting-with-dashes",
+  "from": "crates/sumi-cli/src/main.rs:args",
+  "session": "c",
+  "argv": [
+   "search",
+   "--query",
+   "--layer"
+  ]
+ },
+ {
+  "name": "cli/flag-without-value-at-end",
+  "from": "crates/sumi-cli/src/main.rs:args",
+  "session": "c",
+  "argv": [
+   "gimp.layer.new",
+   "--name"
+  ]
+ },
+ {
+  "name": "cli/bool-flag-alone",
+  "from": "crates/sumi-cli/src/main.rs:args",
+  "session": "c",
+  "argv": [
+   "describe",
+   "gimp.layer.new",
+   "--full",
+   "false",
+   "--full"
+  ]
+ },
+ {
+  "name": "cli/underscore-spelling",
+  "from": "crates/sumi-cli/src/main.rs:args",
+  "session": "c",
+  "argv": [
+   "script.run",
+   "--timeout_ms",
+   "5",
+   "--code",
+   "1"
+  ]
+ },
+ {
+  "name": "cli/short-option",
+  "from": "crates/sumi-cli/src/main.rs:args",
+  "session": "c",
+  "argv": [
+   "guide",
+   "-x"
+  ]
+ },
+ {
+  "name": "cli/double-dash",
+  "from": "crates/sumi-cli/src/main.rs:args",
+  "session": "c",
+  "argv": [
+   "search",
+   "--",
+   "--layer"
+  ]
+ },
+ {
+  "name": "cli/help-short",
+  "from": "crates/sumi-cli/src/main.rs:args",
+  "session": "c",
+  "argv": [
+   "gimp.layer.new",
+   "-h"
+  ]
+ },
+ {
+  "name": "cli/repeated-param",
+  "from": "crates/sumi-cli/src/main.rs:args",
+  "session": "c",
+  "argv": [
+   "gimp.layer.new",
+   "--name",
+   "a",
+   "--name",
+   "b",
+   "--no-spawn"
+  ]
+ }
+]

@@ -1,0 +1,2692 @@
+[
+ {
+  "name": "dom/edit_run_replaces_exactly_once_at_the_end/1",
+  "from": "file:crates/sumi-script/tests/dom.rs:edit_run_replaces_exactly_once_at_the_end",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const r = doc.querySelector('#a'); r.setAttribute('fill', '#00ff00'); doc.querySelector('#c').setAttribute('r', '12'); r.setAttribute('x', '9'); return r.getAttribute('fill')"
+  }
+ },
+ {
+  "name": "dom/edit_run_replaces_exactly_once_at_the_end/2",
+  "from": "file:crates/sumi-script/tests/dom.rs:edit_run_replaces_exactly_once_at_the_end",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "const r = doc.querySelector('#a'); r.setAttribute('fill', '#00ff00'); doc.querySelector('#c').setAttribute('r', '12'); r.setAttribute('x', '9'); return r.getAttribute('fill')"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return svg.toString()"
+  }
+ },
+ {
+  "name": "dom/edit_run_replaces_exactly_once_at_the_end/3",
+  "from": "file:crates/sumi-script/tests/dom.rs:edit_run_replaces_exactly_once_at_the_end",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "const r = doc.querySelector('#a'); r.setAttribute('fill', '#00ff00'); doc.querySelector('#c').setAttribute('r', '12'); r.setAttribute('x', '9'); return r.getAttribute('fill')"
+    }
+   ]
+  ],
+  "cmd": "session.info",
+  "params": {}
+ },
+ {
+  "name": "dom/read_only_runs_call_replace_zero_times/1",
+  "from": "file:crates/sumi-script/tests/dom.rs:read_only_runs_call_replace_zero_times",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return [doc.querySelectorAll('rect').length, doc.documentElement.getAttribute('viewBox'), doc.querySelector('[inkscape\\\\:label=\"Layer 1\"]').id]"
+  }
+ },
+ {
+  "name": "dom/read_only_runs_call_replace_zero_times/2",
+  "from": "file:crates/sumi-script/tests/dom.rs:read_only_runs_call_replace_zero_times",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "return [doc.querySelectorAll('rect').length, doc.documentElement.getAttribute('viewBox'), doc.querySelector('[inkscape\\\\:label=\"Layer 1\"]').id]"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return 1"
+  }
+ },
+ {
+  "name": "dom/read_only_runs_call_replace_zero_times/3",
+  "from": "file:crates/sumi-script/tests/dom.rs:read_only_runs_call_replace_zero_times",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "return [doc.querySelectorAll('rect').length, doc.documentElement.getAttribute('viewBox'), doc.querySelector('[inkscape\\\\:label=\"Layer 1\"]').id]"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "return 1"
+    }
+   ]
+  ],
+  "cmd": "session.info",
+  "params": {}
+ },
+ {
+  "name": "dom/runs_that_do_not_touch_doc_never_parse/1",
+  "from": "file:crates/sumi-script/tests/dom.rs:runs_that_do_not_touch_doc_never_parse",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return inkscape.query({}).cmd"
+  }
+ },
+ {
+  "name": "dom/runs_that_do_not_touch_doc_never_parse/2",
+  "from": "file:crates/sumi-script/tests/dom.rs:runs_that_do_not_touch_doc_never_parse",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return typeof inkscape.query"
+  }
+ },
+ {
+  "name": "dom/second_run_reuses_the_dom_until_the_generation_changes/1",
+  "from": "file:crates/sumi-script/tests/dom.rs:second_run_reuses_the_dom_until_the_generation_changes",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return doc.querySelectorAll('*').length"
+  }
+ },
+ {
+  "name": "dom/second_run_reuses_the_dom_until_the_generation_changes/2",
+  "from": "file:crates/sumi-script/tests/dom.rs:second_run_reuses_the_dom_until_the_generation_changes",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "return doc.querySelectorAll('*').length"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return doc.querySelectorAll('*').length"
+  }
+ },
+ {
+  "name": "dom/second_run_reuses_the_dom_until_the_generation_changes/3",
+  "from": "file:crates/sumi-script/tests/dom.rs:second_run_reuses_the_dom_until_the_generation_changes",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "return doc.querySelectorAll('*').length"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "return doc.querySelectorAll('*').length"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "doc.querySelector('#a').setAttribute('x', '5')"
+  }
+ },
+ {
+  "name": "dom/second_run_reuses_the_dom_until_the_generation_changes/4",
+  "from": "file:crates/sumi-script/tests/dom.rs:second_run_reuses_the_dom_until_the_generation_changes",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "return doc.querySelectorAll('*').length"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "doc.querySelector('#a').setAttribute('x', '5')"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return doc.querySelector('#a').getAttribute('x')"
+  }
+ },
+ {
+  "name": "dom/second_run_reuses_the_dom_until_the_generation_changes/5",
+  "from": "file:crates/sumi-script/tests/dom.rs:second_run_reuses_the_dom_until_the_generation_changes",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "doc.querySelector('#a').setAttribute('id', 'renamed'); return 1"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "return [!!doc.querySelector('#a'), !!doc.querySelector('#renamed')]"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return [!!doc.querySelector('#a'), !!doc.querySelector('#renamed')]"
+  }
+ },
+ {
+  "name": "dom/second_run_reuses_the_dom_until_the_generation_changes/6",
+  "from": "file:crates/sumi-script/tests/dom.rs:second_run_reuses_the_dom_until_the_generation_changes",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "doc.querySelector('#a').setAttribute('id', 'renamed'); return 1"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "return [!!doc.querySelector('#a'), !!doc.querySelector('#renamed')]"
+    }
+   ],
+   [
+    "snapshot.undo",
+    {}
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return [!!doc.querySelector('#a'), !!doc.querySelector('#renamed')]"
+  }
+ },
+ {
+  "name": "dom/reset_drops_the_cache/1",
+  "from": "file:crates/sumi-script/tests/dom.rs:reset_drops_the_cache",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return doc.querySelectorAll('*').length"
+  }
+ },
+ {
+  "name": "dom/write_command_flushes_before_and_rebinds_after/1",
+  "from": "file:crates/sumi-script/tests/dom.rs:write_command_flushes_before_and_rebinds_after",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "doc.querySelector('#a').setAttribute('x', '77');\n                 const before = doc;\n                 const r = inkscape.path.boolean({op: 'union', ids: ['a']});\n                 const after = doc;\n                 return {same: before === after, hasOld: !!doc.querySelector('#a'), hasNew: !!doc.querySelector('#boolean-result'), cmd: r.cmd};"
+  }
+ },
+ {
+  "name": "dom/write_command_flushes_before_and_rebinds_after/2",
+  "from": "file:crates/sumi-script/tests/dom.rs:write_command_flushes_before_and_rebinds_after",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "doc.querySelector('#a').setAttribute('x', '77');\nconst before = doc;\nconst r = inkscape.path.boolean({op: 'union', ids: ['a', 'c']});\nconst after = doc;\nreturn {same: before === after, hasOld: !!doc.querySelector('#a'), hasC: !!doc.querySelector('#c'), tag: doc.querySelector('#a').localName, ids: r.ids, removed: r.removed, x77: svg.toString().includes('x=\"77\"')};"
+  }
+ },
+ {
+  "name": "dom/write_command_flushes_before_and_rebinds_after/3",
+  "from": "file:crates/sumi-script/tests/dom.rs:write_command_flushes_before_and_rebinds_after",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "doc.querySelector('#a').setAttribute('x', '77');\nconst before = doc;\nconst r = inkscape.path.boolean({op: 'union', ids: ['a', 'c']});\nconst after = doc;\nreturn {same: before === after, hasOld: !!doc.querySelector('#a'), hasC: !!doc.querySelector('#c'), tag: doc.querySelector('#a').localName, ids: r.ids, removed: r.removed, x77: svg.toString().includes('x=\"77\"')};"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return [svg.$$('*').map(e => e.localName + '#' + e.id), svg.byId('a').getAttribute('d')]"
+  }
+ },
+ {
+  "name": "dom/edits_after_a_write_command_are_flushed_at_the_end/1",
+  "from": "file:crates/sumi-script/tests/dom.rs:edits_after_a_write_command_are_flushed_at_the_end",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "inkscape.path.simplify({ids:['a']}); doc.querySelector('#b').setAttribute('stroke', 'blue'); return 1"
+  }
+ },
+ {
+  "name": "dom/edits_after_a_write_command_are_flushed_at_the_end/2",
+  "from": "file:crates/sumi-script/tests/dom.rs:edits_after_a_write_command_are_flushed_at_the_end",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const r = inkscape.path.simplify({ids:['a']}); doc.querySelector('#a').setAttribute('stroke', 'blue'); return r"
+  }
+ },
+ {
+  "name": "dom/edits_after_a_write_command_are_flushed_at_the_end/3",
+  "from": "file:crates/sumi-script/tests/dom.rs:edits_after_a_write_command_are_flushed_at_the_end",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "const r = inkscape.path.simplify({ids:['a']}); doc.querySelector('#a').setAttribute('stroke', 'blue'); return r"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const a = doc.querySelector('#a'); return [a.localName, a.getAttribute('stroke')]"
+  }
+ },
+ {
+  "name": "dom/read_commands_flush_pending_edits_first/1",
+  "from": "file:crates/sumi-script/tests/dom.rs:read_commands_flush_pending_edits_first",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "doc.querySelector('#a').setAttribute('x', '8'); inkscape.query({ids:['a']}); inkscape.query({ids:['c']}); doc.querySelector('#a').setAttribute('x', '9'); return 1"
+  }
+ },
+ {
+  "name": "dom/read_commands_flush_pending_edits_first/2",
+  "from": "file:crates/sumi-script/tests/dom.rs:read_commands_flush_pending_edits_first",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "doc.querySelector('#a').setAttribute('x', '8'); inkscape.query({ids:['a']}); inkscape.query({ids:['c']}); doc.querySelector('#a').setAttribute('x', '9'); return 1"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return doc.querySelector('#a').getAttribute('x')"
+  }
+ },
+ {
+  "name": "dom/read_commands_flush_pending_edits_first/3",
+  "from": "file:crates/sumi-script/tests/dom.rs:read_commands_flush_pending_edits_first",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "doc.querySelector('#a').setAttribute('x', '8'); return inkscape.query({ids:['a']}).items"
+  }
+ },
+ {
+  "name": "dom/commands_without_doc_access_do_not_flush/1",
+  "from": "file:crates/sumi-script/tests/dom.rs:commands_without_doc_access_do_not_flush",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "doc.querySelector('#a').setAttribute('x', '8'); inkscape.action.list({}); return 1"
+  }
+ },
+ {
+  "name": "dom/commands_without_doc_access_do_not_flush/2",
+  "from": "file:crates/sumi-script/tests/dom.rs:commands_without_doc_access_do_not_flush",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "doc.querySelector('#a').setAttribute('x', '8'); inkscape.action.list({}); return 1"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return doc.querySelector('#a').getAttribute('x')"
+  }
+ },
+ {
+  "name": "dom/failure_does_not_flush_and_drops_the_dom/1",
+  "from": "file:crates/sumi-script/tests/dom.rs:failure_does_not_flush_and_drops_the_dom",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "doc.querySelector('#a').setAttribute('x', '666'); throw new Error('nope')"
+  }
+ },
+ {
+  "name": "dom/failure_does_not_flush_and_drops_the_dom/2",
+  "from": "file:crates/sumi-script/tests/dom.rs:failure_does_not_flush_and_drops_the_dom",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "doc.querySelector('#a').setAttribute('x', '666'); throw new Error('nope')"
+    },
+    {
+     "expect": "fail"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return doc.querySelector('#a').getAttribute('x')"
+  }
+ },
+ {
+  "name": "dom/timeout_drops_the_dom_too/1",
+  "from": "file:crates/sumi-script/tests/dom.rs:timeout_drops_the_dom_too",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "doc.querySelector('#a').setAttribute('x', '666'); while(true){}",
+   "timeout_ms": 200
+  }
+ },
+ {
+  "name": "dom/timeout_drops_the_dom_too/2",
+  "from": "file:crates/sumi-script/tests/dom.rs:timeout_drops_the_dom_too",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "doc.querySelector('#a').setAttribute('x', '666'); while(true){}",
+     "timeout_ms": 200
+    },
+    {
+     "expect": "fail"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return doc.querySelector('#a').getAttribute('x')"
+  }
+ },
+ {
+  "name": "dom/rollback_probe_flushes_then_forgets_the_dom/1",
+  "from": "file:crates/sumi-script/tests/dom.rs:rollback_probe_flushes_then_forgets_the_dom",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "doc.querySelector('#a').setAttribute('x', '31'); return 1",
+   "rollback": true
+  }
+ },
+ {
+  "name": "dom/rollback_probe_flushes_then_forgets_the_dom/2",
+  "from": "file:crates/sumi-script/tests/dom.rs:rollback_probe_flushes_then_forgets_the_dom",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "doc.querySelector('#a').setAttribute('x', '31'); return 1",
+     "rollback": true
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return doc.querySelector('#a').getAttribute('x')"
+  }
+ },
+ {
+  "name": "dom/host_error_from_replace_fails_the_run/1",
+  "from": "file:crates/sumi-script/tests/dom.rs:host_error_from_replace_fails_the_run",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "doc.documentElement.setAttribute('width', '5'); return 1"
+  }
+ },
+ {
+  "name": "dom/host_error_from_replace_fails_the_run/2",
+  "from": "file:crates/sumi-script/tests/dom.rs:host_error_from_replace_fails_the_run",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "doc.querySelector('#a').setAttribute('id', 'c'); return 1"
+  }
+ },
+ {
+  "name": "dom/host_error_from_replace_fails_the_run/3",
+  "from": "file:crates/sumi-script/tests/dom.rs:host_error_from_replace_fails_the_run",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "doc.querySelector('#a').setAttribute('id', 'c'); return 1"
+    },
+    {
+     "expect": "fail"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return doc.querySelector('#a').getAttribute('x')"
+  }
+ },
+ {
+  "name": "dom/svg_prelude_is_lazy_and_sees_the_current_doc/1",
+  "from": "file:crates/sumi-script/tests/dom.rs:svg_prelude_is_lazy_and_sees_the_current_doc",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return typeof svg"
+  }
+ },
+ {
+  "name": "dom/dom_survives_unusual_markup_roundtrip_without_edits/1",
+  "from": "file:crates/sumi-script/tests/dom.rs:dom_survives_unusual_markup_roundtrip_without_edits",
+  "session": "i",
+  "files": {
+   "d.svg": "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>\n<!-- comment -->\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"10\" height=\"10\">\n  <defs><linearGradient id=\"g\"><stop offset=\"0\" style=\"stop-color:#fff\"/></linearGradient></defs>\n  <text x=\"1\" y=\"2\">héllo &amp; &lt;world&gt;</text>\n  <use xlink:href=\"#g\"/>\n  <style><![CDATA[ .a { fill: red } ]]></style>\n</svg>\n"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return doc.querySelector('text').textContent"
+  }
+ },
+ {
+  "name": "dom/dom_survives_unusual_markup_roundtrip_without_edits/2",
+  "from": "file:crates/sumi-script/tests/dom.rs:dom_survives_unusual_markup_roundtrip_without_edits",
+  "session": "i",
+  "files": {
+   "d.svg": "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>\n<!-- comment -->\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"10\" height=\"10\">\n  <defs><linearGradient id=\"g\"><stop offset=\"0\" style=\"stop-color:#fff\"/></linearGradient></defs>\n  <text x=\"1\" y=\"2\">héllo &amp; &lt;world&gt;</text>\n  <use xlink:href=\"#g\"/>\n  <style><![CDATA[ .a { fill: red } ]]></style>\n</svg>\n"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "return doc.querySelector('text').textContent"
+    }
+   ]
+  ],
+  "cmd": "session.info",
+  "params": {}
+ },
+ {
+  "name": "dom/many_dom_runs_do_not_leak_globals_or_state/1",
+  "from": "file:crates/sumi-script/tests/dom.rs:many_dom_runs_do_not_leak_globals_or_state",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "globalThis.x = 0; const el = doc.createElementNS('http://www.w3.org/2000/svg', 'rect'); el.setAttribute('id', 'n0'); doc.documentElement.appendChild(el); return doc.querySelectorAll('rect').length"
+  }
+ },
+ {
+  "name": "dom/many_dom_runs_do_not_leak_globals_or_state/2",
+  "from": "file:crates/sumi-script/tests/dom.rs:many_dom_runs_do_not_leak_globals_or_state",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "globalThis.x = 0; const el = doc.createElementNS('http://www.w3.org/2000/svg', 'rect'); el.setAttribute('id', 'n0'); doc.documentElement.appendChild(el); return doc.querySelectorAll('rect').length"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "globalThis.x = 1; const el = doc.createElementNS('http://www.w3.org/2000/svg', 'rect'); el.setAttribute('id', 'n1'); doc.documentElement.appendChild(el); return doc.querySelectorAll('rect').length"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "globalThis.x = 2; const el = doc.createElementNS('http://www.w3.org/2000/svg', 'rect'); el.setAttribute('id', 'n2'); doc.documentElement.appendChild(el); return doc.querySelectorAll('rect').length"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "globalThis.x = 3; const el = doc.createElementNS('http://www.w3.org/2000/svg', 'rect'); el.setAttribute('id', 'n3'); doc.documentElement.appendChild(el); return doc.querySelectorAll('rect').length"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "globalThis.x = 4; const el = doc.createElementNS('http://www.w3.org/2000/svg', 'rect'); el.setAttribute('id', 'n4'); doc.documentElement.appendChild(el); return doc.querySelectorAll('rect').length"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "globalThis.x = 5; const el = doc.createElementNS('http://www.w3.org/2000/svg', 'rect'); el.setAttribute('id', 'n5'); doc.documentElement.appendChild(el); return doc.querySelectorAll('rect').length"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "globalThis.x = 6; const el = doc.createElementNS('http://www.w3.org/2000/svg', 'rect'); el.setAttribute('id', 'n6'); doc.documentElement.appendChild(el); return doc.querySelectorAll('rect').length"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "globalThis.x = 7; const el = doc.createElementNS('http://www.w3.org/2000/svg', 'rect'); el.setAttribute('id', 'n7'); doc.documentElement.appendChild(el); return doc.querySelectorAll('rect').length"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "globalThis.x = 8; const el = doc.createElementNS('http://www.w3.org/2000/svg', 'rect'); el.setAttribute('id', 'n8'); doc.documentElement.appendChild(el); return doc.querySelectorAll('rect').length"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "globalThis.x = 9; const el = doc.createElementNS('http://www.w3.org/2000/svg', 'rect'); el.setAttribute('id', 'n9'); doc.documentElement.appendChild(el); return doc.querySelectorAll('rect').length"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "globalThis.x = 10; const el = doc.createElementNS('http://www.w3.org/2000/svg', 'rect'); el.setAttribute('id', 'n10'); doc.documentElement.appendChild(el); return doc.querySelectorAll('rect').length"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "globalThis.x = 11; const el = doc.createElementNS('http://www.w3.org/2000/svg', 'rect'); el.setAttribute('id', 'n11'); doc.documentElement.appendChild(el); return doc.querySelectorAll('rect').length"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "globalThis.x = 12; const el = doc.createElementNS('http://www.w3.org/2000/svg', 'rect'); el.setAttribute('id', 'n12'); doc.documentElement.appendChild(el); return doc.querySelectorAll('rect').length"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "globalThis.x = 13; const el = doc.createElementNS('http://www.w3.org/2000/svg', 'rect'); el.setAttribute('id', 'n13'); doc.documentElement.appendChild(el); return doc.querySelectorAll('rect').length"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "globalThis.x = 14; const el = doc.createElementNS('http://www.w3.org/2000/svg', 'rect'); el.setAttribute('id', 'n14'); doc.documentElement.appendChild(el); return doc.querySelectorAll('rect').length"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "globalThis.x = 15; const el = doc.createElementNS('http://www.w3.org/2000/svg', 'rect'); el.setAttribute('id', 'n15'); doc.documentElement.appendChild(el); return doc.querySelectorAll('rect').length"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "globalThis.x = 16; const el = doc.createElementNS('http://www.w3.org/2000/svg', 'rect'); el.setAttribute('id', 'n16'); doc.documentElement.appendChild(el); return doc.querySelectorAll('rect').length"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "globalThis.x = 17; const el = doc.createElementNS('http://www.w3.org/2000/svg', 'rect'); el.setAttribute('id', 'n17'); doc.documentElement.appendChild(el); return doc.querySelectorAll('rect').length"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "globalThis.x = 18; const el = doc.createElementNS('http://www.w3.org/2000/svg', 'rect'); el.setAttribute('id', 'n18'); doc.documentElement.appendChild(el); return doc.querySelectorAll('rect').length"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "globalThis.x = 19; const el = doc.createElementNS('http://www.w3.org/2000/svg', 'rect'); el.setAttribute('id', 'n19'); doc.documentElement.appendChild(el); return doc.querySelectorAll('rect').length"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "globalThis.x = 20; const el = doc.createElementNS('http://www.w3.org/2000/svg', 'rect'); el.setAttribute('id', 'n20'); doc.documentElement.appendChild(el); return doc.querySelectorAll('rect').length"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "globalThis.x = 21; const el = doc.createElementNS('http://www.w3.org/2000/svg', 'rect'); el.setAttribute('id', 'n21'); doc.documentElement.appendChild(el); return doc.querySelectorAll('rect').length"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "globalThis.x = 22; const el = doc.createElementNS('http://www.w3.org/2000/svg', 'rect'); el.setAttribute('id', 'n22'); doc.documentElement.appendChild(el); return doc.querySelectorAll('rect').length"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "globalThis.x = 23; const el = doc.createElementNS('http://www.w3.org/2000/svg', 'rect'); el.setAttribute('id', 'n23'); doc.documentElement.appendChild(el); return doc.querySelectorAll('rect').length"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "globalThis.x = 24; const el = doc.createElementNS('http://www.w3.org/2000/svg', 'rect'); el.setAttribute('id', 'n24'); doc.documentElement.appendChild(el); return doc.querySelectorAll('rect').length"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "globalThis.x = 25; const el = doc.createElementNS('http://www.w3.org/2000/svg', 'rect'); el.setAttribute('id', 'n25'); doc.documentElement.appendChild(el); return doc.querySelectorAll('rect').length"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "globalThis.x = 26; const el = doc.createElementNS('http://www.w3.org/2000/svg', 'rect'); el.setAttribute('id', 'n26'); doc.documentElement.appendChild(el); return doc.querySelectorAll('rect').length"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "globalThis.x = 27; const el = doc.createElementNS('http://www.w3.org/2000/svg', 'rect'); el.setAttribute('id', 'n27'); doc.documentElement.appendChild(el); return doc.querySelectorAll('rect').length"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "globalThis.x = 28; const el = doc.createElementNS('http://www.w3.org/2000/svg', 'rect'); el.setAttribute('id', 'n28'); doc.documentElement.appendChild(el); return doc.querySelectorAll('rect').length"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "globalThis.x = 29; const el = doc.createElementNS('http://www.w3.org/2000/svg', 'rect'); el.setAttribute('id', 'n29'); doc.documentElement.appendChild(el); return doc.querySelectorAll('rect').length"
+  }
+ },
+ {
+  "name": "dom/many_dom_runs_do_not_leak_globals_or_state/3",
+  "from": "file:crates/sumi-script/tests/dom.rs:many_dom_runs_do_not_leak_globals_or_state",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "globalThis.x = 0; const el = doc.createElementNS('http://www.w3.org/2000/svg', 'rect'); el.setAttribute('id', 'n0'); doc.documentElement.appendChild(el); return doc.querySelectorAll('rect').length"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return [typeof globalThis.x, typeof x]"
+  }
+ },
+ {
+  "name": "dom/writes_through_stale_handles_throw_and_reads_still_work/1",
+  "from": "file:crates/sumi-script/tests/dom.rs:writes_through_stale_handles_throw_and_reads_still_work",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const old = doc.documentElement.firstElementChild || doc.documentElement;\n             const id = old.getAttribute('id');\n             inkscape.path.boolean({op: 'union', ids: ['a', 'c']});\n             old.appendChild(doc.createElementNS('http://www.w3.org/2000/svg', 'rect'));\n             return id;"
+  }
+ },
+ {
+  "name": "dom/writes_through_stale_handles_throw_and_reads_still_work/2",
+  "from": "file:crates/sumi-script/tests/dom.rs:writes_through_stale_handles_throw_and_reads_still_work",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const old = doc.documentElement.firstElementChild || doc.documentElement;\n             const id = old.getAttribute('id');\n             inkscape.path.boolean({op: 'union', ids: ['a', 'c']});\n             svg.el('rect', {width: 1, height: 1}, old);\n             return id;"
+  }
+ },
+ {
+  "name": "dom/writes_through_stale_handles_throw_and_reads_still_work/3",
+  "from": "file:crates/sumi-script/tests/dom.rs:writes_through_stale_handles_throw_and_reads_still_work",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const old = doc.documentElement.firstElementChild || doc.documentElement;\n             const id = old.getAttribute('id');\n             inkscape.path.boolean({op: 'union', ids: ['a', 'c']});\n             old.setAttribute('x', '1');\n             return id;"
+  }
+ },
+ {
+  "name": "dom/writes_through_stale_handles_throw_and_reads_still_work/4",
+  "from": "file:crates/sumi-script/tests/dom.rs:writes_through_stale_handles_throw_and_reads_still_work",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const old = doc.documentElement.firstElementChild || doc.documentElement;\n             const id = old.getAttribute('id');\n             inkscape.path.boolean({op: 'union', ids: ['a', 'c']});\n             old.remove();\n             return id;"
+  }
+ },
+ {
+  "name": "dom/writes_through_stale_handles_throw_and_reads_still_work/5",
+  "from": "file:crates/sumi-script/tests/dom.rs:writes_through_stale_handles_throw_and_reads_still_work",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const old = doc.documentElement.firstElementChild || doc.documentElement;\n             const id = old.getAttribute('id');\n             inkscape.path.boolean({op: 'union', ids: ['a', 'c']});\n             old.textContent = 'x';\n             return id;"
+  }
+ },
+ {
+  "name": "dom/writes_through_stale_handles_throw_and_reads_still_work/6",
+  "from": "file:crates/sumi-script/tests/dom.rs:writes_through_stale_handles_throw_and_reads_still_work",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const old = doc.documentElement.firstElementChild || doc.documentElement;\n             const id = old.getAttribute('id');\n             inkscape.path.boolean({op: 'union', ids: ['a', 'c']});\n             svg.root.appendChild(old);\n             return id;"
+  }
+ },
+ {
+  "name": "dom/writes_through_stale_handles_throw_and_reads_still_work/7",
+  "from": "file:crates/sumi-script/tests/dom.rs:writes_through_stale_handles_throw_and_reads_still_work",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const old = svg.byId('a');\n         inkscape.path.boolean({op: 'union', ids: ['a', 'c']});\n         const fresh = svg.byId('a');\n         fresh.setAttribute('x', '5');\n         return [old.getAttribute('id'), fresh.getAttribute('x'), old === fresh];"
+  }
+ },
+ {
+  "name": "dom/svg_el_refuses_an_id_already_in_the_document/1",
+  "from": "file:crates/sumi-script/tests/dom.rs:svg_el_refuses_an_id_already_in_the_document",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "svg.el('linearGradient', {id: 'a'}); return 1"
+  }
+ },
+ {
+  "name": "dom/svg_el_refuses_an_id_already_in_the_document/2",
+  "from": "file:crates/sumi-script/tests/dom.rs:svg_el_refuses_an_id_already_in_the_document",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "svg.el('linearGradient', {id: 'a'}); return 1"
+    },
+    {
+     "expect": "fail"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const g = svg.el('g', {id: svg.uid('a')}); return [g.id, svg.el('g').id]"
+  }
+ },
+ {
+  "name": "dom/id_index_follows_every_way_an_id_can_change/1",
+  "from": "file:crates/sumi-script/tests/dom.rs:id_index_follows_every_way_an_id_can_change",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><g id=\"a\"/><g id=\"dup\"/><g id=\"dup\"/></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "\n        const root = svg.root, NS = 'http://www.w3.org/2000/svg';\n        const taken = (id) => { try { svg.el('rect', {id}); } catch (e) { return true; } svg.byId(id).remove(); return false; };\n        const mk = () => doc.createElementNS(NS, 'rect');\n        const out = [];\n        const expect = (name, got, want) => { if (got !== want) out.push(name + ': ' + got); };\n        expect('parsed', taken('a'), true);\n        expect('absent', taken('n1'), false);\n        const x = mk(); root.appendChild(x);\n        x.setAttribute('id', 's'); expect('setAttribute', taken('s'), true);\n        x.id = 'p'; expect('id setter', taken('p'), true); expect('old name', taken('s'), false);\n        x.getAttributeNode('id').value = 'av'; expect('attr value', taken('av'), true);\n        x.removeAttribute('id'); expect('removeAttribute', taken('av'), false);\n        x.innerHTML = '<g id=\"h1\"><g id=\"h2\"/></g>'; expect('innerHTML', taken('h2'), true);\n        x.innerHTML = ''; expect('innerHTML cleared', taken('h2'), false);\n        x.insertAdjacentHTML('afterend', '<g id=\"adj\"/>'); expect('insertAdjacentHTML', taken('adj'), true);\n        const d = mk(); d.setAttribute('id', 'later'); expect('detached', taken('later'), false);\n        root.appendChild(d); expect('attached', taken('later'), true);\n        d.remove(); expect('removed', taken('later'), false); expect('byId removed', svg.byId('later'), null);\n        const box = mk(); const inner = mk(); inner.setAttribute('id', 'deep'); box.appendChild(inner);\n        root.append(box); expect('subtree', taken('deep'), true);\n        box.remove(); expect('subtree removed', taken('deep'), false);\n        root.prepend(box); expect('subtree back', taken('deep'), true);\n        const other = new DOMParser().parseFromString('<svg xmlns=\"http://www.w3.org/2000/svg\"><g id=\"far\"/></svg>');\n        root.appendChild(other.documentElement.firstElementChild); expect('foreign', taken('far'), true);\n        const frag = doc.createDocumentFragment(); const f = mk(); f.setAttribute('id', 'fr'); frag.appendChild(f);\n        root.appendChild(frag); expect('fragment', taken('fr'), true);\n        svg.byId('dup').remove(); expect('one duplicate left', taken('dup'), true);\n        svg.byId('dup').remove(); expect('no duplicate left', taken('dup'), false);\n        const c = svg.byId('a').cloneNode(true); svg.byId('a').remove(); root.appendChild(c);\n        expect('clone', svg.byId('a') === c, true);\n        expect('hash parent', svg.el('rect', {}, '#a').parentNode === c, true);\n        let msg = ''; try { svg.el('rect', {}, '#nope'); } catch (e) { msg = e.message; }\n        expect('unknown parent', msg.includes(\"no element with id 'nope'\"), true);\n        return out;\n    "
+  }
+ },
+ {
+  "name": "dom/linebreak/brackets_marks_and_southeast_asian_words/1",
+  "from": "file:crates/sumi-script/src/linebreak.rs:brackets_marks_and_southeast_asian_words",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return svg.wrap(params.text, 0.01, {'font-size': 10})",
+   "params": {
+    "text": "春の川。「舟」、百（ひゃく）の声！ちょっと"
+   }
+  }
+ },
+ {
+  "name": "dom/linebreak/brackets_marks_and_southeast_asian_words/2",
+  "from": "file:crates/sumi-script/src/linebreak.rs:brackets_marks_and_southeast_asian_words",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return svg.wrap(params.text, 0.01, {'font-size': 10})",
+   "params": {
+    "text": "a​b co­op"
+   }
+  }
+ },
+ {
+  "name": "dom/linebreak/brackets_marks_and_southeast_asian_words/3",
+  "from": "file:crates/sumi-script/src/linebreak.rs:brackets_marks_and_southeast_asian_words",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return svg.wrap(params.text, 0.01, {'font-size': 10})",
+   "params": {
+    "text": "10 km x"
+   }
+  }
+ },
+ {
+  "name": "dom/linebreak/brackets_marks_and_southeast_asian_words/4",
+  "from": "file:crates/sumi-script/src/linebreak.rs:brackets_marks_and_southeast_asian_words",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return svg.wrap(params.text, 0.01, {'font-size': 10})",
+   "params": {
+    "text": "한국어 텍스트"
+   }
+  }
+ },
+ {
+  "name": "dom/linebreak/brackets_marks_and_southeast_asian_words/5",
+  "from": "file:crates/sumi-script/src/linebreak.rs:brackets_marks_and_southeast_asian_words",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return svg.wrap(params.text, 0.01, {'font-size': 10})",
+   "params": {
+    "text": "บทกวีคือแม่น้ำ"
+   }
+  }
+ },
+ {
+  "name": "dom/linebreak/brackets_marks_and_southeast_asian_words/6",
+  "from": "file:crates/sumi-script/src/linebreak.rs:brackets_marks_and_southeast_asian_words",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return svg.wrap(params.text, 0.01, {'font-size': 10})",
+   "params": {
+    "text": "ສະບາຍດີຊາວໂລກ"
+   }
+  }
+ },
+ {
+  "name": "dom/linebreak/brackets_marks_and_southeast_asian_words/7",
+  "from": "file:crates/sumi-script/src/linebreak.rs:brackets_marks_and_southeast_asian_words",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return svg.wrap(params.text, 0.01, {'font-size': 10})",
+   "params": {
+    "text": "ភាសាខ្មែរស្អាត"
+   }
+  }
+ },
+ {
+  "name": "dom/linebreak/brackets_marks_and_southeast_asian_words/8",
+  "from": "file:crates/sumi-script/src/linebreak.rs:brackets_marks_and_southeast_asian_words",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return svg.wrap(params.text, 0.01, {'font-size': 10})",
+   "params": {
+    "text": "မြန်မာဘာသာစကား"
+   }
+  }
+ },
+ {
+  "name": "dom/core/1",
+  "from": "file:crates/sumi-script/src/core.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return [typeof doc, doc.nodeType, Object.keys(globalThis).includes('doc'), doc === doc]"
+  }
+ },
+ {
+  "name": "dom/core/2",
+  "from": "file:crates/sumi-script/src/core.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "svg = 5; return svg"
+  }
+ },
+ {
+  "name": "dom/core/3",
+  "from": "file:crates/sumi-script/src/core.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const a = svg; const b = svg; inkscape.path.boolean({op: 'union', ids: ['a', 'c']}); return [a === b, a === svg, typeof svg.byId]"
+  }
+ },
+ {
+  "name": "dom/core/4",
+  "from": "file:crates/sumi-script/src/core.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const d = doc; inkscape.query({ids: ['a']}); return d === doc"
+  }
+ },
+ {
+  "name": "dom/core/5",
+  "from": "file:crates/sumi-script/src/core.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const d = doc; inkscape.query({selector: 'circle'}); return [d === doc, doc.querySelector('circle').id]"
+  }
+ },
+ {
+  "name": "dom/core/6",
+  "from": "file:crates/sumi-script/src/core.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "snapshot.save",
+    {
+     "name": "s"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "doc.querySelector('#a').setAttribute('x', '3'); sumi.snapshot.restore({name: 's'}); return 1"
+  }
+ },
+ {
+  "name": "dom/core/7",
+  "from": "file:crates/sumi-script/src/core.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "snapshot.save",
+    {
+     "name": "s"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "doc.querySelector('#a').setAttribute('x', '3'); sumi.snapshot.restore({name: 's'}); return doc.querySelector('#a').getAttribute('x')"
+  }
+ },
+ {
+  "name": "dom/core/8",
+  "from": "file:crates/sumi-script/src/core.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "snapshot.save",
+    {
+     "name": "s"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "doc.querySelector('#a').setAttribute('x', '4')"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const d = doc; sumi.snapshot.restore({name: 's'}); return [d === doc, doc.querySelector('#a').getAttribute('x')]"
+  }
+ },
+ {
+  "name": "dom/core/9",
+  "from": "file:crates/sumi-script/src/core.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const p = new DOMParser(); const d = p.parseFromString('<svg xmlns=\"http://www.w3.org/2000/svg\"><rect id=\"q\"/></svg>'); return [d.documentElement.localName, d.querySelector('#q').id, d === doc, String(d)]"
+  }
+ },
+ {
+  "name": "dom/core/10",
+  "from": "file:crates/sumi-script/src/core.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "try { new DOMParser().parseFromString(5); } catch (e) { return [e.name, e.message]; }"
+  }
+ },
+ {
+  "name": "dom/core/11",
+  "from": "file:crates/sumi-script/src/core.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return [Object.isFrozen(DOMParser), Object.isFrozen(DOMParser.prototype), typeof DOMParser, Object.getOwnPropertyNames(DOMParser.prototype).sort()]"
+  }
+ },
+ {
+  "name": "dom/core/12",
+  "from": "file:crates/sumi-script/src/core.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return [new TextDecoder().decode(new TextEncoder().encode('héllo \\ud83d\\ude00')), Array.from(new TextEncoder().encode('é\\ud83d\\ude00')), new TextEncoder().encoding]"
+  }
+ },
+ {
+  "name": "dom/core/13",
+  "from": "file:crates/sumi-script/src/core.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "try { new TextDecoder('latin1'); } catch (e) { return [e.name, e.message]; }"
+  }
+ },
+ {
+  "name": "dom/core/14",
+  "from": "file:crates/sumi-script/src/core.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return new TextDecoder().decode(new Uint8Array([0x61, 0xff, 0xc3, 0x28, 0xe2, 0x82]))"
+  }
+ },
+ {
+  "name": "dom/core/15",
+  "from": "file:crates/sumi-script/src/core.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "doc.querySelector('#a').setAttribute('x', '7'); const s = sumi.session.info({}); return [s.dirty, s.round]"
+  }
+ },
+ {
+  "name": "dom/core/16",
+  "from": "file:crates/sumi-script/src/core.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "doc.querySelector('#a').setAttribute('x', '7'); return 1"
+  }
+ },
+ {
+  "name": "dom/core/17",
+  "from": "file:crates/sumi-script/src/core.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ],
+   [
+    "script.run",
+    {
+     "code": "doc.querySelector('#a').setAttribute('x', '7'); return 1"
+    }
+   ]
+  ],
+  "cmd": "session.info",
+  "params": {}
+ },
+ {
+  "name": "dom/core/18",
+  "from": "file:crates/sumi-script/src/core.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "doc.querySelector('#a').setAttribute('x', '1'); return 1"
+  }
+ },
+ {
+  "name": "dom/core/19",
+  "from": "file:crates/sumi-script/src/core.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "doc.querySelector('#a').setAttribute('href', 'http://example.com/x.png'); return 1"
+  }
+ },
+ {
+  "name": "dom/core/20",
+  "from": "file:crates/sumi-script/src/core.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "svg.el('image', {href: '/etc/passwd', width: 1, height: 1}); return 1"
+  }
+ },
+ {
+  "name": "dom/core/21",
+  "from": "file:crates/sumi-script/src/core.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const e = svg.byId('a'); e.className = 'k'; e.textContent = 't'; return [e.getAttribute('class'), e.textContent, svg.byId('a') === e]"
+  }
+ },
+ {
+  "name": "dom/core/22",
+  "from": "file:crates/sumi-script/src/core.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const r = svg.byId('a'); r.outerHTML = '<rect id=\"o\" width=\"1\" height=\"1\"/>'; return [!!svg.byId('a'), !!svg.byId('o')]"
+  }
+ },
+ {
+  "name": "dom/core/23",
+  "from": "file:crates/sumi-script/src/core.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return [doc.querySelector('rect').getBBox === undefined, typeof doc.getElementById, doc.getElementById('c').localName]"
+  }
+ },
+ {
+  "name": "dom/core/24",
+  "from": "file:crates/sumi-script/src/core.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return [doc.documentElement.outerHTML.length > 0, doc.documentElement.namespaceURI, doc.querySelector('g').getAttributeNS('http://www.inkscape.org/namespaces/inkscape', 'label')]"
+  }
+ },
+ {
+  "name": "dom/svg-helpers/1",
+  "from": "file:crates/sumi-script/js/svg_prelude.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return [svg.root.localName, svg.byId('a').localName, svg.byId('nope'), svg.$('circle').id, svg.$('nope'), svg.$$('*').map(e => e.id)]"
+  }
+ },
+ {
+  "name": "dom/svg-helpers/2",
+  "from": "file:crates/sumi-script/js/svg_prelude.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const r = svg.el('rect', {x: 1, y: 2, width: 3, height: 4, style: {fill: 'red', stroke: null}}); return [r.id, r.parentNode.localName, r.getAttribute('x'), r.getAttribute('style'), r.namespaceURI]"
+  }
+ },
+ {
+  "name": "dom/svg-helpers/3",
+  "from": "file:crates/sumi-script/js/svg_prelude.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const r = svg.el('rect', {}, 'layer1'); const s = svg.el('rect', {}, '#layer1'); const t = svg.el('rect', {}, svg.byId('layer1')); return [r.parentNode.id, s.parentNode.id, t.parentNode.id, r.id, s.id, t.id]"
+  }
+ },
+ {
+  "name": "dom/svg-helpers/4",
+  "from": "file:crates/sumi-script/js/svg_prelude.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return [svg.uid('a'), svg.uid('a'), svg.uid('rect'), svg.uid()]"
+  }
+ },
+ {
+  "name": "dom/svg-helpers/5",
+  "from": "file:crates/sumi-script/js/svg_prelude.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "try { svg.el(''); } catch (e) { return [e.name, e.message]; }"
+  }
+ },
+ {
+  "name": "dom/svg-helpers/6",
+  "from": "file:crates/sumi-script/js/svg_prelude.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const v = svg.el('sodipodi:namedview', {id: 'v'}); svg.el('inkscape:page', {x: 0, y: 0, width: 10, height: 10}, v); return [v.localName, v.tagName, v.namespaceURI, svg.root.getAttribute('xmlns:sodipodi'), svg.toString()]"
+  }
+ },
+ {
+  "name": "dom/svg-helpers/7",
+  "from": "file:crates/sumi-script/js/svg_prelude.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const l = svg.layer('Stars'); const again = svg.layer('Stars'); return [l.id, l === again, svg.layers().map(x => x.getAttribute('inkscape:label')), svg.layer('Missing', {create: false})]"
+  }
+ },
+ {
+  "name": "dom/svg-helpers/8",
+  "from": "file:crates/sumi-script/js/svg_prelude.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const r = svg.byId('a'); svg.style(r, {opacity: '0.5', stroke: '#fff'}); svg.style(r, {opacity: null, 'stroke-width': 2}); return r.getAttribute('style')"
+  }
+ },
+ {
+  "name": "dom/svg-helpers/9",
+  "from": "file:crates/sumi-script/js/svg_prelude.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "svg.byId('a').setAttribute('style', 'fill:url(\"a;b\");stroke:red'); svg.style(svg.byId('a'), {stroke: 'blue'}); return svg.byId('a').getAttribute('style')"
+  }
+ },
+ {
+  "name": "dom/svg-helpers/10",
+  "from": "file:crates/sumi-script/js/svg_prelude.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return svg.size()"
+  }
+ },
+ {
+  "name": "dom/svg-helpers/11",
+  "from": "file:crates/sumi-script/js/svg_prelude.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"210mm\" height=\"2in\"/>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return svg.size()"
+  }
+ },
+ {
+  "name": "dom/svg-helpers/12",
+  "from": "file:crates/sumi-script/js/svg_prelude.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"/>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return svg.size()"
+  }
+ },
+ {
+  "name": "dom/svg-helpers/13",
+  "from": "file:crates/sumi-script/js/svg_prelude.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return svg.bbox('a')"
+  }
+ },
+ {
+  "name": "dom/svg-helpers/14",
+  "from": "file:crates/sumi-script/js/svg_prelude.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const c = svg.el('circle', {cx: 5, cy: 5, r: 2}); const b = svg.bbox(c); return [c.id, b]"
+  }
+ },
+ {
+  "name": "dom/svg-helpers/15",
+  "from": "file:crates/sumi-script/js/svg_prelude.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "try { svg.bbox(svg.el('g')); } catch (e) { return e.message; }"
+  }
+ },
+ {
+  "name": "dom/svg-helpers/16",
+  "from": "file:crates/sumi-script/js/svg_prelude.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const p = svg.path('M0 0 L10 10', {stroke: 'black'}, '#layer1'); return [p.localName, p.getAttribute('d'), p.parentNode.id, p.id]"
+  }
+ },
+ {
+  "name": "dom/svg-helpers/17",
+  "from": "file:crates/sumi-script/js/svg_prelude.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const t = svg.text('Hello', {x: 5, y: 20, 'font-size': 12}); return [t.localName, t.textContent, t.getAttribute('x'), t.id, t.outerHTML]"
+  }
+ },
+ {
+  "name": "dom/svg-helpers/18",
+  "from": "file:crates/sumi-script/js/svg_prelude.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const t = svg.text('one two three four five six', {x: 5, y: 20, 'font-size': 10, 'font-family': 'DejaVu Sans', width: 40, line_height: 1.5}); return [t.children.length, Array.from(t.children).map(c => [c.localName, c.textContent, c.getAttribute('x'), c.getAttribute('dy'), c.getAttribute('style')]), t.textContent]"
+  }
+ },
+ {
+  "name": "dom/svg-helpers/19",
+  "from": "file:crates/sumi-script/js/svg_prelude.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const t = svg.text('a\\nb\\n\\nc', {x: 1, y: 10}); return t.outerHTML"
+  }
+ },
+ {
+  "name": "dom/svg-helpers/20",
+  "from": "file:crates/sumi-script/js/svg_prelude.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return svg.measure('Headline', {'font-size': 32, 'font-family': 'DejaVu Sans'})"
+  }
+ },
+ {
+  "name": "dom/svg-helpers/21",
+  "from": "file:crates/sumi-script/js/svg_prelude.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return svg.measure(['a', 'WWW', ''], {'font-size': 10, 'font-family': 'DejaVu Sans'})"
+  }
+ },
+ {
+  "name": "dom/svg-helpers/22",
+  "from": "file:crates/sumi-script/js/svg_prelude.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "svg.text('Hi', {id: 't1', x: 10, y: 20, 'font-size': 10, 'font-family': 'DejaVu Sans'}); return svg.measure('#t1')"
+  }
+ },
+ {
+  "name": "dom/svg-helpers/23",
+  "from": "file:crates/sumi-script/js/svg_prelude.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return svg.measure('#nope')"
+  }
+ },
+ {
+  "name": "dom/svg-helpers/24",
+  "from": "file:crates/sumi-script/js/svg_prelude.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "const g = svg.el('g', {style: 'font-size:20px'}); return [svg.measure('M', {'font-family': 'DejaVu Sans'}), svg.measure('M', {'font-family': 'DejaVu Sans'}, g)]"
+  }
+ },
+ {
+  "name": "dom/svg-helpers/25",
+  "from": "file:crates/sumi-script/js/svg_prelude.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return svg.wrap('one two three four five', 80, {'font-family': 'DejaVu Sans', 'font-size': 14})"
+  }
+ },
+ {
+  "name": "dom/svg-helpers/26",
+  "from": "file:crates/sumi-script/js/svg_prelude.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return svg.wrap('first paragraph here\\n\\nsecond one', 60, {'font-family': 'DejaVu Sans', 'font-size': 10})"
+  }
+ },
+ {
+  "name": "dom/svg-helpers/27",
+  "from": "file:crates/sumi-script/js/svg_prelude.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return svg.wrap('supercalifragilistic word', 20, {'font-family': 'DejaVu Sans', 'font-size': 10})"
+  }
+ },
+ {
+  "name": "dom/svg-helpers/28",
+  "from": "file:crates/sumi-script/js/svg_prelude.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "try { svg.wrap('x', 0); } catch (e) { return e.message; }"
+  }
+ },
+ {
+  "name": "dom/svg-helpers/29",
+  "from": "file:crates/sumi-script/js/svg_prelude.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return svg.fit('Rivers of the north', 360, {'font-family': 'DejaVu Sans', 'font-weight': 700})"
+  }
+ },
+ {
+  "name": "dom/svg-helpers/30",
+  "from": "file:crates/sumi-script/js/svg_prelude.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return [svg.fit('a\\nlonger line', 100, {'font-family': 'DejaVu Sans'}), svg.fit('x', 50, {'font-family': 'DejaVu Sans', style: 'font-size:99px;letter-spacing:1px'})]"
+  }
+ },
+ {
+  "name": "dom/svg-helpers/31",
+  "from": "file:crates/sumi-script/js/svg_prelude.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "try { svg.fit('   ', 10); } catch (e) { return e.message; }"
+  }
+ },
+ {
+  "name": "dom/svg-helpers/32",
+  "from": "file:crates/sumi-script/js/svg_prelude.js",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"100\" height=\"50\" viewBox=\"0 0 100 50\"><g id=\"layer1\" inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><rect id=\"a\" x=\"1\" y=\"2\" width=\"30\" height=\"40\" fill=\"#ff0000\"/><circle id=\"c\" cx=\"50\" cy=\"25\" r=\"10\"/></g></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return svg.toString() === doc.toString()"
+  }
+ }
+]

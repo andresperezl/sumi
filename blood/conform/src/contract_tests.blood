@@ -1,0 +1,28 @@
+namespace conform
+
+test "the version line the panel reads" {
+    assert sumi_version_ok("sumi 0.5.0\n")
+    assert sumi_version_ok("sumi 0.5.0-rc.1 (blood 0.0.19)")
+    assert sumi_version_ok("sumi 1.0.0")
+    assert !sumi_version_ok("sumi 0.1.9")
+    assert !sumi_version_ok("sumi (blood 0.0.19) 0.5.0")
+    assert !sumi_version_ok("0.5.0")
+    assert !sumi_version_ok("sumi 0.5")
+}
+
+test "pointers reach members, items and escaped keys" {
+    let v: std.json.Value = parse("{\"a\":[{\"b/c\":1},{\"d~e\":2}]}")
+    assert pointer(v, "/a/0/b~1c") is .Some(_)
+    assert pointer(v, "/a/1/d~0e") is .Some(_)
+    assert pointer(v, "/a/2") is .None
+    assert pointer(v, "/x") is .None
+}
+
+test "rules report what is missing or of the wrong kind" { provide { std.sys.Host } {
+    let rec: std.json.Value = parse("{\"l\":[{\"type\":\"change\",\"seq\":2},{\"type\":\"change\",\"seq\":1},{\"type\":\"frame\"}]}")
+    let pl = Places { root: "", rt: "", work: "", home: "" }
+    let ok: std.json.Value = parse("[{\"each\":\"/l\",\"where\":{\"/type\":{\"eq\":\"change\"}},\"fields\":{\"/seq\":\"integer\"},\"min\":2}]")
+    assert broken_rules(rec, ok, pl).len() == 0u64
+    let bad: std.json.Value = parse("[{\"each\":\"/l\",\"where\":{\"/type\":{\"eq\":\"frame\"}},\"fields\":{\"/path\":\"absolute-readable-path\"}},{\"ascending\":\"/l\",\"by\":\"/seq\"},{\"same\":[\"/l/0/seq\",\"/l/1/seq\"]}]")
+    assert broken_rules(rec, bad, pl).len() == 4u64
+} }

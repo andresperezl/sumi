@@ -1,0 +1,1 @@
+{"name":"texts/help/session.open","from":"sumi CMD --help","result":{"exit":"0","text":"session.open path:str backend?:gimp|inkscape strict=false reproducible=false -> {backend,path,format,width,height,units,...}\nReplace the session's document with a file\ne.g. {\"path\":\"/work/photo.jpg\"}  (Open a photo in GIMP)\nMore: sumi describe session.open --full; sumi guide\n"}}

@@ -1,0 +1,6 @@
+{
+ "#why": "blood/sumi/DIFFERENCES.md \"image.compare resizes b with Blood's bilinear filter\"",
+ ".result.out.reference.rmse": 18.229093046493823,
+ ".result.out.reference.psnr": 22.915502374582765,
+ ".result.out.reference.changed_pct": 9.720611572265625
+}

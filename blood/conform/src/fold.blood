@@ -1,0 +1,35 @@
+namespace conform
+
+// Strings and lists longer than LONG bytes as JSON are kept as their length and sha256, in records and in
+// expected files alike, and compared that way: whole outputs of that size would make the repository heavy.
+
+pub const LONG: u64 = 65536
+
+pub fn long_marker(text: str) -> str {
+    let h: [u8; 32] = std.crypto.sha256(std.bytes.of_str(text).view_of())
+    let hex: str = ""
+    for i in 0..32 { hex = "${hex}${std.text.fmt_hex_u64(h[i].to_u64(), 2)}" }
+    "#long ${text.len()} bytes sha256:${hex}"
+}
+
+/// `v` with every long string or list put as its marker; objects and image blocks are kept and looked into.
+pub fn fold(v: std.json.Value) -> std.json.Value {
+    if is_image_block(v) { return v.clone() }
+    match v {
+        std.json.Value.Str { value } => {
+            if value.len() > LONG { return std.json.Value.Str { value: long_marker(value) } }
+            v.clone()
+        },
+        std.json.Value.List { items } => {
+            let t: str = v.encode()
+            if t.len() > LONG { return std.json.Value.Str { value: long_marker(t) } }
+            v.clone()
+        },
+        std.json.Value.Object { keys, values } => {
+            let o = std.json.object()
+            for i in 0..std.buf.len(keys) { o.push(keys[i].clone(), fold(values[i].clone())) }
+            o.finish()
+        },
+        _ => v.clone(),
+    }
+}

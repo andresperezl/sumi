@@ -1,0 +1,21 @@
+{
+ "#why": "DIFFERENCES.md \"session.cancel\": session.cancel is a new command (0.4.1: UNKNOWN_COMMAND)",
+ ".result": {
+  "exit": "2",
+  "out": {
+   "ok": false,
+   "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "session.cancel: params: unknown property 'nosuch' (known: id)",
+    "fix_hint": "Run `sumi describe session.cancel` for the parameters.",
+    "retryable": false,
+    "details": {
+     "errors": [
+      "params: unknown property 'nosuch' (known: id)"
+     ]
+    }
+   }
+  },
+  "stderr": "error: VALIDATION_ERROR: session.cancel: params: unknown property 'nosuch' (known: id)\nfix: Run `sumi describe session.cancel` for the parameters.\n"
+ }
+}

@@ -1,0 +1,7 @@
+{
+ "#why": "DIFFERENCES.md \"Command lines are read by std.cli\"",
+ ".result": {
+  "exit": "0",
+  "text": "no commands match '--layer'; `sumi --help` lists them all. Filters and effects are in gimp.filter.list {query}, GIMP procedures in gimp.pdb.search {query}, Inkscape actions in inkscape.action.list {query}.\n"
+ }
+}
