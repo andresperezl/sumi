@@ -1,0 +1,9 @@
+/// `e2e`: end-to-end tests that drive a built sumi against real GIMP, Inkscape and potrace. Tagged `e2e`; run with `e2e/run`.
+Package {
+    name: "e2e"
+    src: "src"
+    caps: [.Fs, .Env, .Process, .Clock, .Stdio]
+    test_caps: [.Fs, .Env, .Process, .Clock, .Stdio]
+    ffi: Ffi {}
+    deps: [Dep { name: "image", source: .Blood, caps: [] }]
+}

@@ -1,0 +1,200 @@
+namespace e2e
+
+// Scenario 3: `sumi mcp` over stdio, both backends.
+
+fn sc(r: std.json.Value) -> std.json.Value { at(r, "structuredContent") }
+
+fn is_error(r: std.json.Value) -> bool { bool_at(r, "isError") }
+
+@tag("e2e")
+test "mcp_both_backends_round_trip" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let work: str = env.work.clone()
+    let imgs: str = env.path("imgs")
+    std.sys.Fs.make_dir_all(imgs) catch { std.sys.IoError { .. } => fail stop("mkdir ${imgs}") }
+    let m: Mcp = Mcp.spawn(env, work)?
+    let r: Result<(), Stop> = try round_trip(mut m, work, imgs)
+    let code: i64 = m.close()
+    r?
+    check(code == 0, "closing stdin must exit 0")
+} }
+
+fn round_trip(mut m: Mcp, work: str, imgs: str) needs { std.sys.Fs, std.sys.Clock, std.test.Asserts } fails { Stop } {
+    let init = m.initialize()
+    check(at_path(init, "result/serverInfo/name").as_str() is .Some(_), init.encode())
+
+    let tools: Vec<std.json.Value> = items_at(m.rpc("tools/list", jparse("{}")), "result/tools")
+    let names: Vec<str> = []
+    for t in tools { names.push(str_at(t, "name")) }
+    check(tools.len() == 17, "${names}")
+    for n in ["session_new", "script_run", "render_preview", "snapshot_undo", "sumi_exec", "doc_export", "session_close", "session_cancel", "session_list", "sumi_describe"] {
+        check(contains_str(names, n), "missing tool ${n}: ${names}")
+    }
+    for t in tools {
+        let n: str = str_at(t, "name")
+        if !contains_str(["session_list", "sumi_describe", "sumi_search", "sumi_guide", "sumi_doctor", "session_stop_all"], n) && !n.starts_with("sumi_") {
+            check(has(t, "inputSchema/properties/session"), "${n} has no `session` property")
+        }
+    }
+
+    let cases: Vec<(str, str, str, str)> = [
+        (
+            "m-gimp", "gimp",
+            "gimp.layer.new({name:'sky', fill:'#4080c0'}); gimp.select.ellipse({x:100,y:60,width:200,height:200}); gimp.draw.fill({layer:'sky', color:'#ffd040'}); gimp.select.set({action:'none'}); return sumi.doc.inspect({}).layers.length",
+            "gimp.layer.delete({layer:'sky'}); fs.write('mcp_bad.txt','x'); undefinedFunction()",
+        ),
+        (
+            "m-ink", "inkscape",
+            "svg.el('rect',{x:0,y:0,width:400,height:300,fill:'#eee'}); svg.el('circle',{id:'c',cx:200,cy:150,r:90,fill:'#c33'}); svg.text('mcp',{x:20,y:50,'font-size':40}); return svg.bbox('c')",
+            "svg.byId('c').remove(); fs.write('mcp_bad.txt','x'); throw new Error('bad')",
+        ),
+    ]
+    for c in cases {
+        let sess: str = c.0.clone()
+        let backend: str = c.1.clone()
+        let r = m.call("session_new", jparse("{\"session\": ${q(sess)}, \"backend\": ${q(backend)}, \"width\": 1600, \"height\": 1200}"))
+        check(!is_error(r), r.encode())
+        check(str_at(sc(r), "backend") == backend, r.encode())
+
+        // Round 1 with a preview: exactly one image block, a PNG no larger than 768 px.
+        let r1 = m.call("script_run", jparse("{\"session\": ${q(sess)}, \"root\": \".\", \"code\": ${q(c.2)}, \"post\": {\"preview\": {}}}"))
+        check(!is_error(r1), r1.encode())
+        let images: Vec<Vec<u8>> = mcp_images(r1)
+        check(images.len() == 1, "${backend}: expected one image block: ${r1.encode()}")
+        if images.len() != 1 { break }
+        let wh: (u64, u64) = png_size(images[0])?
+        let side: u64 = std.num.max(wh.0, wh.1)
+        check(side <= 768 && side >= 200, "${backend}: preview ${wh.0}x${wh.1}")
+        let p1: str = save_bytes("${imgs}/${backend}_1.png", images[0])?
+        check(!stats(p1)?.blank, "${backend}: blank preview")
+        check(u64_at(sc(r1), "round") == 1, r1.encode())
+
+        // The attached image shows the document: compare it with a full-size export of the same
+        // state, downscaled independently of the preview pipeline.
+        let full: str = "${work}/mcp_${backend}_full.png"
+        let r_exp = m.call("doc_export", jparse("{\"session\": ${q(sess)}, \"path\": ${q(full)}}"))
+        check(!is_error(r_exp), r_exp.encode())
+        let cmp: Cmp = compare_images(load_rgba(p1)?, downscaled(full, side)?)?
+        let _d = dbg("${backend}: MCP image vs export rmse ${cmp.rmse} psnr ${cmp.psnr}")
+        check(cmp.rmse < 8.0, "${backend}: MCP image differs from the document: rmse ${cmp.rmse} psnr ${cmp.psnr}")
+        std.sys.Fs.remove(full) catch { std.sys.IoError { .. } => fail stop("remove ${full}") }
+
+        // Failing round: isError, two text blocks, file rolled back.
+        let bad_file: str = "${work}/mcp_bad.txt"
+        let rb = m.call("script_run", jparse("{\"session\": ${q(sess)}, \"root\": \".\", \"code\": ${q(c.3)}}"))
+        check(is_error(rb), rb.encode())
+        let texts: Vec<str> = mcp_texts(rb)
+        check(texts.len() == 2, rb.encode())
+        if texts.len() == 2 {
+            check(texts[0].starts_with("SCRIPT_ERROR"), texts[0])
+            let fe = jparse(texts[1])
+            check(bool_at(fe, "error/details/rolled_back"), fe.encode())
+        }
+        check(!exists(bad_file), "${backend}: failed round left mcp_bad.txt")
+
+        // Preview unchanged by the failed round.
+        let rp = m.call("render_preview", jparse("{\"session\": ${q(sess)}}"))
+        let after: Vec<Vec<u8>> = mcp_images(rp)
+        check(after.len() == 1, rp.encode())
+        if after.len() == 1 {
+            let p_after: str = save_bytes("${imgs}/${backend}_after_fail.png", after[0])?
+            check(compare(p1, p_after)?.rmse == 0.0, "${backend}: failed round changed the document")
+        }
+
+        // Undo the committed round: the blank starting state, compared with reference + attach:full.
+        let ru = m.call("snapshot_undo", jparse("{\"session\": ${q(sess)}}"))
+        check(!is_error(ru), ru.encode())
+        check(u64_at(sc(ru), "round") == 0, ru.encode())
+        let rr = m.call("render_preview", jparse("{\"session\": ${q(sess)}, \"reference\": ${q(p1)}, \"attach\": \"full\"}"))
+        check(mcp_images(rr).len() == 2, "${backend}: reference + attach:full gives two images: ${rr.encode()}")
+        let refr = at(sc(rr), "reference")
+        check(f64_at(refr, "rmse") > 1.0, "${backend}: undo should differ from round 1: ${refr.encode()}")
+        check(f64_at(refr, "changed_pct") > 1.0, refr.encode())
+
+        let rx = m.call("sumi_exec", jparse("{\"session\": ${q(sess)}, \"command\": \"doc.inspect\", \"params\": {}}"))
+        check(!is_error(rx), rx.encode())
+        let rel: str = "mcp_${backend}.png"
+        let re = m.call("doc_export", jparse("{\"session\": ${q(sess)}, \"path\": ${q(rel)}}"))
+        check(!is_error(re), re.encode())
+        check(exists("${work}/${rel}"), "doc_export wrote relative to the server cwd")
+        let r2 = m.call("doc_export", jparse("{\"session\": ${q(sess)}, \"path\": ${q(rel)}}"))
+        check(is_error(r2), r2.encode())
+        let t2: Vec<str> = mcp_texts(r2)
+        check(t2.len() > 0 && t2[0].starts_with("ALREADY_EXISTS"), r2.encode())
+        let rc = m.call("session_close", jparse("{\"session\": ${q(sess)}}"))
+        check(!is_error(rc), rc.encode())
+    }
+
+    let rl = m.call("session_list", jparse("{}"))
+    check(!is_error(rl), rl.encode())
+    let rd = m.call("sumi_describe", jparse("{\"command\": \"gimp.filter.apply\"}"))
+    let joined: str = ""
+    for t in mcp_texts(rd) { joined = "${joined}${t}" }
+    check(joined.contains("gimp.filter.apply"), rd.encode())
+    let rn = m.call("sumi_exec", jparse("{\"session\": \"nope-x\", \"command\": \"gimp.layer.new\", \"params\": {}}"))
+    check(is_error(rn), rn.encode())
+    check(mcp_texts(rn).len() == 2, rn.encode())
+}
+
+@tag("e2e")
+test "a_round_whose_answer_was_lost_is_counted_by_the_next_session_info" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let work: str = env.work.clone()
+    let m: Mcp = Mcp.spawn(env, work)?
+    let _i = m.initialize()
+    let s: str = "lost-answer"
+    let r = m.call("session_new", jparse("{\"session\": ${q(s)}, \"backend\": \"inkscape\", \"width\": 100, \"height\": 100}"))
+    check(!contains_str(keys(r), "isError"), r.encode())
+    let before: u64 = u64_at(sc(m.call("session_info", jparse("{\"session\": ${q(s)}}"))), "round")
+    m.call_and_forget("script_run", jparse("{\"session\": ${q(s)}, \"timeout_ms\": 30000, \"code\": \"const t = Date.now(); while (Date.now() - t < 3000) {} svg.el('rect', {id: 'marker', width: 5, height: 5})\"}"))
+    sleep_ms(700)
+    m.kill()
+
+    let m2: Mcp = Mcp.spawn(env, work)?
+    let _i2 = m2.initialize()
+    let asked: u64 = now_ms()
+    let info = m2.call("session_info", jparse("{\"session\": ${q(s)}}"))
+    check(now_ms() - asked > 1500, "session_info must wait for the round still running")
+    check(u64_at(sc(info), "round") == before + 1, info.encode())
+    let rr = m2.call("script_run", jparse("{\"session\": ${q(s)}, \"rollback\": true, \"code\": \"return svg.byId('marker') !== null\"}"))
+    check(bool_at(sc(rr), "result"), rr.encode())
+    let _c = m2.call("session_close", jparse("{\"session\": ${q(s)}}"))
+    let _x = m2.close()
+} }
+
+// Another client sharing the server stops a round that another call of it is blocked on.
+@tag("e2e")
+test "mcp_session_cancel_beside_a_blocked_script_run_ends_it_and_keeps_the_session" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let work: str = env.work.clone()
+    let m: Mcp = Mcp.spawn(env, work)?
+    let _i = m.initialize()
+    let s: str = "m-cancel"
+    let r = m.call("session_new", jparse("{\"session\": ${q(s)}, \"backend\": \"gimp\", \"width\": 64, \"height\": 64}"))
+    check(!is_error(r), r.encode())
+    let idle = m.call("session_cancel", jparse("{\"session\": ${q(s)}}"))
+    check(sc(idle).encode() == "{\"cancelled\":false}", "idle: ${idle.encode()}")
+    let round: u64 = m.start_call("script_run", jparse("{\"session\": ${q(s)}, \"timeout_ms\": 60000, \"code\": \"gimp.layer.new({name: 'gone'}); const t = Date.now(); while (Date.now() - t < 20000) {}; return 1\"}"))
+    sleep_ms(1500)
+    let t_ask: u64 = now_ms()
+    let c = m.call("session_cancel", jparse("{\"session\": ${q(s)}}"))
+    let answered_in: u64 = now_ms() - t_ask
+    check(bool_at(sc(c), "cancelled") && str_at(sc(c), "cmd") == "script.run", "cancel: ${c.encode()}")
+    check(answered_in < 500, "session_cancel answered ${answered_in} ms after it was sent (< 500), beside the blocked call")
+    let pg = m.call("sumi_exec", jparse("{\"session\": ${q(s)}, \"command\": \"session.ping\", \"params\": {}}"))
+    check(str_at(sc(pg), "busy/cmd") == "script.run", "sumi_exec session.ping beside the blocked call, before the cancel: ${pg.encode()}")
+    let rr: std.json.Value = m.wait_for(round, 5000, "the cancelled script_run")
+    let ended_in: u64 = now_ms() - t_ask
+    check(bool_at(at(rr, "result"), "isError") && first_chars(rr.encode(), 4000).contains("CANCELLED"), "the round answered ${first_chars(rr.encode(), 300)}")
+    check(ended_in < 1000, "the round ended ${ended_in} ms after the cancel was sent (< 1000)")
+    let d = m.call("doc_inspect", jparse("{\"session\": ${q(s)}}"))
+    let names: Vec<str> = []
+    for l in items_at(sc(d), "layers") { names.push(str_at(l, "name")) }
+    check(names.len() == 1 && !contains_str(names, "gone"), "rolled back: layers ${names}")
+    let _x = m.call("session_close", jparse("{\"session\": ${q(s)}}"))
+    let code: i64 = m.close()
+    check(code == 0, "closing stdin must exit 0")
+} }

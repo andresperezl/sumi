@@ -1,0 +1,194 @@
+namespace e2e
+
+// Scenario 4: what scripts, the PDB/GEGL allowlists and the Inkscape action allowlist refuse.
+
+struct Sandbox {
+    env: Env
+    root: str
+    outside: str
+}
+
+fn sandbox() -> Sandbox needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Stop } {
+    let env: Env = Env.new()?
+    let root: str = env.path("root")
+    let outside: str = env.path("outside")
+    mkdirs(root)?
+    mkdirs(outside)?
+    magick(["-size", "40x40", "xc:#00ff00"], "${outside}/pic.png")?
+    magick(["-size", "40x40", "xc:#0000ff"], "${root}/inside.png")?
+    write_file("${outside}/secret.txt", "secret")?
+    symlink("${outside}/pic.png", "${root}/link.png")?
+    symlink(outside, "${root}/linkdir")?
+    Sandbox { env, root, outside }
+}
+
+fn in_root(sb: Sandbox, session: str, code: str) -> Out needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    sb.env.cmd(session, "script.run", "{\"code\": ${q(code)}, \"root\": ${q(sb.root)}}")?
+}
+
+fn assert_denied(o: Out, what: str) needs { std.test.Asserts } fails { Stop } {
+    check(!o.ok(), "${what}: expected failure, got ${o.stdout}")
+    if o.ok() { return }
+    check(o.err_code()? == "SCRIPT_ERROR", "${what}: ${o.stdout}")
+    check(o.cause_code()? == "PERMISSION_DENIED", "${what}: ${o.stdout}")
+    check(bool_at(o.err()?, "details/rolled_back"), what)
+}
+
+fn gimp_c(sb: Sandbox) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    let _n = sb.env.ok("c", "session.new", "{\"backend\":\"gimp\",\"width\":100,\"height\":100}")?
+}
+
+@tag("e2e")
+test "gimp_script_paths_outside_root_are_denied" { provide { std.sys.Host } {
+    let sb: Sandbox = sandbox()?
+    defer sb.env.cleanup()
+    let s: str = "c"
+    gimp_c(sb)?
+    let out_pic: str = "${sb.outside}/pic.png"
+    let out_secret: str = "${sb.outside}/secret.txt"
+    let before: Vec<str> = layer_names(sb.env, s)?
+
+    // Reads: absolute, `..`, symlinked file, symlinked directory.
+    let reads: Vec<(str, str)> = [("absolute", out_pic), ("dotdot", "../outside/pic.png"), ("symlink file", "link.png"), ("symlink dir", "linkdir/pic.png")]
+    for r in reads {
+        assert_denied(in_root(sb, s, "gimp.layer.from_file({path:${q(r.1)}})")?, "from_file ${r.0}")?
+        assert_denied(in_root(sb, s, "sumi.image.stats({path:${q(r.1)}})")?, "image.stats ${r.0}")?
+    }
+    let texts: Vec<(str, str)> = [("absolute", out_secret), ("dotdot", "../outside/secret.txt"), ("symlink dir", "linkdir/secret.txt")]
+    for r in texts {
+        assert_denied(in_root(sb, s, "return fs.read(${q(r.1)})")?, "fs.read ${r.0}")?
+    }
+
+    // Writes: export and preview destinations outside the root must not appear.
+    let writes: Vec<(str, str, str)> = [
+        ("absolute", "${sb.outside}/w1.png", "${sb.outside}/w1.png"),
+        ("dotdot", "${sb.root}/../outside/w2.png", "${sb.outside}/w2.png"),
+        ("symlink dir", "${sb.root}/linkdir/w3.png", "${sb.outside}/w3.png"),
+    ]
+    for w in writes {
+        let p: str = w.1.clone()
+        assert_denied(in_root(sb, s, "sumi.doc.export({path:${q(p)}})")?, "doc.export ${w.0}")?
+        assert_denied(in_root(sb, s, "sumi.render.preview({path:${q(p)}})")?, "render.preview ${w.0}")?
+        assert_denied(in_root(sb, s, "fs.write(${q(p)}, 'x')")?, "fs.write ${w.0}")?
+        check(!exists(w.2), "${w.0}: file created outside the root")
+    }
+    check(read_file("${sb.outside}/secret.txt") == "secret", "secret.txt changed")
+    check(same_strs(layer_names(sb.env, s)?, before), "denied calls changed the document")
+
+    // Sanity: the same operations work inside the root.
+    let o: Out = in_root(sb, s, "const r = gimp.layer.from_file({path:'inside.png'}); sumi.doc.export({path:'ok.png'}); return r;")?
+    check(o.ok(), o.stdout)
+    check(exists("${sb.root}/ok.png"), "ok.png missing")
+    check(layer_names(sb.env, s)?.len() == before.len() + 1, "from_file inside the root added no layer")
+} }
+
+@tag("e2e")
+test "script_without_root_has_no_file_access" { provide { std.sys.Host } {
+    let sb: Sandbox = sandbox()?
+    defer sb.env.cleanup()
+    let s: str = "c"
+    gimp_c(sb)?
+    let inside: str = "${sb.root}/inside.png"
+    let before: Vec<str> = layer_names(sb.env, s)?
+    let cases: Vec<(str, str)> = [
+        ("from_file", "gimp.layer.from_file({path:${q(inside)}})"),
+        ("doc.export", "sumi.doc.export({path:${q("${sb.root}/n.png")}})"),
+        ("render.preview", "sumi.render.preview({path:${q("${sb.root}/n2.png")}})"),
+        ("image.stats", "sumi.image.stats({path:${q(inside)}})"),
+        ("fs.read", "return fs.read(${q(inside)})"),
+        ("fs.write", "fs.write(${q("${sb.root}/n3.txt")}, 'x')"),
+    ]
+    for c in cases {
+        assert_denied(sb.env.cmd(s, "script.run", "{\"code\": ${q(c.1)}}")?, c.0)?
+    }
+    for f in ["n.png", "n2.png", "n3.txt"] {
+        check(!exists("${sb.root}/${f}"), "${f} was written without a root")
+    }
+    check(same_strs(layer_names(sb.env, s)?, before), "the document changed")
+} }
+
+@tag("e2e")
+test "script_cannot_call_session_open" { provide { std.sys.Host } {
+    let sb: Sandbox = sandbox()?
+    defer sb.env.cleanup()
+    let s: str = "c"
+    gimp_c(sb)?
+    let o: Out = in_root(sb, s, "sumi.session.open({path:'inside.png'})")?
+    check(o.err_code()? == "SCRIPT_ERROR", o.stdout)
+    check(o.cause_code()? == "UNSUPPORTED", o.stdout)
+    check(bool_at(o.err()?, "details/rolled_back"), o.stdout)
+    // The session still holds the new 100x100 document, not inside.png.
+    check(u64_at(sb.env.ok(s, "doc.inspect", "{}")?, "width") == 100, "the document was replaced")
+} }
+
+@tag("e2e")
+test "gimp_pdb_and_gegl_allowlists" { provide { std.sys.Host } {
+    let sb: Sandbox = sandbox()?
+    defer sb.env.cleanup()
+    let s: str = "c"
+    gimp_c(sb)?
+    let target: str = "${sb.outside}/pdb_out.png"
+    let cases: Vec<(str, str)> = [
+        ("python-fu-eval", "{\"procedure\":\"python-fu-eval\",\"args\":{\"code\":\"open('/tmp/pwned','w')\"}}"),
+        ("gimp-file-load", "{\"procedure\":\"gimp-file-load\",\"args\":{\"file\":${q("${sb.outside}/pic.png")}}}"),
+        ("file-png-export", "{\"procedure\":\"file-png-export\",\"args\":{\"file\":${q(target)}}}"),
+    ]
+    for c in cases {
+        let o: Out = sb.env.cmd(s, "gimp.pdb.run", c.1)?
+        check(o.code == 4, "${c.0}: ${o.stdout}")
+        check(o.err_code()? == "PERMISSION_DENIED", "${c.0}: ${o.stdout}")
+        // And from inside a script: wrapped as SCRIPT_ERROR with the same cause.
+        assert_denied(in_root(sb, s, "sumi.gimp.pdb.run(${c.1})")?, c.0)?
+    }
+    check(!exists(target), "pdb_out.png written")
+    let pic: str = "${sb.outside}/pic.png"
+    let o: Out = sb.env.cmd(s, "gimp.filter.apply", "{\"layer\":\"Background\",\"op\":\"gegl:load\",\"props\":{\"path\":${q(pic)}}}")?
+    check(o.code == 4, o.stdout)
+    check(o.err_code()? == "PERMISSION_DENIED", o.stdout)
+    assert_denied(in_root(sb, s, "gimp.filter.apply({layer:'Background', op:'gegl:load', props:{path:${q(pic)}}})")?, "gegl:load in script")?
+    let o2: Out = sb.env.cmd(s, "gimp.filter.apply", "{\"layer\":\"Background\",\"op\":\"gegl:png-save\",\"props\":{\"path\":${q("${sb.outside}/g.png")}}}")?
+    check(o2.err_code()? == "PERMISSION_DENIED", o2.stdout)
+    check(!exists("${sb.outside}/g.png"), "g.png written")
+} }
+
+@tag("e2e")
+test "inkscape_action_allowlist" { provide { std.sys.Host } {
+    let sb: Sandbox = sandbox()?
+    defer sb.env.cleanup()
+    let s: str = "ci"
+    let _n = sb.env.ok(s, "session.new", "{\"backend\":\"inkscape\",\"width\":100,\"height\":100}")?
+    let exported: str = "${sb.outside}/act.png"
+    let cases: Vec<(str, str)> = [
+        ("file-open", "[${q("file-open:${sb.outside}/pic.png")}]"),
+        ("export-do", "[${q("export-filename:${exported}")},\"export-do\"]"),
+        ("quit", "[\"quit\"]"),
+    ]
+    for c in cases {
+        let o: Out = sb.env.cmd(s, "inkscape.action.run", "{\"actions\": ${c.1}}")?
+        check(o.code == 4, "${c.0}: ${o.stdout}")
+        check(o.err_code()? == "PERMISSION_DENIED", "${c.0}: ${o.stdout}")
+        assert_denied(in_root(sb, s, "inkscape.action.run({actions:${c.1}})")?, c.0)?
+    }
+    check(!exists(exported), "act.png written")
+    // An allowlisted action still works, and the session survives the refusals.
+    sb.env.script_ok(s, "svg.el('rect',{id:'r',x:1,y:1,width:5,height:5}); return 1", "")?
+    let o: Out = sb.env.cmd(s, "inkscape.action.run", "{\"actions\": [\"select-by-id:r\", \"select-clear\"]}")?
+    check(o.ok(), o.stdout)
+} }
+
+@tag("e2e")
+test "infinite_loop_times_out_and_rolls_back" { provide { std.sys.Host } {
+    let sb: Sandbox = sandbox()?
+    defer sb.env.cleanup()
+    let s: str = "c"
+    gimp_c(sb)?
+    let before: Vec<str> = layer_names(sb.env, s)?
+    let o: Out = sb.env.cmd(s, "script.run", "{\"code\":\"gimp.layer.new({name:'zzz'}); fs.write('t.txt','x'); while(true){}\",\"timeout_ms\":1000,\"root\":${q(sb.root)}}")?
+    check(o.err_code()? == "TIMEOUT", o.stdout)
+    check(o.ms < 3000, "timeout took ${o.ms} ms")
+    check(bool_at(o.err()?, "details/rolled_back"), o.stdout)
+    check(same_strs(layer_names(sb.env, s)?, before), "layer survived the timeout")
+    check(!exists("${sb.root}/t.txt"), "t.txt left")
+    // The session is still usable.
+    check(in_root(sb, s, "return 1")?.ok(), "session unusable after the timeout")
+} }

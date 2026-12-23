@@ -1,0 +1,227 @@
+namespace e2e
+
+// Scenario 6: ink painted in a GIMP session becomes vector paths in an Inkscape session through
+// the CLI (`inkscape.trace`), with rollback, undo, confinement and a missing potrace.
+
+fn walk_paths(n: std.json.Value, mut out: Vec<str>) {
+    if str_at(n, "tag") == "path" { out.push(str_at(n, "id")) }
+    for c in items_at(n, "children") { walk_paths(c, mut out) }
+}
+
+fn path_ids(env: Env, s: str) -> Vec<str> needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    let out: Vec<str> = []
+    for e in items_at(env.ok(s, "doc.inspect", "{}")?, "elements") { walk_paths(e, mut out) }
+    out
+}
+
+/// Tests that trace are skipped where potrace is not installed, as in the Rust suite.
+fn has_potrace() -> bool needs { std.sys.Process } {
+    let r: Result<std.sys.BytesOutput, Stop> = try run("/bin/sh", ["-c", "command -v potrace"], "/", .None, 10)
+    match r { .Ok(o) => exit_code(o.status) == 0, .Err(_) => false }
+}
+
+fn only_ink(env: Env) -> bool needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } { same_strs(path_ids(env, "i")?, ["ink"]) }
+
+fn ink_to_paths(env: Env) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.test.Asserts } fails { Stop } {
+    // Paint ink in GIMP: a disc and a rectangle on white, and export it.
+    let _g = env.ok("g", "session.new", "{\"backend\":\"gimp\",\"width\":400,\"height\":300,\"background\":\"#ffffff\"}")?
+    env.script_ok("g", "gimp.select.ellipse({x:40,y:40,width:140,height:140});\ngimp.draw.fill({layer:'Background', color:'#000000'});\ngimp.select.rect({x:240,y:60,width:120,height:80});\ngimp.draw.fill({layer:'Background', color:'#000000'});\ngimp.select.set({action:'none'});\nreturn 1;", "")?
+    let ink: str = env.path_str("ink.png")
+    let _e = env.ok("g", "doc.export", "{\"path\": ${q(ink)}}")?
+
+    // Trace into an 800x600 Inkscape page through CLI flags.
+    let _i = env.ok("i", "session.new", "{\"backend\":\"inkscape\",\"width\":800,\"height\":600}")?
+    let o: Out = env.run_args("i", ["inkscape.trace", "--path", ink.clone(), "--threshold", "0.5", "--turdsize", "4", "--id", "ink", "--width", "800", "--color", "#000000"], 60)?
+    if !o.ok() { fail stop("${o.stdout}\n${o.stderr}") }
+    check(je(o.json, "ids", "[\"ink\"]"), o.stdout)
+    check(u64_at(o.json, "items/0/subpaths") == 2, o.stdout)
+    check(f64_at(o.json, "box/height") == 600.0, o.stdout)
+    check(only_ink(env)?, "paths")
+    check(u64_at(env.ok("i", "session.info", "{}")?, "round") == 1, "round")
+
+    // The rendered paths match the GIMP raster (at 2x), on white.
+    let rendered: str = str_at(env.ok("i", "render.preview", "{\"max_size\": 800, \"background\": \"#ffffff\"}")?, "path")
+    let reference: str = env.path("reference.png")
+    magick(["-background", "white", ink.clone(), "-alpha", "remove", "-filter", "point", "-resize", "800x600!"], reference)?
+    let c: Cmp = compare(rendered, reference)?
+    check(c.changed_pct < 1.5, "traced render differs from the raster: rmse ${c.rmse} changed ${c.changed_pct}")
+
+    // A script without a root cannot name any file.
+    let o1: Out = env.cmd("i", "script.run", "{\"code\": ${q("inkscape.trace({path: ${q(ink)}, id: 'norot'}); return 1;")}}")?
+    check(o1.cause_code()? == "PERMISSION_DENIED", o1.stdout)
+    check(bool_at(o1.err()?, "details/rolled_back"), o1.stdout)
+    check(only_ink(env)?, "paths after the refused trace")
+
+    // With a root: a relative image works, and a later throw rolls the trace back.
+    let o2: Out = env.cmd("i", "script.run", "{\"root\": ${q(env.work)}, \"code\": ${q("inkscape.trace({path: 'ink.png', id: 'second', color: '#cc0000', x: 100, y: 50, width: 200});\nif (svg.$$$$('path').length !== 2) throw new Error('trace did not add a path');\nthrow new Error('boom');")}}")?
+    check(o2.err_code()? == "SCRIPT_ERROR", o2.stdout)
+    check(bool_at(o2.err()?, "details/rolled_back"), o2.stdout)
+    check(only_ink(env)?, "the traced path was rolled back")
+    check(u64_at(env.ok("i", "session.info", "{}")?, "round") == 1, "round after the throw")
+
+    // The same script without the throw commits, mixes with DOM edits and sees the new ids.
+    let o3: Out = env.cmd("i", "script.run", "{\"root\": ${q(env.work)}, \"code\": ${q("const t = inkscape.trace({path: 'ink.png', id: 'second', color: '#cc0000', x: 100, y: 50, width: 200});\nsvg.byId('second').setAttribute('opacity', '0.5');\nreturn {ids: t.ids, n: svg.$$$$('path').length, op: svg.byId('second').getAttribute('opacity')};")}}")?
+    check(o3.ok(), o3.stdout)
+    check(je(o3.json, "result", "{\"ids\": [\"second\"], \"n\": 2, \"op\": \"0.5\"}"), o3.stdout)
+    check(u64_at(env.ok("i", "session.info", "{}")?, "round") == 2, "round after the commit")
+
+    // Undo removes it in one step.
+    let _u = env.ok("i", "snapshot.undo", "{}")?
+    check(only_ink(env)?, "undo left the trace")
+
+    // Duplicate ids are refused and change nothing.
+    let od: Out = env.cmd("i", "inkscape.trace", "{\"path\": ${q(ink)}, \"id\": \"ink\"}")?
+    check(od.err_code()? == "VALIDATION_ERROR", od.stdout)
+    check(bool_at(od.err()?, "details/rolled_back"), od.stdout)
+    check(only_ink(env)?, "a duplicate id changed the document")
+
+    // Several tones in one call; lighter levels are underneath.
+    let ot: Out = env.cmd("i", "inkscape.trace", "{\"path\": ${q(ink)}, \"id\": \"tone\", \"levels\": [{\"threshold\": 0.3}, {\"threshold\": 0.7}], \"color\": \"#223344\"}")?
+    check(ot.ok(), ot.stdout)
+    check(je(ot.json, "ids", "[\"tone-2\", \"tone-1\"]"), ot.stdout)
+
+    // Confinement: a script cannot read an image outside its root, nor through a symlink.
+    let outside: str = env.path("outside")
+    let root: str = env.path("root")
+    mkdirs(outside)?
+    mkdirs(root)?
+    std.sys.Fs.copy_file(ink, "${outside}/secret.png") catch { std.sys.IoError { .. } => fail stop("copy ink.png") }
+    symlink("${outside}/secret.png", "${root}/link.png")?
+    symlink(outside, "${root}/linkdir")?
+    for target in ["${outside}/secret.png", "../outside/secret.png", "link.png", "linkdir/secret.png"] {
+        let ol: Out = env.cmd("i", "script.run", "{\"root\": ${q(root)}, \"code\": ${q("inkscape.trace({path: ${q(target)}, id: 'leak'}); return 1;")}}")?
+        check(ol.cause_code()? == "PERMISSION_DENIED", "${target}: ${ol.stdout}")
+    }
+    check(!contains_str(path_ids(env, "i")?, "leak"), "a refused trace left a path")
+
+    // A top-level call must name an absolute path that exists; hostile files are refused.
+    let bogus: str = env.path("not-an-image.png")
+    write_file(bogus, "<svg xmlns='http://www.w3.org/2000/svg'/>")?
+    let ob: Out = env.cmd("i", "inkscape.trace", "{\"path\": ${q(bogus)}}")?
+    check(ob.err_code()? == "VALIDATION_ERROR", ob.stdout)
+    let on: Out = env.cmd("i", "inkscape.trace", "{\"path\": ${q(env.path("nope.png"))}}")?
+    check(on.err_code()? == "NOT_FOUND", on.stdout)
+
+    // describe and search know the command.
+    let d: Out = env.run_args("i", ["describe", "inkscape.trace"], 30)?
+    check(d.stdout.contains("Trace a PNG or JPEG"), d.stdout)
+    let s: Out = env.run_args("i", ["search", "trace"], 30)?
+    check(s.stdout.contains("inkscape.trace"), s.stdout)
+
+    env.cleanup()
+    check(env.leftover_pids().len() == 0, "${env.leftover_pids()}")
+}
+
+@tag("e2e")
+test "gimp_ink_becomes_paths_with_rollback_undo_and_confinement" { provide { std.sys.Host } {
+    if !has_potrace() { return }
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    ink_to_paths(env)?
+} }
+
+@tag("e2e")
+test "missing_potrace_is_a_clear_error_and_doctor_reports_it" { provide { std.sys.Host } {
+    let env: Env = Env.new()?.with_env("SUMI_POTRACE_BINARY", "/nonexistent/potrace")
+    defer env.cleanup()
+    let png: str = env.path("in.png")
+    magick(["-size", "20x20", "xc:black"], png)?
+    let _n = env.ok("i", "session.new", "{\"backend\":\"inkscape\",\"width\":100,\"height\":100}")?
+    let o: Out = env.cmd("i", "inkscape.trace", "{\"path\": ${q(png)}}")?
+    check(o.code == 6, o.stdout)
+    check(o.err_code()? == "HOST_UNAVAILABLE", o.stdout)
+    let msg: str = str_at(o.err()?, "message")
+    check(msg.contains("potrace"), msg)
+    let hint: str = str_at(o.err()?, "fix_hint")
+    check(hint.contains("Install potrace") && hint.contains("sumi doctor"), hint)
+    // The failed call neither changed nor broke the session.
+    check(at(env.ok("i", "session.info", "{}")?, "round").as_u64() == .Some(0), "round")
+    env.script_ok("i", "svg.el('rect',{id:'r',width:10,height:10}); return 1;", "")?
+    let r = env.ok("i", "render.preview", "{\"max_size\": 64}")?
+    check(!stats(str_at(r, "path"))?.blank, "blank preview")
+
+    // doctor still succeeds overall and says tracing is unavailable.
+    let d: Out = env.run_args("x", ["doctor"], 60)?
+    check(d.code == 0, d.stdout)
+    check(bool_at(d.json, "ok"), d.stdout)
+    let found: bool = false
+    for c in items_at(d.json, "checks") {
+        if str_at(c, "name") == "potrace" {
+            found = true
+            check(at(c, "ok").as_bool() == .Some(false), c.encode())
+            check(str_at(c, "detail").contains("inkscape.trace is unavailable"), c.encode())
+        }
+    }
+    check(found, "no potrace check in ${d.stdout}")
+} }
+
+@tag("e2e")
+test "doctor_reports_potrace_available" { provide { std.sys.Host } {
+    if !has_potrace() { return }
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let d: Out = env.run_args("x", ["doctor"], 60)?
+    check(d.code == 0, d.stdout)
+    let found: bool = false
+    for c in items_at(d.json, "checks") {
+        if str_at(c, "name") == "potrace" {
+            found = true
+            check(bool_at(c, "ok"), c.encode())
+            check(str_at(c, "detail").contains("potrace 1."), c.encode())
+        }
+    }
+    check(found, "no potrace check in ${d.stdout}")
+} }
+
+fn tone(env: Env, p: str) -> f64 needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    f64_at(env.ok("i", "inkscape.trace", "{\"path\": ${q(p)}, \"threshold\": 0.9}")?, "image/tones/median")
+}
+
+@tag("e2e")
+test "a_wash_traces_at_the_tone_gimp_showed" { provide { std.sys.Host } {
+    if !has_potrace() { return }
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let layer: str = env.path("layer.png")
+    let flat: str = env.path("flat.png")
+    let _g = env.ok("g", "session.new", "{\"backend\": \"gimp\", \"width\": 60, \"height\": 40}")?
+    check(env.script("g", "gimp.layer.new({name: 'w', fill: 'transparent'}); gimp.draw.fill({layer: 'w', color: 'rgba(0,0,0,0.35)'});", "")?.ok(), "fill")
+    let _a = env.ok("g", "doc.export", "{\"path\": ${q(layer)}, \"layer\": \"w\"}")?
+    let _b = env.ok("g", "doc.export", "{\"path\": ${q(flat)}}")?
+    let _i = env.ok("i", "session.new", "{\"backend\": \"inkscape\", \"width\": 60, \"height\": 40}")?
+    let a: f64 = tone(env, layer)?
+    let b: f64 = tone(env, flat)?
+    check((a - b).abs() < 0.01 && (a - 0.827).abs() < 0.01, "${a} ${b}")
+} }
+
+fn new_gimp(env: Env, r: Option<bool>) -> (u64, bool) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.test.Asserts } fails { Stop } {
+    let extra: str = match r { .Some(b) => ", \"reproducible\": ${b}", .None => "" }
+    let _n = env.ok("g", "session.new", "{\"backend\": \"gimp\", \"width\": 30, \"height\": 20${extra}}")?
+    let i = env.ok("g", "session.info", "{}")?
+    let pid: u64 = u64_at(i, "host/pid")
+    let set: bool = text(read_bytes("/proc/${pid}/environ")).contains("BABL_TOLERANCE=-1")
+    check(at(i, "reproducible").as_bool() == .Some(set), i.encode())
+    (pid, set)
+}
+
+@tag("e2e")
+test "reproducible_sessions_start_gimp_accordingly" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let first: (u64, bool) = new_gimp(env, .Some(true))?
+    check(first.1, "reproducible session without BABL_TOLERANCE")
+    let again: (u64, bool) = new_gimp(env, .Some(true))?
+    check(again.0 == first.0 && again.1, "a second reproducible session.new restarted GIMP")
+    let plain: (u64, bool) = new_gimp(env, .None)?
+    check(plain.0 != first.0 && !plain.1, "a plain session kept the reproducible GIMP")
+    let _l = env.ok("g", "gimp.layer.new", "{\"name\": \"kept\"}")?
+    // A file that does not open leaves the document, though GIMP was restarted for it.
+    let bad: str = env.path("bad.png")
+    write_file(bad, "nope")?
+    let o: Out = env.cmd("g", "session.open", "{\"path\": ${q(bad)}, \"reproducible\": true}")?
+    check(!o.ok(), o.stdout)
+    let layers: str = at(env.ok("g", "doc.inspect", "{}")?, "layers").encode()
+    check(layers.contains("kept"), layers)
+    let oi: Out = env.cmd("i", "session.new", "{\"backend\": \"inkscape\", \"width\": 9, \"height\": 9, \"reproducible\": true}")?
+    check(oi.err_code()? == "UNSUPPORTED", oi.stdout)
+} }

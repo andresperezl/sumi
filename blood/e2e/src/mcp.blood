@@ -1,0 +1,182 @@
+namespace e2e
+
+/// A line-delimited JSON-RPC client for `sumi mcp`. A failed call records a test failure and
+/// returns Null; after one, the client is dead and every later call returns Null at once.
+pub struct Mcp {
+    priv child: std.sys.IoChild
+    priv pending: Vec<u8>
+    priv next: u64
+    /// Answers read while waiting for another id.
+    priv stash: Vec<std.json.Value>
+    pub dead: bool
+}
+
+pub fn Mcp.spawn(env: Env, cwd: str) -> Mcp needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Stop } {
+    let c: (Vec<str>, Vec<str>) = env.command([])?
+    let argv: Vec<str> = c.0
+    let args: Vec<str> = []
+    for i in 1..argv.len() { args.push(argv[i].clone()) }
+    args.push("mcp")
+    let cmd = std.sys.Command { program: argv[0].clone(), args, cwd: cwd.clone(), env: .Some(c.1), stdout: .Capture, stderr: .Null, timeout_ns: 0 }
+    let opts = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: false, reset_sigpipe: true }
+    let child: std.sys.IoChild = std.sys.spawn_io(cmd, opts) catch { std.sys.IoError { .. } => fail stop("spawn sumi mcp") }
+    Mcp { child, pending: [], next: 0, stash: [], dead: false }
+}
+
+priv fn Mcp.send(mut m: Mcp, v: std.json.Value) needs { std.test.Asserts } {
+    if m.dead { return }
+    let line: str = "${v.encode()}\n"
+    let r: Result<(), std.sys.IoError> = try m.child.write_all(std.bytes.of_str(line).view_of())
+    if r is .Err(_) {
+        m.dead = true
+        check(false, "mcp: cannot write to sumi mcp")
+    }
+}
+
+pub fn Mcp.notify(mut m: Mcp, method: str) needs { std.test.Asserts } {
+    let o = std.json.object()
+    o.push("jsonrpc", jstr("2.0"))
+    o.push("method", jstr(method))
+    m.send(o.finish())
+}
+
+/// The next complete line out of what was read, if there is one.
+priv fn Mcp.take_line(mut m: Mcp) -> Option<str> {
+    for i in 0..m.pending.len() {
+        if m.pending[i] == 10u8 {
+            let line: str = std.text.from_utf8_lossy(m.pending.view_of()[0..i])
+            let rest: Vec<u8> = []
+            for k in (i + 1)..m.pending.len() { rest.push(m.pending[k]) }
+            m.pending = rest
+            return .Some(line)
+        }
+    }
+    .None
+}
+
+/// Send a request and wait (up to 120 s) for its response; the whole response.
+pub fn Mcp.rpc(mut m: Mcp, method: str, params: std.json.Value) -> std.json.Value needs { std.test.Asserts, std.sys.Clock } {
+    if m.dead { return std.json.Value.Null }
+    let id: u64 = m.request(method, params)
+    m.wait_for(id, 120_000, method)
+}
+
+priv fn Mcp.request(mut m: Mcp, method: str, params: std.json.Value) -> u64 needs { std.test.Asserts } {
+    m.next += 1
+    let id: u64 = m.next
+    let o = std.json.object()
+    o.push("jsonrpc", jstr("2.0"))
+    o.push("id", std.json.Value.from_u64(id))
+    o.push("method", jstr(method))
+    o.push("params", params.clone())
+    m.send(o.finish())
+    id
+}
+
+/// The response to request `id`, waiting up to `ms`; answers to other ids are kept for their own wait.
+pub fn Mcp.wait_for(mut m: Mcp, id: u64, ms: u64, what: str) -> std.json.Value needs { std.test.Asserts, std.sys.Clock } {
+    for k in 0..m.stash.len() {
+        if at(m.stash[k], "id").as_u64() == .Some(id) {
+            let v: std.json.Value = m.stash[k].clone()
+            let rest: Vec<std.json.Value> = []
+            for j in 0..m.stash.len() { if j != k { rest.push(m.stash[j].clone()) } }
+            m.stash = rest
+            return v
+        }
+    }
+    let until: u64 = now_ms() + ms
+    while !m.dead {
+        while true {
+            let line: str = match m.take_line() { .Some(l) => l, .None => break }
+            let v: std.json.Value = jparse(line)
+            if at(v, "id").as_u64() == .Some(id) { return v }
+            if at(v, "id").as_u64() is .Some(_) { m.stash.push(v) }
+        }
+        let now: u64 = now_ms()
+        if now >= until { break }
+        let buf: std.bytes.Bytes = std.bytes.Bytes.new()
+        let n: Result<u64, std.sys.IoError> = try m.child.read_stdout_within(mut buf, (until - now) * 1_000_000)
+        match n {
+            .Ok(0) => break,
+            .Ok(_) => { for b in buf.view_of() { m.pending.push(b) } },
+            .Err(std.sys.IoError { kind: std.sys.IoKind.TimedOut, .. }) => break,
+            .Err(_) => break,
+        }
+    }
+    m.dead = true
+    check(false, "mcp: no response to ${what} within ${ms} ms")
+    std.json.Value.Null
+}
+
+pub fn Mcp.initialize(mut m: Mcp) -> std.json.Value needs { std.test.Asserts, std.sys.Clock } {
+    let r: std.json.Value = m.rpc("initialize", jparse("{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"e2e\",\"version\":\"0\"}}"))
+    m.notify("notifications/initialized")
+    r
+}
+
+priv fn call_params(name: str, args: std.json.Value) -> std.json.Value {
+    let o = std.json.object()
+    o.push("name", jstr(name))
+    o.push("arguments", args.clone())
+    o.finish()
+}
+
+/// tools/call without waiting for the answer.
+pub fn Mcp.call_and_forget(mut m: Mcp, name: str, args: std.json.Value) needs { std.test.Asserts } {
+    let _id: u64 = m.request("tools/call", call_params(name, args))
+}
+
+/// tools/call whose answer is collected later with `wait_for`; its request id.
+pub fn Mcp.start_call(mut m: Mcp, name: str, args: std.json.Value) -> u64 needs { std.test.Asserts } {
+    m.request("tools/call", call_params(name, args))
+}
+
+/// tools/call; the `result` object (Null after recording a failure on an rpc error).
+pub fn Mcp.call(mut m: Mcp, name: str, args: std.json.Value) -> std.json.Value needs { std.test.Asserts, std.sys.Clock } {
+    let r: std.json.Value = m.rpc("tools/call", call_params(name, args))
+    if has(r, "error") {
+        check(false, "${name}: rpc error ${r.encode()}")
+        return std.json.Value.Null
+    }
+    at(r, "result")
+}
+
+/// Close stdin and wait for exit (<= 20 s); the exit code, -999 when it had to be killed.
+pub fn Mcp.close(move m: Mcp) -> i64 needs { std.sys.Process } {
+    let Mcp { child, pending: _, next: _, dead: _ } = move m
+    child.close_stdin()
+    let w: Result<Option<std.sys.Exit>, std.sys.IoError> = try child.wait_within(20_000_000_000)
+    match w {
+        .Ok(.Some(_)) => {
+            let st: Result<std.sys.Exit, std.sys.IoError> = try std.sys.IoChild.close_exit(move child)
+            match st { .Ok(s) => exit_code(s), .Err(_) => -1 }
+        },
+        _ => {
+            std.sys.IoChild.abort(move child)
+            -999
+        },
+    }
+}
+
+/// Kill `sumi mcp` (SIGKILL) and reap it.
+pub fn Mcp.kill(move m: Mcp) needs { std.sys.Process } {
+    let Mcp { child, pending: _, next: _, dead: _ } = move m
+    std.sys.IoChild.abort(move child)
+}
+
+/// Image content blocks of an MCP tool result, decoded.
+pub fn mcp_images(result: std.json.Value) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = []
+    for c in items_at(result, "content") {
+        if str_at(c, "type") == "image" { out.push(b64_decode(str_at(c, "data"))) }
+    }
+    out
+}
+
+pub fn mcp_texts(result: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    for c in items_at(result, "content") {
+        if str_at(c, "type") == "text" { out.push(str_at(c, "text")) }
+    }
+    out
+}

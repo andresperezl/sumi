@@ -1,0 +1,301 @@
+namespace e2e
+
+// Scenario 2: an Inkscape session driven through the CLI: DOM edits, geometry commands,
+// rollback, undo, exports, save/reopen and the reference sanitizer.
+
+const S: str = "ink"
+
+fn new_ink(env: Env, session: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.test.Asserts } fails { Stop } {
+    let r = env.ok(session, "session.new", "{\"backend\":\"inkscape\",\"width\":800,\"height\":600}")?
+    check(str_at(r, "backend") == "inkscape", r.encode())
+    check(f64_at(r, "width") == 800.0, r.encode())
+}
+
+fn preview(env: Env, session: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    str_at(env.ok(session, "render.preview", "{\"max_size\": 256}")?, "path")
+}
+
+fn bbox(env: Env, session: str, id: str) -> std.json.Value needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    at_path(env.ok(session, "inkscape.query", "{\"ids\":[${q(id)}]}")?, "items/0")
+}
+
+@tag("e2e")
+test "inkscape_rounds_geometry_rollback_undo_export" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    rounds_geometry(env)?
+} }
+
+fn rounds_geometry(env: Env) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.test.Asserts } fails { Stop } {
+    new_ink(env, S)?
+    let p0: str = preview(env, S)?
+
+    // Round 1: DOM helpers.
+    let o = env.script(S, "svg.el('rect',{id:'bg',x:0,y:0,width:800,height:600,fill:'#eeeeee'});\nsvg.layer('art');\nsvg.el('rect',{id:'a',x:100,y:100,width:200,height:100,fill:'#cc3333'});\nsvg.el('circle',{id:'b',cx:250,cy:200,r:80,fill:'#3333cc'});\nsvg.text('Hi',{id:'t',x:50,y:500,'font-size':60});\nfs.write('i1.txt','one');\nreturn doc.querySelectorAll('rect,circle,text').length;", "{\"preview\":{\"max_size\":256}}")?
+    if !o.ok() { fail stop("${o.stdout}\n${o.stderr}") }
+    check(u64_at(o.json, "result") == 4, o.stdout)
+    let p1: str = assert_preview(o.json)?
+    check(compare(p0, p1)?.changed_pct > 5.0, "round 1 changed too little")
+    check(read_file(env.path("i1.txt")) == "one", "i1.txt")
+
+    // Round 2: union, text to path, align to page, style.
+    let o2 = env.script(S, "const u = inkscape.path.boolean({op:'union', ids:['a','b']});\nconst t = inkscape.object.to_path({ids:['t']});\nconst al = inkscape.object.align({ids:u.ids, h:'hcenter', relative_to:'page'});\nsvg.style(u.ids[0], {fill:'#33aa33'});\nreturn {u, t, al};", "{\"preview\":{\"max_size\":256}}")?
+    if !o2.ok() { fail stop("${o2.stdout}\n${o2.stderr}") }
+    let r = at(o2.json, "result")
+    check(je(r, "u/ids", "[\"a\"]"), r.encode())
+    check(je(r, "u/removed", "[\"b\"]"), r.encode())
+    check(je(r, "t/ids", "[\"t\"]"), r.encode())
+    let p2: str = assert_preview(o2.json)?
+    check(compare(p1, p2)?.changed_pct > 1.0, "round 2 changed too little")
+    let bb = bbox(env, S, "a")?
+    let cx: f64 = f64_at(bb, "x") + f64_at(bb, "width") / 2.0
+    check((cx - 400.0).abs() < 1.0, "not centred on the page: ${bb.encode()}")
+    check(f64_at(bb, "width") > 200.0, "union should span both shapes: ${bb.encode()}")
+    // The text became a path (no <text> left, a path with the aria-label).
+    let rt = env.ok(S, "inkscape.query", "{\"selector\":\"text\"}")?
+    check(items_at(rt, "items").len() == 0, "text survived to_path: ${rt.encode()}")
+    check(f64_at(bbox(env, S, "t")?, "width") > 10.0, "t is too narrow")
+
+    // Failing round: DOM edit + geometry command + file write, then throw.
+    let of = env.script(S, "svg.byId('bg').remove();\ninkscape.object.align({ids:['a'], h:'left', relative_to:'page'});\nfs.write('i1.txt','CHANGED'); fs.write('i2.txt','new');\nthrow new Error('boom');", "")?
+    check(of.code == 1, of.stdout)
+    check(of.err_code()? == "SCRIPT_ERROR", of.stdout)
+    check(bool_at(of.err()?, "details/rolled_back"), of.stdout)
+    let restored: str = at_path(of.err()?, "details/files_restored").encode()
+    check(restored.contains("i1.txt") && restored.contains("i2.txt"), restored)
+    check(read_file(env.path("i1.txt")) == "one", "i1.txt not restored")
+    check(!exists(env.path("i2.txt")), "i2.txt left")
+    let bb2 = bbox(env, S, "a")?
+    check(bb.encode() == bb2.encode(), "rolled back geometry differs: ${bb.encode()} ${bb2.encode()}")
+    check(compare(p2, preview(env, S)?)?.rmse == 0.0, "failed round changed the render")
+    check(u64_at(env.ok(S, "session.info", "{}")?, "round") == 2, "round")
+
+    // A script that only reads does not add an undo step; undo returns to round 1.
+    env.script_ok(S, "return doc.querySelectorAll('*').length;", "")?
+    let u = env.ok(S, "snapshot.undo", "{}")?
+    check(u64_at(u, "undone") == 1 && u64_at(u, "round") == 1, u.encode())
+    let undone: str = preview(env, S)?
+    check(compare(p1, undone)?.rmse == 0.0, "undo did not restore round 1")
+
+    // Exports.
+    let pdf: str = env.path_str("out.pdf")
+    env.ok(S, "doc.export", "{\"path\": ${q(pdf)}}")?
+    check(starts_with_bytes(read_bytes(pdf), "%PDF"), "not a PDF")
+    let png: str = env.path_str("out.png")
+    let e = env.ok(S, "doc.export", "{\"path\": ${q(png)}, \"width\": 1200}")?
+    check(u64_at(e, "width") == 1200, e.encode())
+    let wh: (u64, u64) = png_size(read_bytes(png))?
+    check(wh.0 == 1200 && wh.1 == 900, "png ${wh.0}x${wh.1}")
+    let plain: str = env.path_str("plain.svg")
+    env.ok(S, "doc.export", "{\"path\": ${q(plain)}, \"format\": \"plain-svg\"}")?
+    let txt: str = read_file(plain)
+    check(txt.contains("<svg") && txt.contains("id=\"a\""), "plain SVG")
+    check(!txt.contains("inkscape:") && !txt.contains("sodipodi:"), "plain SVG kept Inkscape namespaces")
+    let again: Out = env.cmd(S, "doc.export", "{\"path\": ${q(pdf)}}")?
+    check(again.code == 5, again.stdout)
+    check(again.err_code()? == "ALREADY_EXISTS", again.stdout)
+
+    // Save, close, reopen: same render.
+    let svg: str = env.path_str("doc.svg")
+    env.ok(S, "session.save", "{\"path\": ${q(svg)}}")?
+    check(read_file(svg).contains("id=\"a\""), "saved SVG")
+    env.ok(S, "session.close", "{}")?
+    let re = env.ok("ink2", "session.open", "{\"path\": ${q(svg)}}")?
+    check(str_at(re, "backend") == "inkscape", re.encode())
+    check(compare(undone, preview(env, "ink2")?)?.rmse == 0.0, "reopened SVG renders differently")
+    let _c = env.ok("ink2", "session.close", "{}")?
+}
+
+@tag("e2e")
+test "inkscape_image_under_root_renders" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    magick(["-size", "400x300", "xc:#ff0000"], env.path("red.png"))?
+    new_ink(env, S)?
+    let before: str = preview(env, S)?
+    let code: str = "svg.el('image',{id:'im',x:0,y:0,width:400,height:300,href:'${env.path_str("red.png")}'}); return 1;"
+    let o = env.script(S, code, "{\"preview\":{\"max_size\":256}}")?
+    check(o.ok(), o.stdout)
+    let after: str = assert_preview(o.json)?
+    let c: Cmp = compare(before, after)?
+    check(c.changed_pct > 20.0 && c.changed_pct < 30.0, "red image should cover 25%: ${c.changed_pct}")
+    // The top-left pixel is red: check via image.stats mean luma drop (white 255 -> red ~54..76).
+    let st: Stats = stats(after)?
+    check(st.mean_luma < 230.0, "mean luma ${st.mean_luma}")
+} }
+
+@tag("e2e")
+test "inkscape_forbidden_references_are_denied" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    new_ink(env, S)?
+    let ok_preview: str = preview(env, S)?
+    let nested: str = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' width='5' height='5'><image xlink:href='/etc/hostname' width='5' height='5'/></svg>"
+    for href in ["/etc/hostname", "http://127.0.0.1:9/x.png", "https://example.com/x.png", "file:///etc/hostname", nested] {
+        let o: Out = env.cmd(S, "script.run", "{\"code\":\"svg.el('image',{id:'bad',x:0,y:0,width:50,height:50,href:params.h}); return 1\",\"params\":{\"h\":${q(href)}},\"root\":${q(env.work)},\"post\":{\"preview\":{\"max_size\":128}}}")?
+        // The round that adds the reference fails and rolls back ...
+        check(o.err_code()? == "SCRIPT_ERROR", "${href}: ${o.stdout}")
+        check(o.cause_code()? == "PERMISSION_DENIED", "${href}: ${o.stdout}")
+        check(bool_at(o.json, "error/details/rolled_back"), href)
+        // ... so the document is untouched and still renders.
+        check(compare(ok_preview, preview(env, S)?)?.rmse == 0.0, "${href}: document changed by a refused round")
+    }
+    // A relative reference in an unsaved document has no directory to resolve against.
+    let o: Out = env.cmd(S, "script.run", "{\"code\":\"svg.el('image',{href:'pic.png',width:5,height:5}); return 1\",\"root\":${q(env.work)}}")?
+    check(o.cause_code()? == "PERMISSION_DENIED", o.stdout)
+} }
+
+@tag("e2e")
+test "inkscape_script_fs_stays_in_root" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    new_ink(env, S)?
+    let o = env.script(S, "fs.write('../escape.txt','x'); return 1", "")?
+    check(o.err_code()? == "SCRIPT_ERROR", o.stdout)
+    check(o.cause_code()? == "PERMISSION_DENIED", o.stdout)
+    let up: str = std.path.parent(env.work) catch { _ => "/" }
+    check(!exists("${up}/escape.txt"), "escaped the root")
+} }
+
+/// A group and a gradient both called "skin" made url(#skin) resolve to the group,
+/// and the shapes vanished from the preview without an error.
+@tag("e2e")
+test "duplicate_ids_fail_the_round_instead_of_vanishing" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    new_ink(env, S)?
+    let blank: str = preview(env, S)?
+    let o = env.script(S, "const grp = svg.el('g', {id: 'skin'});\n         const g = svg.el('linearGradient', {id: 'skin'}, svg.el('defs'));\n         svg.el('circle', {cx: 100, cy: 100, r: 80, fill: 'url(#skin)'}, grp);\n         return 1", "")?
+    check(o.err_code()? == "SCRIPT_ERROR", o.stdout)
+    check(o.stdout.contains("id 'skin' is already used"), o.stdout)
+    check(u64_at(o.json, "error/details/line") == 2, o.stdout)
+    // The same through the plain DOM is caught when the round commits.
+    let o2 = env.script(S, "svg.el('g', {id: 'cloud'});\n         const f = doc.createElementNS('http://www.w3.org/2000/svg', 'filter');\n         f.setAttribute('id', 'cloud');\n         svg.root.appendChild(f);\n         return 1", "")?
+    check(o2.cause_code()? == "VALIDATION_ERROR", o2.stdout)
+    check(bool_at(o2.json, "error/details/rolled_back"), o2.stdout)
+    check(compare(blank, preview(env, S)?)?.rmse == 0.0, "refused rounds left changes")
+} }
+
+@tag("e2e")
+test "export_options_reach_the_file" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    env.ok("x", "session.new", "{\"backend\": \"inkscape\", \"width\": 20, \"height\": 20}")?
+    let dated: str = env.path("d.pdf")
+    env.ok("x", "doc.export", "{\"path\": ${q(dated)}, \"date\": \"2031-02-03\"}")?
+    check(text(read_bytes(dated)).contains("D:20310203"), "no date in the PDF")
+    let o: Out = env.cmd("x", "doc.export", "{\"path\": ${q(env.path("e.pdf"))}, \"embed_images\": true}")?
+    check(o.err_code()? == "VALIDATION_ERROR", o.stdout)
+    env.ok("x", "doc.export", "{\"path\": ${q(env.path("dot.png"))}}")?
+    env.ok("x", "session.save", "{\"path\": ${q(env.path("a.svg"))}}")?
+    env.script_ok("x", "svg.el('image', {href: 'dot.png', width: 9, height: 9}); return 1", "")?
+    env.ok("x", "doc.export", "{\"path\": ${q(env.path("one.svg"))}, \"embed_images\": true}")?
+    let one: str = read_file(env.path("one.svg"))
+    check(one.contains("data:image/png;base64,"), one)
+} }
+
+fn warning_codes(v: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in items(v) { out.push("${str_at(w, "code")} ${at(w, "ids").encode()}") }
+    out
+}
+
+@tag("e2e")
+test "every_warning_of_a_script_is_in_its_warnings_once" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    new_ink(env, "warn")?
+    let o = env.script("warn", "svg.text('far away', {id: 'far', x: 900, y: 50});\nsvg.el('rect', {id: 'frame', x: 10, y: 10, width: 60, height: 20, fill: 'none'});\nsvg.text('far more words than a frame this small can ever hold', {id: 'flow', style: 'shape-inside:url(#frame);font-size:12px'});\nconst q = inkscape.query({ids: ['flow']});\nreturn q.warnings.map(w => w.code);", "{\"preview\": {\"max_size\": 64}}")?
+    if !o.ok() { fail stop("${o.stdout}\n${o.stderr}") }
+    check(je(o.json, "result", "[\"text_overflow\"]"), o.stdout)
+    let post: Vec<str> = warning_codes(at_path(o.json, "post/preview/warnings"))
+    check(contains_str(post, "text_off_page [\"far\"]"), "${post}")
+    let top: Vec<str> = warning_codes(at(o.json, "warnings"))
+    for w in ["text_off_page [\"far\"]", "text_overflow [\"flow\"]"] {
+        let n: u64 = 0
+        for t in top { if t == w { n += 1 } }
+        check(n == 1, "${w}: ${top}")
+    }
+} }
+
+@tag("e2e")
+test "one_page_previews_and_exports_alone" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    env.ok("p", "session.new", "{\"backend\": \"inkscape\", \"width\": 148, \"height\": 210, \"units\": \"mm\"}")?
+    env.script_ok("p", "const view = svg.el('sodipodi:namedview', {id: 'view'});\n['#f00', '#00f'].forEach((c, i) => {\n  svg.el('inkscape:page', {x: i * 158, y: 0, width: 148, height: 210}, view);\n  svg.el('rect', {id: 'p' + (i + 1), x: i * 158, y: 0, width: 148, height: 210, fill: c});\n});\nreturn true;", "")?
+    let r = env.ok("p", "render.preview", "{\"max_size\": 210, \"page\": 2}")?
+    check(u64_at(r, "width") == 148 && u64_at(r, "height") == 210, r.encode())
+    // All blue: Rec.709 luma of #00f is 18.4.
+    let s: Stats = stats(str_at(r, "path"))?
+    check(s.blank && (s.mean_luma - 18.4).abs() < 1.0, "blank ${s.blank} luma ${s.mean_luma}")
+    let o = env.script("p", "svg.style('p1', {fill: '#0f0'}); return 1", "{\"preview\": {\"max_size\": 100, \"page\": 1}}")?
+    if !o.ok() { fail stop("${o.stdout}\n${o.stderr}") }
+    let s1: Stats = stats(preview_path(o.json)?)?
+    check(s1.blank && (s1.mean_luma - 182.4).abs() < 1.0, "blank ${s1.blank} luma ${s1.mean_luma}")
+    let svg: str = env.path("p2.svg")
+    env.ok("p", "doc.export", "{\"path\": ${q(svg)}, \"page\": 2}")?
+    let t: str = read_file(svg)
+    check(t.contains("viewBox=\"0 0 148 210\"") && !t.contains("#0f0"), t)
+    let o3: Out = env.cmd("p", "render.preview", "{\"page\": 3}")?
+    check(o3.err_code()? == "VALIDATION_ERROR", o3.stdout)
+} }
+
+/// On an A5 page: text-anchor end on a right-to-left line runs right of x.
+@tag("e2e")
+test "right_to_left_text_anchored_off_the_page_warns" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    env.ok("rtl", "session.new", "{\"backend\": \"inkscape\", \"width\": 148, \"height\": 210, \"units\": \"mm\"}")?
+    let o = env.script("rtl", "const a = {\"font-family\": \"Noto Naskh Arabic\", \"font-size\": 4, fill: \"#000\"};\nsvg.text(\"مرحبا بكم في المهرجان\", {...a, id: \"end-anchor\", x: 140, y: 20, direction: \"rtl\", \"text-anchor\": \"end\"});\nsvg.text(\"مرحبا بكم في المهرجان\", {...a, id: \"start-anchor\", x: 140, y: 30, direction: \"rtl\"});\nreturn {endAnchor: svg.measure(\"#end-anchor\"), startAnchor: svg.measure(\"#start-anchor\")};", "{\"preview\": {\"max_size\": 64}}")?
+    if !o.ok() { fail stop("${o.stdout}\n${o.stderr}") }
+    let off: Vec<std.json.Value> = []
+    for w in items_at(o.json, "warnings") { if str_at(w, "code") == "text_off_page" { off.push(w.clone()) } }
+    check(off.len() == 1, o.stdout)
+    if off.len() == 1 {
+        check(je(off[0], "ids", "[\"end-anchor\"]"), off[0].encode())
+        let m: str = str_at(off[0], "message")
+        check(m.contains("past the right edge of the page") && m.contains("text-anchor: end runs rightwards"), m)
+    }
+} }
+
+fn fail_on_params(env: Env, code: str, fail_on: str) -> str {
+    "{\"code\": ${q(code)}, \"root\": ${q(env.work)}, \"fail_on\": ${fail_on}, \"post\": {\"preview\": {\"max_size\": 64}}}"
+}
+
+@tag("e2e")
+test "fail_on_rolls_back_a_round_with_those_warnings" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    new_ink(env, "fail")?
+    let missing: str = env.path("nowhere.png")
+    let code: str = "svg.el('rect', {id: 'frame', x: 10, y: 10, width: 60, height: 20, fill: 'none'});\nsvg.text('far more words than a frame this small can ever hold', {id: 'flow', style: 'shape-inside:url(#frame);font-size:12px'});\nsvg.el('image', {id: 'pic', href: '${missing}', x: 100, y: 100, width: 50, height: 50});\nreturn 1;"
+    let o: Out = env.cmd("fail", "script.run", fail_on_params(env, code, "[\"text_overflow\"]"))?
+    check(o.err_code()? == "VALIDATION_ERROR", o.stdout)
+    let d = at(o.err()?, "details")
+    check(bool_at(d, "rolled_back"), d.encode())
+    check(items_at(d, "warnings").len() == 1, d.encode())
+    check(str_at(d, "warnings/0/code") == "text_overflow", d.encode())
+    check(je(d, "warnings/0/ids", "[\"flow\"]"), d.encode())
+    let ids = at(env.ok("fail", "inkscape.query", "{}")?, "items")
+    check(ids.encode() == "[]", "the round was not rolled back: ${ids.encode()}")
+
+    let oa: Out = env.cmd("fail", "script.run", fail_on_params(env, code, "[\"all\"]"))?
+    let codes: Vec<str> = []
+    for w in items_at(oa.err()?, "details/warnings") { codes.push(str_at(w, "code")) }
+    check(contains_str(codes, "text_overflow") && contains_str(codes, "missing_image"), "${codes}")
+
+    let og: Out = env.cmd("fail", "script.run", fail_on_params(env, code, "[\"invisible_glyphs\"]"))?
+    check(og.ok(), "${og.stdout}\n${og.stderr}")
+    check(bool_at(og.json, "mutated"), og.stdout)
+
+    let fc: Result<std.sys.BytesOutput, Stop> = try run("fc-list", [":family=Roboto"], "/", .None, 30)
+    let roboto: bool = match fc { .Ok(f) => f.stdout.len() > 0, .Err(_) => false }
+    if roboto {
+        new_ink(env, "glyph")?
+        let ox: Out = env.cmd("glyph", "script.run", "{\"code\": \"svg.text('Go → now', {id: 'arrow', x: 5, y: 30, 'font-family': 'Roboto'}); return 1;\", \"fail_on\": [\"glyph_fallback\"]}")?
+        check(ox.err_code()? == "VALIDATION_ERROR", ox.stdout)
+        check(str_at(ox.err()?, "details/warnings/0/code") == "glyph_fallback", ox.stdout)
+        check(je(ox.err()?, "details/warnings/0/ids", "[\"arrow\"]"), ox.stdout)
+    }
+} }

@@ -1,0 +1,21 @@
+#!/bin/sh
+# Run the e2e tests one at a time against $SUMI_BIN with a private home: e2e/run [-k NAME] [blood test flags]
+# E2E_TAG=release runs the release check instead; tests tagged heavy use a lot of memory and want the machine to themselves.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+home=${SUMI_E2E_HOME:-${TMPDIR:-/var/tmp}/sumi-e2e-home}
+for d in config data cache state; do mkdir -p "$home/$d"; done
+# Blood finds the packages package.lock pins under XDG_CACHE_HOME, so they stay where they were fetched.
+export BLOOD_PKG_CACHE="${BLOOD_PKG_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/blood/pkgs}"
+export SUMI_E2E=1 BLOOD_JOBS=1 BLOOD_NO_VERDICT_CACHE=1
+export XDG_CONFIG_HOME="$home/config" XDG_DATA_HOME="$home/data" XDG_CACHE_HOME="$home/cache" XDG_STATE_HOME="$home/state"
+export BLOOD_TEST_TIMEOUT_MS="${BLOOD_TEST_TIMEOUT_MS:-600000}"
+tmp=${TMPDIR:-/var/tmp}
+mark=$(mktemp "$tmp/sumi-e2e-mark.XXXXXX")
+cd "$here/.."
+rc=0
+blood test e2e --tag "${E2E_TAG:-e2e}" --show-output "$@" || rc=$?
+
+"$here/sweep" "$mark" || true
+rm -f "$mark"
+exit $rc

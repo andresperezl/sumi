@@ -1,0 +1,323 @@
+namespace e2e
+
+// Scenario 5: concurrent sessions, idle parking, host crash recovery, SIGTERM, stop_all.
+
+fn state_of(env: Env, name: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    for s in items_at(env.session_list()?, "sessions") {
+        if str_at(s, "name") == name { return str_at(s, "state") }
+    }
+    ""
+}
+
+fn host_pid(env: Env, s: str) -> u64 needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    u64_at(env.ok(s, "session.info", "{}")?, "host/pid")
+}
+
+@tag("e2e")
+test "two_backends_at_once_then_stop_all_leaves_nothing" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    env.ok("g", "session.new", "{\"backend\":\"gimp\",\"width\":64,\"height\":64}")?
+    env.ok("i", "session.new", "{\"backend\":\"inkscape\",\"width\":64,\"height\":64}")?
+    let list = env.session_list()?
+    let sessions: Vec<std.json.Value> = items_at(list, "sessions")
+    check(sessions.len() == 2, list.encode())
+    let gimp: bool = false
+    let ink: bool = false
+    for s in sessions {
+        check(str_at(s, "state") == "running", list.encode())
+        check(at(s, "pid").as_u64() is .Some(_), "pid is no number: ${list.encode()}")
+        if str_at(s, "backend") == "gimp" { gimp = true }
+        if str_at(s, "backend") == "inkscape" { ink = true }
+    }
+    check(gimp && ink, list.encode())
+    // Independent documents.
+    env.script_ok("g", "gimp.layer.new({name:'only-gimp'}); return 1", "")?
+    env.script_ok("i", "svg.el('rect',{id:'only-ink',x:0,y:0,width:5,height:5}); return 1", "")?
+    check(contains_str(layer_names(env, "g")?, "only-gimp"), "only-gimp missing")
+    let q = env.ok("i", "inkscape.query", "{\"ids\":[\"only-ink\"]}")?
+    check(items_at(q, "items").len() == 1, q.encode())
+    let r = env.ok("default", "session.stop_all", "{}")?
+    let stopped: Vec<str> = []
+    for v in items_at(r, "stopped") { stopped.push(v.as_str() ?? "") }
+    stopped.sort()
+    check(stopped.len() == 2 && stopped[0] == "g" && stopped[1] == "i", r.encode())
+    check(wait_no_leftovers(env, 10_000), "processes left: ${env.leftover_pids()}")
+} }
+
+/// A park whose last checkpoint failed leaves `stopped` with an older checkpoint: sumi stopped it, so it is closed in
+/// the watch stream (died is for daemons that ended on their own), still listed and still resumable.
+@tag("e2e")
+test "a_session_sumi_stopped_is_closed_in_the_watch_even_when_it_can_resume" { provide { std.sys.Host } {
+    let env: Env = Env.new()?.with_env("SUMI_IDLE_TIMEOUT_SECS", "3")
+    defer env.cleanup()
+    env.ok("s", "session.new", "{\"backend\":\"inkscape\",\"width\":20,\"height\":20}")?
+    env.script_ok("s", "doc.documentElement.appendChild(doc.createElementNS('http://www.w3.org/2000/svg', 'rect')).id = 'kept'; return 1", "")?
+    let end: u64 = now_ms() + 15_000
+    while state_of(env, "s")? != "parked" && now_ms() < end { sleep_ms(250) }
+    check(state_of(env, "s")? == "parked", "not parked")
+    let mp: str = "${env.rt_path()}/sessions/s/manifest.json"
+    let text: str = read_file(mp)
+    check(text.contains("\"state\": \"parked\""), text)
+    write_file(mp, text.replace("\"state\": \"parked\"", "\"state\": \"stopped\""))?
+    let list = env.session_list()?
+    let listed: bool = false
+    for x in items_at(list, "sessions") {
+        if str_at(x, "name") == "s" { listed = true; check(str_at(x, "state") == "stopped" && bool_at(x, "recoverable"), list.encode()) }
+    }
+    check(listed, "not listed: ${list.encode()}")
+    let w: Watcher = Watcher.start(env, [])?
+    let seen: Result<std.json.Value, Stop> = try w.until("s's state", [("session", "\"s\""), ("type", "\"session\"")])
+    w.kill()
+    let line: std.json.Value = seen?
+    check(str_at(line, "state") == "closed", "watch line: ${line.encode()}")
+    let back = env.script_ok("s", "return doc.getElementById('kept') != null", "")?
+    check(back.encode().contains("true"), "document not resumed: ${back.encode()}")
+} }
+
+@tag("e2e")
+test "idle_session_parks_and_wakes_with_its_document" { provide { std.sys.Host } {
+    let env: Env = Env.new()?.with_env("SUMI_IDLE_TIMEOUT_SECS", "4")
+    defer env.cleanup()
+    env.ok("p", "session.new", "{\"backend\":\"gimp\",\"width\":64,\"height\":64}")?
+    env.script_ok("p", "gimp.layer.new({name:'kept', fill:'#ff0000'}); return 1", "")?
+    let host: u64 = host_pid(env, "p")?
+    // No calls at all while idle.
+    sleep_ms(8000)
+    check(state_of(env, "p")? == "parked", "not parked after 2x the idle timeout")
+    check(wait_dead(host, 10_000), "host still alive while parked")
+    // The next call restores the document.
+    check(contains_str(layer_names(env, "p")?, "kept"), "kept layer lost")
+    let info = env.ok("p", "session.info", "{}")?
+    check(str_at(info, "recovery/from") == "parked", info.encode())
+    check(u64_at(info, "round") == 1, info.encode())
+    check(u64_at(info, "host/pid") != host, info.encode())
+} }
+
+@tag("e2e")
+test "killed_gimp_host_recovers_to_last_committed_round" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    env.ok("k", "session.new", "{\"backend\":\"gimp\",\"width\":64,\"height\":64}")?
+    env.script_ok("k", "gimp.layer.new({name:'round1', fill:'#00ff00'}); return 1", "")?
+    sleep_ms(3000)
+    let pid: u64 = host_pid(env, "k")?
+    kill9(pid)?
+    check(wait_dead(pid, 5000), "host ${pid} still alive")
+    let o: Out = env.cmd("k", "doc.inspect", "{}")?
+    check(o.code == 6, o.stdout)
+    check(o.err_code()? == "HOST_CRASHED", o.stdout)
+    check(bool_at(o.err()?, "details/recovered"), o.stdout)
+    check(u64_at(o.err()?, "details/recovered_round") == 1, o.stdout)
+    check(contains_str(layer_names(env, "k")?, "round1"), "committed round lost")
+    check(host_pid(env, "k")? != pid, "same host pid after the crash")
+    // The recovered session accepts further rounds.
+    env.script_ok("k", "gimp.layer.new({name:'round2'}); return 1", "")?
+    check(layer_names(env, "k")?.len() == 3, "want 3 layers")
+} }
+
+@tag("e2e")
+test "killed_inkscape_host_recovers" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    env.ok("ik", "session.new", "{\"backend\":\"inkscape\",\"width\":100,\"height\":100}")?
+    env.script_ok("ik", "svg.el('rect',{id:'kept',x:1,y:1,width:50,height:50,fill:'#f00'}); return 1", "")?
+    sleep_ms(3000)
+    let info = env.ok("ik", "session.info", "{}")?
+    if at_path(info, "host/pid").as_u64() is .Some(pid) {
+        kill9(pid)?
+        check(wait_dead(pid, 5000), "host ${pid} still alive")
+    }
+    // Inkscape is spawned per call, so there may be nothing to crash; either way the next calls
+    // must work and the document must hold the committed round.
+    let q: Out = env.cmd("ik", "inkscape.query", "{\"ids\":[\"kept\"]}")?
+    if !q.ok() {
+        check(q.err_code()? == "HOST_CRASHED", q.stdout)
+        check(bool_at(q.err()?, "details/recovered"), q.stdout)
+        q = env.cmd("ik", "inkscape.query", "{\"ids\":[\"kept\"]}")?
+    }
+    check(q.ok(), q.stdout)
+    check(items_at(q.json, "items").len() == 1, "committed element lost: ${q.stdout}")
+} }
+
+@tag("e2e")
+test "sigterm_to_daemon_parks_and_next_call_restores" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    env.ok("t", "session.new", "{\"backend\":\"gimp\",\"width\":64,\"height\":64}")?
+    env.script_ok("t", "gimp.layer.new({name:'term-kept'}); return 1", "")?
+    let info = env.ok("t", "session.info", "{}")?
+    let daemon: u64 = u64_at(info, "daemon_pid")
+    let host: u64 = u64_at(info, "host/pid")
+    let st = run("/usr/bin/kill", ["-TERM", "${daemon}"], "/", .None, 10)?
+    check(exit_code(st.status) == 0, "kill -TERM ${daemon}")
+    check(wait_dead(daemon, 15_000), "daemon ignored SIGTERM")
+    check(wait_dead(host, 15_000), "host outlived the daemon")
+    check(state_of(env, "t")? == "parked", "not parked")
+    check(contains_str(layer_names(env, "t")?, "term-kept"), "term-kept lost")
+    let info2 = env.ok("t", "session.info", "{}")?
+    check(str_at(info2, "recovery/from") == "parked", info2.encode())
+} }
+
+/// `session.list` pings every daemon; a ping must not reset the idle timer, or polling the list
+/// would keep sessions alive forever.
+@tag("e2e")
+test "session_list_polling_must_not_postpone_parking" { provide { std.sys.Host } {
+    let env: Env = Env.new()?.with_env("SUMI_IDLE_TIMEOUT_SECS", "4")
+    defer env.cleanup()
+    env.ok("p", "session.new", "{\"backend\":\"gimp\",\"width\":32,\"height\":32}")?
+    let parked: bool = false
+    for _i in 0..12 {
+        sleep_ms(1000)
+        if state_of(env, "p")? == "parked" {
+            parked = true
+            break
+        }
+    }
+    check(parked, "session.list kept the session alive")
+} }
+
+/// Agents often get deep scratch directories: sockets over the 108-byte Unix limit (the daemon's
+/// and GIMP's bridge socket) must still work.
+@tag("e2e")
+test "deep_runtime_dirs_work_for_both_backends" { provide { std.sys.Host } {
+    let base: Env = Env.new()?
+    defer base.cleanup()
+    let deep: str = "${base.rt_path()}/-home-agent-c0898a25-b3f6-448f-9a34-cb73a401cde1/scratchpad/runtime"
+    std.sys.Fs.make_dir_all(deep) catch { std.sys.IoError { .. } => fail stop("mkdir ${deep}") }
+    let env: Env = Env.new()?.with_env("SUMI_RUNTIME_DIR", deep)
+    defer env.cleanup()
+    let name: str = "a-rather-long-session-name"
+    check("${deep}/sessions/${name}/daemon.sock".len() > 108, "socket path is not over the limit")
+    env.ok(name, "session.new", "{\"backend\":\"gimp\",\"width\":16,\"height\":16}")?
+    env.ok(name, "gimp.layer.new", "{\"name\":\"deep\"}")?
+    env.ok("ink-too", "session.new", "{\"backend\":\"inkscape\",\"width\":16,\"height\":16}")?
+    let l = env.ok("x", "session.list", "{}")?
+    check(items_at(l, "sessions").len() == 2, l.encode())
+    env.ok("x", "session.stop_all", "{}")?
+    // The extra SUMI_RUNTIME_DIR wins over the env's own, so its cleanup misses the deep one.
+    kill_matching(deep)
+} }
+
+@tag("e2e")
+test "a_session_without_a_document_says_so_in_the_list" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let o: Out = env.cmd("e", "session.open", "{\"path\": ${q(env.path_str("none.svg"))}}")?
+    check(!o.ok(), o.stdout)
+    env.ok("d", "session.new", "{\"backend\": \"inkscape\", \"width\": 9, \"height\": 9}")?
+    let list = at(env.session_list()?, "sessions")
+    let d_doc: std.json.Value = std.json.Value.Null
+    let e_doc: std.json.Value = std.json.Value.Null
+    for s in items(list) {
+        if str_at(s, "name") == "d" { d_doc = at(s, "document") }
+        if str_at(s, "name") == "e" { e_doc = at(s, "document") }
+    }
+    check(d_doc.as_bool() == .Some(true), list.encode())
+    check(e_doc is std.json.Value.Null || e_doc.as_bool() == .Some(false), list.encode())
+} }
+
+@tag("e2e")
+test "the_swap_file_of_a_killed_daemon_goes_when_anybody_comes_by" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let doc: str = "{\"backend\":\"gimp\",\"width\":64,\"height\":64}"
+    env.ok("dead", "session.new", doc)?
+    let info = env.ok("dead", "session.info", "{}")?
+    let tmp: str = str_at(info, "memory/swap_dir")
+    check(tmp != "", info.encode())
+    kill9(u64_at(info, "daemon_pid"))?
+    std.sys.Fs.make_dir_all(tmp) catch { std.sys.IoError { .. } => fail stop("mkdir ${tmp}") }
+    write_file("${tmp}/gimpswap.1", "x")?
+    check(wait_dead(u64_at(info, "host/pid"), 10_000), "host outlived its daemon")
+    check(state_of(env, "dead")? == "died", "session.list after the kill: ${env.session_list()?.encode()}")
+    env.ok("other", "session.new", doc)?
+    check(wait_exists(tmp, false, 5000), "${tmp} is still there")
+    check(env.cmd("dead", "doc.inspect", "{}")?.ok(), "dead session does not come back")
+} }
+
+fn checkpoint_in(dir: str) -> str needs { std.sys.Fs } {
+    for n in list_names(dir) {
+        if n.starts_with("checkpoint") && !n.ends_with(".json") { return "${dir}/${n}" }
+    }
+    ""
+}
+
+fn wait_checkpoint(dir: str, ms: u64) -> str needs { std.sys.Fs, std.sys.Clock } {
+    let until: u64 = now_ms() + ms
+    while now_ms() < until {
+        let c: str = checkpoint_in(dir)
+        if c != "" { return c }
+        sleep_ms(100)
+    }
+    checkpoint_in(dir)
+}
+
+/// A checkpoint nobody has looked at is not thrown away by the first command that discards.
+@tag("e2e")
+test "a_discarding_first_command_after_a_death_keeps_the_checkpoint" { provide { std.sys.Host } {
+    let cases: Vec<(str, str, str)> = [
+        ("gimp", "daemon", "session.close"),
+        ("inkscape", "daemon", "session.close"),
+        ("gimp", "host", "session.new"),
+        ("gimp", "host", "session.close"),
+    ]
+    for c in cases {
+        let backend: str = c.0.clone()
+        let who: str = c.1.clone()
+        let cmd: str = c.2.clone()
+        let env: Env = Env.new()?
+        defer env.cleanup()
+        let new: str = "{\"backend\": ${q(backend)}, \"width\": 32, \"height\": 32}"
+        env.ok("d", "session.new", new)?
+        let code: str = if backend == "gimp" { "gimp.layer.new({name:'a'}); return 1" } else { "svg.el('rect',{id:'a',width:5,height:5}); return 1" }
+        env.script_ok("d", code, "")?
+        let dir: str = "${env.rt_path()}/sessions/d"
+        check(wait_checkpoint(dir, 10_000) != "", "no checkpoint in ${dir}")
+        let info = env.ok("d", "session.info", "{}")?
+        let pid: u64 = if who == "daemon" {
+            std.text.parse_u64(read_file("${dir}/daemon.pid").trim()) catch { _ => 0 }
+        } else { u64_at(info, "host/pid") }
+        if pid == 0 { fail stop("${who} pid: ${info.encode()}") }
+        kill9(pid)?
+        check(wait_dead(pid, 5000), "${who} ${pid} still alive")
+        let ckpt: str = checkpoint_in(dir)
+        write_file(ckpt, "not a document")?
+
+        let params: str = if cmd == "session.new" { new.clone() } else { "{}" }
+        let case: str = "${backend} ${who} ${cmd}"
+        let first: Out = env.cmd("d", cmd, params)?
+        check(first.err_code()? == "HOST_CRASHED", "${case}: ${first.stdout}")
+        let hint: str = str_at(first.err()?, "fix_hint")
+        check(ckpt != "" && hint.contains(ckpt), "${case}: ${hint}")
+        let again: Out = env.cmd("d", cmd, params)?
+        check(again.ok(), "${case}: ${again.stdout}")
+        let kept: str = str_at(again.json, "unrestored")
+        check(kept != "" && is_file(kept), "${case}: ${again.stdout}")
+        let _c: Out = env.cmd("d", "session.close", "{}")?
+    }
+} }
+
+@tag("e2e")
+test "a_failed_open_in_the_other_program_leaves_the_session_as_it_was" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let empty_svg: str = env.path("empty.svg")
+    let bad_png: str = env.path("bad.png")
+    write_file(empty_svg, "")?
+    write_file(bad_png, "not a png")?
+    let cases: Vec<(str, str, str, str)> = [
+        ("gimp", "gimp.layer.new({name:'kept'}); return 1", empty_svg, "return sumi.doc.inspect({}).layers.map(l => l.name)"),
+        ("inkscape", "svg.el('rect',{id:'kept',width:5,height:5}); return 1", bad_png, "return svg.$$$$('rect').map(e => e.id)"),
+    ]
+    for c in cases {
+        let backend: str = c.0.clone()
+        env.ok("o", "session.new", "{\"backend\": ${q(backend)}, \"width\": 32, \"height\": 32}")?
+        env.script_ok("o", c.1, "")?
+        let r: Out = env.cmd("o", "session.open", "{\"path\": ${q(c.2)}}")?
+        check(!r.ok(), "${backend}: ${r.stdout}")
+        let held = env.script_ok("o", c.3, "")?
+        check(at(held, "result").encode().contains("kept"), "${backend}: ${held.encode()}")
+        check(str_at(env.ok("o", "session.info", "{}")?, "backend") == backend, "${backend}: backend changed")
+    }
+} }

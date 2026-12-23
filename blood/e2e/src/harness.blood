@@ -1,0 +1,669 @@
+namespace e2e
+
+/// Why a test stopped: a sumi call failed, timed out, or returned something a step cannot go on from.
+pub struct Stop { pub msg: str }
+
+/// A Stop, its message printed: a test's failure line names only the error's type.
+pub fn stop(msg: str) -> Stop {
+    let _d = dbg("e2e stop: ${msg}")
+    Stop { msg: msg.clone() }
+}
+
+/// How long one call may take: more than the host startup bound, so a host that does not start is
+/// reported by sumi first.
+pub const CALL_WAIT: u64 = 120
+
+pub fn sumi_bin() -> str needs { std.sys.Env } { std.sys.Env.var_non_empty("SUMI_BIN") ?? "" }
+
+priv fn on(k: str) -> bool needs { std.sys.Env } { (std.sys.Env.var_non_empty(k) ?? "") == "1" }
+
+priv fn home_roots() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<str> = []
+    let home: str = std.sys.Env.var_non_empty("HOME") ?? ""
+    if home == "" { return out }
+    for d in [".config", ".local", ".cache"] {
+        let p: str = "${home}/${d}"
+        out.push(std.sys.Fs.resolve(p) catch { std.sys.IoError { .. } => p.clone() })
+    }
+    out
+}
+
+priv fn under(p: str, root: str) -> bool { p == root || p.starts_with("${root}/") }
+
+priv const XDG_DIRS: [(str, str); 4] = [("XDG_CONFIG_HOME", "config"), ("XDG_DATA_HOME", "data"), ("XDG_CACHE_HOME", "cache"), ("XDG_STATE_HOME", "state")]
+
+/// An XDG directory for the programs under test: under SUMI_E2E_HOME when that is set, so that the
+/// runner's own environment keeps the real ones.
+priv fn xdg(var: str) -> str needs { std.sys.Env } {
+    let home: str = std.sys.Env.var_non_empty("SUMI_E2E_HOME") ?? ""
+    if home != "" {
+        for d in XDG_DIRS { if d.0 == var { return "${home}/${d.1}" } }
+    }
+    std.sys.Env.var_non_empty(var) ?? ""
+}
+
+/// The same rule as scripts/privhome.py: the XDG directories GIMP, Inkscape
+/// and potrace write to must be set and resolve outside the real home's own.
+pub fn require_private_home() needs { std.sys.Env, std.sys.Fs } fails { Stop } {
+    let roots: Vec<str> = home_roots()
+    for d in XDG_DIRS {
+        let var: str = d.0
+        let value: str = xdg(var)
+        if value == "" { fail stop("refusing to start hosts: ${var} is not set, so the programs would use their default under the real home") }
+        std.sys.Fs.make_dir_all(value) catch { std.sys.IoError { .. } => fail stop("refusing to start hosts: ${var} (${value}) cannot be used") }
+        let real: str = std.sys.Fs.resolve(value) catch { std.sys.IoError { .. } => fail stop("refusing to start hosts: ${var} (${value}) cannot be resolved") }
+        for r in roots {
+            if under(real, r) { fail stop("refusing to start hosts: ${var} resolves to ${real}, inside ${r}") }
+        }
+    }
+}
+
+/// Stop unless host tests are enabled and the binary is there.
+pub fn require_e2e() needs { std.sys.Env, std.sys.Fs } fails { Stop } {
+    if !on("SUMI_E2E") && !on("SUMI_HOST_TESTS") { fail stop("set SUMI_E2E=1 (starts GIMP and Inkscape)") }
+    let bin: str = sumi_bin()
+    let there: bool = std.sys.Fs.exists(bin) catch { std.sys.IoError { .. } => false }
+    if bin == "" || !there { fail stop("set SUMI_BIN to a built sumi (${bin})") }
+    require_private_home()?
+}
+
+pub fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
+
+pub fn sleep_ms(ms: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(ms.to_i64())) }
+
+pub fn jstr(s: str) -> std.json.Value { std.json.Value.Str { value: s.clone() } }
+
+/// `s` as a JSON string literal, for building params text.
+pub fn q(s: str) -> str { jstr(s).encode() }
+
+pub fn jparse(t: str) -> std.json.Value {
+    std.json.Value.parse(t.trim()) catch { std.json.Bad { .. } => return std.json.Value.Null }
+}
+
+/// `v[key]`, Null when absent or `v` is no object.
+pub fn at(v: std.json.Value, key: str) -> std.json.Value {
+    match v.get_view(key) { .Some(x) => x.to_owned(), .None => std.json.Value.Null }
+}
+
+/// `v[a][b]...` along a `/`-separated path of keys and indices.
+pub fn at_path(v: std.json.Value, path: str) -> std.json.Value {
+    let cur: std.json.Value = v.clone()
+    for part in path.split("/") {
+        if part == "" { continue }
+        let idx: Option<u64> = parse_opt(part)
+        cur = match idx {
+            .Some(i) if cur is std.json.Value.List { .. } => match cur.at_view(i) { .Some(x) => x.to_owned(), .None => std.json.Value.Null },
+            _ => at(cur, part),
+        }
+    }
+    cur
+}
+
+pub fn str_at(v: std.json.Value, path: str) -> str { at_path(v, path).as_str() ?? "" }
+
+pub fn f64_at(v: std.json.Value, path: str) -> f64 { at_path(v, path).as_f64() ?? -1.0 }
+
+pub fn u64_at(v: std.json.Value, path: str) -> u64 { at_path(v, path).as_u64() ?? 0 }
+
+pub fn bool_at(v: std.json.Value, path: str) -> bool { at_path(v, path).as_bool() ?? false }
+
+pub fn has(v: std.json.Value, path: str) -> bool { !(at_path(v, path) is std.json.Value.Null) }
+
+pub fn items(v: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if v is std.json.Value.List { items } {
+        for i in 0..std.buf.len(items) { out.push(items[i].clone()) }
+    }
+    out
+}
+
+pub fn items_at(v: std.json.Value, path: str) -> Vec<std.json.Value> { items(at_path(v, path)) }
+
+pub fn keys(v: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if v is std.json.Value.Object { keys, values } {
+        for i in 0..std.buf.len(keys) { out.push(keys[i].clone()) }
+    }
+    out
+}
+
+pub struct Out {
+    pub code: i64
+    pub stdout: str
+    pub stderr: str
+    pub json: std.json.Value
+    pub ms: u64
+}
+
+pub fn Out.ok(o: Out) -> bool { o.code == 0 }
+
+/// The error object; stops if the call succeeded.
+pub fn Out.err(o: Out) -> std.json.Value fails { Stop } {
+    if o.code == 0 { fail stop("expected failure, got ${o.stdout}") }
+    at(o.json, "error")
+}
+
+pub fn Out.err_code(o: Out) -> str fails { Stop } { str_at(o.err()?, "code") }
+
+/// `details.cause.code` of a SCRIPT_ERROR.
+pub fn Out.cause_code(o: Out) -> str fails { Stop } { str_at(o.err()?, "details/cause/code") }
+
+/// A private runtime dir, a canonical work dir and helpers to run the CLI in them.
+pub struct Env {
+    pub rt: str
+    pub work: str
+    pub extra_env: Vec<str>
+    pub small: Option<str> = .None
+    pub disk_pid: Option<u64> = .None
+}
+
+/// `TMPDIR`, else /var/tmp: /tmp is memory on some machines, and what a session writes there is
+/// charged to the memory the tests limit.
+priv fn test_tmp() -> str needs { std.sys.Env } { std.sys.Env.var_non_empty("TMPDIR") ?? "/var/tmp" }
+
+pub fn my_pid() -> u64 needs { std.sys.Fs } {
+    let s: str = std.sys.Fs.read_link("/proc/self") catch { std.sys.IoError { .. } => return 0 }
+    std.text.parse_u64(s) catch { _ => 0 }
+}
+
+priv fn fresh_dir(base: str, prefix: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { Stop } {
+    let p: str = "${base}/${prefix}${my_pid()}-${std.sys.Clock.now() % 1_000_000_000_000}"
+    std.sys.Fs.create_dir_mode(p, 0o700u32) catch { std.sys.IoError { .. } => fail stop("cannot create ${p}") }
+    std.sys.Fs.resolve(p) catch { std.sys.IoError { .. } => fail stop("cannot resolve ${p}") }
+}
+
+/// What tests that trapped left in `base`: `defer` does not run on a trap, so their sessions may still
+/// run. Only dirs of test processes that are gone are touched.
+priv fn sweep_dead(base: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    for n in list_names(base) {
+        let skip: u64 = if n.starts_with("sumi-e2e-rt-") { 12 } else if n.starts_with("sumi-e2e-w-") { 11 } else { continue }
+        let i: u64 = skip
+        while i < n.len() && n.byte(i) != 45u8 { i += 1 }
+        let pid: str = "${n[skip..i]}"
+        if pid == "" || exists("/proc/${pid}") { continue }
+        let d: str = "${base}/${n}"
+        if n.starts_with("sumi-e2e-rt-") { kill_matching(d) }
+        std.sys.Fs.remove_tree(d) catch { std.sys.IoError { .. } => () }
+    }
+}
+
+pub fn Env.new() -> Env needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } fails { Stop } {
+    require_e2e()?
+    let base: str = test_tmp()
+    sweep_dead(base)
+    let rt: str = fresh_dir(base, "sumi-e2e-rt-")?
+    let work: str = fresh_dir(base, "sumi-e2e-w-")?
+    Env { rt, work, extra_env: [] }
+}
+
+pub fn Env.with_env(move e: Env, k: str, v: str) -> Env {
+    e.extra_env.push("${k}=${v}")
+    e
+}
+
+pub fn Env.path(e: Env, name: str) -> str { "${e.work}/${name}" }
+
+pub fn Env.path_str(e: Env, name: str) -> str { e.path(name) }
+
+pub fn Env.rt_path(e: Env) -> str { e.rt.clone() }
+
+/// Run `program args` to the end with a deadline; stops when it cannot be started.
+pub fn run(program: str, args: Vec<str>, cwd: str, env: Option<Vec<str>>, timeout_s: u64) -> std.sys.BytesOutput needs { std.sys.Process } fails { Stop } {
+    let cmd = std.sys.Command { program: program.clone(), args: args.clone(), cwd: cwd.clone(), env: env.clone(), stdout: .Capture, stderr: .Capture, timeout_ns: timeout_s * 1_000_000_000 }
+    std.sys.run_bytes(cmd, 0) catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is std.sys.IoKind.TimedOut { fail stop("${program} timed out after ${timeout_s} s") }
+            fail stop("cannot run ${program} ${args}")
+        }
+    }
+}
+
+pub fn exit_code(s: std.sys.Exit) -> i64 {
+    match s { .Code { code } => code.to_i64(), .Signal { number } => -(number.to_i64()), .Unknown => -1 }
+}
+
+pub fn text(b: Vec<u8>) -> str { std.text.from_utf8_lossy(b.view_of()) }
+
+/// Run `sh -c` and stop unless it succeeds; its trimmed standard output.
+pub fn sh(cmd: str) -> str needs { std.sys.Process } fails { Stop } {
+    let o = run("/bin/sh", ["-c", cmd.clone()], "/", .None, 120)?
+    if exit_code(o.status) != 0 { fail stop("${cmd}: ${text(o.stderr)}") }
+    text(o.stdout).trim()
+}
+
+/// Run everything in a machine with `mib` of memory and no swap. None without a systemd user session.
+pub fn Env.small_machine(move e: Env, mib: u64) -> Option<Env> needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env } {
+    let name: str = "sumie2e${my_pid()}x${std.sys.Clock.now() % 1_000_000_000}.slice"
+    let r: Result<std.sys.BytesOutput, Stop> = try run("systemctl", ["--user", "set-property", "--runtime", name.clone(), "MemoryMax=${mib}M", "MemorySwapMax=0"], "/", .None, 30)
+    match r {
+        .Ok(o) if exit_code(o.status) == 0 => {
+            e.small = .Some(name)
+            .Some(e)
+        },
+        _ => {
+            e.cleanup()
+            .None
+        },
+    }
+}
+
+/// Let hosts swap to a volume of `mib` mounted at `disk` in the work directory. None where user
+/// namespaces are not allowed.
+pub fn Env.small_disk(move e: Env, mib: u64) -> Option<Env> needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env } {
+    let at: str = e.path("disk")
+    std.sys.Fs.make_dir_all(at) catch { std.sys.IoError { .. } => { e.cleanup(); return .None } }
+    let script: str = "mount -t tmpfs -o size=${mib}M,mode=700 tmpfs '${at}' && echo ready && exec sleep 3600"
+    let cmd = std.sys.Command { program: "/usr/bin/unshare", args: ["--map-current-user", "--keep-caps", "--mount", "sh", "-c", script], cwd: "/", stdout: .Capture, stderr: .Null, timeout_ns: 0 }
+    let opts = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true }
+    let spawned: Result<std.sys.IoChild, std.sys.IoError> = try std.sys.spawn_io(cmd, opts)
+    let child: std.sys.IoChild = match move spawned { .Ok(c) => c, .Err(_) => { e.cleanup(); return .None } }
+    let buf: std.bytes.Bytes = std.bytes.Bytes.new()
+    let until: u64 = now_ms() + 10_000
+    let line: str = ""
+    while now_ms() < until && !line.contains("\n") {
+        let n: Result<u64, std.sys.IoError> = try child.read_stdout_within(mut buf, 200_000_000)
+        match n { .Ok(0) => break, .Err(std.sys.IoError { kind: std.sys.IoKind.TimedOut, .. }) => (), .Err(_) => break, .Ok(_) => () }
+        line = std.text.from_utf8_lossy(buf.view_of())
+    }
+    match move std.sys.IoChild.detach(move child) {
+        .Ok(pid) => e.disk_pid = .Some(pid.to_u64()),
+        .Err(d) => {
+            let std.sys.IoDetachError { child: c, error: _ } = d
+            std.sys.IoChild.abort(move c)
+        },
+    }
+    if line.trim() != "ready" { e.cleanup(); return .None }
+    .Some(e.with_env("SUMI_SCRATCH_DIR", at))
+}
+
+/// A shell command that sees the small disk; its standard output.
+pub fn Env.on_disk(e: Env, cmd: str) -> str needs { std.sys.Process } fails { Stop } {
+    let pre: Vec<str> = match e.inside() { .Some(p) => p, .None => fail stop("no small disk") }
+    let prog: str = pre[0].clone()
+    let args: Vec<str> = []
+    for i in 1..pre.len() { args.push(pre[i].clone()) }
+    for a in ["sh", "-c", cmd.clone()] { args.push(a.clone()) }
+    let o = run(prog, args, e.work, .None, 120)?
+    if exit_code(o.status) != 0 { fail stop("${cmd}: exit ${exit_code(o.status)} ${text(o.stderr)}") }
+    text(o.stdout).trim()
+}
+
+/// `nsenter` into the small disk's namespaces, ending in `--`.
+priv fn Env.inside(e: Env) -> Option<Vec<str>> {
+    match e.disk_pid {
+        .Some(pid) => .Some(["/usr/bin/nsenter", "--user", "--mount", "--preserve-credentials", "-t", "${pid}", "--wdns=${e.work}", "--"]),
+        .None => .None,
+    }
+}
+
+priv fn env_with(extra: Vec<str>, drop: Vec<str>) -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = []
+    for kv in std.sys.Env.vars() {
+        let clash: bool = false
+        for x in extra { if x.starts_with("${kv.0}=") { clash = true } }
+        for d in drop { if kv.0 == d { clash = true } }
+        if !clash { out.push("${kv.0}=${kv.1}") }
+    }
+    for x in extra { out.push(x.clone()) }
+    out
+}
+
+/// The argv that runs sumi (inside the small machine or disk when there is one) and its environment.
+pub fn Env.command(e: Env, extra: Vec<str>) -> (Vec<str>, Vec<str>) needs { std.sys.Env, std.sys.Fs } fails { Stop } {
+    require_private_home()?
+    let argv: Vec<str> = match e.small {
+        .Some(slice) => ["systemd-run", "--user", "--scope", "-q", "-p", "OOMPolicy=continue", "--slice", slice.clone(), "--"],
+        .None => e.inside() ?? [],
+    }
+    argv.push(sumi_bin())
+    let vars: Vec<str> = ["SUMI_RUNTIME_DIR=${e.rt}"]
+    for d in XDG_DIRS { vars.push("${d.0}=${xdg(d.0)}") }
+    for x in e.extra_env { vars.push(x.clone()) }
+    for x in extra { vars.push(x.clone()) }
+    (argv, env_with(last_wins(vars), ["SUMI_SESSION"]))
+}
+
+/// `sumi ARGS...` with a deadline; on a timeout, print what this runtime dir holds and stop.
+pub fn Env.run_raw(e: Env, args: Vec<str>, timeout_s: u64, extra: Vec<str>) -> Out needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    let c: (Vec<str>, Vec<str>) = e.command(extra)?
+    let argv: Vec<str> = c.0
+    let all: Vec<str> = []
+    for i in 1..argv.len() { all.push(argv[i].clone()) }
+    for a in args { all.push(a.clone()) }
+    let t0: u64 = now_ms()
+    let r: Result<std.sys.BytesOutput, Stop> = try run(argv[0], all, e.work, .Some(c.1), timeout_s)
+    match r {
+        .Ok(o) => {
+            let so: str = text(o.stdout)
+            Out { code: exit_code(o.status), stdout: so.clone(), stderr: text(o.stderr), json: jparse(so), ms: now_ms() - t0 }
+        },
+        .Err(s) => {
+            e.report_stuck()
+            fail stop("sumi ${args} did not return: ${s.msg}")
+        },
+    }
+}
+
+/// Run `sumi --session S ARGS...` with a timeout.
+pub fn Env.run_args(e: Env, session: str, args: Vec<str>, timeout_s: u64) -> Out needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    let all: Vec<str> = ["--session", session.clone()]
+    for a in args { all.push(a.clone()) }
+    e.run_raw(all, timeout_s, [])?
+}
+
+/// `sumi --session S COMMAND --json PARAMS`
+pub fn Env.cmd(e: Env, session: str, command: str, params: str) -> Out needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    e.run_raw(["--session", session.clone(), command.clone(), "--json", params.clone()], CALL_WAIT, [])?
+}
+
+/// `cmd` as the client named `client` (`SUMI_CLIENT`).
+pub fn Env.cmd_as(e: Env, client: str, session: str, command: str, params: str) -> Out needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    e.run_raw(["--session", session.clone(), command.clone(), "--json", params.clone()], CALL_WAIT, ["SUMI_CLIENT=${client}"])?
+}
+
+/// Like `cmd`, but stops unless exit 0; returns the result JSON.
+pub fn Env.ok(e: Env, session: str, command: str, params: str) -> std.json.Value needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    let o: Out = e.cmd(session, command, params)?
+    if o.code != 0 { fail stop("${command} failed (exit ${o.code}): ${o.stdout}\n${o.stderr}") }
+    o.json
+}
+
+priv fn script_params(e: Env, code: str, post: str) -> str {
+    let p: str = "{\"code\": ${q(code)}, \"root\": ${q(e.work)}"
+    let tail: str = if post != "" { ", \"post\": ${post}}" } else { "}" }
+    "${p}${tail}"
+}
+
+/// `script.run` with code, root = work dir, and post (JSON text, "" for none).
+pub fn Env.script(e: Env, session: str, code: str, post: str) -> Out needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    e.cmd(session, "script.run", script_params(e, code, post))?
+}
+
+pub fn Env.script_ok(e: Env, session: str, code: str, post: str) -> std.json.Value needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    let o: Out = e.script(session, code, post)?
+    if o.code != 0 { fail stop("script failed: ${o.stdout}\n${o.stderr}") }
+    o.json
+}
+
+pub fn Env.session_list(e: Env) -> std.json.Value needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    e.ok("default", "session.list", "{}")?
+}
+
+/// What a stuck call leaves behind: this runtime dir's processes and the tail of each daemon log.
+priv fn Env.report_stuck(e: Env) needs { std.sys.Fs, std.sys.Stdio } {
+    for p in pids_matching(e.rt) { std.sys.Stdio.eprintln("running: ${p.0} ${p.1}") }
+    let dir: str = "${e.rt}/sessions"
+    let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => [] }
+    for d in entries {
+        let log: str = std.sys.Fs.read_text("${dir}/${d.name}/daemon.log") catch { _ => "" }
+        let lines: Vec<str> = log.lines()
+        std.sys.Stdio.eprintln("daemon.log of ${d.name}:")
+        let from: u64 = if lines.len() > 40 { lines.len() - 40 } else { 0 }
+        for i in from..lines.len() { std.sys.Stdio.eprintln("  ${lines[i]}") }
+    }
+}
+
+/// Stop everything and kill leftovers of this runtime dir; then remove both dirs. Never stops.
+pub fn Env.cleanup(e: Env) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let c: Result<(Vec<str>, Vec<str>), Stop> = try e.command([])
+    if c is .Ok(cv) {
+        let args: Vec<str> = []
+        for i in 1..cv.0.len() { args.push(cv.0[i].clone()) }
+        for a in ["--session", "default", "session.stop_all"] { args.push(a.clone()) }
+        let _r: Result<std.sys.BytesOutput, Stop> = try run(cv.0[0], args, e.work, .Some(cv.1), 60)
+    }
+    kill_matching(e.rt)
+    if e.disk_pid is .Some(pid) { let _k: Result<std.sys.BytesOutput, Stop> = try run("/usr/bin/kill", ["-KILL", "${pid}"], "/", .None, 10) }
+    if e.small is .Some(slice) { let _s: Result<std.sys.BytesOutput, Stop> = try run("systemctl", ["--user", "stop", slice.clone()], "/", .None, 30) }
+    std.sys.Fs.remove_tree(e.rt) catch { std.sys.IoError { .. } => () }
+    std.sys.Fs.remove_tree(e.work) catch { std.sys.IoError { .. } => () }
+}
+
+pub fn Env.leftover_pids(e: Env) -> Vec<(u64, str)> needs { std.sys.Fs } { pids_matching(e.rt) }
+
+priv fn zombie(pid: u64) -> bool needs { std.sys.Fs } {
+    let st: str = std.sys.Fs.read_text("/proc/${pid}/stat") catch { _ => return true }
+    let i: u64 = st.rfind(") ") catch { _ => return true }
+    st[(i + 2)..st.len()].starts_with("Z")
+}
+
+/// Processes whose command line contains `needle` (the runtime dir) or whose environment sets
+/// SUMI_RUNTIME_DIR to it, leaving out ourselves and zombies.
+pub fn pids_matching(needle: str) -> Vec<(u64, str)> needs { std.sys.Fs } {
+    let out: Vec<(u64, str)> = []
+    let me: u64 = my_pid()
+    let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list("/proc") catch { std.sys.IoError { .. } => return out }
+    let want: str = "SUMI_RUNTIME_DIR=${needle}"
+    for d in entries {
+        let pid: u64 = std.text.parse_u64(d.name) catch { _ => continue }
+        if pid == me { continue }
+        let cl: Vec<u8> = std.sys.Fs.read("/proc/${pid}/cmdline") catch { std.sys.IoError { .. } => continue }
+        let line: str = text(cl).replace("\u{0}", " ")
+        let env: Vec<u8> = std.sys.Fs.read("/proc/${pid}/environ") catch { std.sys.IoError { .. } => [] }
+        let hit: bool = false
+        for kv in text(env).split("\u{0}") { if kv == want { hit = true } }
+        if (line.contains(needle) || hit) && !zombie(pid) { out.push((pid, first_chars(line.trim(), 120))) }
+    }
+    out
+}
+
+pub fn kill_matching(needle: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    for sig in ["-TERM", "-KILL"] {
+        let pids: Vec<(u64, str)> = pids_matching(needle)
+        if pids.len() == 0 { return }
+        for p in pids { let _k: Result<std.sys.BytesOutput, Stop> = try run("/usr/bin/kill", [sig.clone(), "${p.0}"], "/", .None, 10) }
+        sleep_ms(500)
+    }
+}
+
+pub fn pid_alive(pid: u64) -> bool needs { std.sys.Fs } {
+    let there: bool = std.sys.Fs.exists("/proc/${pid}/stat") catch { std.sys.IoError { .. } => false }
+    there && !zombie(pid)
+}
+
+pub fn kill9(pid: u64) needs { std.sys.Process } fails { Stop } {
+    let o = run("/usr/bin/kill", ["-9", "${pid}"], "/", .None, 10)?
+    if exit_code(o.status) != 0 { fail stop("kill -9 ${pid} failed") }
+}
+
+priv fn parse_opt(s: str) -> Option<u64> {
+    let n: u64 = std.text.parse_u64(s) catch { _ => return .None }
+    .Some(n)
+}
+
+pub fn first_chars(s: str, n: u64) -> str {
+    let out: str = ""
+    let k: u64 = 0
+    for c in s.chars() {
+        if k >= n { break }
+        out.push_char(c)
+        k += 1
+    }
+    out
+}
+
+/// Record a failure with `msg` unless `cond`.
+pub fn check(cond: bool, msg: str) needs { std.test.Asserts } {
+    if !cond {
+        let _d = dbg("e2e check failed: ${msg}")
+        std.r#test.fail_msg(msg)
+    }
+}
+
+pub fn wait_dead(pid: u64, ms: u64) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let until: u64 = now_ms() + ms
+    while now_ms() < until {
+        if !pid_alive(pid) { return true }
+        sleep_ms(100)
+    }
+    !pid_alive(pid)
+}
+
+pub fn wait_no_leftovers(e: Env, ms: u64) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let until: u64 = now_ms() + ms
+    while now_ms() < until {
+        if e.leftover_pids().len() == 0 { return true }
+        sleep_ms(100)
+    }
+    e.leftover_pids().len() == 0
+}
+
+pub fn exists(p: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(p) catch { std.sys.IoError { .. } => false } }
+
+pub fn wait_exists(p: str, want: bool, ms: u64) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let until: u64 = now_ms() + ms
+    while now_ms() < until {
+        if exists(p) == want { return true }
+        sleep_ms(100)
+    }
+    exists(p) == want
+}
+
+pub fn write_file(p: str, s: str) needs { std.sys.Fs } fails { Stop } {
+    std.sys.Fs.write(p, std.bytes.of_str(s)) catch { std.sys.IoError { .. } => fail stop("cannot write ${p}") }
+}
+
+pub fn read_file(p: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(p) catch { _ => "" } }
+
+pub fn list_names(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let es: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return out }
+    for d in es { out.push(d.name.clone()) }
+    out
+}
+
+pub fn contains_str(v: Vec<str>, s: str) -> bool {
+    for x in v { if x == s { return true } }
+    false
+}
+
+/// `KEY=VALUE` entries with only the last of each key, as setting a variable twice does.
+priv fn last_wins(vars: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..vars.len() {
+        let key: str = vars[i].split("=")[0].clone()
+        let later: bool = false
+        for k in (i + 1)..vars.len() { if vars[k].starts_with("${key}=") { later = true } }
+        if !later { out.push(vars[i].clone()) }
+    }
+    out
+}
+
+pub fn is_file(p: str) -> bool needs { std.sys.Fs } {
+    let st: std.sys.Stat = std.sys.Fs.stat(p) catch { std.sys.IoError { .. } => return false }
+    st.kind is std.sys.FileKind.File
+}
+
+/// `v` at `path` equals the JSON `want` (both compared in their compact form).
+pub fn je(v: std.json.Value, path: str, want: str) -> bool { at_path(v, path).encode() == jparse(want).encode() }
+
+pub fn read_bytes(p: str) -> Vec<u8> needs { std.sys.Fs } { std.sys.Fs.read(p) catch { std.sys.IoError { .. } => [] } }
+
+pub fn starts_with_bytes(b: Vec<u8>, s: str) -> bool {
+    if b.len() < s.len() { return false }
+    for i in 0..s.len() { if b[i] != s.byte(i) { return false } }
+    true
+}
+
+/// The names of the layers of session `s`.
+pub fn layer_names(env: Env, s: str) -> Vec<str> needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    let out: Vec<str> = []
+    for l in items_at(env.ok(s, "doc.inspect", "{}")?, "layers") { out.push(str_at(l, "name")) }
+    out
+}
+
+pub fn symlink(target: str, link: str) needs { std.sys.Process } fails { Stop } {
+    let o = run("/usr/bin/ln", ["-s", target.clone(), link.clone()], "/", .None, 10)?
+    if exit_code(o.status) != 0 { fail stop("ln -s ${target} ${link}: ${text(o.stderr)}") }
+}
+
+pub fn mkdirs(p: str) needs { std.sys.Fs } fails { Stop } {
+    std.sys.Fs.make_dir_all(p) catch { std.sys.IoError { .. } => fail stop("mkdir ${p}") }
+}
+
+pub fn same_strs(a: Vec<str>, b: Vec<str>) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if a[i] != b[i] { return false } }
+    true
+}
+
+/// A sumi call left running while the test does something else.
+pub struct Running {
+    priv child: std.sys.IoChild
+    priv t0: u64
+}
+
+/// Start `sumi --session S COMMAND --json PARAMS` without waiting for it.
+pub fn Env.start(e: Env, session: str, command: str, params: str) -> Running needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Stop } {
+    e.start_with(session, command, params, [])?
+}
+
+/// `start` as the client named `client` (`SUMI_CLIENT`).
+pub fn Env.start_as(e: Env, client: str, session: str, command: str, params: str) -> Running needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Stop } {
+    e.start_with(session, command, params, ["SUMI_CLIENT=${client}"])?
+}
+
+pub fn Env.start_with(e: Env, session: str, command: str, params: str, extra: Vec<str>) -> Running needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Stop } {
+    let c: (Vec<str>, Vec<str>) = e.command(extra)?
+    let argv: Vec<str> = c.0
+    let args: Vec<str> = []
+    for i in 1..argv.len() { args.push(argv[i].clone()) }
+    for a in ["--session", session.clone(), command.clone(), "--json", params.clone()] { args.push(a.clone()) }
+    let cmd = std.sys.Command { program: argv[0].clone(), args, cwd: e.work.clone(), env: .Some(c.1), stdout: .Capture, stderr: .Capture, timeout_ns: 0 }
+    let opts = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Capture, own_group: false, reset_sigpipe: true }
+    let child: std.sys.IoChild = std.sys.spawn_io(cmd, opts) catch { std.sys.IoError { .. } => fail stop("spawn sumi ${command}") }
+    Running { child, t0: now_ms() }
+}
+
+/// Whether it has ended, waiting at most `ms`.
+pub fn Running.poll(mut r: Running, ms: u64) -> bool {
+    let w: Result<Option<std.sys.Exit>, std.sys.IoError> = try r.child.wait_within(ms * 1_000_000)
+    !(w is .Ok(.None))
+}
+
+/// Wait for it (CALL_WAIT at most, then it is killed and the Out has code -999).
+pub fn Running.finish(move r: Running) -> Out needs { std.sys.Process, std.sys.Clock } {
+    let Running { child, t0 } = move r
+    let w: Result<Option<std.sys.Exit>, std.sys.IoError> = try child.wait_within(CALL_WAIT * 1_000_000_000)
+    if !(w is .Ok(.Some(_))) {
+        std.sys.IoChild.abort(move child)
+        return Out { code: -999, stdout: "", stderr: "", json: std.json.Value.Null, ms: now_ms() - t0 }
+    }
+    let o: Result<std.sys.Output, std.sys.IoError> = try std.sys.IoChild.close(move child)
+    match o {
+        .Ok(out) => Out { code: exit_code(out.status), stdout: out.stdout.clone(), stderr: out.stderr.clone(), json: jparse(out.stdout), ms: now_ms() - t0 },
+        .Err(_) => Out { code: -1, stdout: "", stderr: "", json: std.json.Value.Null, ms: now_ms() - t0 },
+    }
+}
+
+pub fn kill_quiet(pid: Option<u64>) needs { std.sys.Process } {
+    if pid is .Some(p) { let _k: Result<std.sys.BytesOutput, Stop> = try run("/usr/bin/kill", ["-9", "${p}"], "/", .None, 10) }
+}
+
+/// With `SUMI_WATCHED=1`, somebody watches all the while, and must see every change once.
+pub fn onlooker_start(env: Env) -> Option<u64> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var_non_empty("SUMI_WATCHED") is .None { return .None }
+    watcher_start(env)
+}
+
+/// `session.watch --all` writing to `watched.jsonl` in the work dir, detached; its pid.
+pub fn watcher_start(env: Env) -> Option<u64> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let log: str = env.path("watched.jsonl")
+    let c: Result<(Vec<str>, Vec<str>), Stop> = try env.command([])
+    let cv: (Vec<str>, Vec<str>) = match c { .Ok(v) => v, .Err(_) => return .None }
+    let args: Vec<str> = []
+    for i in 1..cv.0.len() { args.push(cv.0[i].clone()) }
+    for a in ["session.watch", "--all"] { args.push(a.clone()) }
+    let cmd = std.sys.Command { program: cv.0[0].clone(), args, cwd: env.work.clone(), env: .Some(cv.1), stdout: std.sys.Stream.File { path: log.clone() }, stderr: .Null, timeout_ns: 0 }
+    let opts = std.sys.SpawnOptions { stdin: .Null, stdout: std.sys.Stream.File { path: log.clone() }, stderr: .Null, own_group: false, reset_sigpipe: true }
+    let s: Result<std.sys.IoChild, std.sys.IoError> = try std.sys.spawn_io(cmd, opts)
+    let child: std.sys.IoChild = match move s { .Ok(ch) => ch, .Err(_) => return .None }
+    match move std.sys.IoChild.detach(move child) {
+        .Ok(pid) => .Some(pid.to_u64()),
+        .Err(d) => {
+            let std.sys.IoDetachError { child: ch, error: _ } = d
+            std.sys.IoChild.abort(move ch)
+            .None
+        },
+    }
+}

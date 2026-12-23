@@ -1,0 +1,308 @@
+namespace e2e
+
+// What a watcher costs the agent, and what it sees of real hosts (docs/watch.md).
+
+fn paint(ink: bool, n: u64) -> str {
+    let x: u64 = n * 37 % 700
+    let y: u64 = n * 53 % 500
+    if ink {
+        "svg.el('rect', {x:${x}, y:${y}, width:60, height:40, fill:'#c03020'})"
+    } else {
+        "gimp.text.new({text:'round ${n}', x:${x}, y:${y}, size:40, color:'#c03020', name:'t${n}'}); gimp.layer.delete({layer:'t${n}'}); gimp.layer.new({name:'l${n}', width:50, height:50, x:${x}, y:${y}, fill:'#204080'}); gimp.layer.delete({layer:'l${n}'})"
+    }
+}
+
+fn sees_changes(env: Env, mut w: Watcher) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.test.Asserts } fails { Stop } {
+    let cases: Vec<(str, bool)> = [("g", false), ("i", true)]
+    for c in cases {
+        let s: str = c.0.clone()
+        let ink: bool = c.1
+        let kind: str = if ink { "inkscape" } else { "gimp" }
+        env.ok(s, "session.new", "{\"backend\": ${q(kind)}, \"width\": 1600, \"height\": 900}")?
+        env.script_ok(s, paint(ink, 1), "")?
+        let f = w.until("a picture", [("type", "\"frame\""), ("session", q(s)), ("seq", "2")])?
+        check(u64_at(f, "width") == 1024 && u64_at(f, "height") == 576, f.encode())
+        let bytes: Vec<u8> = std.sys.Fs.read(str_at(f, "path")) catch { std.sys.IoError { .. } => fail stop("cannot read ${f.encode()}") }
+        let wh: (u64, u64) = png_size(bytes)?
+        check(wh.0 == 1024 && wh.1 == 576, "png ${wh.0}x${wh.1}")
+        // Larger than a history picture may be: made small in the background.
+        env.script_ok(s, paint(ink, 2), "{\"preview\": {\"max_size\": 1600}}")?
+        let f3 = w.until("the agent's own", [("type", "\"frame\""), ("session", q(s)), ("seq", "3")])?
+        check(u64_at(f3, "width") == 1024, f3.encode())
+        // The host still has the document.
+        env.script_ok(s, paint(ink, 3), "")?
+        env.ok(s, "snapshot.undo", "{}")?
+        let u = w.until("the undo", [("kind", "\"undo\""), ("session", q(s))])?
+        check(u64_at(u, "same_as") == 3, u.encode())
+        env.ok(s, "session.close", "{}")?
+        let _e = w.until("the end", [("state", "\"closed\""), ("session", q(s))])?
+        let h = env.ok(s, "session.history", "{\"limit\": 1}")?
+        check(u64_at(h, "seq") == 5 && bool_at(h, "more"), h.encode())
+    }
+}
+
+@tag("e2e")
+test "a_watcher_sees_changes_pictures_and_the_end" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let w: Watcher = Watcher.start(env, [])?
+    let r: Result<(), Stop> = try sees_changes(env, mut w)
+    w.kill()
+    r?
+} }
+
+/// A drawing is never enlarged, whatever its units.
+@tag("e2e")
+test "a_small_drawing_keeps_its_size" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let w: Watcher = Watcher.start(env, ["--session", "i"])?
+    let made: Result<std.json.Value, Stop> = try env.ok("i", "session.new", "{\"backend\": \"inkscape\", \"width\": 10, \"height\": 20, \"units\": \"mm\"}")
+    let f: Result<std.json.Value, Stop> = if made is .Ok(_) { try w.until("a picture", [("type", "\"frame\"")]) } else { .Err(stop("session.new failed")) }
+    w.kill()
+    check(u64_at(f?, "height") == 76, "frame height")
+} }
+
+struct Run {
+    /// From sending the requests to having their answers, in ms.
+    total: f64 = 0.0
+    /// The part of it spent before the daemon began.
+    queued: f64 = 0.0
+    /// Waits in which a picture was finished: what watching costs.
+    hits: Vec<f64> = []
+    pictures: u64 = 0
+    /// What a picture takes, and how long after an answer it was ready.
+    one: f64 = 0.0
+    ready: f64 = 0.0
+}
+
+@derive(Copy)
+enum Pace {
+    NoPause,
+    /// As often 20 to 40 ms as 1 to 2 s, up to this many ms.
+    Random { most: f64 },
+    /// Each request comes while a picture is being drawn.
+    Aimed,
+}
+
+struct Pacing {
+    ink: bool
+    large: bool
+    rounds: u64
+    pace: Pace
+}
+
+fn wall_ns() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns }
+
+/// When each picture the watcher reported was written (wall ns), from line `from` of its log on.
+fn frame_times(log: str, from: u64) -> Vec<i64> needs { std.sys.Fs } {
+    let out: Vec<i64> = []
+    let lines: Vec<str> = read_file(log).lines()
+    for i in from..lines.len() {
+        let v = jparse(lines[i])
+        if str_at(v, "type") == "frame" {
+            let st: Result<std.sys.Stat, std.sys.IoError> = try std.sys.Fs.stat(str_at(v, "path"))
+            if st is .Ok(s) { out.push(s.modified.ns) }
+        }
+    }
+    out
+}
+
+fn log_lines(log: str) -> u64 needs { std.sys.Fs } { read_file(log).lines().len() }
+
+/// The first picture after line `from`, waiting up to `ms`; its time and the next line to read.
+fn next_frame(log: str, from: u64, ms: u64) -> (i64, u64) needs { std.sys.Fs, std.sys.Clock } fails { Stop } {
+    let until: u64 = now_ms() + ms
+    let at: u64 = from
+    while now_ms() < until {
+        let lines: Vec<str> = read_file(log).lines()
+        while at < lines.len() {
+            let v = jparse(lines[at])
+            at += 1
+            if str_at(v, "type") == "frame" {
+                let st: std.sys.Stat = std.sys.Fs.stat(str_at(v, "path")) catch { std.sys.IoError { .. } => fail stop("no picture at ${v.encode()}") }
+                return (st.modified.ns, at)
+            }
+        }
+        sleep_ms(2)
+    }
+    fail stop("a picture")
+}
+
+fn series(cs: Pacing, watched: bool) -> Run needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.os.Libc } fails { Stop } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    phase("  series: ${cs.rounds} rounds, watched ${watched}")
+    let ink: bool = cs.ink
+    let s: str = "s"
+    let kind: str = if ink { "inkscape" } else { "gimp" }
+    let big: bool = cs.large && !ink
+    let w: u64 = if big { 12000 } else { 1600 }
+    let h: u64 = if big { 9000 } else { 900 }
+    let _n = env.ok(s, "session.new", "{\"backend\": ${q(kind)}, \"width\": ${w}, \"height\": ${h}}")?
+    if cs.large {
+        let fill: str = if ink {
+            "for (let i = 0; i < 20000; i++) svg.el('path', {d:`M$${i%1600} $${i%900} q 20 5 40 40 t 30 10`, stroke:'#357', fill:'none', opacity:0.5})"
+        } else { "for (const n of ['a','b','c']) gimp.layer.new({name:n, fill:'#40608080'})" }
+        env.script_ok(s, fill, "")?
+    }
+    let log: str = env.path("watched.jsonl")
+    let watcher: Option<u64> = if watched { watcher_start(env) } else { .None }
+    if watched && watcher is .None { fail stop("cannot start the watcher") }
+    let c: Conn = Conn.connect(env, s)?
+    let run: Run = Run {}
+    if cs.pace is Pace.Aimed {
+        let t: u64 = std.sys.Clock.now()
+        let _p = c.request("render.preview", "{\"max_size\": 1024}")?
+        run.one = (std.sys.Clock.now() - t).to_f64() / 1_000_000.0
+        env.script_ok(s, paint(ink, 999), "")?
+    }
+    // The first is drawn after 2 s, whatever it takes.
+    sleep_ms(3000)
+    let read: u64 = 0
+    if watched { read = next_frame(log, 0, 60_000)?.1 }
+    let dice: u64 = 7
+    let asked: Vec<(i64, i64, f64)> = []
+    let ended: i64 = wall_ns()
+    for n in 0..cs.rounds {
+        match cs.pace {
+            Pace.NoPause => (),
+            Pace.Random { most } => {
+                dice = dice.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+                let part: f64 = (dice >> 33).to_f64() / (1u64 << 31).to_f64()
+                let ms: f64 = 10.0 * (most / 10.0).pow(part)
+                std.sys.Clock.sleep(std.time.nanos((ms * 1_000_000.0).to_u64()))
+            },
+            Pace.Aimed => {
+                if n == 0 {
+                } else if n % 2 == 1 {
+                    // Undisturbed, to learn when one is ready.
+                    let got: bool = false
+                    while !got {
+                        let f: (i64, u64) = next_frame(log, read, 200_000)?
+                        read = f.1
+                        if f.0 > ended {
+                            run.ready = (f.0 - ended).to_f64() / 1_000_000.0
+                            got = true
+                        }
+                    }
+                } else {
+                    let parts: Vec<f64> = [0.9, 0.7, 0.5, 0.3]
+                    let before: f64 = run.one * parts[n / 2 % 4]
+                    let ms: f64 = if run.ready - before > 0.0 { run.ready - before } else { 0.0 }
+                    let until: i64 = ended + (ms * 1_000_000.0).to_i64()
+                    let now: i64 = wall_ns()
+                    if until > now { std.sys.Clock.sleep(std.time.nanos((until - now).to_u64())) }
+                }
+            },
+        }
+        let t: i64 = wall_ns()
+        let a = c.request("script.run", "{\"code\": ${q(paint(ink, n))}}")?
+        ended = wall_ns()
+        let took: f64 = (ended - t).to_f64() / 1_000_000.0
+        if !bool_at(a, "ok") { fail stop(a.encode()) }
+        run.total += took
+        run.queued += took - f64_at(a, "ms")
+        asked.push((t, ended, took - f64_at(a, "ms")))
+    }
+    sleep_ms(100)
+    let frames: Vec<i64> = if watched { frame_times(log, 0) } else { [] }
+    run.pictures = frames.len()
+    for q3 in asked {
+        let met: bool = false
+        for f in frames { if f > q3.0 && f < q3.1 { met = true } }
+        if q3.2 > 1.0 && met { run.hits.push(q3.2) }
+    }
+    let t2: u64 = std.sys.Clock.now()
+    let _p2 = c.request("render.preview", "{\"max_size\": 1024}")?
+    let last: f64 = (std.sys.Clock.now() - t2).to_f64() / 1_000_000.0
+    if last > run.one { run.one = last }
+    c.close()
+    if watcher is .Some(pid) { kill_quiet(.Some(pid)) }
+    run
+}
+
+fn totals(r: Vec<Run>) -> str {
+    let out: str = ""
+    for x in r { out = "${out} ${x.total.round().to_u64()}" }
+    out.trim()
+}
+
+/// A phase line, also appended to $WATCH_LOG as it happens: --show-output prints only at the end.
+fn phase(line: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let _d = dbg(line.clone())
+    let path: str = std.sys.Env.var_non_empty("WATCH_LOG") ?? ""
+    if path == "" { return }
+    let text: str = "[${now_ms()}] ${line}\n"
+    let there: bool = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+    if !there {
+        std.sys.Fs.write(path, std.bytes.of_str(text)) catch { std.sys.IoError { .. } => {} }
+        return
+    }
+    let fd: std.os.Fd = std.sys.Fs.open(path, std.sys.OpenHow.Append) catch { std.sys.IoError { .. } => return }
+    std.sys.Fs.write_all(fd, std.bytes.of_str(text).view_of()) catch { std.sys.IoError { .. } => {} }
+    std.sys.Fs.close_quiet(move fd)
+}
+
+fn verdict(host: str, ok: bool, line: str, mut bad: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    phase("${host}: ${line}")
+    if !ok { bad.push("${host}: ${line}") }
+}
+
+fn costs() needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.os.Libc, std.test.Asserts } fails { Stop } {
+    let bad: Vec<str> = []
+    for ink in [false, true] {
+        for large in [false, true] {
+            let host: str = "${if ink { "inkscape" } else { "gimp" }} ${if large { "large" } else { "small" }}"
+            let only: str = std.sys.Env.var_non_empty("CASES") ?? ""
+            if only != "" && !only.contains(host) { continue }
+            phase("== ${host}, load ${read_file("/proc/loadavg").trim()}")
+            // No pause: nothing is drawn, and what is left is writing a line per change.
+            let np: Pacing = Pacing { ink, large, rounds: if large { 60 } else { 200 }, pace: Pace.NoPause }
+            let off: Vec<Run> = []
+            let on: Vec<Run> = []
+            for watched in [false, true, true, false, false, true] {
+                let r: Run = series(np, watched)?
+                if r.hits.len() > 0 { fail stop("${r.hits}") }
+                if watched { on.push(r) } else { off.push(r) }
+            }
+            verdict(host, true, "no pause: total ms unwatched ${totals(off)} | watched ${totals(on)}, no request met a picture", mut bad)
+            let sum: f64 = 0.0
+            for r in off { sum += r.total }
+            let round: f64 = sum / (3 * np.rounds).to_f64()
+
+            // Every other request aimed at a picture: how long can one wait?
+            let am: Pacing = Pacing { ink, large, rounds: if large { 8 } else { 40 }, pace: Pace.Aimed }
+            let r: Run = series(am, true)?
+            let worst: f64 = 0.0
+            let all: f64 = 0.0
+            for x in r.hits { all += x; if x > worst { worst = x } }
+            let mean: f64 = all / std.num.max(r.hits.len(), 1).to_f64()
+            verdict(host, r.hits.len() > 0 && worst <= r.one * 1.3 + 5.0, "aimed: ${r.hits.len()} requests met a picture, waited ${mean} ms, at most ${worst}; one takes ${r.one} and is ready after ${r.ready}", mut bad)
+            let one: f64 = r.one
+            let ready: f64 = r.ready
+
+            let most: f64 = if ready * 2.0 > 3000.0 { ready * 2.0 } else { 3000.0 }
+            let rp: Pacing = Pacing { ink, large, rounds: if large { 20 } else { 300 }, pace: Pace.Random { most } }
+            let plain: Run = series(rp, false)?
+            let rw: Run = series(rp, true)?
+            let hit: f64 = 0.0
+            for x in rw.hits { hit += x }
+            let cost: f64 = hit / plain.total * 100.0
+            // Luck decides whether one of a few dozen requests meets a picture; this does not.
+            let gap: f64 = if ready - one > 1.0 { ready - one } else { 1.0 }
+            let expected: f64 = (ready / gap).ln() / (most / 10.0).ln() * one / 2.0 / round * 100.0
+            verdict(host, cost <= 1.0 && expected <= 1.0, "pauses up to ${(most / 1000.0).round()} s: ${rw.pictures} pictures, ${rw.hits.len()} of ${rp.rounds} requests met one, waiting grew ${cost} % (to be expected ${expected} %); total ms ${plain.total.round()} unwatched, ${rw.total.round()} watched; queued ${plain.queued.round()}, ${rw.queued.round()}", mut bad)
+        }
+    }
+    let _l = dbg("== load ${read_file("/proc/loadavg").trim()}")
+    check(bad.len() == 0, "${bad}")
+}
+
+/// The release check, for a machine that does nothing else: `E2E_TAG=release e2e/run -k watching_costs`.
+/// About half an hour; `CASES='gimp small'` picks cases.
+@tag("release")
+test "watching_costs_the_agent_at_most_one_percent" { provide { std.sys.Host, std.os.Libc } {
+    require_e2e()?
+    costs()?
+} }

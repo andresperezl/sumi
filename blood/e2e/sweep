@@ -1,0 +1,29 @@
+#!/bin/sh
+# e2e/sweep MARK: a test that failed a check or trapped may leave its daemon, its hosts and its slice
+# running; stop what the tests of this run left, and only theirs: runtime dirs made since MARK whose
+# test process is gone. e2e/run calls it when the tests end.
+set -u
+mark=$1
+tmp=${TMPDIR:-/var/tmp}
+pids_of() {
+  for p in /proc/[0-9]*; do
+    if { tr '\0' '\n' < "$p/environ" | grep -qx "SUMI_RUNTIME_DIR=$1"; } 2>/dev/null || { tr '\0' ' ' < "$p/cmdline" | grep -qF "$1"; } 2>/dev/null; then
+      echo "${p#/proc/}"
+    fi
+  done
+}
+for d in $(find "$tmp" -maxdepth 1 -name 'sumi-e2e-rt-*' -newer "$mark" 2>/dev/null); do
+  pid=${d##*/sumi-e2e-rt-}; pid=${pid%%-*}
+  [ -n "$pid" ] && [ ! -d "/proc/$pid" ] || continue
+  left=$(pids_of "$d")
+  if [ -n "$left" ]; then
+    echo "e2e/sweep: stopping what a test left running in $d: $(echo $left)" >&2
+    kill -TERM $left 2>/dev/null; sleep 1
+    left=$(pids_of "$d"); [ -z "$left" ] || kill -KILL $left 2>/dev/null
+  fi
+  for u in $(systemctl --user list-units --all --plain --no-legend "sumie2e${pid}x*.slice" 2>/dev/null | awk '{print $1}'); do
+    echo "e2e/sweep: stopping $u" >&2; systemctl --user stop "$u" 2>/dev/null
+  done
+  rm -rf "$d" "$tmp"/sumi-e2e-w-"$pid"-*
+done
+exit 0

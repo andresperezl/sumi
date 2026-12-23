@@ -1,0 +1,64 @@
+namespace e2e
+
+/// A connection straight to a session's daemon socket, as the agent's own client has it (no CLI
+/// process per call): frames are a 4-byte big-endian length and JSON.
+pub struct Conn {
+    priv fd: i32
+    priv pending: std.bytes.Bytes
+}
+
+pub fn Conn.connect(env: Env, session: str) -> Conn needs { std.os.Libc } fails { Stop } {
+    let path: str = "${env.rt_path()}/sessions/${session}/daemon.sock"
+    let fd: std.os.Fd = std.os.unix_connect(path) catch { std.os.Errno { code } => fail stop("connect ${path}: os error ${code}") }
+    Conn { fd: std.os.into_raw(move fd), pending: std.bytes.Bytes.new() }
+}
+
+pub fn Conn.close(c: Conn) needs { std.os.Libc } { std.os.close_quiet(std.os.from_raw(c.fd)) }
+
+priv fn Conn.send(c: Conn, text: str) needs { std.os.Libc } fails { Stop } {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_u32_be(text.len().to_u32())
+    b.push_str(text)
+    let bytes: [u8] = b.view_of()
+    let at: u64 = 0
+    while at < bytes.len() {
+        let n: i64 = std.os.Libc.write(c.fd, bytes[at..bytes.len()]) catch {
+            std.os.Errno { code } => {
+                if code == 4i32 { continue }
+                fail stop("write to the daemon: os error ${code}")
+            },
+        }
+        if n <= 0i64 { fail stop("write to the daemon: nothing written") }
+        at += n.to_u64()
+    }
+}
+
+/// The next frame within 200 s.
+priv fn Conn.frame(mut c: Conn) -> std.json.Value needs { std.os.Libc, std.sys.Clock } fails { Stop } {
+    let deadline: u64 = std.sys.Clock.now() + 200_000_000_000
+    while true {
+        if c.pending.len() >= 4 {
+            let len: u64 = std.bytes.load_u32_be(c.pending.view_of(), 0).to_u64()
+            if c.pending.len() >= 4 + len {
+                let v: std.json.Value = std.json.Value.parse_bytes(c.pending.view_of()[4..4 + len]) catch { _ => fail stop("a frame that is no JSON") }
+                c.pending.consume(4 + len)
+                return v
+            }
+        }
+        let now: u64 = std.sys.Clock.now()
+        if now >= deadline { fail stop("the daemon did not answer") }
+        let n: u64 = std.sys.read_fd_within(c.fd, "sumi socket", mut c.pending, deadline - now, false) catch { std.sys.IoError { .. } => fail stop("reading the daemon") }
+        if n == 0 { fail stop("the daemon closed the connection") }
+    }
+    std.json.Value.Null
+}
+
+/// Send `cmd` with `params` (JSON text) and return the answer frame, skipping keepalives and progress.
+pub fn Conn.request(mut c: Conn, cmd: str, params: str) -> std.json.Value needs { std.os.Libc, std.sys.Clock } fails { Stop } {
+    c.send("{\"cmd\": ${q(cmd)}, \"params\": ${params}, \"protocol\": 1}")?
+    while true {
+        let v: std.json.Value = c.frame()?
+        if has(v, "ok") { return v }
+    }
+    std.json.Value.Null
+}

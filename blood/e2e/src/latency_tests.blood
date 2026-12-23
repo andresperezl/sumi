@@ -1,0 +1,69 @@
+namespace e2e
+
+// Scenario 6: warm round latencies (medians over several runs; bounds are generous).
+
+fn median(v: Vec<u64>) -> u64 {
+    let s: Vec<u64> = v.clone()
+    s.sort()
+    s[s.len() / 2]
+}
+
+fn latencies(env: Env) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.test.Asserts } fails { Stop } {
+    let rows: Vec<(str, u64, u64, Vec<u64>)> = []
+
+    // Seed GIMP's profile in this runtime, then measure a warm start.
+    let seed: Out = env.run_args("seed", ["session.new", "--json", "{\"backend\":\"gimp\",\"width\":64,\"height\":64}"], 120)?
+    if !seed.ok() { fail stop(seed.stdout) }
+    let _c = env.ok("seed", "session.close", "{}")?
+    let gimp_new: Vec<u64> = []
+    for i in 0..3 {
+        let o: Out = env.cmd("gn${i}", "session.new", "{\"backend\":\"gimp\",\"width\":800,\"height\":600}")?
+        if !o.ok() { fail stop(o.stdout) }
+        gimp_new.push(o.ms)
+        let _x = env.ok("gn${i}", "session.close", "{}")?
+    }
+    rows.push(("session.new gimp (profile seeded)", median(gimp_new), 5000, gimp_new.clone()))
+    let ink_new: Vec<u64> = []
+    for i in 0..3 {
+        let o: Out = env.cmd("in${i}", "session.new", "{\"backend\":\"inkscape\",\"width\":800,\"height\":600}")?
+        if !o.ok() { fail stop(o.stdout) }
+        ink_new.push(o.ms)
+        let _x = env.ok("in${i}", "session.close", "{}")?
+    }
+    rows.push(("session.new inkscape", median(ink_new), 1000, ink_new.clone()))
+
+    // Warm GIMP round: one op + a 512 px preview.
+    let _g = env.ok("g", "session.new", "{\"backend\":\"gimp\",\"width\":1024,\"height\":768}")?
+    let g: Vec<u64> = []
+    for i in 0..6 {
+        let o: Out = env.script("g", "gimp.text.new({text:'round ${i}', x:${i * 40}, y:40, size:60, color:'#c03020'}); return 1;", "{\"preview\":{\"max_size\":512}}")?
+        if !o.ok() { fail stop(o.stdout) }
+        let _p = assert_preview(o.json)?
+        if i > 0 { g.push(o.ms) }
+    }
+    rows.push(("gimp round (1 op + 512px preview)", median(g), 500, g.clone()))
+
+    // Warm Inkscape round.
+    let _i = env.ok("i", "session.new", "{\"backend\":\"inkscape\",\"width\":800,\"height\":600}")?
+    let ik: Vec<u64> = []
+    for i in 0..6 {
+        let o: Out = env.script("i", "svg.el('rect',{x:${i * 30},y:10,width:20,height:20,fill:'#c33'}); return 1;", "{\"preview\":{\"max_size\":512}}")?
+        if !o.ok() { fail stop(o.stdout) }
+        let _p = assert_preview(o.json)?
+        if i > 0 { ik.push(o.ms) }
+    }
+    rows.push(("inkscape round (1 op + 512px preview)", median(ik), 200, ik.clone()))
+
+    let _h = dbg("operation (CLI wall time) | median ms | bound ms | all samples (ms)")
+    for r in rows {
+        let _l = dbg("${r.0} | ${r.1} | ${r.2} | ${r.3}")
+        check(r.1 <= r.2, "latency over bound: ${r.0} median ${r.1} > ${r.2}")
+    }
+}
+
+@tag("e2e")
+test "latency_table" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    latencies(env)?
+} }

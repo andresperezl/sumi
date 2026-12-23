@@ -1,0 +1,53 @@
+namespace e2e
+
+// Animated GIF export through real GIMP: frames as shown, size, repeats.
+
+/// 8 frames of a 20 px square moving over `ground`; every second one is a group, so both frame paths run.
+fn frames(env: Env, s: str, ground: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    let _n = env.ok(s, "session.new", "{\"backend\": \"gimp\", \"width\": 200, \"height\": 120, \"background\": \"transparent\", \"reproducible\": true}")?
+    let code: str = "for (let i = 0; i < 8; i++) {\n  const parent = i % 2 ? `g$${i}` : undefined, name = `f$${i}`;\n  if (parent) gimp.layer.new_group({name: parent});\n  gimp.layer.new({name, parent, fill: 'transparent'});\n  ${ground}\n  gimp.select.rect({x: 10 + 20 * i, y: 40, width: 20, height: 20});\n  gimp.draw.fill({layer: name, color: '#e04020'});\n  gimp.select.set({action: 'none'});\n}\ngimp.layer.delete({layer: 'Background'});"
+    let o: Out = env.script(s, code, "")?
+    if !o.ok() { fail stop("${o.stdout}\n${o.stderr}") }
+}
+
+/// `doc.export` to `name` with `extra` (JSON members, "" for none); stops unless `bytes` is the file's size.
+fn export(env: Env, s: str, name: str, extra: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    let path: str = env.path(name)
+    let more: str = if extra == "" { "" } else { ", ${extra}" }
+    let r = env.ok(s, "doc.export", "{\"path\": ${q(path)}, \"overwrite\": true${more}}")?
+    let size: u64 = read_bytes(path).len()
+    if u64_at(r, "bytes") != size { fail stop("bytes ${u64_at(r, "bytes")} but the file has ${size}") }
+    path
+}
+
+fn gif_frames(env: Env) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.test.Asserts } fails { Stop } {
+    // Transparent ground: the square must vanish from where it was.
+    frames(env, "a", "")?
+    let gif: str = export(env, "a", "a.gif", "\"animate\": true, \"delay_ms\": 70")?
+    magick([gif, "-coalesce", "-background", "#00ff00", "-alpha", "remove"], env.path("shown_%d.png"))?
+    for i in 0..8 {
+        let layer: str = if i % 2 == 1 { "g" } else { "f" }
+        let source: str = export(env, "a", "layer.png", "\"layer\": \"${layer}${i}\"")?
+        magick([source, "-background", "#00ff00", "-alpha", "remove"], env.path("want.png"))?
+        check(compare(env.path("shown_${i}.png"), env.path("want.png"))?.rmse == 0.0, "frame ${i}")
+    }
+
+    let ground: str = "gimp.draw.gradient({layer: name, start: [0, 0], end: [200, 120], colors: ['#203060', '#e0c090']});"
+    frames(env, "b", ground)?
+    let moving: str = export(env, "b", "b.gif", "\"animate\": true")?
+    let still: str = export(env, "b", "still.gif", "\"layer\": \"f0\"")?
+    let m: u64 = read_bytes(moving).len()
+    let one: u64 = read_bytes(still).len()
+    check(m < 2 * one, "8 frames: ${m} bytes, one: ${one}")
+
+    frames(env, "c", ground)?
+    let again: str = export(env, "c", "c.gif", "\"animate\": true")?
+    check(read_bytes(again) == read_bytes(moving), "the same frames gave another GIF")
+}
+
+@tag("e2e")
+test "animated_gif_frames_are_exact_small_and_repeatable" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    gif_frames(env)?
+} }

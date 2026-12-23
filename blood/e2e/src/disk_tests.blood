@@ -1,0 +1,89 @@
+namespace e2e
+
+// A disk without room (DESIGN.md §10.2): nothing is started on it, and what fails for it says so.
+
+fn small_disk(mib: u64, reserve: str) -> Env needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Stop } {
+    let env: Env = Env.new()?.with_env("SUMI_MEMORY", "900M").with_env("SUMI_DISK_RESERVE", reserve)
+    match env.small_disk(mib) {
+        .Some(e) => e,
+        .None => fail stop("the build found user namespaces, but a small disk could not be made"),
+    }
+}
+
+fn noisy_layers(env: Env, n: u64) -> Out needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    env.script("s", "for (let i = 0; i < ${n}; i++) { gimp.layer.new({name: 'n' + i, fill: '#808080'}); gimp.filter.apply({layer: 'n' + i, op: 'gegl:noise-rgb', props: {seed: i}}); }", "")?
+}
+
+fn names_json(env: Env) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    let out: str = ""
+    for l in items_at(env.ok("s", "doc.inspect", "{}")?, "layers") { out = "${out}${at(l, "name").encode()}," }
+    out
+}
+
+fn refused(o: Out) -> std.json.Value needs { std.test.Asserts } fails { Stop } {
+    if o.ok() { fail stop("expected a refusal: ${o.stdout}") }
+    let e = o.err()?
+    check(str_at(e, "details/reason") == "disk", e.encode())
+    e
+}
+
+@tag("e2e", "small-disk")
+test "a_swap_file_that_meets_a_full_disk_is_reported_and_the_document_comes_back" { provide { std.sys.Host } {
+    let env: Env = small_disk(300, "off")?
+    defer env.cleanup()
+    let _n = env.ok("s", "session.new", "{\"backend\": \"gimp\", \"width\": 4000, \"height\": 4000}")?
+    let _l = env.ok("s", "gimp.layer.new", "{\"name\": \"mine\"}")?
+    let before: str = names_json(env)?
+    let e = refused(noisy_layers(env, 20)?)?
+    check(str_at(e, "code") == "HOST_CRASHED", e.encode())
+    check(at_path(e, "details/lost_rounds").as_u64() == .Some(0), e.encode())
+    check(names_json(env)? == before, "layers changed")
+    check(noisy_layers(env, 1)?.ok(), "no round after the crash")
+} }
+
+@tag("e2e", "small-disk")
+test "nothing_is_started_on_a_disk_without_room" { provide { std.sys.Host } {
+    let env: Env = small_disk(1000, "300M")?
+    defer env.cleanup()
+    let _n = env.ok("s", "session.new", "{\"backend\": \"gimp\", \"width\": 400, \"height\": 300}")?
+    check(noisy_layers(env, 1)?.ok(), "first round")
+    let _d = env.on_disk("printf old > disk/a.png; head -c 800M /dev/zero > disk/other")?
+    let before: str = names_json(env)?
+    let p: str = "{\"path\": ${q(env.path("disk/a.png"))}, \"overwrite\": true}"
+    let outs: Vec<Out> = [noisy_layers(env, 1)?, env.cmd("s", "gimp.layer.new", "{\"name\": \"x\"}")?, env.cmd("s", "doc.export", p)?]
+    for o in outs {
+        let e = refused(o)?
+        check(str_at(e, "code") == "RESOURCE_LIMIT", e.encode())
+        check(str_at(e, "fix_hint").contains("SUMI_DISK_RESERVE"), e.encode())
+    }
+    check(names_json(env)? == before, "layers changed")
+    check(env.on_disk("cat disk/a.png")? == "old", "a.png changed")
+    let warnings: str = at_path(env.ok("s", "session.info", "{}")?, "memory/warnings").encode()
+    check(warnings.contains("nearly full"), warnings)
+    // The way out stays open, and so does everything that only looks.
+    let _r = env.ok("s", "render.preview", "{}")?
+    let _s = env.ok("s", "session.save", "{\"path\": ${q(env.path("disk/d.xcf"))}}")?
+    let _rm = env.on_disk("rm disk/other")?
+    check(env.cmd("s", "doc.export", p)?.ok(), "export after making room")
+} }
+
+@tag("e2e", "small-disk")
+test "a_file_that_does_not_fit_leaves_the_old_one" { provide { std.sys.Host } {
+    let cases: Vec<(str, str)> = [("gimp", "a.bmp"), ("inkscape", "a.png")]
+    for c in cases {
+        let backend: str = c.0.clone()
+        let name: str = c.1.clone()
+        let env: Env = small_disk(200, "off")?
+        defer env.cleanup()
+        let _n = env.ok("s", "session.new", "{\"backend\": ${q(backend)}, \"width\": 3000, \"height\": 3000}")?
+        if backend == "inkscape" {
+            env.script_ok("s", "const s = svg.el('filter', {id: 'n'}); s.innerHTML = '<feTurbulence baseFrequency=\"0.9\"/>'; svg.el('rect', {width: 3000, height: 3000, filter: 'url(#n)'});", "")?
+        }
+        let _d = env.on_disk("printf old > disk/${name}; head -c 1G /dev/zero > disk/other 2>/dev/null; truncate -s -1M disk/other")?
+        let o: Out = env.cmd("s", "doc.export", "{\"path\": ${q(env.path("disk/${name}"))}, \"overwrite\": true}")?
+        check(str_at(refused(o)?, "message").contains("full"), o.stdout)
+        check(env.on_disk("cat disk/${name}")? == "old", "${backend}: the old file is gone")
+        check(env.on_disk("ls -A disk | grep -c sumi-part || true")? == "0", "${backend}: a part file was left")
+        check(env.cmd("s", "session.info", "{}")?.stdout != "", "${backend}: session.info said nothing")
+    }
+} }

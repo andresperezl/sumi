@@ -1,0 +1,307 @@
+namespace e2e
+
+// A session that runs out of memory stops its own work, says so and goes on (DESIGN.md §10.2). Each
+// test runs in a slice with little memory, standing in for a small machine.
+
+fn small(mib: u64) -> Env needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Stop } {
+    match Env.new()?.small_machine(mib) {
+        .Some(env) => env,
+        .None => fail stop("the build found a systemd user session, but a slice could not be made"),
+    }
+}
+
+/// babl builds a 256 MiB table per thread for this filter unless sumi turns that off: a step that
+/// wants gigabytes whatever the size of the layer.
+fn runaway(env: Env, session: str) -> Out needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    env.cmd(session, "gimp.filter.apply", "{\"layer\": \"a\", \"op\": \"gegl:noise-rgb\", \"props\": {\"red\": 0.06, \"linear\": false}}")?
+}
+
+/// A GIMP session in which `runaway` works as its name says.
+fn new_doomed(env: Env, session: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    let lut: Env = env.clone().with_env("BABL_LUT", "1")
+    let _n = lut.ok(session, "session.new", "{\"backend\": \"gimp\", \"width\": 600, \"height\": 400}")?
+    let _l = env.ok(session, "gimp.layer.new", "{\"name\": \"a\", \"fill\": \"#808080\"}")?
+}
+
+fn assert_memory_error(o: Out, command: str) -> std.json.Value needs { std.test.Asserts } fails { Stop } {
+    let e = o.err()?
+    let _d = dbg(std.json.encode_pretty(e))
+    check(str_at(e, "code") == "HOST_CRASHED", e.encode())
+    check(str_at(e, "details/reason") == "memory", e.encode())
+    check(str_at(e, "details/memory/cause") == "pressure", e.encode())
+    let message: str = str_at(e, "message")
+    for part in ["memory was running out", "the session used", command.clone(), "600x400"] {
+        check(message.contains(part), "${part} missing in ${message}")
+    }
+    let m = at_path(e, "details/memory")
+    check(at(m, "session_bytes").as_u64() is .Some(_) && u64_at(m, "session_bytes") < u64_at(m, "limit_bytes"), m.encode())
+    check(u64_at(m, "command_bytes") > (300u64 << 20), m.encode())
+    e
+}
+
+@tag("e2e", "slice")
+test "a_runaway_step_is_stopped_and_the_document_comes_back" { provide { std.sys.Host } {
+    let env: Env = small(1536)?
+    defer env.cleanup()
+    new_doomed(env, "s")?
+    sleep_ms(2800)
+    let e = assert_memory_error(runaway(env, "s")?, "gimp.filter.apply")?
+    check(bool_at(e, "details/recovered"), e.encode())
+    check(at_path(e, "details/lost_rounds").as_u64() == .Some(0), e.encode())
+    check(str_at(e, "fix_hint").contains("no finished round was lost"), e.encode())
+    check(same_strs(layer_names(env, "s")?, ["a", "Background"]), "layers")
+    let _l = env.ok("s", "gimp.layer.new", "{\"name\": \"after\"}")?
+} }
+
+@tag("e2e", "slice")
+test "before_the_first_checkpoint_the_error_says_what_is_lost" { provide { std.sys.Host } {
+    let env: Env = small(1536)?
+    defer env.cleanup()
+    new_doomed(env, "s")?
+    let o: Out = env.script("s", "gimp.layer.new({name: 'b'}); gimp.filter.apply({layer: 'a', op: 'gegl:noise-rgb', props: {linear: false}})", "")?
+    let e = assert_memory_error(o, "script.run > gimp.filter.apply")?
+    let lost: u64 = u64_at(e, "details/lost_rounds")
+    check(lost <= 1, e.encode())
+    if lost == 1 {
+        check(str_at(e, "fix_hint").contains("need redoing"), e.encode())
+        check(same_strs(layer_names(env, "s")?, ["Background"]), "layers")
+    }
+} }
+
+@tag("e2e", "slice")
+test "a_document_too_big_for_the_machine" { provide { std.sys.Host } {
+    let env: Env = small(1024)?
+    defer env.cleanup()
+    // Cannot exist here even on disk: refused before GIMP fills memory and disk trying.
+    let o: Out = env.cmd("s", "session.new", "{\"backend\": \"gimp\", \"width\": 260000, \"height\": 260000}")?
+    let e = o.err()?
+    let _d = dbg(std.json.encode_pretty(e))
+    check(str_at(e, "code") == "RESOURCE_LIMIT", e.encode())
+    check(str_at(e, "message").contains("this machine has room for"), e.encode())
+    // Larger than memory: no refusal, GIMP works from its swap file.
+    let big: Out = env.cmd("s", "session.new", "{\"backend\": \"gimp\", \"width\": 16000, \"height\": 16000}")?
+    check(big.ok(), big.stdout)
+    for n in ["a", "b"] {
+        let _l = env.ok("s", "gimp.layer.new", "{\"name\": ${q(n)}, \"fill\": \"#335577\"}")?
+        let _f = env.ok("s", "gimp.filter.apply", "{\"layer\": ${q(n)}, \"op\": \"gegl:noise-rgb\", \"props\": {\"red\": 0.3}}")?
+    }
+    let m = at(env.ok("s", "session.info", "{}")?, "memory")
+    check(at(m, "document_bytes").as_u64() is .Some(_) && u64_at(m, "document_bytes") > u64_at(m, "limit_bytes"), m.encode())
+    check(u64_at(m, "swap_bytes") > 0, m.encode())
+    check(layer_names(env, "s")?.len() == 3, "layers")
+} }
+
+@tag("e2e", "slice")
+test "only_the_runaway_one_of_two_sessions_is_stopped" { provide { std.sys.Host } {
+    let env: Env = small(2048)?
+    defer env.cleanup()
+    new_doomed(env, "runaway")?
+    let _n = env.ok("steady", "session.new", "{\"backend\": \"gimp\", \"width\": 3000, \"height\": 3000}")?
+    let _l = env.ok("steady", "gimp.layer.new", "{\"name\": \"work\", \"fill\": \"#335577\"}")?
+    sleep_ms(2800)
+    let steady: Running = env.start("steady", "script.run", "{\"code\": \"for (let i = 0; i < 15; i++) gimp.color.adjust({layer: 'work', hue: 20}); return 'done'\", \"root\": ${q(env.work)}}")?
+    let r: Result<Out, Stop> = try runaway(env, "runaway")
+    let o: Out = steady.finish()
+    let e = assert_memory_error(r?, "gimp.filter.apply")?
+    check(str_at(e, "details/memory/other_sessions/0/name") == "steady", e.encode())
+    check(o.ok(), "the other session suffered: ${o.stdout}")
+    check(str_at(o.json, "result") == "done", o.stdout)
+    check(same_strs(layer_names(env, "runaway")?, ["a", "Background"]), "runaway layers")
+    check(same_strs(layer_names(env, "steady")?, ["work", "Background"]), "steady layers")
+} }
+
+@tag("e2e", "slice")
+test "a_greedy_script_ends_without_taking_the_host_along" { provide { std.sys.Host } {
+    let env: Env = small(1024)?
+    defer env.cleanup()
+    let _n = env.ok("s", "session.new", "{\"backend\": \"gimp\", \"width\": 64, \"height\": 64}")?
+    let before: str = at_path(env.ok("s", "session.info", "{}")?, "host/pid").encode()
+    let o: Out = env.cmd("s", "script.run", "{\"max_heap_mb\": 100000, \"code\": \"const a = []; for (;;) a.push(new Uint8Array(1e6).fill(7))\"}")?
+    check(o.err_code()? == "RESOURCE_LIMIT", o.stdout)
+    check(str_at(o.err()?, "fix_hint").contains("room for in memory"), o.stdout)
+    check(at_path(env.ok("s", "session.info", "{}")?, "host/pid").encode() == before, "the host was replaced")
+} }
+
+@tag("e2e")
+test "a_session_limit_set_by_the_user" { provide { std.sys.Host } {
+    let env: Env = Env.new()?.with_env("SUMI_MEMORY", "700M")
+    defer env.cleanup()
+    new_doomed(env, "s")?
+    let e = runaway(env, "s")?.err()?
+    check(u64_at(e, "details/memory/session_limit_bytes") == (700u64 << 20), e.encode())
+    check(str_at(e, "details/reason") == "memory", e.encode())
+    check(str_at(e, "message").contains("SUMI_MEMORY"), e.encode())
+    check(layer_names(env, "s")?.len() > 0, "no layers")
+} }
+
+fn fill(env: Env, i: u64) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    let _f = env.ok("s", "gimp.draw.fill", "{\"layer\": \"a\", \"color\": \"#0000${std.text.fmt_hex_u64(i, 2)}\"}")?
+}
+
+@tag("e2e")
+test "named_snapshots_have_a_limit_and_undo_gives_way" { provide { std.sys.Host } {
+    let env: Env = Env.new()?.with_env("SUMI_UNDO_LIMIT", "64M")
+    defer env.cleanup()
+    let _n = env.ok("s", "session.new", "{\"backend\": \"gimp\", \"width\": 1024, \"height\": 1024}")?
+    let _l = env.ok("s", "gimp.layer.new", "{\"name\": \"a\"}")?
+    let warned: Option<u64> = .None
+    let refused: Option<(u64, std.json.Value)> = .None
+    for i in 0..40 {
+        fill(env, i)?
+        let o: Out = env.cmd("s", "snapshot.save", "{\"name\": \"s${i}\"}")?
+        if !o.ok() {
+            refused = .Some((i, o.err()?))
+            break
+        }
+        if warned is .None && at(o.json, "warning").as_str() is .Some(_) { warned = .Some(i) }
+    }
+    let got: (u64, std.json.Value) = match refused { .Some(r) => r, .None => fail stop("refused once they fill the limit") }
+    let stop_at: u64 = got.0
+    let e = got.1
+    check(str_at(e, "code") == "RESOURCE_LIMIT", e.encode())
+    check(str_at(e, "fix_hint").contains("s0"), e.encode())
+    check(stop_at >= 12 && stop_at <= 20, "refused at ${stop_at}")
+    let w: u64 = warned ?? 1000
+    check(w + 4 < stop_at, "warned at ${w} of ${stop_at}")
+    let l = env.ok("s", "snapshot.list", "{}")?
+    check(items_at(l, "snapshots").len() == stop_at, l.encode())
+    check(str_at(l, "note").contains("named snapshot"), l.encode())
+    let _r = env.ok("s", "snapshot.restore", "{\"name\": \"s0\"}")?
+    let _u = env.ok("s", "snapshot.undo", "{}")?
+    for i in 0..4 { let _d = env.ok("s", "snapshot.delete", "{\"name\": \"s${i}\"}")? }
+    let _s = env.ok("s", "snapshot.save", "{\"name\": \"room-again\"}")?
+
+    // Only the first change after a single snapshot is its cost; the steps after it do give way.
+    let _n2 = env.ok("s", "session.new", "{\"backend\": \"gimp\", \"width\": 1024, \"height\": 1024}")?
+    let _l2 = env.ok("s", "gimp.layer.new", "{\"name\": \"a\"}")?
+    let _o = env.ok("s", "snapshot.save", "{\"name\": \"only\"}")?
+    for i in 0..19 { fill(env, i)? }
+    let m = at(env.ok("s", "session.info", "{}")?, "memory")
+    check(u64_at(m, "undo_dropped") > 0, m.encode())
+    check(u64_at(m, "undo_bytes") + u64_at(m, "snapshot_bytes") <= (72u64 << 20), m.encode())
+    check(u64_at(env.ok("s", "snapshot.undo", "{\"steps\": 5}")?, "undone") == 5, "undo 5")
+} }
+
+@tag("e2e", "slice")
+test "opening_over_a_large_document_makes_room_first" { provide { std.sys.Host } {
+    let env: Env = small(1536)?
+    defer env.cleanup()
+    let file: str = env.path("big.xcf")
+    let _n = env.ok("s", "session.new", "{\"backend\": \"gimp\", \"width\": 4000, \"height\": 4000}")?
+    let o: Out = env.script("s", "for (let i = 0; i < 6; i++) { gimp.layer.new({name: 'l' + i, fill: '#808080'}); gimp.filter.apply({layer: 'l' + i, op: 'gegl:noise-rgb', props: {red: 0.4, seed: i}}) }", "")?
+    check(o.ok(), o.stdout)
+    let _s = env.ok("s", "session.save", "{\"path\": ${q(file)}}")?
+    let _l = env.ok("s", "gimp.layer.new", "{\"name\": \"unsaved\"}")?
+
+    let junk: str = env.path("junk.png")
+    write_file(junk, "no image")?
+    let oj: Out = env.cmd("s", "session.open", "{\"path\": ${q(junk)}}")?
+    check(!oj.ok(), oj.stdout)
+    let hint: str = str_at(oj.err()?, "fix_hint")
+    check(hint.contains("still open"), hint)
+    let names: Vec<str> = layer_names(env, "s")?
+    check(names.len() > 0 && names[0] == "unsaved", "${names}")
+    for _i in 0..3 { let _r = env.ok("s", "session.open", "{\"path\": ${q(file)}}")? }
+    check(layer_names(env, "s")?.len() == 7, "layers")
+} }
+
+@tag("e2e")
+test "opening_a_file_does_not_hold_a_copy_of_it" { provide { std.sys.Host } {
+    let env: Env = Env.new()?.with_env("SUMI_MEMORY", "700M")
+    defer env.cleanup()
+    let _n = env.ok("s", "session.new", "{\"backend\": \"gimp\", \"width\": 60, \"height\": 40}")?
+    let path: str = env.path("big.xcf")
+    let _s = env.ok("s", "session.save", "{\"path\": ${q(path)}}")?
+    // GIMP ignores what follows the document, so only a reader of the whole file notices.
+    let t = run("/usr/bin/truncate", ["-s", "1073741824", path.clone()], "/", .None, 30)?
+    check(exit_code(t.status) == 0, "truncate")
+    let _o = env.ok("s", "session.open", "{\"path\": ${q(path)}}")?
+    check(layer_names(env, "s")?.len() == 1, "layers")
+} }
+
+/// Writes `n` copies of `unit` between `head` and `tail` to `path`, outside this process's memory.
+fn write_repeated(path: str, head: str, unit: str, n: u64, tail: str) needs { std.sys.Process } fails { Stop } {
+    let py: str = "import sys\nh, u, n, t, p = sys.argv[1:]\nf = open(p, 'w')\nf.write(h)\nf.write(u * int(n))\nf.write(t)\n"
+    let o = run("/usr/bin/python3", ["-I", "-c", py.clone(), head.clone(), unit.clone(), "${n}", tail.clone(), path.clone()], "/", .None, 120)?
+    if exit_code(o.status) != 0 { fail stop("python3: ${text(o.stderr)}") }
+}
+
+/// Writes a black `side` x `side` RGBA PNG of `depth` bits per channel to `path`: a small file of many pixels.
+fn write_flat_png(path: str, side: u64, depth: u64) needs { std.sys.Process } fails { Stop } {
+    let py: str = "import struct,sys,zlib\np, s, d = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])\nc = lambda t, b: struct.pack('>I', len(b)) + t + b + struct.pack('>I', zlib.crc32(t + b))\nz = zlib.compressobj()\nrow = bytes(1 + s * 4 * d // 8)\nidat = b''.join(z.compress(row) for _ in range(s)) + z.flush()\nopen(p, 'wb').write(b'\\x89PNG\\r\\n\\x1a\\n' + c(b'IHDR', struct.pack('>IIBBBBB', s, s, d, 6, 0, 0, 0)) + c(b'IDAT', idat) + c(b'IEND', b''))\n"
+    let o = run("/usr/bin/python3", ["-I", "-c", py.clone(), path.clone(), "${side}", "${depth}"], "/", .None, 120)?
+    if exit_code(o.status) != 0 { fail stop("python3: ${text(o.stderr)}") }
+}
+
+@tag("e2e", "heavy", "slice")
+test "files_sumi_itself_has_no_memory_for_are_refused_before_they_are_read" { provide { std.sys.Host } {
+    let env: Env = small(900)?
+    defer env.cleanup()
+    let _n = env.ok("s", "session.new", "{\"backend\": \"inkscape\", \"width\": 100, \"height\": 100}")?
+    env.script_ok("s", "svg.el('rect', {id: 'mine'}); return 1", "")?
+    let head: str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"9\" height=\"9\">"
+    let big: str = env.path("big.svg")
+    let rect: str = "<rect x=\"1\" y=\"2\" width=\"3\" height=\"4\"/>"
+    write_repeated(big, head, rect, 5u64 << 20, "</svg>")?
+    // 16000 x 16000 pixels in a small file.
+    let flat: str = env.path("flat.png")
+    write_flat_png(flat, 16000u64, 8u64)?
+    // Just under image.compare's pixel limit, and 16-bit RGBA: comparing it with itself needs about
+    // 980 MB, more than the whole machine.
+    let deep: str = env.path("deep.png")
+    write_flat_png(deep, 4729u64, 16u64)?
+    let cases: Vec<(str, str)> = [
+        ("session.open", "{\"path\": ${q(big)}}"),
+        ("image.stats", "{\"path\": ${q(flat)}}"),
+        ("image.compare", "{\"a\": ${q(deep)}, \"b\": ${q(deep)}}"),
+    ]
+    for c in cases {
+        let o: Out = env.cmd("s", c.0, c.1)?
+        let e = o.err()?
+        check(str_at(e, "code") == "RESOURCE_LIMIT", o.stdout)
+        check(str_at(e, "details/reason") == "memory", o.stdout)
+        check(at_path(e, "details/needed_bytes").as_u64() is .Some(_) && u64_at(e, "details/needed_bytes") > u64_at(e, "details/available_bytes"), o.stdout)
+    }
+    // Past its pixel limit image.compare refuses from the header, before the memory is even asked.
+    let o: Out = env.cmd("s", "image.compare", "{\"a\": ${q(flat)}, \"b\": ${q(flat)}}")?
+    let e = o.err()?
+    check(str_at(e, "code") == "RESOURCE_LIMIT" && u64_at(e, "details/pixels") == 256_000_000u64, o.stdout)
+    check(u64_at(e, "details/max_pixels") < 256_000_000u64 && at_path(e, "details/needed_bytes").as_u64() is .None, o.stdout)
+    // The daemon lives on with its document.
+    let r = env.script_ok("s", "return svg.byId('mine') !== null", "")?
+    check(bool_at(r, "result") && u64_at(r, "round") == 1, r.encode())
+
+    // What fits is opened: 40 MB of path data, half a million elements.
+    write_repeated(big, "${head}<path d=\"M0 0", " L12.5 33.25", 3u64 << 20, "\"/></svg>")?
+    let _a = env.ok("s", "session.open", "{\"path\": ${q(big)}}")?
+    write_repeated(big, head, rect, (5u64 << 20) / 10, "</svg>")?
+    let _b = env.ok("s", "session.open", "{\"path\": ${q(big)}}")?
+} }
+
+@tag("e2e", "slice")
+test "with_the_guard_off_a_kill_is_still_explained" { provide { std.sys.Host } {
+    let env: Env = small(700)?.with_env("SUMI_MEMORY_RESERVE", "off")
+    defer env.cleanup()
+    let _n = env.ok("s", "session.new", "{\"backend\": \"gimp\", \"width\": 6000, \"height\": 6000}")?
+    let o: Out = env.cmd("s", "gimp.filter.apply", "{\"layer\": \"Background\", \"op\": \"gegl:gaussian-blur\", \"props\": {\"std-dev-x\": 300, \"std-dev-y\": 300}}")?
+    // It may have fitted after all.
+    if !o.ok() {
+        let m: str = str_at(o.err()?, "message")
+        check(!m.contains("0 MiB") && m.contains("gimp.filter.apply"), m)
+    }
+} }
+
+@tag("e2e")
+test "settings_that_make_no_sense_are_mentioned_where_they_are_seen" { provide { std.sys.Host } {
+    let cases: Vec<(str, str)> = [("SUMI_DISK_RESERVE", "banana"), ("SUMI_UNDO_DEPTH", "-1"), ("SUMI_SCRATCH_DIR", "/proc/nope")]
+    for c in cases {
+        let env: Env = Env.new()?.with_env(c.0, c.1)
+        defer env.cleanup()
+        let r = env.ok("s", "session.new", "{\"backend\": \"inkscape\", \"width\": 10, \"height\": 10}")?
+        check(str_at(r, "settings_warning").contains(c.0), r.encode())
+        // Nor does a name get to steer the terminal.
+        let o: Out = env.cmd("s", "inkscape.query", "{\"ids\": [\"a\\u001b[31mb\"]}")?
+        check(!o.ok() && !o.stderr.contains("\u{1b}"), o.stderr)
+        check(o.stderr.contains("u{1b}"), o.stderr)
+    }
+} }

@@ -1,0 +1,160 @@
+namespace e2e
+
+pub struct Cmp {
+    pub rmse: f64
+    pub psnr: f64
+    pub changed_pct: f64
+    pub resized: bool
+}
+
+pub struct Stats {
+    pub width: u64
+    pub height: u64
+    pub mean_luma: f64
+    pub mean_alpha: f64
+    pub clipped_pct: f64
+    pub blank: bool
+}
+
+pub fn load_rgba(path: str) -> image.Image needs { std.sys.Fs } fails { Stop } {
+    let b: Vec<u8> = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => fail stop("cannot read ${path}") }
+    image.decode(b.view_of(), image.Caps { max_pixels: image.MAX_RASTER_PIXELS }) catch { _ => fail stop("cannot decode ${path}") }
+}
+
+priv fn abs_diff(a: u8, b: u8) -> u64 { if a > b { (a - b).to_u64() } else { (b - a).to_u64() } }
+
+/// rmse/changed_pct between two image files (b resized to a's size if needed; threshold 8).
+pub fn compare(a: str, b: str) -> Cmp needs { std.sys.Fs } fails { Stop } {
+    compare_images(load_rgba(a)?, load_rgba(b)?)?
+}
+
+pub fn compare_images(ia: image.Image, ib0: image.Image) -> Cmp fails { Stop } {
+    let resized: bool = ib0.w != ia.w || ib0.h != ia.h
+    let ib: image.Image = if resized {
+        image.resample(ib0, ia.w, ia.h, image.Filter.Bilinear) catch { _ => fail stop("cannot resize the second image") }
+    } else { ib0 }
+    let n: u64 = ia.w.to_u64() * ia.h.to_u64()
+    let sum_sq: f64 = 0.0
+    let changed: u64 = 0
+    for i in 0..n {
+        let worst: u64 = 0
+        for c in 0..4 {
+            let d: u64 = abs_diff(ia.pixels[i * 4 + c], ib.pixels[i * 4 + c])
+            sum_sq += (d * d).to_f64()
+            worst = std.num.max(worst, d)
+        }
+        if worst > 8 { changed += 1 }
+    }
+    let px: f64 = n.to_f64()
+    let rmse: f64 = (sum_sq / (px * 4.0)).sqrt()
+    let psnr: f64 = if rmse == 0.0 { 999.0 } else { 20.0 * (255.0 / rmse).log10() }
+    Cmp { rmse, psnr, changed_pct: changed.to_f64() / px * 100.0, resized }
+}
+
+pub fn stats(path: str) -> Stats needs { std.sys.Fs } fails { Stop } {
+    let img: image.Image = load_rgba(path)?
+    let n: u64 = img.w.to_u64() * img.h.to_u64()
+    let px: Vec<u8> = img.pixels
+    let luma: f64 = 0.0
+    let alpha: f64 = 0.0
+    let opaque: u64 = 0
+    let clipped: u64 = 0
+    let blank: bool = true
+    for i in 0..n {
+        let r: u8 = px[i * 4]
+        let g: u8 = px[i * 4 + 1]
+        let bl: u8 = px[i * 4 + 2]
+        let a: u8 = px[i * 4 + 3]
+        luma += (0.2126 * r.to_f64() + 0.7152 * g.to_f64() + 0.0722 * bl.to_f64()) * (a.to_f64() / 255.0)
+        alpha += a.to_f64()
+        if a == 255u8 {
+            opaque += 1
+            if r == 0u8 || r == 255u8 || g == 0u8 || g == 255u8 || bl == 0u8 || bl == 255u8 { clipped += 1 }
+        }
+        if blank && (r != px[0] || g != px[1] || bl != px[2] || a != px[3]) { blank = false }
+    }
+    let count: f64 = n.to_f64()
+    Stats {
+        width: img.w.to_u64(), height: img.h.to_u64(),
+        mean_luma: luma / count, mean_alpha: alpha / count,
+        clipped_pct: if opaque == 0 { 0.0 } else { clipped.to_f64() / opaque.to_f64() * 100.0 },
+        blank,
+    }
+}
+
+/// Preview path out of a script.run result.
+pub fn preview_path(result: std.json.Value) -> str fails { Stop } {
+    let p: str = str_at(result, "post/preview/path")
+    if p == "" { fail stop("no post.preview.path in ${result.encode()}") }
+    p
+}
+
+/// Stop unless a preview exists and is not blank; its path.
+pub fn assert_preview(result: std.json.Value) -> str needs { std.sys.Fs } fails { Stop } {
+    if has(result, "post/error") { fail stop("post error: ${result.encode()}") }
+    let p: str = preview_path(result)?
+    let there: bool = std.sys.Fs.exists(p) catch { std.sys.IoError { .. } => false }
+    if !there { fail stop("preview missing ${p}") }
+    if stats(p)?.blank { fail stop("blank preview ${p}") }
+    p
+}
+
+/// Make a PNG fixture with ImageMagick.
+pub fn magick(args: Vec<str>, out: str) needs { std.sys.Process } fails { Stop } {
+    let all: Vec<str> = args.clone()
+    all.push(out.clone())
+    let o = run("/usr/bin/magick", all, "/", .None, 120)?
+    if exit_code(o.status) != 0 { fail stop("magick failed: ${text(o.stderr)}") }
+}
+
+/// Base64 in either alphabet, skipping anything else.
+pub fn b64_decode(s: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let acc: u64 = 0
+    let bits: u64 = 0
+    for i in 0..s.len() {
+        let c: u8 = s.byte(i)
+        let v: u64 = if c >= 65u8 && c <= 90u8 { (c - 65u8).to_u64() }
+            else if c >= 97u8 && c <= 122u8 { (c - 97u8).to_u64() + 26 }
+            else if c >= 48u8 && c <= 57u8 { (c - 48u8).to_u64() + 52 }
+            else if c == 43u8 || c == 45u8 { 62 }
+            else if c == 47u8 || c == 95u8 { 63 }
+            else { continue }
+        acc = (acc << 6) | v
+        bits += 6
+        if bits >= 8 {
+            bits -= 8
+            out.push(((acc >> bits) & 255).to_u8())
+            acc = acc & ((1u64 << bits) - 1)
+        }
+    }
+    out
+}
+
+/// A PNG's dimensions from its IHDR.
+pub fn png_size(b: Vec<u8>) -> (u64, u64) fails { Stop } {
+    let sig: Vec<u8> = [137u8, 80u8, 78u8, 71u8, 13u8, 10u8, 26u8, 10u8]
+    if b.len() < 24 { fail stop("not a PNG") }
+    for i in 0..8 { if b[i] != sig[i] { fail stop("not a PNG") } }
+    (be32(b, 16), be32(b, 20))
+}
+
+priv fn be32(b: Vec<u8>, o: u64) -> u64 { (b[o].to_u64() << 24) | (b[o + 1].to_u64() << 16) | (b[o + 2].to_u64() << 8) | b[o + 3].to_u64() }
+
+/// `path` with its longest side at most `max_size`, as sumi's downscale does.
+pub fn downscaled(path: str, max_size: u64) -> image.Image needs { std.sys.Fs } fails { Stop } {
+    let img: image.Image = load_rgba(path)?
+    let w: u64 = img.w.to_u64()
+    let h: u64 = img.h.to_u64()
+    let longest: u64 = std.num.max(w, h)
+    if longest <= max_size { return img }
+    let scale: f64 = max_size.to_f64() / longest.to_f64()
+    let nw: u64 = std.num.max((w.to_f64() * scale).round().to_u64(), 1)
+    let nh: u64 = std.num.max((h.to_f64() * scale).round().to_u64(), 1)
+    image.resize(img, nw.to_u32(), nh.to_u32()) catch { _ => fail stop("cannot resize ${path}") }
+}
+
+pub fn save_bytes(p: str, b: Vec<u8>) -> str needs { std.sys.Fs } fails { Stop } {
+    std.sys.Fs.write(p, b) catch { std.sys.IoError { .. } => fail stop("cannot write ${p}") }
+    p.clone()
+}

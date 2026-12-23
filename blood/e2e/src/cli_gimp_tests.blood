@@ -1,0 +1,156 @@
+namespace e2e
+
+// Scenario 1: a GIMP session driven through the CLI, round by round, checking pixels.
+
+fn fixture(env: Env) -> str needs { std.sys.Process } fails { Stop } {
+    let p: str = env.path("base.png")
+    magick(["-size", "320x240", "(", "gradient:red-blue", ")", "(", "pattern:checkerboard", "-resize", "320x240!", ")", "-compose", "multiply", "-composite"], p)?
+    p
+}
+
+fn gimp_preview(env: Env, session: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.test.Asserts } fails { Stop } {
+    let p: str = str_at(env.ok(session, "render.preview", "{\"max_size\": 256}")?, "path")
+    check(!stats(p)?.blank, "blank preview ${p}")
+    p
+}
+
+fn magick_crop(src: str, dst: str, geom: str) needs { std.sys.Process } fails { Stop } {
+    magick([src.clone(), "-crop", geom.clone(), "+repage"], dst)?
+}
+
+fn rounds(env: Env) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.test.Asserts } fails { Stop } {
+    let s: str = "g"
+    let base: str = fixture(env)?
+    let open = env.ok(s, "session.open", "{\"path\": ${q(base)}}")?
+    check(str_at(open, "backend") == "gimp", open.encode())
+    check(f64_at(open, "width") == 320.0 && f64_at(open, "height") == 240.0, open.encode())
+    let p0: str = gimp_preview(env, s)?
+
+    // Round 1 via `sumi script FILE --root DIR`: selective blur, text layer, fs.write.
+    let r1js: str = env.path("round1.js")
+    write_file(r1js, "gimp.select.rect({x:0,y:0,width:160,height:240});\ngimp.filter.apply({layer:'Background', op:'gegl:gaussian-blur', props:{'std-dev-x':6,'std-dev-y':6}});\ngimp.select.set({action:'none'});\ngimp.text.new({name:'title', text:'Hello', x:180, y:20, size:40, color:'#ffffff'});\nfs.write('out1.txt','hi');\nreturn sumi.doc.inspect({}).layers.map(l => l.name);")?
+    let o: Out = env.run_args(s, ["script", r1js.clone(), "--root", env.work.clone(), "--json", "{\"post\":{\"preview\":{\"max_size\":256}}}"], 120)?
+    if !o.ok() { fail stop("${o.stdout}\n${o.stderr}") }
+    check(je(o.json, "result", "[\"title\", \"Background\"]"), o.stdout)
+    check(u64_at(o.json, "round") == 1 && bool_at(o.json, "mutated"), o.stdout)
+    check(read_file(env.path("out1.txt")) == "hi", "out1.txt")
+    let p1: str = assert_preview(o.json)?
+    let c: Cmp = compare(p0, p1)?
+    check(c.changed_pct > 0.5, "round 1 changed ${c.changed_pct}")
+    // Only the blurred half and the text region may change: the untouched right edge is identical.
+    let right: str = env.path("right")
+    mkdirs(right)?
+    magick_crop(p0, "${right}/a.png", "60x192+196+60")?
+    magick_crop(p1, "${right}/b.png", "60x192+196+60")?
+    check(compare("${right}/a.png", "${right}/b.png")?.rmse == 0.0, "selection leaked outside the blur region")
+
+    // Round 2: gradient layer in multiply mode.
+    let o2: Out = env.script(s, "gimp.layer.new({name:'grad', fill:'transparent', mode:'multiply'});\ngimp.draw.gradient({layer:'grad', start:[0,0], end:[320,0], colors:['#ffffff','#3060a0']});\nreturn sumi.doc.inspect({}).layers.find(l => l.name==='grad').mode;", "{\"preview\":{\"max_size\":256}}")?
+    check(o2.ok(), o2.stdout)
+    check(str_at(o2.json, "result").contains("multiply"), o2.stdout)
+    let p2: str = assert_preview(o2.json)?
+    check(compare(p1, p2)?.changed_pct > 5.0, "round 2 changed too little")
+
+    // Round 3: colour adjust.
+    let o3: Out = env.script(s, "gimp.color.adjust({layer:'Background', hue:60, saturation:-30});", "{\"preview\":{\"max_size\":256}}")?
+    check(o3.ok(), o3.stdout)
+    let p3: str = assert_preview(o3.json)?
+    check(compare(p2, p3)?.changed_pct > 1.0, "round 3 changed too little")
+    check(u64_at(o3.json, "round") == 3, o3.stdout)
+
+    // Failing round: edits, overwrite an existing file, create a new one, then throw.
+    let of: Out = env.script(s, "gimp.layer.delete({layer:'grad'});\ngimp.layer.new({name:'junk', fill:'#ff0000'});\nfs.write('out1.txt','CHANGED');\nfs.write('brand_new.txt','new');\nthrow new Error('boom');", "")?
+    check(of.code == 1, of.stdout)
+    check(of.err_code()? == "SCRIPT_ERROR", of.stdout)
+    check(bool_at(of.err()?, "details/rolled_back"), of.stdout)
+    let restored: str = at_path(of.err()?, "details/files_restored").encode()
+    check(restored.contains("out1.txt") && restored.contains("brand_new.txt"), restored)
+    check(read_file(env.path("out1.txt")) == "hi", "out1.txt not restored")
+    check(!exists(env.path("brand_new.txt")), "brand_new.txt left")
+    check(compare(p3, gimp_preview(env, s)?)?.rmse == 0.0, "failed round changed pixels")
+    check(u64_at(env.ok(s, "session.info", "{}")?, "round") == 3, "failed round must not advance the round counter")
+    let names: Vec<str> = layer_names(env, s)?
+    check(contains_str(names, "grad") && !contains_str(names, "junk"), "${names}")
+
+    // Undo two rounds: back to the state after round 1.
+    let u = env.ok(s, "snapshot.undo", "{\"steps\": 2}")?
+    check(u64_at(u, "undone") == 2 && u64_at(u, "round") == 1, u.encode())
+    let undone: str = gimp_preview(env, s)?
+    check(compare(p1, undone)?.rmse == 0.0, "undo did not restore round 1")
+
+    // Export JPEG; a second export to the same path refuses.
+    let jpg: str = env.path_str("out.jpg")
+    let e = env.ok(s, "doc.export", "{\"path\": ${q(jpg)}}")?
+    check(u64_at(e, "width") == 320, e.encode())
+    let bytes: Vec<u8> = read_bytes(jpg)
+    check(bytes.len() >= 3 && bytes[0] == 255u8 && bytes[1] == 216u8 && bytes[2] == 255u8, "not a JPEG")
+    let e2: Out = env.cmd(s, "doc.export", "{\"path\": ${q(jpg)}}")?
+    check(e2.code == 5, e2.stdout)
+    check(e2.err_code()? == "ALREADY_EXISTS", e2.stdout)
+    check(read_bytes(jpg) == bytes, "refused export modified the file")
+
+    // Save XCF, close, reopen in a new session; the pixels match.
+    let xcf: str = env.path_str("doc.xcf")
+    let _s = env.ok(s, "session.save", "{\"path\": ${q(xcf)}}")?
+    check(read_bytes(xcf).len() > 100, "XCF too small")
+    let _c = env.ok(s, "session.close", "{}")?
+    let reopened = env.ok("g2", "session.open", "{\"path\": ${q(xcf)}}")?
+    check(str_at(reopened, "format") == "xcf", reopened.encode())
+    let names2: Vec<str> = layer_names(env, "g2")?
+    check(contains_str(names2, "title"), "text layer lost: ${names2}")
+    check(compare(undone, gimp_preview(env, "g2")?)?.rmse == 0.0, "XCF round trip changed pixels")
+    let _c2 = env.ok("g2", "session.close", "{}")?
+}
+
+@tag("e2e")
+test "gimp_rounds_rollback_undo_export_save" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    rounds(env)?
+} }
+
+@tag("e2e")
+test "gimp_invalid_call_leaves_document_unchanged" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let s: str = "g"
+    let base: str = fixture(env)?
+    let _o = env.ok(s, "session.open", "{\"path\": ${q(base)}}")?
+    let p0: str = gimp_preview(env, s)?
+    // Validation error directly (not in a script): exit 1, no round, no change.
+    let o: Out = env.cmd(s, "gimp.layer.delete", "{\"layer\": \"does-not-exist\"}")?
+    check(!o.ok(), o.stdout)
+    let code: str = o.err_code()?
+    check(code == "NOT_FOUND" || code == "VALIDATION_ERROR", o.stdout)
+    // Unknown param is refused with usage-like failure, nothing mutated.
+    let o2: Out = env.cmd(s, "gimp.layer.new", "{\"name\": \"x\", \"bogus\": 1}")?
+    check(!o2.ok(), o2.stdout)
+    check(o2.err_code()? == "VALIDATION_ERROR", o2.stdout)
+    // rollback:true probe restores the document and files even on success.
+    let o3: Out = env.script(s, "gimp.layer.new({name:'probe', fill:'#00ff00'}); fs.write('probe.txt','p'); return 1;", "")?
+    check(o3.ok(), o3.stdout)
+    let probe: Out = env.cmd(s, "script.run", "{\"code\":\"gimp.layer.new({name:'probe2', fill:'#00ff00'}); fs.write('probe2.txt','p'); return 1;\",\"root\":${q(env.work)},\"rollback\":true}")?
+    check(probe.ok(), probe.stdout)
+    check(!exists(env.path("probe2.txt")), "rollback probe kept a file")
+    let names: Vec<str> = layer_names(env, s)?
+    check(contains_str(names, "probe") && !contains_str(names, "probe2"), "${names}")
+    let _u = env.ok(s, "snapshot.undo", "{}")?
+    check(compare(p0, gimp_preview(env, s)?)?.rmse == 0.0, "undo did not restore the document")
+} }
+
+@tag("e2e")
+test "a_script_result_repeats_the_warnings_of_its_commands" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let _n = env.ok("w", "session.new", "{\"backend\": \"gimp\", \"width\": 200, \"height\": 200, \"background\": \"#4080c0\"}")?
+    let _f = env.ok("w", "gimp.filter.apply", "{\"layer\": \"Background\", \"op\": \"gegl:noise-rgb\"}")?
+    let _e = env.ok("w", "doc.export", "{\"path\": ${q(env.path("whole.jpg"))}}")?
+    let whole: Vec<u8> = read_bytes(env.path("whole.jpg"))
+    let cut: Vec<u8> = []
+    for i in 0..(whole.len() / 2) { cut.push(whole[i]) }
+    std.sys.Fs.write(env.path("cut.jpg"), cut) catch { std.sys.IoError { .. } => fail stop("write cut.jpg") }
+    let r = env.script_ok("w", "gimp.layer.from_file({path: 'cut.jpg'}); return 1", "")?
+    check(str_at(r, "warnings/0/code") == "truncated_file", r.encode())
+    let r2 = env.script_ok("w", "gimp.layer.new({name: 'n'}); return 1", "")?
+    check(!contains_str(keys(r2), "warnings"), r2.encode())
+} }

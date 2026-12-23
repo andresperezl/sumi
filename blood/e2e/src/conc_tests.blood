@@ -1,0 +1,792 @@
+namespace e2e
+
+// Concurrency: clients and watchers on a session's socket
+// while long rounds, native steps, traces and font checks run, and how each ends when it is stopped.
+
+fn gimp64() -> str { "{\"backend\":\"gimp\",\"width\":64,\"height\":64}" }
+
+fn ink100() -> str { "{\"backend\":\"inkscape\",\"width\":100,\"height\":100}" }
+
+fn busy(ms: u64) -> str { "const t0 = Date.now(); while (Date.now() - t0 < ${ms}) {} ; return 1" }
+
+fn got(v: std.json.Value) -> str {
+    if bool_at(v, "ok") { return "ok" }
+    if has(v, "error") { return "${str_at(v, "error/code")}: ${first_chars(str_at(v, "error/message"), 120)}" }
+    "no answer"
+}
+
+fn ascending(v: Vec<u64>) -> bool {
+    for i in 1..v.len() { if v[i] < v[i - 1] { return false } }
+    true
+}
+
+fn cancel_params(id: str) -> str { "{\"id\": ${q(id)}}" }
+
+fn pid_of_daemon(env: Env, s: str) -> u64 needs { std.sys.Fs } {
+    std.text.parse_u64(read_file("${env.rt_path()}/sessions/${s}/daemon.pid").trim()) catch { _ => 0 }
+}
+
+/// Live processes called `name` working in this test's runtime dir (potrace runs in the session's
+/// scratch dir with an empty environment).
+fn working_in_rt(env: Env, name: str) -> Vec<u64> needs { std.sys.Fs } {
+    let out: Vec<u64> = []
+    let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list("/proc") catch { std.sys.IoError { .. } => return out }
+    for d in entries {
+        let pid: u64 = std.text.parse_u64(d.name) catch { _ => continue }
+        if read_file("/proc/${pid}/comm").trim() != name { continue }
+        let cwd: str = std.sys.Fs.read_link("/proc/${pid}/cwd") catch { std.sys.IoError { .. } => continue }
+        if cwd.starts_with("${env.rt_path()}/") && pid_alive(pid) { out.push(pid) }
+    }
+    out
+}
+
+/// Live processes whose command line is exactly `line`.
+fn running_exactly(line: str) -> Vec<u64> needs { std.sys.Fs } {
+    let out: Vec<u64> = []
+    let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list("/proc") catch { std.sys.IoError { .. } => return out }
+    for d in entries {
+        let pid: u64 = std.text.parse_u64(d.name) catch { _ => continue }
+        let cl: Vec<u8> = std.sys.Fs.read("/proc/${pid}/cmdline") catch { std.sys.IoError { .. } => continue }
+        if text(cl).replace("\u{0}", " ").trim() == line && pid_alive(pid) { out.push(pid) }
+    }
+    out
+}
+
+fn fresh(env: Env, s: str, doc: bool) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.test.Asserts } fails { Stop } {
+    let _c = env.cmd(s, "session.close", "{}")?
+    if doc {
+        let o: Out = env.cmd(s, "session.new", gimp64())?
+        check(o.ok(), "[${s}] session.new: ${first_chars(o.stdout, 200)} ${first_chars(o.stderr, 200)}")
+    } else {
+        let _p = env.cmd(s, "session.ping", "{}")?
+    }
+}
+
+fn root_with_keep(env: Env, s: str) -> str needs { std.sys.Fs } fails { Stop } {
+    let root: str = env.path("root-${s}")
+    mkdirs(root)?
+    write_file("${root}/keep.txt", "original")?
+    root
+}
+
+fn restored(root: str) -> bool needs { std.sys.Fs } { read_file("${root}/keep.txt") == "original" && !exists("${root}/new.txt") }
+
+fn same_doc(before: std.json.Value, after: std.json.Value) -> bool {
+    bool_at(before, "ok") && bool_at(after, "ok") && at(before, "result").encode() == at(after, "result").encode()
+}
+
+fn kill_term(pid: u64) needs { std.sys.Process } fails { Stop } {
+    let o = run("/usr/bin/kill", ["-TERM", "${pid}"], "/", .None, 10)?
+    if exit_code(o.status) != 0 { fail stop("kill -TERM ${pid} failed") }
+}
+
+/// When `r` ended (ms), waiting at most `ms`; 0 if it did not.
+fn ended_at(mut r: Running, ms: u64) -> u64 needs { std.sys.Clock } {
+    let until: u64 = now_ms() + ms
+    while now_ms() < until { if r.poll(20) { return now_ms() } }
+    0
+}
+
+/// Random RGB or grey pixels: work that takes seconds and compresses to nothing.
+fn noise_png(path: str, w: u64, h: u64, seed: u64, grey: bool) needs { std.sys.Process } fails { Stop } {
+    let args: Vec<str> = ["-seed", "${seed}", "-size", "${w}x${h}", "xc:", "+noise", "Random", "-define", "png:compression-level=1"]
+    if grey { for a in ["-colorspace", "Gray", "-depth", "8"] { args.push(a.clone()) } }
+    magick(args, if grey { path.clone() } else { "PNG24:${path}" })?
+}
+
+@tag("e2e")
+test "conc_pings_answer_with_busy_during_a_long_round_and_reads_queue_behind_it" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    fresh(env, "ping", true)?
+    let h: Hub = Hub.new()
+    let a: u64 = h.open(env, "ping")?
+    let b: u64 = h.open(env, "ping")?
+    let c: u64 = h.open(env, "ping")?
+    let sa: (str, u64) = h.send(a, "script.run", "{\"code\": ${q(busy(10000))}, \"timeout_ms\": 60000}")?
+    let ta: u64 = sa.1
+    h.pump(500)
+    let worst: u64 = 0
+    let busy_ok: bool = true
+    let last: u64 = 0
+    let rd: str = ""
+    let ri: str = ""
+    while since(ta, now_ms()) < 9000 {
+        let p: (u64, std.json.Value) = h.call(b, "session.ping", "{}", 5000)?
+        worst = std.num.max(worst, p.0)
+        let bz: std.json.Value = at_path(p.1, "result/busy")
+        let ms: u64 = at(bz, "ms").as_u64() ?? 0
+        if str_at(bz, "cmd") == "script.run" && has(bz, "ms") && ms >= last { last = ms } else { busy_ok = false }
+        if rd == "" && since(ta, now_ms()) > 2000 {
+            let sd: (str, u64) = h.send(c, "doc.inspect", "{}")?
+            let si: (str, u64) = h.send(c, "session.info", "{}")?
+            rd = sd.0
+            ri = si.0
+        }
+        h.pump(400)
+    }
+    check(worst < 200, "ping answered within ${worst} ms (< 200)")
+    check(busy_ok && last >= 8000, "every ping carried busy {cmd: script.run, ms} rising, last ${last} ms")
+    let fa: Frame = h.answer(a, sa.0, 60000)
+    let fd: Frame = h.answer(c, rd, 60000)
+    let fi: Frame = h.answer(c, ri, 60000)
+    check(fa.t != 0 && bool_at(fa.v, "ok"), "the round succeeded: ${got(fa.v)}")
+    check(fd.t != 0 && bool_at(fd.v, "ok") && since(fa.t, fd.t) < 200, "doc.inspect answered ${since(fa.t, fd.t)} ms after the round (< 200)")
+    check(fi.t != 0 && bool_at(fi.v, "ok") && fi.t >= fa.t && fi.t - fa.t < 300, "session.info queued behind the round: answered ${since(fa.t, fi.t)} ms after it (0..300)")
+    let ga: u64 = h.gap(a, ta, if fa.t != 0 { fa.t } else { ta })
+    let gc: u64 = h.gap(c, ta + 2100, if fd.t != 0 { fd.t } else { ta })
+    check(ga < 500 && gc < 500, "longest silence: round client ${ga} ms, waiting reader ${gc} ms (< 500)")
+    let idle: (u64, std.json.Value) = h.call(b, "session.ping", "{}", 5000)?
+    check(bool_at(idle.1, "ok") && !has(idle.1, "result/busy"), "an idle ping has no busy: ${first_chars(idle.1.encode(), 200)}")
+    h.close_all()
+} }
+
+@tag("e2e")
+test "conc_three_watchers_each_get_every_change_of_five_rounds_in_order" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    fresh(env, "watchers", true)?
+    let h: Hub = Hub.new()
+    let ws: Vec<u64> = []
+    for i in 0..3 { ws.push(h.open(env, "watchers")?) }
+    for w in ws { let _s = h.send(w, "session.watch", "{\"after\": 0}")? }
+    h.pump(500)
+    let before: Vec<u64> = []
+    for w in ws { before.push(h.changes(w).0.len()) }
+    let a: u64 = h.open(env, "watchers")?
+    for i in 0..5 {
+        let code: str = "gimp.layer.new({name: 'w${i}'}); return 1"
+        let r: (u64, std.json.Value) = h.call(a, "script.run", "{\"code\": ${q(code)}}", 120000)?
+        check(bool_at(r.1, "ok"), "round ${i + 1}: ${got(r.1)}")
+    }
+    h.pump(1000)
+    for k in 0..3 {
+        let ch: (Vec<u64>, u64) = h.changes(ws[k])
+        let seen: Vec<u64> = ch.0.slice(before[k], ch.0.len())
+        check(seen.len() == 5 && ascending(seen) && ch.1 == 5, "watcher ${k + 1}: changes ${seen}, ${ch.1} from rounds")
+    }
+    h.close_all()
+} }
+
+fn stop_a_long_round(stop_all: bool) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.os.Libc, std.test.Asserts } fails { Stop } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let s: str = if stop_all { "stopall" } else { "cancel" }
+    fresh(env, s, true)?
+    let root: str = root_with_keep(env, s)?
+    let h: Hub = Hub.new()
+    let qk: u64 = h.open(env, s)?
+    let before: std.json.Value = h.call(qk, "doc.inspect", "{}", 120000)?.1
+    let a: u64 = h.open(env, s)?
+    let code: str = "fs.write('keep.txt', 'changed'); fs.write('new.txt', 'partial'); gimp.layer.new({name: 'gone'}); ${busy(30000)}"
+    let sa: (str, u64) = h.send(a, "script.run", "{\"code\": ${q(code)}, \"root\": ${q(root)}, \"timeout_ms\": 60000}")?
+    h.pump(1000)
+    let t_ask: u64 = now_ms()
+    let fa: Frame = if stop_all {
+        let other: Running = env.start("other", "session.stop_all", "{}")?
+        let f: Frame = h.answer(a, sa.0, 40000)
+        let _o = other.finish()
+        f
+    } else {
+        let r: (u64, std.json.Value) = h.call(qk, "session.cancel", cancel_params(sa.0), 5000)?
+        check(bool_at(r.1, "ok") && bool_at(r.1, "result/cancelled"), "session.cancel answered in ${r.0} ms: ${first_chars(r.1.encode(), 160)}")
+        h.answer(a, sa.0, 40000)
+    }
+    let took: u64 = if fa.t != 0 { since(t_ask, fa.t) } else { 99000 }
+    check(took < 500, "the round ended ${took} ms after the ask (< 500), with ${got(fa.v)}")
+    check(restored(root), "files restored")
+    if stop_all {
+        h.pump(1000)
+        let m: std.json.Value = jparse(read_file("${env.rt_path()}/sessions/${s}/manifest.json"))
+        check(str_at(m, "state") != "running", "stop_all closed it: manifest state ${str_at(m, "state")}")
+    } else {
+        let after: std.json.Value = h.call(qk, "doc.inspect", "{}", 120000)?.1
+        check(same_doc(before, after), "the document is as before")
+    }
+    h.close_all()
+}
+
+@tag("e2e")
+test "conc_cancel_one_second_into_a_long_round_ends_it_within_500_ms_and_restores_it" { provide { std.sys.Host, std.os.Libc } {
+    stop_a_long_round(false)?
+} }
+
+@tag("e2e")
+test "conc_stop_all_one_second_into_a_long_round_ends_it_within_500_ms_and_closes_the_session" { provide { std.sys.Host, std.os.Libc } {
+    stop_a_long_round(true)?
+} }
+
+/// A round that never hears a stop (`SUMI_TEST_DEAF_SCRIPT`): the daemon must end within 5 s and the
+/// next command bring back the document with the finished round and without the lost one.
+fn stop_a_deaf_round(how: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.os.Libc, std.test.Asserts } fails { Stop } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let s: str = "deaf-${how}"
+    let deaf: Vec<str> = ["SUMI_TEST_DEAF_SCRIPT=1"]
+    let _c = env.run_raw(["--session", s.clone(), "session.close"], 60, deaf)?
+    let o: Out = env.run_raw(["--session", s.clone(), "session.new", "--json", gimp64()], 120, deaf)?
+    check(o.ok(), "[${s}] session.new: ${first_chars(o.stdout, 200)} ${first_chars(o.stderr, 200)}")
+    let k: Out = env.run_raw(["--session", s.clone(), "script.run", "--json", "{\"code\":\"gimp.layer.new({name: 'kept'}); return 1\"}"], 120, deaf)?
+    check(k.ok(), "a finished round first: ${first_chars(k.stdout, 120)}")
+    let root: str = root_with_keep(env, s)?
+    let h: Hub = Hub.new()
+    let qk: u64 = h.open(env, s)?
+    let _b = h.call(qk, "doc.inspect", "{}", 120000)?
+    let pid: u64 = pid_of_daemon(env, s)
+    let code: str = "fs.write('keep.txt', 'changed'); gimp.layer.new({name: 'gone'}); for (;;) {}"
+    let params: str = "{\"code\": ${q(code)}, \"root\": ${q(root)}, \"timeout_ms\": 120000}"
+    let took: u64 = 0
+    let what: str = ""
+    if how == "cancel" {
+        let a: u64 = h.open(env, s)?
+        let sa: (str, u64) = h.send(a, "script.run", params)?
+        h.pump(1000)
+        let t_ask: u64 = now_ms()
+        let _r = h.call(qk, "session.cancel", cancel_params(sa.0), 5000)?
+        let fa: Frame = h.answer(a, sa.0, 30000)
+        while fa.t == 0 && !h.closed(a) && since(t_ask, now_ms()) < 30000 { h.pump(50) }
+        took = since(t_ask, if fa.t != 0 { fa.t } else { now_ms() })
+        what = if fa.t != 0 { "answer ${first_chars(fa.v.encode(), 160)}" } else { "connection closed" }
+    } else {
+        let r: Running = env.start_with(s, "script.run", params, deaf)?
+        h.pump(1000)
+        let t_ask: u64 = now_ms()
+        let end: u64 = 0
+        if how == "stop_all" {
+            let other: Result<Running, Stop> = try env.start("other", "session.stop_all", "{}")
+            end = ended_at(mut r, 40000)
+            match move other {
+                .Ok(x) => { let _x = x.finish() },
+                .Err(_) => (),
+            }
+        } else {
+            let _k: Result<(), Stop> = try kill_term(pid)
+            end = ended_at(mut r, 40000)
+        }
+        let out: Out = r.finish()
+        took = if end != 0 { since(t_ask, end) } else { 99000 }
+        what = "CLI said: ${first_chars("${out.stdout} | ${out.stderr}", 400)}"
+    }
+    check(took < 5600, "the round was gone ${took} ms after the ${how} (< 5600): ${what}")
+    check(pid != 0 && wait_dead(pid, 2000), "daemon ${pid} has ended")
+    check(read_file("${env.rt_path()}/sessions/${s}/daemon.log").contains("the daemon ends so the session recovers"), "the daemon log says why it ended")
+    h.close_all()
+    let first: Out = env.run_raw(["--session", s.clone(), "doc.inspect"], 120, deaf)?
+    let doc: Out = if first.ok() { first } else { env.run_raw(["--session", s.clone(), "doc.inspect"], 120, deaf)? }
+    check(doc.ok() && doc.stdout.contains("kept") && !doc.stdout.contains("gone"), "the document is back with the finished round and without the lost one: ${first_chars("${doc.stdout} ${doc.stderr}", 300)}")
+    check(read_file("${root}/keep.txt") == "original", "files restored")
+    let _z = env.run_raw(["--session", s.clone(), "session.close"], 60, deaf)?
+}
+
+@tag("e2e")
+test "conc_deaf_round_cancel_ends_the_daemon_within_5_s_and_the_session_recovers" { provide { std.sys.Host, std.os.Libc } {
+    stop_a_deaf_round("cancel")?
+} }
+
+@tag("e2e")
+test "conc_deaf_round_stop_all_ends_the_daemon_within_5_s_and_the_session_recovers" { provide { std.sys.Host, std.os.Libc } {
+    stop_a_deaf_round("stop_all")?
+} }
+
+@tag("e2e")
+test "conc_deaf_round_sigterm_ends_the_daemon_within_5_s_and_the_session_recovers" { provide { std.sys.Host, std.os.Libc } {
+    stop_a_deaf_round("sigterm")?
+} }
+
+/// A round the daemon ends itself answers why: past its deadline (a deaf script, `timeout_ms` 2000)
+/// with the script's TIMEOUT, after a memory guard stop with the guard's RESOURCE_LIMIT; the next
+/// command brings back the document and the files.
+fn ended_itself(how: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.os.Libc, std.test.Asserts } fails { Stop } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let s: str = "end-${how}"
+    let extra: Vec<str> = if how == "deadline" { ["SUMI_TEST_DEAF_SCRIPT=1"] } else { [] }
+    let _c = env.run_raw(["--session", s.clone(), "session.close"], 60, extra)?
+    let o: Out = env.run_raw(["--session", s.clone(), "session.new", "--json", gimp64()], 120, extra)?
+    check(o.ok(), "[${s}] session.new: ${first_chars(o.stdout, 200)} ${first_chars(o.stderr, 200)}")
+    let k: Out = env.run_raw(["--session", s.clone(), "script.run", "--json", "{\"code\":\"gimp.layer.new({name: 'kept'}); return 1\"}"], 120, extra)?
+    check(k.ok(), "a finished round first: ${first_chars(k.stdout, 120)}")
+    let root: str = root_with_keep(env, s)?
+    let pid: u64 = pid_of_daemon(env, s)
+    let work: str = if how == "deadline" { "for (;;) {}" } else { "let t = ''; for (let i = 0; i < 1000; i++) t = t.concat('z' + 'y'.repeat(4000)); return t.length" }
+    let code: str = "fs.write('keep.txt', 'changed'); fs.write('new.txt', 'x'); gimp.layer.new({name: 'gone'}); ${work}"
+    let params: str = if how == "deadline" { "{\"code\": ${q(code)}, \"root\": ${q(root)}, \"timeout_ms\": 2000}" } else { "{\"code\": ${q(code)}, \"root\": ${q(root)}}" }
+    let t0: u64 = now_ms()
+    let r: Running = env.start_with(s, "script.run", params, extra)?
+    let end: u64 = ended_at(mut r, 90000)
+    let out: Out = r.finish()
+    let took: u64 = if end != 0 { since(t0, end) } else { 99000 }
+    let said: str = "${out.stdout} | ${out.stderr}"
+    let log: str = read_file("${env.rt_path()}/sessions/${s}/daemon.log")
+    let by_daemon: bool = log.contains("the daemon ends so the session recovers")
+    if how == "deadline" {
+        check(took < 9000, "the round was gone ${took} ms after it began (< 9000: 2 s and the 5 s grace): ${first_chars(said, 400)}")
+        check(by_daemon && log.contains("past its deadline"), "the daemon log says it ended the round past its deadline")
+        check(said.contains("\"code\":\"TIMEOUT\"") && said.contains("script exceeded its 2000 ms timeout") && said.contains("\"retryable\":false"), "the answer is the script's timeout: ${first_chars(said, 500)}")
+        check(pid != 0 && wait_dead(pid, 2000), "daemon ${pid} has ended")
+    } else {
+        check(said.contains("\"code\":\"RESOURCE_LIMIT\"") && said.contains("the script was stopped: sumi stopped it") && said.contains("\"reason\":\"memory\"") && said.contains("\"retryable\":false"), "the answer is the guard's memory stop (${if by_daemon { "after the daemon ended the round" } else { "the engine stopped" }}): ${first_chars(said, 600)}")
+    }
+    if by_daemon { check(said.contains("\"lost_rounds\":0") && said.contains("\"executed\":false"), "the recovery details are there: ${first_chars(said, 600)}") }
+    let first: Out = env.run_raw(["--session", s.clone(), "doc.inspect"], 120, extra)?
+    let doc: Out = if first.ok() { first } else { env.run_raw(["--session", s.clone(), "doc.inspect"], 120, extra)? }
+    check(doc.ok() && doc.stdout.contains("kept") && !doc.stdout.contains("gone"), "the document is back with the finished round and without the lost one: ${first_chars("${doc.stdout} ${doc.stderr}", 300)}")
+    check(restored(root), "files restored")
+    let _z = env.run_raw(["--session", s.clone(), "session.close"], 60, extra)?
+}
+
+@tag("e2e")
+test "conc_deaf_round_past_its_deadline_ends_within_the_grace_and_answers_the_timeout" { provide { std.sys.Host, std.os.Libc } {
+    ended_itself("deadline")?
+} }
+
+@tag("e2e", "heavy")
+test "conc_a_round_the_memory_guard_stopped_answers_resource_limit_also_when_the_daemon_ends_it" { provide { std.sys.Host, std.os.Libc } {
+    ended_itself("guard")?
+} }
+
+@tag("e2e")
+test "conc_sigterm_during_a_round_cancels_it_and_parks_the_session" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let s: str = "sigterm"
+    fresh(env, s, true)?
+    let _k = env.script_ok(s, "gimp.layer.new({name: 'kept'}); return 1", "")?
+    let pid: u64 = pid_of_daemon(env, s)
+    let h: Hub = Hub.new()
+    let a: u64 = h.open(env, s)?
+    let code: str = "gimp.layer.new({name: 'gone'}); ${busy(30000)}"
+    let sa: (str, u64) = h.send(a, "script.run", "{\"code\": ${q(code)}, \"timeout_ms\": 60000}")?
+    h.pump(1000)
+    let t_ask: u64 = now_ms()
+    kill_term(pid)?
+    let fa: Frame = h.answer(a, sa.0, 30000)
+    let took: u64 = if fa.t != 0 { since(t_ask, fa.t) } else { 999000 }
+    check(took < 500, "the round ended ${took} ms after SIGTERM with ${got(fa.v)}")
+    let _d = wait_dead(pid, 10000)
+    let m: std.json.Value = jparse(read_file("${env.rt_path()}/sessions/${s}/manifest.json"))
+    check(str_at(m, "state") == "parked", "manifest state after SIGTERM: ${str_at(m, "state")}")
+    h.close_all()
+    let o: Out = env.cmd(s, "doc.inspect", "{}")?
+    check(o.ok() && o.stdout.contains("kept") && !o.stdout.contains("gone"), "woken: ${first_chars("${o.stdout} ${o.stderr}", 160)}")
+} }
+
+@tag("e2e", "heavy")
+test "conc_keepalives_flow_during_a_native_step_that_never_yields" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    fresh(env, "keepalive", false)?
+    let ap: str = env.path("nativecancel-a.png")
+    let bp: str = env.path("t5-b.png")
+    noise_png(ap, 3800, 4000, 1, false)?
+    noise_png(bp, 3800, 4000, 2, false)?
+    let h: Hub = Hub.new()
+    let a: u64 = h.open(env, "keepalive")?
+    let b: u64 = h.open(env, "keepalive")?
+    let sa: (str, u64) = h.send(a, "image.compare", "{\"a\": ${q(ap)}, \"b\": ${q(bp)}, \"out\": ${q(env.path("t5-cmp.png"))}}")?
+    h.pump(300)
+    let sb: (str, u64) = h.send(b, "session.ping", "{}")?
+    let fa: Frame = h.answer(a, sa.0, 300000)
+    let fb: Frame = h.answer(b, sb.0, 120000)
+    let _d = dbg("the compare took ${since(sa.1, fa.t)} ms: ${got(fa.v)}")
+    check(fa.t != 0 && since(sa.1, fa.t) > 1000, "the work ran long enough to tell (> 1 s)")
+    let ga: u64 = h.gap(a, sa.1, if fa.t != 0 { fa.t } else { sa.1 })
+    check(ga < 500, "longest silence to its client: ${ga} ms (< 500)")
+    check(fb.t != 0 && since(sb.1, fb.t) < 200, "a ping during it answered in ${since(sb.1, fb.t)} ms (< 200)")
+    h.close_all()
+} }
+
+@tag("e2e", "heavy")
+test "conc_cancel_ends_long_native_steps_and_script_loops_within_500_ms" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let s: str = "nativecancel"
+    fresh(env, s, false)?
+    let ap: str = env.path("nativecancel-a.png")
+    let bp: str = env.path("t5-b.png")
+    noise_png(ap, 3800, 4000, 1, false)?
+    noise_png(bp, 3800, 4000, 2, false)?
+    let cmp: str = "{\"a\": ${q(ap)}, \"b\": ${q(bp)}, \"out\": ${q(env.path("t5-cmp.png"))}}"
+    let h: Hub = Hub.new()
+    let c: u64 = h.open(env, s)?
+    let sc: (str, u64) = h.send(c, "image.compare", cmp)?
+    let fc: Frame = h.answer(c, sc.0, 300000)
+    let full: u64 = since(sc.1, fc.t)
+    let _d = dbg("image.compare uncancelled: ${full} ms, ${got(fc.v)}")
+    let jobs: Vec<(str, str, u64, str)> = []
+    for at in [200u64, 800, 1500, 2500, 3500] { if at < full { jobs.push(("image.compare", cmp.clone(), at, "image.compare")) } }
+    let scripts: Vec<(str, str)> = [
+        ("const s = 'x'.repeat(2 ** 23); let t; for (;;) t = s + s", "16M-character joins"),
+        ("const a = []; for (let i = 0; i < 4000000; i++) a.push(i); a.sort((x, y) => y - x); return a.length", "a 4M sort"),
+        ("const a = []; for (let i = 0; i < 2000000; i++) a.push({i, s: 'abcdefgh'}); return JSON.stringify(a).length", "a 2M-object stringify"),
+        ("const a = []; for (let i = 0; i < 3000000; i++) a.push(i); return a", "a 3M-element result"),
+    ]
+    for sc2 in scripts { jobs.push(("script.run", "{\"code\": ${q(sc2.0)}, \"timeout_ms\": 120000}", 1500, sc2.1.clone())) }
+    for j in jobs {
+        if j.0 == "script.run" { let _n = env.cmd(s, "session.new", gimp64())? }
+        let a: u64 = h.open(env, s)?
+        let qk: u64 = h.open(env, s)?
+        let sa: (str, u64) = h.send(a, j.0, j.1)?
+        h.pump(j.2)
+        let t_ask: u64 = now_ms()
+        let cr: (u64, std.json.Value) = h.call(qk, "session.cancel", cancel_params(sa.0), 5000)?
+        let _c = dbg("cancel answered in ${cr.0} ms: ${first_chars(at(cr.1, "result").encode(), 160)}")
+        let fa: Frame = h.answer(a, sa.0, 300000)
+        let took: u64 = if fa.t != 0 { since(t_ask, fa.t) } else { 999000 }
+        check(took < 500 || (bool_at(fa.v, "ok") && since(sa.1, fa.t) < j.2 + 500), "${j.3}, cancelled at ${j.2} ms: ended ${took} ms after, with ${got(fa.v)}")
+        h.close(a)
+        h.close(qk)
+    }
+    h.close_all()
+} }
+
+priv struct LoadClient {
+    k: u64
+    s: str
+    step: u64
+    id: str
+    sent: u64
+    done: bool = false
+}
+
+fn client_step(n: u64, step: u64) -> (str, str) {
+    if step % 2 == 1 { return ("session.ping", "{}") }
+    let code: str = "gimp.layer.new({name: 'c${n}-${step / 2}'}); ${busy(300)}"
+    ("script.run", "{\"code\": ${q(code)}}")
+}
+
+@tag("e2e")
+test "conc_load_eight_clients_and_sixteen_watchers_are_all_answered_and_a_ninth_observer_is_refused" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let sessions: Vec<str> = ["l1", "l2"]
+    for s in sessions { fresh(env, s, true)? }
+    let h: Hub = Hub.new()
+    let watchers: Vec<(u64, u64)> = []
+    for si in 0..2 { for i in 0..8 { watchers.push((si, h.open(env, sessions[si])?)) } }
+    for w in watchers { let _s = h.send(w.1, "session.watch", "{\"after\": 0}")? }
+    h.pump(500)
+    let ninth: u64 = h.open(env, "l1")?
+    let s9: (str, u64) = h.send(ninth, "session.watch", "{\"after\": 0}")?
+    let f9: Frame = h.answer(ninth, s9.0, 5000)
+    check(f9.t != 0 && !bool_at(f9.v, "ok") && str_at(f9.v, "error/code") == "RESOURCE_LIMIT", "ninth observer refused: ${first_chars(f9.v.encode(), 160)}")
+    let base: Vec<u64> = []
+    for w in watchers { base.push(h.changes(w.1).0.len()) }
+    let t0: u64 = now_ms()
+    let cls: Vec<LoadClient> = []
+    for n in 0..8 {
+        let s: str = sessions[n % 2].clone()
+        let k: u64 = h.open(env, s)?
+        let first: (str, str) = client_step(n, 0)
+        let sn: (str, u64) = h.send(k, first.0, first.1)?
+        cls.push(LoadClient { k, s, step: 0, id: sn.0, sent: sn.1 })
+    }
+    let results: Vec<bool> = []
+    let left: u64 = 8
+    while left > 0 && since(t0, now_ms()) < 300000 {
+        h.pump(5)
+        for n in 0..8 {
+            if cls[n].done { continue }
+            let f: Frame = h.find(cls[n].k, cls[n].id)
+            if f.t == 0 {
+                if h.closed(cls[n].k) {
+                    results.push(false)
+                    cls[n].done = true
+                    left -= 1
+                }
+                continue
+            }
+            if cls[n].step % 2 == 0 { results.push(bool_at(f.v, "ok")) } else { results.push(bool_at(f.v, "ok") && since(cls[n].sent, f.t) < 200) }
+            cls[n].step += 1
+            if cls[n].step == 6 {
+                let k: u64 = cls[n].k
+                results.push(h.gap(k, h.first_t(k), now_ms()) < 500)
+                h.close(k)
+                cls[n].done = true
+                left -= 1
+            } else {
+                let next: (str, str) = client_step(n, cls[n].step)
+                let sn: (str, u64) = h.send(cls[n].k, next.0, next.1)?
+                cls[n].id = sn.0
+                cls[n].sent = sn.1
+            }
+        }
+    }
+    let t1: u64 = now_ms()
+    h.pump(1000)
+    let oks: u64 = 0
+    for r in results { if r { oks += 1 } }
+    check(results.len() == 8 * 7 && oks == results.len(), "every request answered (${oks}/${results.len()} ok, pings < 200 ms, client silences < 500 ms)")
+    for si in 0..2 {
+        for i in 0..watchers.len() {
+            if watchers[i].0 != si { continue }
+            let ch: (Vec<u64>, u64) = h.changes(watchers[i].1)
+            let seen: Vec<u64> = ch.0.slice(base[i], ch.0.len())
+            let g: u64 = h.gap(watchers[i].1, t0, t1)
+            check(seen.len() == 12 && ascending(seen) && g < 500, "${sessions[si]} watcher ${i % 8 + 1}: ${seen.len()} changes ${seen}, longest silence ${g} ms")
+        }
+    }
+    h.close_all()
+} }
+
+@tag("e2e")
+test "conc_string_doubling_throws_at_2_24_and_16m_joins_meet_cancel_and_the_deadline" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    fresh(env, "doubling", true)?
+    let h: Hub = Hub.new()
+    let qk: u64 = h.open(env, "doubling")?
+    let a: u64 = h.open(env, "doubling")?
+    let sa: (str, u64) = h.send(a, "script.run", "{\"code\": ${q("let s = 'x'; for (;;) s = s + s")}, \"timeout_ms\": 5000}")?
+    let fa: Frame = h.answer(a, sa.0, 300000)
+    check(fa.t != 0 && since(sa.1, fa.t) < 1000 && str_at(fa.v, "error/message").contains("Invalid string length"), "the doubling loop throws at 2^24: ${since(sa.1, fa.t)} ms, ${got(fa.v)}")
+    let big: str = "const s = 'x'.repeat(2 ** 23); let t; for (;;) t = s + s"
+    let sb: (str, u64) = h.send(a, "script.run", "{\"code\": ${q(big)}, \"timeout_ms\": 120000}")?
+    h.pump(1000)
+    let t_ask: u64 = now_ms()
+    let cr: (u64, std.json.Value) = h.call(qk, "session.cancel", cancel_params(sb.0), 5000)?
+    check(bool_at(cr.1, "ok") && bool_at(cr.1, "result/cancelled"), "session.cancel answered in ${cr.0} ms")
+    let fb: Frame = h.answer(a, sb.0, 300000)
+    let took: u64 = if fb.t != 0 { since(t_ask, fb.t) } else { 999000 }
+    check(took < 500, "cancel during 16M-character joins: the round ended ${took} ms after the ask (< 500), with ${got(fb.v)}")
+    let p: (u64, std.json.Value) = h.call(qk, "session.ping", "{}", 5000)?
+    check(bool_at(p.1, "ok"), "the session answers afterwards")
+    let b: u64 = h.open(env, "doubling")?
+    let sc: (str, u64) = h.send(b, "script.run", "{\"code\": ${q(big)}, \"timeout_ms\": 5000}")?
+    let fc: Frame = h.answer(b, sc.0, 300000)
+    let took2: u64 = if fc.t != 0 { since(sc.1, fc.t) } else { 999000 }
+    check(took2 < 5500, "deadline 5 s on 16M-character joins: the round ended after ${took2} ms with ${got(fc.v)}")
+    h.close_all()
+} }
+
+fn ink_with_root(env: Env, s: str, extra: Vec<str>) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.test.Asserts } fails { Stop } {
+    let _c = env.run_raw(["--session", s.clone(), "session.close"], 60, extra)?
+    let o: Out = env.run_raw(["--session", s.clone(), "session.new", "--json", ink100()], 120, extra)?
+    check(o.ok(), "[${s}] session.new: ${first_chars(o.stdout, 200)} ${first_chars(o.stderr, 200)}")
+    let root: str = root_with_keep(env, s)?
+    noise_png("${root}/noise.png", 4000, 4000, 1, true)?
+    root
+}
+
+fn trace_params(root: str) -> str {
+    let code: str = "fs.write('keep.txt', 'changed'); fs.write('new.txt', 'partial'); inkscape.trace({path: params.png, threshold: 0.5, turdsize: 0}); return 1"
+    "{\"code\": ${q(code)}, \"root\": ${q(root)}, \"params\": {\"png\": ${q("${root}/noise.png")}}, \"timeout_ms\": 120000}"
+}
+
+@tag("e2e", "heavy")
+test "conc_a_heavy_trace_under_sumi_memory_is_stopped_by_the_memory_guard" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let limit: str = std.sys.Env.var_non_empty("TTG_MEMORY") ?? "1G"
+    let s: str = "traceguard"
+    let extra: Vec<str> = ["SUMI_MEMORY=${limit}"]
+    let root: str = ink_with_root(env, s, extra)?
+    let h: Hub = Hub.new()
+    let qk: u64 = h.open(env, s)?
+    let before: std.json.Value = h.call(qk, "doc.inspect", "{}", 120000)?.1
+    let a: u64 = h.open(env, s)?
+    let sa: (str, u64) = h.send(a, "script.run", trace_params(root))?
+    let fa: Frame = h.answer(a, sa.0, 60000)
+    let took: u64 = if fa.t != 0 { since(sa.1, fa.t) } else { 99000 }
+    let e: std.json.Value = at(fa.v, "error")
+    let _d = dbg("${str_at(e, "code")}: ${first_chars(str_at(e, "message"), 300)} (cause ${at_path(e, "details/cause").encode()}, reason ${str_at(e, "details/reason")})")
+    // As a guard-stopped Inkscape step: the guard ends every process of the session, Inkscape with potrace.
+    let m: str = str_at(e, "message")
+    let hint: str = str_at(e, "fix_hint")
+    check(str_at(e, "code") == "HOST_CRASHED" && took < 15000, "HOST_CRASHED after ${took} ms: got ${str_at(e, "code")}")
+    check(m.starts_with("Inkscape was killed: sumi stopped it because the session used ") && m.contains(", more than SUMI_MEMORY allows (")
+        && m.contains("). Command: script.run. Document: 100x100, ") && m.ends_with(" of SVG, 0 undo step(s)."), "Inkscape's guard message: ${m}")
+    if limit == "1G" { check(m.contains("more than SUMI_MEMORY allows (1.0 GiB)."), "the limit in the message: ${m}") }
+    check(!m.contains("HOST_ERROR") && !m.contains("potrace failed"), "no potrace exit in front: ${m}")
+    check(str_at(e, "details/reason") == "memory" && str_at(e, "details/memory/cause") == "session_limit", "reason memory, cause session_limit")
+    check(at_path(e, "details/memory/session_limit_bytes").as_u64() is .Some(_), "details.memory.session_limit_bytes")
+    check(bool_at(e, "details/recovered") && at_path(e, "details/lost_rounds").as_u64() == .Some(0), "recovered, nothing lost")
+    check(hint.starts_with("This step alone took ") && hint.contains(": do it on a smaller area or layer, with a smaller radius, or in parts. Or raise SUMI_MEMORY. The document is back as it was after round 0, the last checkpoint: no finished round was lost."), "the guard's hint: ${hint}")
+    check(restored(root), "files restored")
+    let after: std.json.Value = h.call(qk, "doc.inspect", "{}", 120000)?.1
+    check(same_doc(before, after), "the document is as before")
+    let left: Vec<u64> = working_in_rt(env, "potrace")
+    check(left.len() == 0, "no potrace left: ${left}")
+    h.close_all()
+    let _z = env.run_raw(["--session", s.clone(), "session.close"], 60, extra)?
+} }
+
+@tag("e2e", "heavy")
+test "conc_cancel_one_second_into_a_heavy_trace_ends_it_within_500_ms" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let s: str = "tracecancel"
+    let root: str = ink_with_root(env, s, [])?
+    let h: Hub = Hub.new()
+    let qk: u64 = h.open(env, s)?
+    let before: std.json.Value = h.call(qk, "doc.inspect", "{}", 120000)?.1
+    let a: u64 = h.open(env, s)?
+    let sa: (str, u64) = h.send(a, "script.run", trace_params(root))?
+    h.pump(1000)
+    let t_ask: u64 = now_ms()
+    let r: (u64, std.json.Value) = h.call(qk, "session.cancel", cancel_params(sa.0), 5000)?
+    check(bool_at(r.1, "ok") && bool_at(r.1, "result/cancelled"), "session.cancel answered in ${r.0} ms: ${first_chars(r.1.encode(), 160)}")
+    let fa: Frame = h.answer(a, sa.0, 40000)
+    let took: u64 = if fa.t != 0 { since(t_ask, fa.t) } else { 99000 }
+    check(took < 500, "the round ended ${took} ms after the ask (< 500), with ${got(fa.v)}")
+    check(restored(root), "files restored")
+    let after: std.json.Value = h.call(qk, "doc.inspect", "{}", 120000)?.1
+    check(same_doc(before, after), "the document is as before")
+    h.pump(200)
+    let left: Vec<u64> = working_in_rt(env, "potrace")
+    check(left.len() == 0, "no potrace left: ${left}")
+    h.close_all()
+} }
+
+@tag("e2e", "heavy")
+test "conc_sigterm_one_second_into_a_heavy_trace_ends_it_within_500_ms_and_parks_the_session" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let s: str = "tracesigterm"
+    let root: str = ink_with_root(env, s, [])?
+    let h: Hub = Hub.new()
+    // Through the CLI like `after`: the daemon's frame writes 100.0 where the CLI prints 100.
+    let before: Out = env.cmd(s, "doc.inspect", "{}")?
+    let pid: u64 = pid_of_daemon(env, s)
+    let a: u64 = h.open(env, s)?
+    let sa: (str, u64) = h.send(a, "script.run", trace_params(root))?
+    h.pump(1000)
+    let t_ask: u64 = now_ms()
+    kill_term(pid)?
+    let fa: Frame = h.answer(a, sa.0, 40000)
+    let took: u64 = if fa.t != 0 { since(t_ask, fa.t) } else { 99000 }
+    check(took < 500 && str_at(fa.v, "error/code") == "CANCELLED", "the round ended ${took} ms after SIGTERM (< 500), with ${got(fa.v)}")
+    let _d = wait_dead(pid, 10000)
+    check(restored(root), "files restored")
+    let left: Vec<u64> = working_in_rt(env, "potrace")
+    check(left.len() == 0, "no potrace left: ${left}")
+    let m: std.json.Value = jparse(read_file("${env.rt_path()}/sessions/${s}/manifest.json"))
+    check(str_at(m, "state") == "parked", "manifest state after SIGTERM: ${str_at(m, "state")}")
+    h.close_all()
+    let after: Out = env.cmd(s, "doc.inspect", "{}")?
+    check(after.ok() && before.ok() && after.json.encode() == before.json.encode(), "woken, the document is as before: ${first_chars("${after.stdout} ${after.stderr}", 200)}")
+} }
+
+@tag("e2e")
+test "conc_a_hung_fc_match_during_a_font_check_ends_on_cancel_within_500_ms_or_by_its_timeout" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let d: str = env.path("fc")
+    mkdirs(d)?
+    // A duration of its own, so the stand-in is told apart from any other sleep on the machine.
+    let nap: str = "60.${my_pid()}"
+    let sleeper: str = "/usr/bin/sleep ${nap}"
+    write_file("${d}/fc-list", "#!/bin/sh\nprintf 'DejaVu Sans\\ten\\t80\\t0\\t100\\tFalse\\tTrue\\t20-7e\\n'\n")?
+    write_file("${d}/fc-match", "#!/bin/sh\n${sleeper}\n")?
+    let _m = run("/usr/bin/chmod", ["755", "${d}/fc-list", "${d}/fc-match"], "/", .None, 10)?
+    let extra: Vec<str> = ["SUMI_FC_LIST_BINARY=${d}/fc-list"]
+    let s: str = "fontcheck"
+    let svg: str = env.path("fontcheck.svg")
+    write_file(svg, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"40\"><text id=\"t\" x=\"1\" y=\"20\" font-family=\"NoSuchFontXyz\">Hi</text></svg>")?
+    let _c = env.run_raw(["--session", s.clone(), "session.close"], 60, extra)?
+    let o: Out = env.run_raw(["--session", s.clone(), "session.open", "--path", svg], 120, extra)?
+    check(o.ok(), "[${s}] session.open: ${first_chars("${o.stdout} ${o.stderr}", 200)}")
+    let h: Hub = Hub.new()
+    for cancel in [true, false] {
+        let qk: u64 = h.open(env, s)?
+        let a: u64 = h.open(env, s)?
+        let n: u64 = if cancel { 1 } else { 0 }
+        let out: str = env.path("fontcheck-${n}.png")
+        let sa: (str, u64) = h.send(a, "doc.export", "{\"path\": ${q(out)}, \"overwrite\": true}")?
+        let info: (u64, std.json.Value) = h.call(qk, "session.info", "{}", 120000)?
+        let host: u64 = u64_at(info.1, "result/host/pid")
+        let t_ask: u64 = sa.1
+        if cancel {
+            h.pump(1000)
+            t_ask = now_ms()
+            let _r = h.call(qk, "session.cancel", cancel_params(sa.0), 5000)?
+        }
+        let fa: Frame = h.answer(a, sa.0, 70000)
+        let took: u64 = if fa.t != 0 { since(t_ask, fa.t) } else { 99000 }
+        let said: str = if bool_at(fa.v, "ok") { first_chars(at_path(fa.v, "result/warnings").encode(), 300) } else { got(fa.v) }
+        if cancel {
+            check(took < 500, "cancel 1 s in: ended ${took} ms after the ask (< 500): ${said}")
+        } else {
+            check(took < 4500, "no cancel: ended after ${took} ms (fc-match timeout 3 s): ${said}")
+        }
+        h.pump(200)
+        check(host != 0 && pid_alive(host), "Inkscape (pid ${host}) was not stopped for it")
+        let left: Vec<u64> = running_exactly(sleeper)
+        for p in left { kill_quiet(.Some(p)) }
+        check(left.len() == 0, "the stand-in is gone: ${left}")
+        h.close(qk)
+        h.close(a)
+    }
+    let _z = env.run_raw(["--session", s.clone(), "session.close"], 60, extra)?
+} }
+
+// What a person at a terminal or a second agent does: `sumi session.cancel` from another process, not a raw request.
+@tag("e2e")
+test "conc_cli_session_cancel_from_a_second_process_ends_a_long_round_and_keeps_the_session" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let s: str = "tcc"
+    fresh(env, s, true)?
+    let idle: Out = env.cmd(s, "session.cancel", "{}")?
+    check(idle.code == 0 && idle.stdout.trim() == "{\"cancelled\":false}", "idle: ${first_chars(idle.stdout, 160)}")
+    let code: str = "gimp.layer.new({name: 'gone'}); ${busy(20000)}"
+    let round: Running = env.start(s, "script.run", "{\"code\": ${q(code)}, \"timeout_ms\": 60000}")?
+    sleep_ms(1500)
+    let t_ask: u64 = now_ms()
+    let asked: Result<Out, Stop> = try env.cmd(s, "session.cancel", "{}")
+    let r: Out = round.finish()
+    let took: u64 = now_ms() - t_ask
+    let c: Out = asked?
+    check(c.code == 0 && bool_at(c.json, "cancelled") && str_at(c.json, "cmd") == "script.run" && u64_at(c.json, "ms") >= 1000, "while a round runs: ${first_chars(c.stdout, 200)} in ${c.ms} ms")
+    check(r.code != 0 && str_at(r.json, "error/code") == "CANCELLED", "the round answered ${first_chars(r.stdout, 200)}")
+    check(took < 1500, "the round ended ${took} ms after the cancel was asked (< 1500, a CLI start included)")
+    let names: Vec<str> = layer_names(env, s)?
+    check(!contains_str(names, "gone"), "rolled back: layers ${names}")
+    let again: Out = env.cmd(s, "doc.inspect", "{}")?
+    check(again.code == 0, "the session still answers")
+} }
+
+// Pings and reads during a round, as a user meets them: `sumi session.ping` from another shell during a round, and `sumi session.info` waiting for it.
+@tag("e2e")
+test "conc_cli_ping_shows_busy_during_a_round_and_session_info_waits_for_it" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let s: str = "tcp"
+    fresh(env, s, true)?
+    let round: Running = env.start(s, "script.run", "{\"code\": ${q(busy(6000))}, \"timeout_ms\": 60000}")?
+    sleep_ms(1500)
+    let pinged: Result<Out, Stop> = try env.cmd(s, "session.ping", "{}")
+    let t_info: u64 = now_ms()
+    let info: Result<Running, Stop> = try env.start(s, "session.info", "{}")
+    let r: Out = round.finish()
+    let round_end: u64 = now_ms()
+    let iout: Option<Out> = match move info { .Ok(i) => .Some(i.finish()), .Err(_) => .None }
+    let info_end: u64 = now_ms()
+    check(r.code == 0, "the round: ${first_chars(r.stdout, 200)}")
+    let p: Out = pinged?
+    check(p.code == 0 && bool_at(p.json, "pong") && str_at(p.json, "busy/cmd") == "script.run" && u64_at(p.json, "busy/ms") >= 1000, "ping during the round: ${first_chars(p.stdout, 200)}")
+    check(p.ms < 1000, "the ping took ${p.ms} ms (< 1000, a CLI start included)")
+    let .Some(i) = iout else { fail stop("session.info did not start") }
+    check(i.code == 0 && str_at(i.json, "backend") == "gimp", "session.info: ${first_chars(i.stdout, 200)}")
+    check(round_end - t_info >= 3000 && info_end + 300 >= round_end, "session.info waited for the round: asked ${round_end - t_info} ms before it ended, answered ${info_end - round_end} ms after")
+    let idle: Out = env.cmd(s, "session.ping", "{}")?
+    check(idle.code == 0 && !has(idle.json, "busy"), "an idle ping has no busy: ${first_chars(idle.stdout, 200)}")
+} }
+
+// Keepalives through the CLI: a host step much longer than the keepalive period; the CLI skips the keepalives and prints the answer.
+@tag("e2e")
+test "conc_cli_answer_arrives_after_a_native_step_longer_than_the_keepalive_period" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let s: str = "tck"
+    fresh(env, s, false)?
+    let ap: str = env.path("tck-a.png")
+    let bp: str = env.path("tck-b.png")
+    noise_png(ap, 4400, 4400, 1, false)?
+    noise_png(bp, 4400, 4400, 2, false)?
+    let o: Out = env.cmd(s, "image.compare", "{\"a\": ${q(ap)}, \"b\": ${q(bp)}}")?
+    let _d = dbg("image.compare through the CLI: ${o.ms} ms")
+    check(o.ms > 4 * 250, "the step ran past several keepalive periods: ${o.ms} ms (> 1000)")
+    check(o.code == 0 && o.stderr.trim() == "", "exit ${o.code}, stderr ${first_chars(o.stderr, 200)}")
+    check(has(o.json, "rmse") && has(o.json, "psnr") && has(o.json, "changed_pct") && !has(o.json, "keepalive"), "the answer: ${first_chars(o.stdout, 300)}")
+} }

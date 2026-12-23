@@ -1,0 +1,163 @@
+namespace e2e
+
+/// A frame from the daemon and when it was read (ms); `t` is 0 for one that never came.
+pub struct Frame {
+    pub t: u64
+    pub v: std.json.Value
+}
+
+priv struct Link {
+    fd: i32
+    pending: std.bytes.Bytes
+    frames: Vec<Frame>
+    closed: bool = false
+}
+
+/// Many connections to session daemons read by one loop, every frame timestamped as it arrives, so
+/// a test can ask how long any client went without hearing from its daemon.
+pub struct Hub {
+    priv links: Vec<Link>
+    priv n: u64 = 0
+}
+
+pub fn Hub.new() -> Hub { Hub { links: [] } }
+
+pub fn Hub.open(mut h: Hub, env: Env, session: str) -> u64 needs { std.os.Libc } fails { Stop } {
+    let path: str = "${env.rt_path()}/sessions/${session}/daemon.sock"
+    let fd: std.os.Fd = std.os.unix_connect(path) catch { std.os.Errno { code } => fail stop("connect ${path}: os error ${code}") }
+    h.links.push(Link { fd: std.os.into_raw(move fd), pending: std.bytes.Bytes.new(), frames: [] })
+    h.links.len() - 1
+}
+
+pub fn Hub.close(mut h: Hub, k: u64) needs { std.os.Libc } {
+    if h.links[k].fd >= 0i32 {
+        std.os.close_quiet(std.os.from_raw(h.links[k].fd))
+        h.links[k].fd = -1i32
+    }
+    h.links[k].closed = true
+}
+
+pub fn Hub.close_all(mut h: Hub) needs { std.os.Libc } {
+    for k in 0..h.links.len() { h.close(k) }
+}
+
+pub fn Hub.closed(h: Hub, k: u64) -> bool { h.links[k].closed }
+
+/// Send `cmd` with `params` (JSON text) on connection `k`; its id and when it went.
+pub fn Hub.send(mut h: Hub, k: u64, cmd: str, params: str) -> (str, u64) needs { std.os.Libc, std.sys.Clock } fails { Stop } {
+    h.n += 1
+    let id: str = "r${h.n}"
+    let text: str = "{\"protocol\": 1, \"id\": ${q(id)}, \"cmd\": ${q(cmd)}, \"params\": ${params}, \"client\": \"conc\"}"
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_u32_be(text.len().to_u32())
+    b.push_str(text)
+    let bytes: [u8] = b.view_of()
+    let fd: i32 = h.links[k].fd
+    let at: u64 = 0
+    while at < bytes.len() {
+        let w: i64 = std.os.Libc.write(fd, bytes[at..bytes.len()]) catch {
+            std.os.Errno { code } => {
+                if code == 4i32 { continue }
+                fail stop("write to the daemon: os error ${code}")
+            },
+        }
+        if w <= 0i64 { fail stop("write to the daemon: nothing written") }
+        at += w.to_u64()
+    }
+    (id, now_ms())
+}
+
+/// Read what each open connection has now; whether anything came.
+priv fn Hub.sweep(mut h: Hub) -> bool needs { std.os.Libc, std.sys.Clock } {
+    let got: bool = false
+    for k in 0..h.links.len() {
+        if h.links[k].closed { continue }
+        let fd: i32 = h.links[k].fd
+        let r: Result<u64, std.sys.IoError> = try std.sys.read_fd_within(fd, "sumi socket", mut h.links[k].pending, 0, false)
+        match r {
+            .Ok(n) => { if n == 0 { h.links[k].closed = true } else { got = true } },
+            .Err(e) => { if !(e.kind is std.sys.IoKind.TimedOut) { h.links[k].closed = true } },
+        }
+        let t: u64 = now_ms()
+        while h.links[k].pending.len() >= 4 {
+            let len: u64 = std.bytes.load_u32_be(h.links[k].pending.view_of(), 0).to_u64()
+            if h.links[k].pending.len() < 4 + len { break }
+            let v: std.json.Value = std.json.Value.parse_bytes(h.links[k].pending.view_of()[4..4 + len]) catch { _ => std.json.Value.Null }
+            h.links[k].pending.consume(4 + len)
+            h.links[k].frames.push(Frame { t, v })
+        }
+    }
+    got
+}
+
+/// Keep reading every connection for `ms`.
+pub fn Hub.pump(mut h: Hub, ms: u64) needs { std.os.Libc, std.sys.Clock } {
+    let end: u64 = now_ms() + ms
+    while now_ms() < end {
+        if !h.sweep() { sleep_ms(1) }
+    }
+}
+
+/// The answer to `id` on `k` if it has come.
+pub fn Hub.find(h: Hub, k: u64, id: str) -> Frame {
+    for f in h.links[k].frames {
+        if str_at(f.v, "id") == id && has(f.v, "ok") { return Frame { t: f.t, v: f.v.clone() } }
+    }
+    Frame { t: 0, v: std.json.Value.Null }
+}
+
+/// The answer to `id` on `k`, reading every connection meanwhile; `t` 0 when none came within `ms`
+/// or the connection closed.
+pub fn Hub.answer(mut h: Hub, k: u64, id: str, ms: u64) -> Frame needs { std.os.Libc, std.sys.Clock } {
+    let end: u64 = now_ms() + ms
+    while true {
+        let f: Frame = h.find(k, id)
+        if f.t != 0 || h.links[k].closed || now_ms() >= end { return f }
+        if !h.sweep() { sleep_ms(1) }
+    }
+    Frame { t: 0, v: std.json.Value.Null }
+}
+
+/// Send and wait; how long the answer took (99999 when none came) and the answer.
+pub fn Hub.call(mut h: Hub, k: u64, cmd: str, params: str, ms: u64) -> (u64, std.json.Value) needs { std.os.Libc, std.sys.Clock } fails { Stop } {
+    let s: (str, u64) = h.send(k, cmd, params)?
+    let f: Frame = h.answer(k, s.0, ms)
+    if f.t == 0 { return (99999, std.json.Value.Null) }
+    (since(s.1, f.t), f.v.clone())
+}
+
+/// The longest time between `from` and `to` that `k` heard nothing.
+pub fn Hub.gap(h: Hub, k: u64, from: u64, to: u64) -> u64 {
+    let worst: u64 = 0
+    let last: u64 = from
+    for f in h.links[k].frames {
+        if f.t < from || f.t > to { continue }
+        worst = std.num.max(worst, f.t - last)
+        last = f.t
+    }
+    std.num.max(worst, since(last, to))
+}
+
+/// When `k` first heard from its daemon; 0 before that.
+pub fn Hub.first_t(h: Hub, k: u64) -> u64 { if h.links[k].frames.len() > 0 { h.links[k].frames[0].t } else { 0 } }
+
+/// The `progress` payloads `k` has had.
+pub fn Hub.progress(h: Hub, k: u64) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    for f in h.links[k].frames { if has(f.v, "progress") { out.push(at(f.v, "progress")) } }
+    out
+}
+
+/// The `seq` of each change among `k`'s progress, and how many came from rounds.
+pub fn Hub.changes(h: Hub, k: u64) -> (Vec<u64>, u64) {
+    let seqs: Vec<u64> = []
+    let rounds: u64 = 0
+    for p in h.progress(k) {
+        if str_at(p, "type") != "change" { continue }
+        seqs.push(u64_at(p, "seq"))
+        if str_at(p, "kind") == "round" { rounds += 1 }
+    }
+    (seqs, rounds)
+}
+
+pub fn since(a: u64, b: u64) -> u64 { if b > a { b - a } else { 0 } }

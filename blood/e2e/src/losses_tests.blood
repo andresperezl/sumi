@@ -1,0 +1,453 @@
+namespace e2e
+
+// One principle, tested as one: sumi never goes on silently with a document older than the one
+// its last answer left. Kills the host, the daemon or both at random moments of every stage and
+// compares what is missing with what the next command says is missing.
+//
+// `SUMI_WATCHED=1` adds a watcher, which must see every change once. `SUMI_TRIALS=20` repeats each
+// case that often; the rates are printed. `SUMI_STAGES` picks stages.
+
+const LS: str = "loss"
+
+fn trials() -> u64 needs { std.sys.Env } {
+    std.text.parse_u64(std.sys.Env.var_non_empty("SUMI_TRIALS") ?? "1") catch { _ => 1 }
+}
+
+/// Enough for kills spread over a stage; no test needs good randomness.
+fn upto(ms: u64) -> u64 needs { std.sys.Clock } { (std.sys.Clock.now() % 1_000_000_000) / 7 % 1000 * ms / 1000 }
+
+@derive(Copy)
+enum Who { Host, Daemon, Both }
+
+fn who_name(w: Who) -> str { match w { Who.Host => "Host", Who.Daemon => "Daemon", Who.Both => "Both" } }
+
+@derive(Copy)
+enum Stage { Idle, AfterReply, AfterGrowth, Round, Export, Checkpoint, Restoring, Parking, Waking }
+
+fn stage_name(s: Stage) -> str {
+    match s {
+        Stage.Idle => "Idle", Stage.AfterReply => "AfterReply", Stage.AfterGrowth => "AfterGrowth",
+        Stage.Round => "Round", Stage.Export => "Export", Stage.Checkpoint => "Checkpoint",
+        Stage.Restoring => "Restoring", Stage.Parking => "Parking", Stage.Waking => "Waking",
+    }
+}
+
+fn daemon_pid(env: Env) -> Option<u64> needs { std.sys.Fs } {
+    let t: str = read_file("${env.rt_path()}/sessions/${LS}/daemon.pid").trim()
+    parse_opt(t)
+}
+
+fn first_child(d: u64) -> Option<u64> needs { std.sys.Fs } {
+    for t in list_names("/proc/${d}/task") {
+        for c in read_file("/proc/${d}/task/${t}/children").split(" ") {
+            if parse_opt(c.trim()) is .Some(p) { return .Some(p) }
+        }
+    }
+    .None
+}
+
+fn strike(env: Env, who: Who) needs { std.sys.Fs, std.sys.Process } {
+    let daemon: Option<u64> = daemon_pid(env)
+    // Quickly: a stage may last only some milliseconds.
+    let host: Option<u64> = match daemon { .Some(d) => first_child(d), .None => .None }
+    if !(who is Who.Host) { kill_quiet(daemon) }
+    if !(who is Who.Daemon) { kill_quiet(host) }
+}
+
+/// The loss an answer reports. A daemon that died under the call leaves that to its successor.
+fn told(o: Out) -> u64 fails { Stop } {
+    if o.ok() { return 0 }
+    let e = o.err()?
+    // A successor killed before it could take the request ran nothing; the next one tells.
+    if str_at(e, "code") == "HOST_UNAVAILABLE" && str_at(e, "message").contains("exited at startup") { return 0 }
+    if str_at(e, "code") != "HOST_CRASHED" { fail stop("not HOST_CRASHED: ${o.stdout}${o.stderr}") }
+    let d = at(e, "details")
+    if str_at(d, "reason") == "daemon" && at(d, "executed").as_bool() is .Some(_) && at(d, "recovered_round") is std.json.Value.Null && at(d, "checkpoint") is std.json.Value.Null { return 0 }
+    match at(d, "lost_rounds").as_u64() { .Some(n) => n, .None => fail stop("no count: ${o.stdout}") }
+}
+
+fn executed(o: Out) -> bool { o.ok() || bool_at(o.json, "error/details/executed") }
+
+struct Case {
+    env: Env
+    ink: bool
+    /// Rounds that were answered.
+    acked: Vec<str>
+    next: u64
+    lost: u64
+    told: u64
+}
+
+fn Case.new(env: Env, ink: bool) -> Case { Case { env: env.clone(), ink, acked: [], next: 0, lost: 0, told: 0 } }
+
+fn Case.code(c: Case, name: str) -> str {
+    if c.ink { "svg.el('rect',{id:'${name}',x:1,y:1,width:5,height:5}); return 1" } else { "gimp.layer.new({name:'${name}', width:8, height:8}); return 1" }
+}
+
+fn Case.name(mut c: Case) -> str {
+    c.next += 1
+    "r${c.next}"
+}
+
+fn Case.present(c: Case) -> Out needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    if c.ink { c.env.cmd(LS, "script.run", "{\"code\": \"return svg.$$$$('rect,path').map(e => e.id)\"}")? } else { c.env.cmd(LS, "doc.inspect", "{}")? }
+}
+
+/// `o` answers a round that adds `name`, sent when anything may have happened before.
+fn Case.judge(mut c: Case, o: Out, name: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    if executed(o) && !contains_str(c.acked, name) { c.acked.push(name.clone()) }
+    let _g = c.settle(o)?
+}
+
+/// The names the document holds, out of a `present` answer.
+fn there_of(ink: bool, o: Out) -> Vec<str> {
+    let list = if ink { at(o.json, "result") } else { at(o.json, "layers") }
+    let out: Vec<str> = []
+    for l in items(list) {
+        match l.as_str() { .Some(s) => out.push(s), .None => out.push(str_at(l, "name")) }
+    }
+    out
+}
+
+/// What is missing from the document is what sumi said, counting `o` and what it says while
+/// being asked.
+fn Case.settle(mut c: Case, o: Out) -> u64 needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    let said: u64 = told(o)?
+    let all: Vec<str> = [o.stdout.clone()]
+    let there: Vec<str> = []
+    while true {
+        let p: Out = c.present()?
+        all.push(p.stdout.clone())
+        if p.ok() {
+            there = there_of(c.ink, p)
+            break
+        }
+        if all.len() >= 6 { fail stop("${all}") }
+        said += told(p)?
+    }
+    let gone: Vec<str> = []
+    let kept: Vec<str> = []
+    for a in c.acked { if contains_str(there, a) { kept.push(a.clone()) } else { gone.push(a.clone()) } }
+    if said != gone.len() { fail stop("missing ${gone} but said: ${all}") }
+    c.lost += gone.len()
+    if gone.len() > 0 { c.told += 1 }
+    c.acked = kept
+    gone.len()
+}
+
+fn Case.grow(c: Case, name: str) -> str {
+    if c.ink {
+        "let d='M0 0'; for (let i=0;i<90000;i++) d+=` L$${i%100} $${(i*3)%100}`; svg.el('path',{d}); svg.el('rect',{id:'${name}',x:1,y:1,width:5,height:5}); return 1"
+    } else { "gimp.layer.new({name:'${name}', fill:'#406080'}); return 1" }
+}
+
+fn Case.round(c: Case, name: str) -> Out needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    c.env.cmd(LS, "script.run", "{\"code\": ${q(c.code(name))}}")?
+}
+
+fn Case.add(mut c: Case) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    let n: str = c.name()
+    let o: Out = c.round(n)?
+    if !o.ok() { fail stop(o.stdout) }
+    c.acked.push(n)
+}
+
+fn Case.open(mut c: Case) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    let backend: str = if c.ink { "inkscape" } else { "gimp" }
+    let size: u64 = if c.ink { 100 } else { 2400 }
+    let _n = c.env.ok(LS, "session.new", "{\"backend\": ${q(backend)}, \"width\": ${size}, \"height\": ${size}}")?
+    let fill: str = if c.ink {
+        "let d='M0 0'; for (let i=0;i<60000;i++) d+=` L$${i%100} $${(i*7)%100}`; svg.el('path',{id:'fill',d}); return 1"
+    } else { "gimp.layer.new({name:'fill', fill:'#808080'}); gimp.filter.apply({layer:'fill', op:'gegl:noise-rgb'}); return 1" }
+    let _f = c.env.script_ok(LS, fill, "")?
+    // The heavy round may still be in memory only, so it is counted like the others.
+    c.acked.push("fill")
+    c.add()?
+    c.add()?
+}
+
+fn Case.checkpoint_stamp(c: Case) -> str needs { std.sys.Fs } {
+    let d: str = "${c.env.rt_path()}/sessions/${LS}"
+    let names: Vec<str> = list_names(d)
+    names.sort()
+    let out: str = ""
+    for n in names {
+        if n.contains("checkpoint") || n.starts_with(".gout") {
+            let st: Result<std.sys.Stat, std.sys.IoError> = try std.sys.Fs.stat("${d}/${n}")
+            if st is .Ok(s) { out = "${out}${n} ${s.len} ${s.modified.ns};" }
+        }
+    }
+    out
+}
+
+fn term(env: Env) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Stop } {
+    let d: u64 = match daemon_pid(env) { .Some(p) => p, .None => fail stop("no daemon pid") }
+    let _k: Result<std.sys.BytesOutput, Stop> = try run("/usr/bin/kill", ["-TERM", "${d}"], "/", .None, 10)
+    if !wait_dead(d, 15_000) { fail stop("daemon ${d} ignored SIGTERM") }
+}
+
+fn whole_or_old(p: str, done: bool) needs { std.sys.Fs } fails { Stop } {
+    let there: bool = exists(p)
+    if !there { fail stop("the old file is gone") }
+    let b: Vec<u8> = read_bytes(p)
+    let tail: Vec<u8> = [73u8, 69u8, 78u8, 68u8, 174u8, 66u8, 96u8, 130u8]
+    let whole: bool = b.len() >= 8
+    if whole { for i in 0..8 { if b[b.len() - 8 + i] != tail[i] { whole = false } } }
+    if !(whole || (!done && text(b) == "old")) { fail stop("a file of ${b.len()} bytes") }
+}
+
+fn Case.trial(mut c: Case, stage: Stage, who: Who) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    let env: Env = c.env.clone()
+    let out: str = env.path("out.png")
+    c.open()?
+    match stage {
+        Stage.Idle => {
+            sleep_ms(3200)
+            strike(env, who)
+        },
+        Stage.AfterReply => {
+            c.add()?
+            sleep_ms(upto(30))
+            strike(env, who)
+        },
+        Stage.AfterGrowth => {
+            let n: str = c.name()
+            let o: Out = env.cmd(LS, "script.run", "{\"code\": ${q(c.grow(n))}}")?
+            c.judge(o, n)?
+            sleep_ms(upto(30))
+            strike(env, who)
+            let nexts: Vec<str> = ["session.info", "render.preview", "doc.inspect"]
+            let next: str = nexts[c.next % 3].clone()
+            let first: Out = env.cmd(LS, next, "{}")?
+            let first_said: u64 = told(first)? + u64_at(first.json, "notice/details/lost_rounds")
+            let gone: u64 = c.settle(first)?
+            if !(gone == 0 || first_said > 0) { fail stop("${next} came first and said nothing of ${gone} lost: ${first.stdout}") }
+        },
+        Stage.Round | Stage.Export => {
+            write_file(out, "old")?
+            let n: str = c.name()
+            let is_round: bool = stage is Stage.Round
+            let r: Running = if is_round { env.start(LS, "script.run", "{\"code\": ${q(c.code(n))}}")? } else { env.start(LS, "doc.export", "{\"path\": ${q(out)}, \"overwrite\": true}")? }
+            sleep_ms(upto(if is_round { 120 } else { 600 }))
+            strike(env, who)
+            let o: Out = r.finish()
+            if o.code == -999 { fail stop("a call under a kill did not return") }
+            if is_round { c.judge(o, n)? } else {
+                whole_or_old(out, o.ok())?
+                let _g = c.settle(o)?
+            }
+        },
+        Stage.Checkpoint => {
+            sleep_ms(3200)
+            c.add()?
+            let before: str = c.checkpoint_stamp()
+            let until: u64 = now_ms() + 5000
+            while c.checkpoint_stamp() == before && now_ms() < until { sleep_ms(2) }
+            sleep_ms(upto(150))
+            strike(env, who)
+        },
+        Stage.Restoring | Stage.Waking => {
+            if stage is Stage.Restoring {
+                sleep_ms(upto(3500))
+                kill_quiet(daemon_pid(env))
+            } else { term(env)? }
+            for _k in 0..2 {
+                let n: str = c.name()
+                let r: Running = env.start(LS, "script.run", "{\"code\": ${q(c.code(n))}}")?
+                sleep_ms(30 + upto(1500))
+                strike(env, who)
+                let o: Out = r.finish()
+                if o.code == -999 { fail stop("a call under a kill did not return") }
+                c.judge(o, n)?
+            }
+        },
+        Stage.Parking => {
+            c.add()?
+            let d: u64 = match daemon_pid(env) { .Some(p) => p, .None => fail stop("no daemon pid") }
+            let _k: Result<std.sys.BytesOutput, Stop> = try run("/usr/bin/kill", ["-TERM", "${d}"], "/", .None, 10)
+            sleep_ms(upto(400))
+            strike(env, who)
+            let _w = wait_dead(d, 5000)
+        },
+    }
+    // Whatever happened, the next command is the one that has to say so.
+    for _k in 0..2 {
+        let n: str = c.name()
+        let o: Out = c.round(n)?
+        c.judge(o, n)?
+    }
+    let left: Vec<str> = []
+    for n in list_names(env.work) { if n.starts_with(".") { left.push(n.clone()) } }
+    if left.len() > 0 { fail stop("left beside the export: ${left}") }
+    let _a: Out = env.cmd(LS, "session.close", "{}")?
+    let _b: Out = env.cmd(LS, "session.close", "{}")?
+    c.acked = []
+}
+
+fn wanted(stage: Stage) -> bool needs { std.sys.Env } {
+    let only: str = std.sys.Env.var_non_empty("SUMI_STAGES") ?? ""
+    if only == "" { return true }
+    for o in only.split(",") { if o == stage_name(stage) { return true } }
+    false
+}
+
+fn onlooker_check(env: Env, pid: u64) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.test.Asserts } fails { Stop } {
+    sleep_ms(4000)
+    kill_quiet(.Some(pid))
+    let seen: Vec<u64> = []
+    let frames: u64 = 0
+    for l in read_file(env.path("watched.jsonl")).lines() {
+        let v = jparse(l)
+        if str_at(v, "type") == "change" { seen.push(u64_at(v, "seq")) }
+        if str_at(v, "type") == "frame" { frames += 1 }
+    }
+    let past: Vec<u64> = []
+    for v in items_at(env.ok(LS, "session.history", "{\"limit\": 10000}")?, "changes") { past.push(u64_at(v, "seq")) }
+    let _d = dbg("watched: ${seen.len()} changes, ${frames} pictures")
+    check("${seen}" == "${past}", "watched ${seen}, history ${past}")
+    let ok: bool = true
+    for i in 0..past.len() { if past[i] != i + 1 { ok = false } }
+    check(ok, "history seqs ${past}")
+}
+
+fn run_losses(ink: bool) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.test.Asserts } fails { Stop } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let onlooker: Option<u64> = onlooker_start(env)
+    let stages: Vec<Stage> = [Stage.Idle, Stage.AfterReply, Stage.AfterGrowth, Stage.Round, Stage.Export, Stage.Checkpoint, Stage.Restoring, Stage.Parking, Stage.Waking]
+    let whos: Vec<Who> = [Who.Host, Who.Daemon, Who.Both]
+    for stage in stages {
+        if !wanted(stage) { continue }
+        for who in whos {
+            let c: Case = Case.new(env, ink)
+            for _t in 0..trials() { c.trial(stage, who)? }
+            let _d = dbg("${if ink { "inkscape" } else { "gimp" }} ${stage_name(stage)} ${who_name(who)}: ${trials()} trials, ${c.told} with losses (${c.lost} rounds), all told")
+        }
+    }
+    if onlooker is .Some(pid) { onlooker_check(env, pid)? }
+}
+
+@tag("e2e")
+test "gimp_never_goes_back_silently" { provide { std.sys.Host } { run_losses(false)? } }
+
+@tag("e2e")
+test "inkscape_never_goes_back_silently" { provide { std.sys.Host } { run_losses(true)? } }
+
+/// What a client's rounds left: the names that were answered and every answer.
+struct Client {
+    me: str
+    k: u64
+    acked: Vec<str>
+    said: Vec<Out>
+}
+
+fn Client.next(mut cl: Client, t: u64) -> str {
+    let n: str = "${cl.me}${t}x${cl.k}"
+    cl.k += 1
+    n
+}
+
+fn Client.record(mut cl: Client, n: str, o: Out) {
+    if executed(o) { cl.acked.push(n.clone()) }
+    cl.said.push(o.clone())
+}
+
+/// Both clients make rounds back to back, one call each in flight, until 1.5 s after the strike.
+fn two_runs(env: Env, c: Case, t: u64, who: Who, mut a: Client, mut b: Client) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Stop } {
+    let na: str = a.next(t)
+    let nb: str = b.next(t)
+    let ra: Running = env.start_as("A", LS, "script.run", "{\"code\": ${q(c.code(na))}}")?
+    let sb: Result<Running, Stop> = try env.start_as("B", LS, "script.run", "{\"code\": ${q(c.code(nb))}}")
+    let rb: Running = match move sb { .Ok(r) => r, .Err(e) => { let _o = ra.finish(); fail e } }
+    let strike_at: u64 = now_ms() + 800 + upto(1700)
+    let stop_at: u64 = 0
+    while stop_at == 0 || now_ms() < stop_at {
+        if stop_at == 0 && now_ms() >= strike_at {
+            strike(env, who)
+            stop_at = now_ms() + 1500
+        }
+        if ra.poll(5) {
+            a.record(na, ra.finish())
+            na = a.next(t)
+            let s: Result<Running, Stop> = try env.start_as("A", LS, "script.run", "{\"code\": ${q(c.code(na))}}")
+            ra = match move s { .Ok(r) => r, .Err(e) => { let _o = rb.finish(); fail e } }
+        }
+        if rb.poll(5) {
+            b.record(nb, rb.finish())
+            nb = b.next(t)
+            let s: Result<Running, Stop> = try env.start_as("B", LS, "script.run", "{\"code\": ${q(c.code(nb))}}")
+            rb = match move s { .Ok(r) => r, .Err(e) => { let _o = ra.finish(); fail e } }
+        }
+    }
+    a.record(na, ra.finish())
+    b.record(nb, rb.finish())
+}
+
+fn heard(said: Vec<Out>) -> bool {
+    for o in said {
+        if !o.ok() && str_at(o.json, "error/code") == "HOST_CRASHED" {
+            let n: Result<u64, Stop> = try told(o)
+            if n is .Ok(x) { if x > 0 { return true } }
+        }
+    }
+    false
+}
+
+/// Two clients make rounds at once; whichever of them made rounds that were lost is told.
+fn two_clients(ink: bool) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.test.Asserts } fails { Stop } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let whos: Vec<Who> = [Who.Host, Who.Daemon, Who.Both]
+    for who in whos {
+        let c: Case = Case.new(env, ink)
+        let losses: u64 = 0
+        for t in 0..trials() {
+            c.open()?
+            let ca: Client = Client { me: "A", k: 0, acked: [], said: [] }
+            let cb: Client = Client { me: "B", k: 0, acked: [], said: [] }
+            two_runs(env, c, t, who, mut ca, mut cb)?
+            ca.said.push(env.cmd_as("A", LS, "doc.inspect", "{}")?)
+            cb.said.push(env.cmd_as("B", LS, "doc.inspect", "{}")?)
+            let there: Vec<str> = []
+            for _i in 0..10 {
+                let o: Out = c.present()?
+                if o.ok() {
+                    there = there_of(ink, o)
+                    break
+                }
+            }
+            let both: Vec<Client> = [ca, cb]
+            for x in both {
+                let gone: Vec<str> = []
+                for n in x.acked { if !contains_str(there, n) { gone.push(n.clone()) } }
+                check(gone.len() == 0 || heard(x.said), "${who_name(who)}: ${x.me} lost ${gone} and was not told")
+                if gone.len() > 0 { losses += 1 }
+            }
+            let _c: Out = env.cmd(LS, "session.close", "{}")?
+        }
+        let _d = dbg("${if ink { "inkscape" } else { "gimp" }} two clients ${who_name(who)}: ${trials()} trials, ${losses} clients with losses, all told")
+    }
+}
+
+@tag("e2e")
+test "two_clients_are_each_told_of_what_they_lost" { provide { std.sys.Host } {
+    two_clients(false)?
+    two_clients(true)?
+} }
+
+@tag("e2e")
+test "many_quick_rounds_in_inkscape_are_all_kept" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let c: Case = Case.new(env, true)
+    let _n = env.ok(LS, "session.new", "{\"backend\": \"inkscape\", \"width\": 100, \"height\": 100}")?
+    for _t in 0..trials() {
+        for _i in 0..30 { c.add()? }
+        kill_quiet(daemon_pid(env))
+        let n: str = c.name()
+        let o: Out = c.round(n)?
+        check(o.ok(), "all of it is on disk: ${o.stdout}")
+        c.judge(o, n)?
+    }
+    let _c = env.ok(LS, "session.close", "{}")?
+} }

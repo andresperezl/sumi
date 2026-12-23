@@ -1,0 +1,76 @@
+namespace e2e
+
+/// `sumi session.watch` running, its lines read as they come with the time each arrived.
+pub struct Watcher {
+    priv child: std.sys.IoChild
+    priv pending: Vec<u8>
+    pub ended: bool
+}
+
+/// One line of the watcher, and when it arrived (ms on the monotonic clock).
+pub struct Seen {
+    pub at: u64
+    pub v: std.json.Value
+}
+
+/// Watch with `args` (all sessions when empty).
+pub fn Watcher.start(env: Env, args: Vec<str>) -> Watcher needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Stop } {
+    let c: (Vec<str>, Vec<str>) = env.command([])?
+    let argv: Vec<str> = c.0
+    let all: Vec<str> = []
+    for i in 1..argv.len() { all.push(argv[i].clone()) }
+    for a in args { all.push(a.clone()) }
+    all.push("session.watch")
+    if args.len() == 0 { all.push("--all") }
+    let cmd = std.sys.Command { program: argv[0].clone(), args: all, cwd: env.work.clone(), env: .Some(c.1), stdout: .Capture, stderr: .Null, timeout_ns: 0 }
+    let opts = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: false, reset_sigpipe: true }
+    let child: std.sys.IoChild = std.sys.spawn_io(cmd, opts) catch { std.sys.IoError { .. } => fail stop("spawn sumi session.watch") }
+    Watcher { child, pending: [], ended: false }
+}
+
+/// The next line within `ms`, or None.
+pub fn Watcher.next(mut w: Watcher, ms: u64) -> Option<Seen> needs { std.sys.Clock } {
+    let until: u64 = now_ms() + ms
+    while true {
+        for i in 0..w.pending.len() {
+            if w.pending[i] == 10u8 {
+                let line: str = std.text.from_utf8_lossy(w.pending.view_of()[0..i])
+                let rest: Vec<u8> = []
+                for k in (i + 1)..w.pending.len() { rest.push(w.pending[k]) }
+                w.pending = rest
+                return .Some(Seen { at: now_ms(), v: jparse(line) })
+            }
+        }
+        let now: u64 = now_ms()
+        if w.ended || now >= until { return .None }
+        let buf: std.bytes.Bytes = std.bytes.Bytes.new()
+        let n: Result<u64, std.sys.IoError> = try w.child.read_stdout_within(mut buf, (until - now) * 1_000_000)
+        match n {
+            .Ok(0) => w.ended = true,
+            .Ok(_) => { for b in buf.view_of() { w.pending.push(b) } },
+            .Err(std.sys.IoError { kind: std.sys.IoKind.TimedOut, .. }) => return .None,
+            .Err(_) => w.ended = true,
+        }
+    }
+    .None
+}
+
+/// Lines until one where every `key=value` of `want` holds (values compared as JSON text); stops
+/// after 30 s.
+pub fn Watcher.until(mut w: Watcher, what: str, want: Vec<(str, str)>) -> std.json.Value needs { std.sys.Clock } fails { Stop } {
+    let end: u64 = now_ms() + 30_000
+    while true {
+        let now: u64 = now_ms()
+        if now >= end { break }
+        let s: Seen = match w.next(end - now) { .Some(s) => s, .None => break }
+        let all: bool = true
+        for kv in want { if at(s.v, kv.0).encode() != kv.1 { all = false } }
+        if all { return s.v }
+    }
+    fail stop("never saw ${what}")
+}
+
+pub fn Watcher.kill(move w: Watcher) needs { std.sys.Process } {
+    let Watcher { child, pending: _, ended: _ } = move w
+    std.sys.IoChild.abort(move child)
+}
