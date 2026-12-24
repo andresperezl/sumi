@@ -1,7 +1,7 @@
 # sumi 0.5.0 (Blood): differences from sumi 0.4.1
 
-Each difference was chosen. The corpus still compares it: a rule is a directive in `blood/conform/ignore/`, changed
-content a record in `blood/conform/expected/`; each names its section here. The `script/rooting/` cases are compared
+Each difference was chosen. The corpus compared it with 0.4.1: a rule is a directive in `blood/conform/ignore/`, changed
+content a record in `blood/conform/expected/`, both as they are at the `v0.5.0` tag; each names its section here. The `script/rooting/` cases are compared
 with Node's answers instead (`blood/conform/rooting/reference/`), and sumi's answers where they differ are in
 `blood/conform/rooting/expected/`.
 

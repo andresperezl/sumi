@@ -1,4 +1,0 @@
-{
- "#why": "extensions (docs/extensions.md); editable filters (DIFFERENCES.md \"Editable filters\")",
- ".result.text": "snapshot.undo          Step back over committed rounds\nsnapshot.list          List named snapshots and the undo history depth\next.run                Run one operation of an installed extension as a round\ngimp.filter.add        Add a GEGL operation to a layer or group as an editable filter\nsession.new            Replace the session's document with a new empty one\nsession.open           Replace the session's document with a file\nsnapshot.restore       Make a named snapshot the current document\nsnapshot.save          Keep the current document state under a name\n"
-}

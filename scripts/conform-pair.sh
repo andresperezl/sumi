@@ -6,9 +6,9 @@
 # Usage: scripts/conform-pair.sh SUMI CONFORM [WORK]   (WORK: default a new directory under ${TMPDIR:-/var/tmp})
 # Exits 0 when no case differs.
 set -eu
-# The last release and its line in SHA256SUMS. After a release: change both and empty blood/conform/expected.
-version=0.5.0
-sum=c9e31fd98c49fd3dacd8bdb524633e952a8197911b99c2a1865dd883710144ee
+# The last release and its line in SHA256SUMS. After a release: change both and delete the answers in blood/conform/expected.
+version=0.6.0
+sum=ad395b88cbae85c7ce604939a7f1e0ad0ad07ceafc8ee050daf3623dbcf1b957
 
 [ $# -ge 2 ] || { echo "usage: scripts/conform-pair.sh SUMI CONFORM [WORK]" >&2; exit 2; }
 abs() { case "$1" in /*) echo "$1" ;; *) echo "$PWD/$1" ;; esac; }

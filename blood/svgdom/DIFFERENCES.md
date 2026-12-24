@@ -1,6 +1,6 @@
 # Inkscape documents: differences from sumi 0.4.1
 
-Each is chosen; the corpus still compares it (`blood/conform/expected/` records name the entry or section).
+Each is chosen; the corpus compared it with 0.4.1 (`blood/conform/expected/` records at the `v0.5.0` tag name the entry or section).
 
 ## doc (0.4.1: linkedom)
 

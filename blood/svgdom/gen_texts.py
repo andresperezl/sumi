@@ -81,7 +81,7 @@ def splice(path, text):
 diff = os.path.join(HERE, "DIFFERENCES.md")
 open(diff, "w", encoding="utf-8").write(
     "# Inkscape documents: differences from sumi 0.4.1\n\n"
-    "Each is chosen; the corpus still compares it (`blood/conform/expected/` records name the entry or section).\n\n"
+    "Each is chosen; the corpus compared it with 0.4.1 (`blood/conform/expected/` records at the `v0.5.0` tag name the entry or section).\n\n"
     "## doc (0.4.1: linkedom)\n\n"
     "The tree is held by the daemon (`src/dom.blood`); scripts get handles into it (`js/dom2.js`, selectors in\n"
     "`js/sel.js`, `style` and `classList` in `js/style.js`). `members.tsv` lists the members kept and where each is\n"

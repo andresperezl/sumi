@@ -1,4 +1,0 @@
-{
- "#why": "editable filters (DIFFERENCES.md \"Editable filters\")",
- ".result.out.description": "gimp: {width,height,base_type,precision,resolution,layers:[{name,kind:layer|group|text,visible,opacity,mode,x,y,width,height,has_mask,has_alpha,text?,filters?:[{name,op,visible}],children?}],selection:{empty,bounds},paths:[name],channels:[name]}. inkscape: {width,height,viewBox,units_per_px,elements:[{id,tag,label?,layer?,bbox:{x,y,width,height}|null,children?}],truncated,duplicate_ids?,pages?:[{x,y,width,height}]} (pages: the inkscape:page elements in user units, page 1 first). bboxes are visual, in user units, from Inkscape's query-all."
-}

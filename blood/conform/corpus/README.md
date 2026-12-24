@@ -13,7 +13,8 @@ release, before the version is raised and the tag made; CI does not.
 Read every difference it prints. One that was not meant is a fault. For one that was, put the new answer in
 `../expected/CASE.json`: `{"#why": "the change", "PATH": value}`, with the path as printed in parentheses, or `+PATH` for a
 member the last release does not have. The field is then still compared. `../ignore.txt` is only for what changes from run to
-run or with the machine. After a release, set the version and sum at the top of the script and empty `../expected/`.
+run or with the machine. After a release, set the version and sum at the top of the script and delete the
+answers in `../expected/`.
 
 The corpus expects DejaVu, Liberation, Noto, Noto Emoji and WenQuanYi Zen Hei (on Arch `ttf-dejavu ttf-liberation
 noto-fonts noto-fonts-emoji wqy-zenhei`); without them some cases compare less.
