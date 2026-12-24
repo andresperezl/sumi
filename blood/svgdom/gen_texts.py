@@ -1,4 +1,4 @@
-"""Writes the texts in texts.json into js/texts.js, DIFFERENCES.md and the skill's svg reference.
+"""Writes the texts in texts.json into js/texts.js and the skill's svg reference.
 
 Run from anywhere: python3 blood/svgdom/gen_texts.py
 """
@@ -55,16 +55,8 @@ def block():
     out.append("- `el.style = …`: " + t["style_assign"] + ".")
     out += ["", "Behaviour that differs from a browser and is not an error:", ""]
     out += ["- " + c for c in t["changed"]]
-    out += ["", "Inkscape commands and rounds that differ from 0.4.1:", ""]
-    out += ["- " + b["changed"] + " Now: " + b["writes"] for b in t["backend"]]
-    return "\n".join(out)
-
-
-def backend_sections():
-    out = ["## Inkscape backend", ""]
-    for b in t["backend"]:
-        out += ["### " + b["title"], "", "What changed: " + b["changed"], "", "Why: " + b["why"], "",
-                "What an agent writes now: " + b["writes"], ""]
+    out += ["", "Rounds and exports:", ""]
+    out += ["- " + r for r in t["rounds"]]
     return "\n".join(out)
 
 
@@ -78,13 +70,4 @@ def splice(path, text):
     open(path, "w", encoding="utf-8").write(s)
 
 
-diff = os.path.join(HERE, "DIFFERENCES.md")
-open(diff, "w", encoding="utf-8").write(
-    "# Inkscape documents: differences from sumi 0.4.1\n\n"
-    "Each is chosen; the corpus compared it with 0.4.1 (`blood/conform/expected/` records at the `v0.5.0` tag name the entry or section).\n\n"
-    "## doc (0.4.1: linkedom)\n\n"
-    "The tree is held by the daemon (`src/dom.blood`); scripts get handles into it (`js/dom2.js`, selectors in\n"
-    "`js/sel.js`, `style` and `classList` in `js/style.js`). `members.tsv` lists the members kept and where each is\n"
-    "used. The texts below are generated from `texts.json`, as are the errors and the skill's copy.\n\n"
-    + BEGIN + "\n" + block() + "\n" + END + "\n\n" + backend_sections())
 splice(SKILL, block())

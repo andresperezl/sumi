@@ -1,5 +1,5 @@
 {
- "#why": "DIFFERENCES.md \"Proxy, WeakRef, Symbol.for and other built-ins of 0.4.1 are not available\"",
+ "#why": "skills/sumi/references/javascript.md \"Missing\"",
  ".result.out.result": {
   "threw": "TypeError"
  }

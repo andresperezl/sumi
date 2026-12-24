@@ -1,7 +1,7 @@
 [
  {
   "name": "script/locale/date_in_utc",
-  "from": "locale functions use locale order and UTC, and ignore their options (DIFFERENCES.md)",
+  "from": "locale functions use locale order and UTC, and ignore their options (skills/sumi/references/javascript.md)",
   "session": "locale",
   "setup": [
    [
@@ -20,7 +20,7 @@
  },
  {
   "name": "script/locale/time_in_tokyo",
-  "from": "locale functions use locale order and UTC, and ignore their options (DIFFERENCES.md)",
+  "from": "locale functions use locale order and UTC, and ignore their options (skills/sumi/references/javascript.md)",
   "session": "locale",
   "setup": [
    [
@@ -39,7 +39,7 @@
  },
  {
   "name": "script/locale/date_in_tokyo_after_midnight_there",
-  "from": "locale functions use locale order and UTC, and ignore their options (DIFFERENCES.md)",
+  "from": "locale functions use locale order and UTC, and ignore their options (skills/sumi/references/javascript.md)",
   "session": "locale",
   "setup": [
    [
@@ -58,7 +58,7 @@
  },
  {
   "name": "script/locale/compare_base_letters",
-  "from": "locale functions use locale order and UTC, and ignore their options (DIFFERENCES.md)",
+  "from": "locale functions use locale order and UTC, and ignore their options (skills/sumi/references/javascript.md)",
   "session": "locale",
   "setup": [
    [
@@ -77,7 +77,7 @@
  },
  {
   "name": "script/locale/compare_base_case_only",
-  "from": "locale functions use locale order and UTC, and ignore their options (DIFFERENCES.md)",
+  "from": "locale functions use locale order and UTC, and ignore their options (skills/sumi/references/javascript.md)",
   "session": "locale",
   "setup": [
    [
@@ -96,7 +96,7 @@
  },
  {
   "name": "script/locale/compare_without_options",
-  "from": "locale functions use locale order and UTC, and ignore their options (DIFFERENCES.md)",
+  "from": "locale functions use locale order and UTC, and ignore their options (skills/sumi/references/javascript.md)",
   "session": "locale",
   "setup": [
    [

@@ -1,5 +1,4 @@
-"""mcp_concurrency.py SUMI WORK_DIR: tool calls through one `sumi mcp` run at once (DIFFERENCES.md "MCP tool calls
-run at once"). Checks: two sessions' 5 s rounds finish in under 7 s; a session_card poll made while both run is
+"""mcp_concurrency.py SUMI WORK_DIR: tool calls through one `sumi mcp` run at once. Checks: two sessions' 5 s rounds finish in under 7 s; a session_card poll made while both run is
 answered within 200 ms; 8 calls at once across 4 sessions are all answered; two calls that start one session's
 daemon at once start one daemon; three calls to one session sent back to back run in that order while another
 session's 5 s round overlaps them; a cancelled call gets no answer."""

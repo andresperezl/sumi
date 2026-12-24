@@ -79,8 +79,12 @@ exact parameters and results; this guide gives the model and the traps.
   stops the running round and keeps the session: the round answers `CANCELLED` and is rolled back, files included
   (if it says that earlier rounds are lost, the next command tells which);
   with the `id` of a request that waits its turn, that one does not run and answers `CANCELLED`;
-  with nothing to cancel it answers `{cancelled: false}`, and with a `reason` when it comes too late: `committed` (the round
-  lands and answers as usual; `snapshot.undo` commits before it begins), `loading` or `stopped` (the memory guard was first). Run it from another shell; scripts cannot call it. A client
+  with nothing to cancel it answers `{cancelled: false}`. When it comes too late, `reason` says why:
+  - `committed`: the round lands and answers as usual. `snapshot.undo` commits before it begins.
+  - `loading`: `session.new` or `session.open` is loading a document and lands. `session.close` still stops it.
+  - `stopped`: the memory guard stopped the round first.
+
+  Run it from another shell; scripts cannot call it. A client
   that goes away (a killed `sumi`) does not cancel: the round finishes and lands, and the next command waits for it.
   Only a cancel cancels. For a batch of files, reuse one session and `session.open` each: that is faster than a
   session per file.
@@ -123,10 +127,14 @@ sumi --session guide-g script round.js --root . --params '{"n":2}' --json '{"pos
   (`import {leaf} from "./plants.js"`): they resolve against the importing file, then `root`, then `module_paths`.
 - The engine's own limits answer `SCRIPT_ERROR` with a `RangeError`, not `RESOURCE_LIMIT`: arrays and typed
   arrays hold at most a sixteenth of the heap in items (33554432 at 512 MiB, never fewer), a string about 16 million characters (`+`, `+=`, `concat` and `join` past that throw), 10000 promises pending at once. Build long text in an array and `join` it, and
-  process big data in pieces. `Function`/`eval` of strings are not available, and built-in globals (`JSON`, `Math`, …)
-  cannot be reassigned. A named import the module does not export is `undefined`, not an error. `max_heap_mb` bounds
+  process big data in pieces. `max_heap_mb` bounds
   what the script holds; what it drops is collected during the run. Without it the heap is an eighth of the memory
   free when the round starts, at least 512 MiB (`script_heap_bytes` in `session.info` and `sumi doctor`).
+- The engine is not Node. Without an error: `sort()` without a comparator orders numbers by value, dates and `toLocale*String` are
+  en-US in UTC, `localeCompare` knows only ASCII order, and a named import the module does not export is `undefined`. With one: an
+  object that contains itself (`child.parent = p` beside `p.kids.push(child)`), `#private` fields, `new f()` of a plain function,
+  `Symbol()`, `eval`, `Function(text)` and assigning to `JSON` or `Math`. `Proxy`, `Intl` and timers do not exist. The skill's
+  `references/javascript.md` has the rest, with what to write instead.
 - **Rollback:** a throw, a timeout (`timeout_ms`, default 60000) or a failed command the script does not catch
   restores the document and every file the run wrote with `fs`, `doc.export` or
   `session.save` (`details.rolled_back: true`, `details.files_restored`); previews stay. A command

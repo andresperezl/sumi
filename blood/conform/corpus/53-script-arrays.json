@@ -39,7 +39,7 @@
  },
  {
   "name": "script/arrays/a_sort_without_a_comparator",
-  "from": "the engine's default sort is numeric for numbers (DIFFERENCES.md)",
+  "from": "the engine's default sort is numeric for numbers (skills/sumi/references/javascript.md)",
   "session": "arr",
   "setup": [
    [
@@ -58,7 +58,7 @@
  },
  {
   "name": "script/arrays/calls_with_more_than_65535_arguments",
-  "from": "calls take more than 65,535 arguments (DIFFERENCES.md)",
+  "from": "calls take more than 65,535 arguments",
   "session": "arr",
   "setup": [
    [

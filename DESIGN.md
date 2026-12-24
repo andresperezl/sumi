@@ -64,7 +64,8 @@ Behaviour of the hosts and libraries that the code depends on, seen with GIMP 3.
 - Psychoscript reads the deadline and the stop flag between instructions and within long built-ins and string joins, so a
   script ends within a fraction of a second of either. Its own limits (array length, string length, pending promises) throw a
   `RangeError` before sumi's heap limit is reached.
-- The DOM's tree lives in the daemon (`blood/svgdom/src/dom.blood`); scripts hold handles into it (`blood/svgdom/js/`). When a
+- The DOM's tree lives in the daemon (`blood/svgdom/src/dom.blood`); scripts hold handles into it (`blood/svgdom/js/`; `members.tsv` lists the
+  members kept and where each is used). When a
   command replaces the document, handles to nodes of the old one throw `stale element`.
 - `inkscape.query` may assign ids, so it is marked as mutating; a round counts as one only if the SVG text changed.
 - Committing new SVG text refuses text that repeats an id its predecessor did not repeat: Inkscape resolves such references to
@@ -128,7 +129,7 @@ recorded with the last release and the new build on the same machine and the two
 
 ## 4. Command surface
 
-The registry (`blood/sumi/src/spec_data.blood`, 0.4.1's specs as data, and `spec_ext.blood`) is the source of truth (params/result schemas,
+The registry (`blood/sumi/src/spec_data.blood`, the specs as data, and `spec_ext.blood`) is the source of truth (params/result schemas,
 examples, flags).
 
 Spec flags: `scope` (session | gimp | inkscape | local), `effect` (read | mutate | control),
@@ -378,7 +379,9 @@ help, quit and gimprc (a test lists every allowed procedure);
 GEGL ops that load or save (`gegl:load`, `*-load`, `*-save`, `gegl:ff-*`); Inkscape actions
 `file-*`, `export-*`, `window-*`, `dialog-*`, `quit*`, `app-*`, preferences; SVG references to
 anything but `#fragment`, `data:` and files under the document directory or script root
-(including CSS `url()`/`@import` and DOCTYPE external entities).
+(including CSS `url()`/`@import` and DOCTYPE external entities). A DOCTYPE may declare only entities of plain text: an
+attribute default could add an `href` to every element. A reference that does not decode exactly (`%zz`, broken base64) is
+refused, as Inkscape could read it otherwise than the check did.
 
 ### 6.7 Extensions (`blood/sumi/src/ext_*.blood`)
 
@@ -522,7 +525,8 @@ A call's process asks the server before its request goes out (`may_send`, after 
 a call cancelled by then does not run. Later the server sends `session.cancel` with the request's id and `coming: true`: the
 daemon stops the round, takes the request out of its queue, or remembers the id and refuses the request when it arrives.
 Each `tools/call` runs in a process of its own (`sumi mcp-call`, `mcp_apart.blood`; about 3 ms), so a fault costs that call only; the
-server keeps the connection, the order of calls, the cards and the request ids that cancelling needs.
+server keeps the connection, the order of calls, the cards and the request ids that cancelling needs. When nobody reads its answers any
+more it exits with status 0: a client that leaves is the ordinary end of a server.
 
 ## 9. Session lifecycle
 

@@ -1,6 +1,6 @@
 # Fixes carried on Psychoscript 02a9545
 
-`blood/vendor/psychoscript` is Psychoscript at 02a9545 (see its `VENDOR`) with these patches applied in order (`patch -p1` from the package root). One line each: its kind, what it fixes, why, and its minimal case. A fault is a bug to offer upstream; a build patch changes how the package is built, not what it does. A test patch adds a switch that only a test copy sets. A host patch widens what the embedding program can ask. A design difference of the engine is not patched: sumi lists it in `blood/sumi/DIFFERENCES.md` and teaches it in the skill.
+`blood/vendor/psychoscript` is Psychoscript at 02a9545 (see its `VENDOR`) with these patches applied in order (`patch -p1` from the package root). One line each: its kind, what it fixes, why, and its minimal case. A fault is a bug to offer upstream; a build patch changes how the package is built, not what it does. A test patch adds a switch that only a test copy sets. A host patch widens what the embedding program can ask. A design difference of the engine is not patched: the skill teaches it, in `skills/sumi/references/javascript.md`.
 
 Psychoscript is an embedded scripting language, not a full engine as Node has. The yardstick for a fault is what its `interpreter-support.md` lists as supported and what its TypeScript and Rust engines do; Node is a cross-check for the language itself. Nothing is patched where upstream lists a feature as unsupported, or where its other engines differ from Node too. Two patches from before this rule go beyond that scope and are the first to consider dropping when the pin moves: all of 0008, and the `valueOf`, `Symbol.toPrimitive`, `fill` and `alloc` part of 0018.
 
@@ -51,8 +51,15 @@ its fix.
 - (fault) `Math.log1p(2)` is `1.0986122886681098`, one unit in the last place above the correctly rounded
   `1.0986122886681096`. Cases: `Math.log1p.arg0.*`.
 
-What else differs from Node is outside the yardstick and no candidate; `blood/sumi/DIFFERENCES.md` keeps it under
-"Values the engine reads wrongly".
+Three more give a wrong answer without an error and have no case yet; whether upstream lists them as supported is still to be checked.
+
+- On an array with a gap of a thousand items or more, `Object.values` and `Object.entries` return `undefined`, and `Object.assign`
+  from one copies nothing. Case: `const a = []; a[70000] = 1; Object.values(a)`.
+- Set operations in a `v` regex: `/[\p{L}--[a-z]]/v` does not match `A`, nor `/[[a-z]&&[aeiou]]/v` `a`.
+- `using` never calls `Symbol.dispose`, which does not exist.
+
+What else differs from Node is outside the yardstick and no candidate; scripts' authors read about it in
+`skills/sumi/references/javascript.md`.
 
 ## Checking a change
 

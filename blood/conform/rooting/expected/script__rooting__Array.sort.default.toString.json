@@ -1,5 +1,5 @@
 {
- "#why": "DIFFERENCES.md \"A sort without a comparator is numeric for numbers\": a sort without a comparator refuses plain objects",
+ "#why": "skills/sumi/references/javascript.md \"Refused with an error\": a sort without a comparator refuses plain objects",
  ".result.out.result": {
   "threw": "TypeError"
  }

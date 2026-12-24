@@ -1,5 +1,5 @@
 {
- "#why": "DIFFERENCES.md \"Constructs the engine refuses\"",
+ "#why": "skills/sumi/references/javascript.md \"Refused with an error\"",
  ".result.out.result": {
   "threw": "SyntaxError"
  }

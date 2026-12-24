@@ -9,6 +9,9 @@
 - **Exporting a very large PDF can fail** when sumi has to set its page boxes, date or page sizes: a file with a list or dictionary
   of more than 1,048,576 entries answers `HOST_ERROR` ("the PDF Inkscape wrote has an unexpected structure").
 
+- **The skill has a page on JavaScript**, `references/javascript.md`: what scripts cannot do or do differently from Node, what to
+  write instead, and the limits. It replaces two lists of differences from 0.4.1 that were only in the repository.
+
 ### Fixed
 
 - **A damaged recovery file no longer blocks the session.** Every command used to fail until `session.open`, `new` or `close`. Now
@@ -144,5 +147,5 @@ Commands, parameters, results and the `doc` DOM are the same as in 0.4.1 except 
 - **Watching** costs the agent less: the quiet before a picture follows the median of the agent's recent rounds and is
   at most 60 s.
 
-Every difference from 0.4.1, with the reason for it, is in [blood/sumi/DIFFERENCES.md](blood/sumi/DIFFERENCES.md) and
-[blood/svgdom/DIFFERENCES.md](blood/svgdom/DIFFERENCES.md).
+Every difference from 0.4.1, with the reason for it, is in [blood/sumi/DIFFERENCES.md](https://github.com/andresperezl/sumi/blob/v0.5.0/blood/sumi/DIFFERENCES.md) and
+[blood/svgdom/DIFFERENCES.md](https://github.com/andresperezl/sumi/blob/v0.5.0/blood/svgdom/DIFFERENCES.md).

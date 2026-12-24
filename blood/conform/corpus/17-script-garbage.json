@@ -1,7 +1,7 @@
 [
  {
   "name": "script/garbage/discarded_arrays_100k_heap_64",
-  "from": "a script that makes and drops many arrays or strings in one run: what it drops does not count toward the heap limit (DIFFERENCES.md \"The heap limit counts live data\")",
+  "from": "a script that makes and drops many arrays or strings in one run: what it drops does not count toward the heap limit (skills/sumi/references/javascript.md \"Limits and errors\")",
   "session": "g",
   "setup": [
    [
@@ -22,7 +22,7 @@
  },
  {
   "name": "script/garbage/discarded_arrays_1m_default_heap",
-  "from": "a script that makes and drops many arrays or strings in one run: what it drops does not count toward the heap limit (DIFFERENCES.md \"The heap limit counts live data\")",
+  "from": "a script that makes and drops many arrays or strings in one run: what it drops does not count toward the heap limit (skills/sumi/references/javascript.md \"Limits and errors\")",
   "session": "g",
   "setup": [
    [
@@ -42,7 +42,7 @@
  },
  {
   "name": "script/garbage/discarded_strings_200k_heap_64",
-  "from": "a script that makes and drops many arrays or strings in one run: what it drops does not count toward the heap limit (DIFFERENCES.md \"The heap limit counts live data\")",
+  "from": "a script that makes and drops many arrays or strings in one run: what it drops does not count toward the heap limit (skills/sumi/references/javascript.md \"Limits and errors\")",
   "session": "g",
   "setup": [
    [

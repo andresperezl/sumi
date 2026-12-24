@@ -5117,7 +5117,7 @@
   "kind": "trap",
   "where": "absent",
   "absent": true,
-  "note": "Psychoscript has no such built-in or hook; 0.4.1 (QuickJS) has it, and DIFFERENCES.md does not list it"
+  "note": "Psychoscript has no such built-in or hook; QuickJS has it (skills/sumi/references/javascript.md \"Missing\")"
  },
  {
   "id": "Proxy.set.trap",
@@ -5125,7 +5125,7 @@
   "kind": "trap",
   "where": "absent",
   "absent": true,
-  "note": "Psychoscript has no such built-in or hook; 0.4.1 (QuickJS) has it, and DIFFERENCES.md does not list it"
+  "note": "Psychoscript has no such built-in or hook; QuickJS has it (skills/sumi/references/javascript.md \"Missing\")"
  },
  {
   "id": "Proxy.has.trap",
@@ -5133,7 +5133,7 @@
   "kind": "trap",
   "where": "absent",
   "absent": true,
-  "note": "Psychoscript has no such built-in or hook; 0.4.1 (QuickJS) has it, and DIFFERENCES.md does not list it"
+  "note": "Psychoscript has no such built-in or hook; QuickJS has it (skills/sumi/references/javascript.md \"Missing\")"
  },
  {
   "id": "Proxy.ownKeys.trap",
@@ -5141,7 +5141,7 @@
   "kind": "trap",
   "where": "absent",
   "absent": true,
-  "note": "Psychoscript has no such built-in or hook; 0.4.1 (QuickJS) has it, and DIFFERENCES.md does not list it"
+  "note": "Psychoscript has no such built-in or hook; QuickJS has it (skills/sumi/references/javascript.md \"Missing\")"
  },
  {
   "id": "Proxy.apply.trap",
@@ -5149,7 +5149,7 @@
   "kind": "trap",
   "where": "absent",
   "absent": true,
-  "note": "Psychoscript has no such built-in or hook; 0.4.1 (QuickJS) has it, and DIFFERENCES.md does not list it"
+  "note": "Psychoscript has no such built-in or hook; QuickJS has it (skills/sumi/references/javascript.md \"Missing\")"
  },
  {
   "id": "Proxy.construct.trap",
@@ -5157,7 +5157,7 @@
   "kind": "trap",
   "where": "absent",
   "absent": true,
-  "note": "Psychoscript has no such built-in or hook; 0.4.1 (QuickJS) has it, and DIFFERENCES.md does not list it"
+  "note": "Psychoscript has no such built-in or hook; QuickJS has it (skills/sumi/references/javascript.md \"Missing\")"
  },
  {
   "id": "Proxy.deleteProperty.trap",
@@ -5165,7 +5165,7 @@
   "kind": "trap",
   "where": "absent",
   "absent": true,
-  "note": "Psychoscript has no such built-in or hook; 0.4.1 (QuickJS) has it, and DIFFERENCES.md does not list it"
+  "note": "Psychoscript has no such built-in or hook; QuickJS has it (skills/sumi/references/javascript.md \"Missing\")"
  },
  {
   "id": "Proxy.getOwnPropertyDescriptor.trap",
@@ -5173,7 +5173,7 @@
   "kind": "trap",
   "where": "absent",
   "absent": true,
-  "note": "Psychoscript has no such built-in or hook; 0.4.1 (QuickJS) has it, and DIFFERENCES.md does not list it"
+  "note": "Psychoscript has no such built-in or hook; QuickJS has it (skills/sumi/references/javascript.md \"Missing\")"
  },
  {
   "id": "Symbol.hasInstance",
@@ -5181,7 +5181,7 @@
   "kind": "hook",
   "where": "blood/vendor/psychoscript/src/vm/ops.blood:2971",
   "absent": true,
-  "note": "Psychoscript has no such built-in or hook; 0.4.1 (QuickJS) has it, and DIFFERENCES.md does not list it"
+  "note": "Psychoscript has no such built-in or hook; QuickJS has it (skills/sumi/references/javascript.md \"Missing\")"
  },
  {
   "id": "Symbol.species.Array.map",
@@ -5189,7 +5189,7 @@
   "kind": "hook",
   "where": "blood/vendor/psychoscript/src/builtin/array.blood:114",
   "absent": true,
-  "note": "Psychoscript has no such built-in or hook; 0.4.1 (QuickJS) has it, and DIFFERENCES.md does not list it"
+  "note": "Psychoscript has no such built-in or hook; QuickJS has it (skills/sumi/references/javascript.md \"Missing\")"
  },
  {
   "id": "Symbol.species.Promise.then",
@@ -5197,7 +5197,7 @@
   "kind": "hook",
   "where": "blood/vendor/psychoscript/src/vm/promise.blood:69",
   "absent": true,
-  "note": "Psychoscript has no such built-in or hook; 0.4.1 (QuickJS) has it, and DIFFERENCES.md does not list it"
+  "note": "Psychoscript has no such built-in or hook; QuickJS has it (skills/sumi/references/javascript.md \"Missing\")"
  },
  {
   "id": "Symbol.isConcatSpreadable",
@@ -5205,7 +5205,7 @@
   "kind": "hook",
   "where": "blood/vendor/psychoscript/src/builtin/array.blood:99",
   "absent": true,
-  "note": "Psychoscript has no such built-in or hook; 0.4.1 (QuickJS) has it, and DIFFERENCES.md does not list it"
+  "note": "Psychoscript has no such built-in or hook; QuickJS has it (skills/sumi/references/javascript.md \"Missing\")"
  },
  {
   "id": "Symbol.replace.String.replace",
@@ -5213,7 +5213,7 @@
   "kind": "hook",
   "where": "blood/vendor/psychoscript/src/builtin/string.blood:2046",
   "absent": true,
-  "note": "Psychoscript has no such built-in or hook; 0.4.1 (QuickJS) has it, and DIFFERENCES.md does not list it"
+  "note": "Psychoscript has no such built-in or hook; QuickJS has it (skills/sumi/references/javascript.md \"Missing\")"
  },
  {
   "id": "Symbol.replace.String.replaceAll",
@@ -5221,7 +5221,7 @@
   "kind": "hook",
   "where": "blood/vendor/psychoscript/src/builtin/string.blood:2047",
   "absent": true,
-  "note": "Psychoscript has no such built-in or hook; 0.4.1 (QuickJS) has it, and DIFFERENCES.md does not list it"
+  "note": "Psychoscript has no such built-in or hook; QuickJS has it (skills/sumi/references/javascript.md \"Missing\")"
  },
  {
   "id": "Symbol.split.String.split",
@@ -5229,7 +5229,7 @@
   "kind": "hook",
   "where": "blood/vendor/psychoscript/src/builtin/string.blood:2045",
   "absent": true,
-  "note": "Psychoscript has no such built-in or hook; 0.4.1 (QuickJS) has it, and DIFFERENCES.md does not list it"
+  "note": "Psychoscript has no such built-in or hook; QuickJS has it (skills/sumi/references/javascript.md \"Missing\")"
  },
  {
   "id": "Symbol.search.String.search",
@@ -5237,7 +5237,7 @@
   "kind": "hook",
   "where": "blood/vendor/psychoscript/src/builtin/string.blood:2050",
   "absent": true,
-  "note": "Psychoscript has no such built-in or hook; 0.4.1 (QuickJS) has it, and DIFFERENCES.md does not list it"
+  "note": "Psychoscript has no such built-in or hook; QuickJS has it (skills/sumi/references/javascript.md \"Missing\")"
  },
  {
   "id": "Symbol.match.String.match",
@@ -5245,7 +5245,7 @@
   "kind": "hook",
   "where": "blood/vendor/psychoscript/src/builtin/string.blood:2048",
   "absent": true,
-  "note": "Psychoscript has no such built-in or hook; 0.4.1 (QuickJS) has it, and DIFFERENCES.md does not list it"
+  "note": "Psychoscript has no such built-in or hook; QuickJS has it (skills/sumi/references/javascript.md \"Missing\")"
  },
  {
   "id": "Symbol.matchAll.String.matchAll",
@@ -5253,7 +5253,7 @@
   "kind": "hook",
   "where": "blood/vendor/psychoscript/src/builtin/string.blood:2049",
   "absent": true,
-  "note": "Psychoscript has no such built-in or hook; 0.4.1 (QuickJS) has it, and DIFFERENCES.md does not list it"
+  "note": "Psychoscript has no such built-in or hook; QuickJS has it (skills/sumi/references/javascript.md \"Missing\")"
  },
  {
   "id": "sumi.gimp.params.getter",

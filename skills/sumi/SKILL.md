@@ -75,19 +75,17 @@ Inside `script.run` every command is a synchronous function that returns its res
 `sumi.doc.inspect({})`, `inkscape.query({ids: ["title"]})`. `params` is the `--params` JSON. `return` a small value
 (names, counts, boxes); it becomes `result`.
 
-Build long strings with `+=` or with an array and `join`; `s = s.concat(piece)` copies all of `s` each time. No string holds more than about 16 million characters: a large SVG or base64 text
-built past that throws `RangeError: Invalid string length`, by `+=` and `join` alike, so write output that big in parts.
-For bulk work, build in the document with the `svg.*` helpers, or with strings and `join`, not millions of script
-objects: building small objects is about 1.5 times slower than in 0.4.1.
-A default `sort()` of numbers is numeric here (`[10, 9, 1].sort()` is `[1, 9, 10]`), and of plain objects a
-`TypeError`; pass a comparator when the order matters, as in any JavaScript.
-There is no `Proxy`, `WeakRef`, `FinalizationRegistry`, `SharedArrayBuffer`, `Atomics` or `eval`, and `Symbol.species`,
-`Symbol.hasInstance`, `Symbol.isConcatSpreadable`, `Symbol.unscopables` and the matcher symbols (`Symbol.match`,
-`Symbol.replace`, …) are `undefined`, so an object passed to `replace` or `split` is read as its text.
-`toLocale*String` always formats en-US in UTC and `localeCompare` ignores its options, so format dates yourself from
-`getUTC*` when the zone matters.
-`new String`/`Number`/`Boolean` throw: use the primitives (`new` works only on classes, and `Symbol()` and `Symbol.for`
-are not available).
+The engine is not Node. What goes wrong most often:
+
+- An object that contains itself is refused (`child.parent = p` beside `p.kids.push(child)`): keep ids, or a `Map`.
+- `sort()` without a comparator orders numbers by value, and refuses plain objects. Pass a comparator.
+- Dates and `toLocale*String` are en-US in UTC whatever you pass, and `localeCompare` knows only ASCII order.
+- `Proxy`, `WeakRef`, `Intl`, `Symbol()`, `eval`, timers and `#private` fields do not exist; `new` works only on classes.
+- A string holds 16,777,216 characters: write a larger SVG or base64 text in parts. Build long ones with `+=` or `join`;
+  `s = s.concat(piece)` copies all of `s` each time.
+
+`references/javascript.md` has the rest, with what to write instead. For bulk work, build in the document with the `svg.*`
+helpers rather than with millions of script objects.
 
 ```js
 inkscape.object.align({ids: ["sun", "box"], v: "vcenter"});
@@ -269,6 +267,7 @@ user and are not sandboxed (like Baku's local Blender); top-level CLI/MCP calls 
 `sumi describe <command> --full` prints parameters, result and examples; `sumi search <words>` finds a command. Load a
 reference when the task needs it:
 
+- `references/javascript.md`: what scripts cannot do or do differently, the engine's limits, script errors.
 - `references/gimp.md`: layers, selections, text, colour, filters, PDB, pixel access, recipes.
 - `references/svg.md`: the DOM and `svg.*` helpers, geometry commands, references and units, recipes.
 - `references/mcp.md`: the 16 MCP tools, attached previews, errors.

@@ -137,9 +137,9 @@ experimental. It has not been tried in OpenCode's web client. What it reads from
 ## For agents
 
 [`skills/sumi/SKILL.md`](skills/sumi/SKILL.md) is the agent skill: the loop, rollback semantics, the GIMP and SVG traps.
-`references/gimp.md`, `references/svg.md` and `references/mcp.md` go deeper. `sumi guide [topic]`, `sumi describe <command> --full` and
+`references/javascript.md`, `references/gimp.md`, `references/svg.md` and `references/mcp.md` go deeper. `sumi guide [topic]`, `sumi describe <command> --full` and
 `sumi search <words>` print the same material from the binary.
-What changed for agents since 0.4.1 is in [CHANGELOG.md](CHANGELOG.md).
+What changed for agents is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Extensions
 
@@ -205,8 +205,9 @@ python3 -I ../scripts/gen-rooting-corpus.py --check                 # the genera
 
 `scripts/normalization-test.py` checks `normalize` against Unicode's conformance file, after a change to its tables.
 
-The guide and the error list are `blood/sumi/texts/`; after editing them run `python3 blood/sumi/gen_texts.py`. Every
-difference from 0.4.1 is listed in `blood/sumi/DIFFERENCES.md` and `blood/svgdom/DIFFERENCES.md`. Try things by hand with a temporary `SUMI_RUNTIME_DIR`, and end with
+The guide and the error list are `blood/sumi/texts/`; after editing them run `python3 blood/sumi/gen_texts.py`. What `doc` refuses
+or does differently is `blood/svgdom/texts.json`; after editing it run `python3 blood/svgdom/gen_texts.py`. What scripts can and
+cannot do is in `skills/sumi/references/javascript.md`. Try things by hand with a temporary `SUMI_RUNTIME_DIR`, and end with
 `sumi session.stop_all`. [DESIGN.md](DESIGN.md) is the design.
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org): `fix(inkscape): open without a locale
