@@ -16,6 +16,9 @@
   the saved or blank one, and work goes on. An intact file that GIMP or Inkscape cannot load, for example for lack of memory, is still kept
   and tried again, and the error now says so, with what the program answered and how to go on without it.
 - **Damage in the middle of a recovery file is noticed.** GIMP loaded such a file with layers missing and nothing was said.
+- **A full disk no longer costs the whole session after a crash.** When the last rounds GIMP had written could not be taken over, that file
+  was deleted and the document went back to the saved or blank one. Now it goes back to the last checkpoint, and the answer names the
+  kept file with the missing rounds.
 - **`structuredClone` copies arrays with large gaps.** An array written far past its end (`a[70000] = 1`) or made with
   `new Array(n)` for more than 65,536 elements came out empty, without an error; the copy now has its length, gaps and values.
   Named properties of an array, such as `index` and `groups` of a `match` result, are copied too.

@@ -59,7 +59,8 @@ exact parameters and results; this guide gives the model and the traps.
   before the round, and the next command runs. Do not send the same call again, it would meet the same bug: do the work
   another way. Every round answered before it is kept: Inkscape's document is written before each answer, and GIMP writes its last round when
   the daemon dies. Only when GIMP is gone too, or busy with one step for longer than 5 s, can its last rounds be lost;
-  `details.lost_rounds` counts them, and the next command says so before anything runs. Over MCP a fault in the call's own process
+  `details.lost_rounds` counts them, and the next command says so before anything runs. If GIMP did write them but the disk is too full for sumi to
+  take the file over, the answer names it (`details.unrestored`): `session.open` can read it. Over MCP a fault in the call's own process
   costs that call alone.
 - sumi never goes on silently with a document older than its last answer left. Whatever died in between (GIMP while idle,
   sumi's own daemon), the next command does not run but returns `HOST_CRASHED` with `details.executed: false` and

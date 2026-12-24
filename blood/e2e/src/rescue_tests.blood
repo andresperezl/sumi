@@ -335,3 +335,65 @@ fn cut_to(path: str, percent: u64) needs { std.sys.Fs } fails { Stop } {
     for i in 0..all.len() * percent / 100 { part.push(all[i]) }
     std.sys.Fs.write(path, part) catch { std.sys.IoError { .. } => fail stop("cannot write ${path}") }
 }
+
+/// GIMP wrote the last rounds when the daemon died, and the next daemon cannot take the file over, as on a full disk: the
+/// file beside it or the manifest cannot be written. The checkpoint is used, what GIMP wrote is kept and named, and
+/// neither a later round nor another death touches it or brings it back.
+@tag("e2e")
+test "a_rescue_file_that_cannot_be_taken_over_is_kept_and_named" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    for what in ["side", "manifest"] {
+        let s: str = "full-${what}"
+        let dir: str = "${env.rt_path()}/sessions/${s}"
+        small_doc(env, s, "gimp")?
+        round(env, s, "gimp", "é-one")?
+        wait_checkpointed(env, s)
+        let rescue: str = die_before_a_checkpoint(env, s, "é-two")?
+        let held: Vec<u8> = read_bytes(rescue)
+        // A directory in its place makes every write of that file fail.
+        let block: str = if what == "side" { "${rescue}.meta.json" } else { "${dir}/manifest.json.tmp" }
+        mkdirs(block)?
+        let o: Out = env.cmd(s, "doc.inspect", "{}")?
+        let hint: str = str_at(o.err()?, "fix_hint")
+        let kept: Vec<std.json.Value> = items_at(o.err()?, "details/unrestored")
+        let file: str = if kept.len() == 1 { kept[0].as_str() ?? "" } else { "" }
+        check(read_bytes(file) == held && hint.contains(file) && hint.contains("could not take that file over"), "${s}: kept and named: ${first_chars(o.stdout, 1500)}")
+        let lost: u64 = at_path(o.err()?, "details/lost_rounds").as_u64() ?? 0
+        check(lost > 0 && at_path(o.err()?, "details/recovered_round").as_u64() == .Some(1), "${s}: back at the checkpoint, the rest counted: ${first_chars(o.stdout, 900)}")
+        nothing_lost(env, s, ["é-one"], ["é-two"], "${s}: goes on from the checkpoint")?
+        round(env, s, "gimp", "é-three")?
+        // Another death while the disk is still full, and one after it has room again.
+        if what == "manifest" {
+            kill_session(env, s, true)?
+            let _o: Out = env.cmd(s, "doc.inspect", "{}")?
+            check(session_files(env, s, "unrestored").len() == 1 && read_bytes(file) == held, "${s}: nothing else is set aside")
+            nothing_lost(env, s, ["é-one"], ["é-two"], "${s}: after a death on the full disk")?
+        }
+        // An empty one beside the file goes with the file's other leftovers.
+        if exists(block) { let _r = sh("rmdir '${block}'")? }
+        round(env, s, "gimp", "é-four")?
+        wait_checkpointed(env, s)
+        let _p: str = die_before_a_checkpoint(env, s, "é-five")?
+        nothing_lost(env, s, ["é-one", "é-four", "é-five"], ["é-two"], "${s}: the next death goes by the new rounds")?
+        check(session_files(env, s, "unrestored").len() == 1 && read_bytes(file) == held, "${s}: the kept file is as it was")
+        let _c = env.ok(s, "session.close", "{}")?
+        let _w = env.ok(s, "session.open", "{\"path\": ${q(file)}}")?
+        nothing_lost(env, s, ["é-one", "é-two"], [], "${s}: the kept file holds what was missing")?
+        let _d = env.ok(s, "session.close", "{}")?
+    }
+} }
+
+/// Rounds named `name` land and the daemon is killed before a checkpoint holds them, so GIMP writes its file, which this returns.
+fn die_before_a_checkpoint(env: Env, s: str, name: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.test.Asserts } fails { Stop } {
+    let daemon: u64 = pid_of_daemon(env, s)
+    round(env, s, "gimp", name)?
+    kill9_wait(daemon)?
+    let until: u64 = now_ms() + 30_000
+    let base: str = "rescue-${daemon}."
+    while now_ms() < until {
+        for f in session_files(env, s, base) { if f.ends_with(".xcf") && !f.contains(".part.") { return if f.starts_with("/") { f.clone() } else { "${env.rt_path()}/sessions/${s}/${f}" } } }
+        sleep_ms(5)
+    }
+    fail stop("${s}: GIMP wrote no file after its daemon died")
+}

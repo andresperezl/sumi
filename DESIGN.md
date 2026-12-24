@@ -470,7 +470,9 @@ stops an agent from installing by habit, not one determined to.
   `_shutdown`, the bridge writes the image or snapshot that holds the manifest's `rev`, if the checkpoint is older, to
   `rescue-PID.part.xcf` and renames it to `rescue-PID.REV.xcf`: a file with that name is whole. The dead daemon's caller and the next daemon
   wait while GIMP holds the lock on `rescue-PID.lock`: at most 5 s for it to begin and 60 s to finish. The daemon then puts
-  the file in the checkpoint's place. A GIMP that is gone holds no lock and costs no wait; the checkpoint and its count remain.
+  the file in the checkpoint's place. When that fails, as on a full disk (the side file or the manifest cannot be written), nothing is put in
+  place: the file is renamed to `unrestored-N`, which no later start takes over, sweeps or overwrites, the checkpoint is loaded, and the notice counts
+  the rounds against it and names the file and the reason. If even the rename fails, the file keeps its name and is not swept. A GIMP that is gone holds no lock and costs no wait; the checkpoint and its count remain.
 - What a power cut leaves empty or cut short is said once and never passes for whole: an unreadable manifest leaves the session without a
   document, and a damaged checkpoint is not loaded.
 - **Damaged or only unlucky.** The manifest holds the length and CRC-32 of the finished checkpoint (`checkpoint_bytes`, `checkpoint_crc`),

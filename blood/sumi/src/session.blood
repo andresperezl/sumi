@@ -1218,13 +1218,18 @@ pub fn Session.init_from_manifest(mut s: Session) needs { std.os.Libc, std.sys.C
     for f in journal_recover(s.session_dir, m.done) { s.log("put back ${f}") }
     sweep_scratch(s.layout.scratch_dir(s.name), m.last_used_unix_ms, now_ms())
     m.await_rescue()
-    if s.adopt_rescue(m) is .Some(n) { m = n }
+    let stranded: Option<(str, str)> = .None
+    match s.adopt_rescue(m) {
+        .Ok(.Some(n)) => { m = n },
+        .Ok(.None) => {},
+        .Err(e) => { stranded = .Some(e.clone()) },
+    }
     // One that was cut short too: `bring_back` sets it aside.
-    let ckpt: Option<Checkpoint> = match m.checkpoint_now() { .Some(c) => .Some(c), .None => m.cut_checkpoint() }
+    let ckpt: Option<Checkpoint> = m.checkpoint_file()
     let aside: Vec<str> = s.keep_unknown_checkpoints(ckpt)
     let es: Vec<std.sys.DirEntry> = std.sys.Fs.list(s.session_dir) catch { std.sys.IoError { .. } => [] }
     for e in es {
-        if e.name.starts_with(".goutputstream-") || e.name.starts_with("checkpoint-new") || e.name.starts_with("rescue-") { remove_quiet("${s.session_dir}/${e.name}") }
+        if e.name.starts_with(".goutputstream-") || e.name.starts_with("checkpoint-new") || rescue_scratch(e.name, m.pid, stranded) { remove_quiet("${s.session_dir}/${e.name}") }
     }
     let kind: str = match m.backend { .Some(k) => if m.document || ckpt is .Some(_) { k } else { "" }, .None => "" }
     if kind.len() == 0 {
@@ -1280,7 +1285,7 @@ pub fn Session.init_from_manifest(mut s: Session) needs { std.os.Libc, std.sys.C
         },
     }
     let damaged: Option<(str, str)> = std.mem.replace(mut s.damaged, .None)
-    if loss.any() || snapshots > 0 || back is .None || damaged is .Some(_) {
+    if loss.any() || snapshots > 0 || back is .None || damaged is .Some(_) || stranded is .Some(_) {
         let state: str = s.where_things_stand(back, kept, why, loss, snapshots)
         let before: Option<SumiError> = std.mem.replace(mut s.notice, .None)
         let earlier_lost: u64 = match before { .Some(b) => jget_u64(b.details, "lost_rounds") ?? 0, .None => 0 }
@@ -1292,10 +1297,12 @@ pub fn Session.init_from_manifest(mut s: Session) needs { std.os.Libc, std.sys.C
         if kept is .Some(c) { n = n.detail("checkpoint", jstr(c.path)) }
         let earlier: str = match before { .Some(b) => " Before that: ${b.message}", .None => "" }
         let about: str = match damaged { .Some(a) => " ${a.0}", .None => "" }
-        if damaged is .Some(a) {
-            aside.push(a.1.clone())
-            n = n.detail("unrestored", jstrs(aside))
+        if damaged is .Some(a) { aside.push(a.1.clone()) }
+        if stranded is .Some(x) {
+            aside.push(x.0.clone())
+            about = "${about} GIMP had written the document as of round ${m.round} when the daemon died, but sumi could not take that file over (${x.1}). It is kept: ${x.0}. session.open can read it there."
         }
+        if aside.len() > 0 { n = n.detail("unrestored", jstrs(aside)) }
         n = n.hint("${state}${about}${earlier}")
         let from: u64 = match (back, kept) { (.Some(src), _) => sat_sub(src.at().1, earlier_lost), (.None, .Some(c)) => sat_sub(c.rev, earlier_lost), _ => 0 }
         s.owe_loss(from, m.rev, n)
@@ -1310,33 +1317,49 @@ pub fn Session.init_from_manifest(mut s: Session) needs { std.os.Libc, std.sys.C
     let _w: Result<(), SumiError> = s.write_manifest("running")
 }
 
-/// What a dead daemon's GIMP wrote becomes the checkpoint, announced like any other.
-priv fn Session.adopt_rescue(mut s: Session, m: Manifest) -> Option<Manifest> needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
-    let .Some(from) = m.rescued() else { return .None }
+/// Whether a file is a leftover of a GIMP that wrote its last round. A whole one that could not be taken over is not: that
+/// is `stranded`, or belongs to a daemon before the one of `pid` and could not even be renamed then.
+priv fn rescue_scratch(name: str, pid: Option<u64>, stranded: Option<(str, str)>) -> bool {
+    if !name.starts_with("rescue-") { return false }
+    if stranded is .Some(x) { if file_name(x.0) == name { return false } }
+    let whole: bool = name.ends_with(".xcf") && !name.ends_with(".part.xcf")
+    !whole || match pid { .Some(p) => name.starts_with("rescue-${p}."), .None => false }
+}
+
+/// What a dead daemon's GIMP wrote becomes the checkpoint, announced like any other. When that fails, as on a full disk,
+/// the file is kept as `unrestored-N`, where no later start takes it for newer than it is: its path, and why.
+priv fn Session.adopt_rescue(mut s: Session, m: Manifest) -> Result<Option<Manifest>, (str, str)> needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    let .Some(from) = m.rescued() else { return .Ok(.None) }
     let log: str = read_text("${s.session_dir}/gimp.log") ?? ""
     let runs: Vec<str> = std.text.split(log, "--- sumi: starting")
     let last: str = runs.pop() ?? ""
     if log_tells_lost_pixels(last) {
         s.log("the last round GIMP wrote lacks pixels it could not swap")
         remove_quiet(from)
-        return .None
+        return .Ok(.None)
     }
     let fin: str = s.layout.checkpoint_path(s.name, "gimp")
     let meta = std.json.object()
     meta.push("doc_path", jopt_str(m.doc_path))
     let n: Manifest = Manifest { checkpoint: .Some(fin.clone()), next: .Some(NextCheckpoint { stamp: file_id(from), round: m.round, rev: m.rev, dirty: m.dirty, bytes: file_bytes(from), crc: file_crc(from) }), ..m.holding(m.checkpoint_file()) }
-    let done: Result<(), std.sys.IoError> = try {
-        write_quick(meta_path(from), std.bytes.of_str(meta.finish().encode()))?
-        if n.write_atomic(s.layout.manifest_path(s.name)) is .Err(e) { s.log("writing manifest: ${e.message}") }
-        std.sys.Fs.rename(meta_path(from), meta_path(fin))?
-        std.sys.Fs.rename(from, fin)?
-    }
-    if done is .Err(e) {
-        s.log("the last round GIMP wrote stays unused: ${io_kind_text(e.kind)}")
-        return .None
+    if s.take_over(from, fin, n, meta.finish().encode()) is .Err(e) {
+        remove_quiet(meta_path(from))
+        let to: str = s.layout.unrestored_path(s.name, from)
+        let kept: str = if try { std.sys.Fs.rename(from, to)?; true } catch { std.sys.IoError { .. } => false } { to } else { from }
+        s.log("the last round GIMP wrote is not used, and kept as ${kept}: ${e.message}")
+        return .Err((kept, e.message.clone()))
     }
     s.log("GIMP wrote round ${m.round} after its daemon died")
-    .Some(n)
+    .Ok(.Some(n))
+}
+
+/// Unannounced it is not put in place: after another death it would pass for a damaged checkpoint.
+priv fn Session.take_over(s: Session, from: str, fin: str, n: Manifest, meta: str) -> Result<(), SumiError> needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    write_quick(meta_path(from), std.bytes.of_str(meta)) catch { std.sys.IoError { kind, path } => return .Err(io_error(kind, path)) }
+    n.write_atomic(s.layout.manifest_path(s.name))?
+    std.sys.Fs.rename(meta_path(from), meta_path(fin)) catch { std.sys.IoError { kind, path } => return .Err(io_error(kind, path)) }
+    std.sys.Fs.rename(from, fin) catch { std.sys.IoError { kind, path } => return .Err(io_error(kind, path)) }
+    .Ok(())
 }
 
 pub fn Session.keep_unknown_checkpoints(mut s: Session, known: Option<Checkpoint>) -> Vec<str> needs { std.sys.Fs, std.sys.Clock } {

@@ -491,13 +491,6 @@ pub fn Manifest.checkpoint_now(m: Manifest) -> Option<Checkpoint> needs { std.sy
     .Some(c)
 }
 
-/// The checkpoint when its file is not as long as it was written, as a power cut can leave it. GIMP would load the
-/// layers that are whole and say nothing of the others.
-pub fn Manifest.cut_checkpoint(m: Manifest) -> Option<Checkpoint> needs { std.sys.Fs } {
-    if m.checkpoint_file() is .Some(c) { if c.bytes is .Some(n) { if file_bytes(c.path) != .Some(n) { return .Some(c) } } }
-    .None
-}
-
 /// `m` with `c` as the checkpoint that is on disk.
 pub fn Manifest.holding(m: Manifest, c: Option<Checkpoint>) -> Manifest {
     let .Some(x) = c else {
@@ -506,6 +499,7 @@ pub fn Manifest.holding(m: Manifest, c: Option<Checkpoint>) -> Manifest {
     Manifest { checkpoint: .Some(x.path.clone()), checkpoint_round: .Some(x.round), checkpoint_dirty: .Some(x.dirty), checkpoint_rev: x.rev, checkpoint_bytes: x.bytes, checkpoint_crc: x.crc, ..m.clone() }
 }
 
+/// The checkpoint, whatever has become of its file since.
 pub fn Manifest.checkpoint_file(m: Manifest) -> Option<Checkpoint> needs { std.sys.Fs } {
     let .Some(path) = m.checkpoint else { return .None }
     if !is_file(path) { return .None }
