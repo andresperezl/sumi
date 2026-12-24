@@ -14,6 +14,13 @@
   `Array.fromAsync` collects async generators and async iterables (it gave `[]`); `Buffer.from`, `fill` and `alloc`
   read objects as Node does, with its `TypeError` for one that holds no bytes.
 - `for await` and `yield*` over a sync generator that does a lot of work no longer give `undefined` for its values.
+- **A fault inside sumi costs the round, the undo history and the named snapshots, not the session.** The call answers `INTERNAL_ERROR` with
+  what went wrong (`details.fault`, `details.at`), files and document are as before the round, and the next call runs. Rounds answered
+  before it are kept, on large GIMP documents too, unless GIMP is gone or stuck as well; then `details.lost_rounds` counts them. Over MCP each tool
+  call runs in a process of its own, so a fault there costs that call only.
+- An undone round no longer comes back after a crash, and is not counted as lost. Rounds are faster: sumi's records are forced to disk once
+  the session is quiet, and every 10 s while it is not, instead of in every round.
+- A GIMP checkpoint that a power cut left cut short no longer comes back with layers missing and nothing said.
 
 ## 0.5.0
 

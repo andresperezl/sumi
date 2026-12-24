@@ -1,7 +1,7 @@
 # Writes src/bridge_data.blood from bridge/sumi_bridge: run from anywhere after editing the bridge.
 import os
 here = os.path.dirname(os.path.abspath(__file__))
-names = ['__init__', 'server', 'util', 'ops_doc', 'ops_image', 'ops_layer', 'ops_text', 'ops_select', 'ops_path',
+names = ['__init__', 'server', 'rescue', 'util', 'ops_doc', 'ops_image', 'ops_layer', 'ops_text', 'ops_select', 'ops_path',
          'ops_draw', 'ops_filter', 'ops_color', 'ops_pixels', 'ops_pdb']
 files = [f'sumi_bridge/{n}.py' for n in names]
 have = sorted(f for f in os.listdir(os.path.join(here, 'bridge', 'sumi_bridge')) if f.endswith('.py'))

@@ -249,7 +249,7 @@ priv fn left_answer(path: str, id: Option<str>) -> Option<SumiError> needs { std
 }
 
 /// A daemon that leaves by itself records that first.
-priv fn daemon_died(rt: Layout, session: str, req: Request) -> Option<SumiError> needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
+priv fn daemon_died(rt: Layout, session: str, req: Request) -> Option<SumiError> needs { std.sys.Fs, std.sys.Clock, std.os.Libc, CSys, std.sys.ProcSys } {
     let path: str = rt.manifest_path(session)
     let gone: bool = false
     for i in 0..40 {
@@ -262,6 +262,24 @@ priv fn daemon_died(rt: Layout, session: str, req: Request) -> Option<SumiError>
     }
     let m: Manifest = match read_manifest(path) { .Ok(m) => m, .Err(_) => return .None }
     if !gone || m.state != "running" { return .None }
+    m.await_rescue()
+    // The next daemon would do this; the caller looks at its files first.
+    let dir: str = rt.session_dir(session)
+    let gone_snapshots: u64 = 0
+    for n in m.named { if n.file is .None { gone_snapshots += 1 } }
+    if journal_pending(dir) || gone_snapshots > 0 {
+        if try_lock_file(rt.lock_path(session)) is .Some(fd) {
+            let _back: Vec<str> = journal_recover(dir, m.done)
+            // This answer says that they are gone, so the next command has nothing to tell.
+            if gone_snapshots > 0 && !m.untold_loss().any() {
+                let kept: Vec<KeptSnapshot> = []
+                for n in m.named { if n.file is .Some(_) { kept.push(n.clone()) } }
+                let _w: Result<(), SumiError> = Manifest { named: kept, ..m.clone() }.write_atomic(path)
+            }
+            unlock_file(fd)
+        }
+    }
+    let history: str = if gone_snapshots == 0 { "Its undo history is gone." } else { "Its undo history and ${gone_snapshots} named snapshot(s) are gone." }
     let cmd: str = req.cmd
     let carried_out: bool = match (req.id, m.done) {
         (.Some(id), .Some(d)) => match (try d.rfind("@")).ok() {
@@ -272,25 +290,40 @@ priv fn daemon_died(rt: Layout, session: str, req: Request) -> Option<SumiError>
     }
     let outcome: str = if carried_out { "was killed right after it had carried out" } else { "was killed while running" }
     let what: str = if carried_out { "its result is lost, what it did is not" } else { "it did not take effect" }
-    let lost: u64 = m.untold_loss()
+    let loss: Loss = m.untold_loss()
+    let lost: u64 = loss.rounds
     let next: str = if !m.document {
         "The session has no document: go on with session.new or session.open."
     } else if lost > 0 {
-        "Of the work before that, ${lost} round(s) were not on disk yet and are lost: the next command will not run but say what the document holds now."
+        "Of the work before that, ${lost} round(s) were not on disk yet and are lost: the next command will not run but say what the document holds now. ${history}"
+    } else if loss.undone > 0 {
+        "The undo of ${loss.undone} round(s) was not on disk yet: the next command will not run but say what the document holds now. ${history}"
     } else {
-        "Every round before that is safe: the next command brings the document back, without its undo history."
+        "Every round before that is safe, and the next command brings the document back. ${history}"
     }
     // A daemon that ended the round itself (a guard stop or a deadline the script did not hear) left its answer.
     if left_answer(rt.ended_path(session), req.id) is .Some(e) {
         let told: SumiError = e.detail("executed", jbool(carried_out)).detail("recovered", jbool(false)).detail("lost_rounds", ju(lost))
-        return .Some(if lost > 0 || !m.document { told.hint("${told.fix_hint ?? ""} ${next}") } else { told })
+        return .Some(if loss.any() || !m.document { told.hint("${told.fix_hint ?? ""} ${next}") } else { told })
+    }
+    let log: str = read_text(rt.log_path(session)) ?? ""
+    let from: u64 = match m.pid { .Some(p) => log.rfind("daemon starting (pid ${p})") catch { _ => log.len() }, .None => log.len() }
+    if fault_in(log[from..log.len()]) is .Some(f) {
+        let e: SumiError = f.error(cmd, what)
+        return .Some(e.detail("executed", jbool(carried_out)).detail("recovered", jbool(false))
+            .detail("lost_rounds", ju(lost)).detail("lost_snapshots", ju(gone_snapshots)).hint("${e.fix_hint ?? ""} ${next}"))
     }
     .Some(e_host_crashed("sumi's daemon for session '${session}' ${outcome} ${cmd}; ${what}")
         .detail("reason", jstr("daemon"))
         .detail("executed", jbool(carried_out))
         .detail("recovered", jbool(false))
-        .detail("lost_rounds", ju(lost))
+        .detail("lost_rounds", ju(lost)).detail("lost_snapshots", ju(gone_snapshots))
         .hint(next))
+}
+
+/// Whether the daemon of `session` finished the request `id`; it writes that down before it answers.
+pub fn carried_out(rt: Layout, session: str, id: str) -> bool needs { std.sys.Fs } {
+    match read_manifest_of(rt, session) { .Some(m) => match m.done { .Some(d) => d.starts_with("${id}@"), .None => false }, .None => false }
 }
 
 /// What the caller says about whom it acts for: few labels, short ones, none of MCP's own; sorted by name.
@@ -398,6 +431,7 @@ priv fn discard_locked(rt: Layout, session: str, closed: std.json.Value) -> Resu
     m.saved = .None
     m.created_as = .None
     m.write_atomic(rt.manifest_path(session))?
+    force_to_disk(rt.session_dir(session), [rt.manifest_path(session)])
     // Only once nothing refers to them any more.
     if checkpoint is .Some(c) {
         remove_quiet("${c}.meta.json")
@@ -413,7 +447,7 @@ priv fn died_with_document(rt: Layout, session: str) -> bool needs { std.sys.Fs 
 }
 
 priv fn has_news(rt: Layout, session: str) -> bool needs { std.sys.Fs } {
-    match read_manifest_of(rt, session) { .Some(m) => m.notice is .Some(_) || m.untold_loss() > 0, .None => true }
+    match read_manifest_of(rt, session) { .Some(m) => m.notice is .Some(_) || m.untold_loss().any(), .None => true }
 }
 
 /// Start a daemon (one at a time per session: `spawn.lock` serializes clients) and connect to it.
@@ -433,7 +467,12 @@ pub fn sweep_dead_sessions(rt: Layout, ce: ClientEnv) needs { std.sys.Fs, std.sy
         let journal: bool = journal_pending(dir)
         if filled || journal {
             if try_lock_file(rt.lock_path(name)) is .Some(fd) {
-                std.sys.Fs.remove_tree(tmp) catch { std.sys.IoError { .. } => {} }
+                // Its GIMP may still be writing the last round.
+                let busy: bool = match read_manifest(rt.manifest_path(name)) {
+                    .Ok(m) => match m.pid { .Some(p) => is_file("${dir}/rescue-${p}.lock") && !lock_free_now("${dir}/rescue-${p}.lock"), .None => false },
+                    .Err(_) => false,
+                }
+                if !busy { std.sys.Fs.remove_tree(tmp) catch { std.sys.IoError { .. } => {} } }
                 if journal {
                     let done: Option<str> = match read_manifest(rt.manifest_path(name)) { .Ok(m) => m.done.clone(), .Err(_) => .None }
                     let _back: Vec<str> = journal_recover(dir, done)

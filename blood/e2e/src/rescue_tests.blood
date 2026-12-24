@@ -1,0 +1,138 @@
+namespace e2e
+
+// sumi's daemon is killed, as a trap or the kernel would end it, at moments when an answered round was in no checkpoint.
+// Every round and undo that was answered is there afterwards, or the count of what is missing is right.
+
+/// Rounds on a document whose checkpoint takes over a quarter of a second are not written before the next one.
+fn large_gimp(env: Env, s: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.test.Asserts } fails { Stop } {
+    let png: str = env.path("größe.png")
+    noise_png(png, 4000, 4000, 3, false)?
+    let _o = env.ok(s, "session.open", "{\"path\": ${q(png)}}")?
+    for _ in 0..5 { let _d = env.ok(s, "gimp.layer.duplicate", "{\"layer\": ${q(str_at(items_at(env.ok(s, "doc.inspect", "{}")?, "layers")[0], "name"))}}")? }
+}
+
+fn small_doc(env: Env, s: str, backend: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.test.Asserts } fails { Stop } {
+    let _n = env.ok(s, "session.new", "{\"backend\": ${q(backend)}, \"width\": 64, \"height\": 64}")?
+}
+
+fn round(env: Env, s: str, backend: str, name: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.test.Asserts } fails { Stop } {
+    let code: str = if name == "kept-busy" { "gimp.layer.new({name: 'kept-busy', fill: '#808080'}); gimp.filter.apply({layer: 'kept-busy', op: 'gegl:noise-rgb'});" } else { layer(backend, name) }
+    let _r = env.script_ok(s, "${code} return 1", "")?
+}
+
+fn session_files(env: Env, s: str, start: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for n in list_names("${env.rt_path()}/sessions/${s}") { if n.starts_with(start) { out.push(n.clone()) } }
+    out
+}
+
+/// The next command runs, nothing is said to be missing, and the document holds `there` and none of `gone`.
+fn nothing_lost(env: Env, s: str, there: Vec<str>, gone: Vec<str>, what: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.test.Asserts } fails { Stop } {
+    let o: Out = env.cmd(s, "doc.inspect", "{}")?
+    check(o.ok(), "${what}: the next command runs: ${first_chars(o.stdout, 500)}")
+    let doc: str = o.json.encode()
+    for n in there { check(doc.contains(n), "${what}: ${n} is there: ${first_chars(doc, 600)}") }
+    for n in gone { check(!doc.contains(n), "${what}: ${n} is not there: ${first_chars(doc, 600)}") }
+}
+
+@tag("e2e")
+test "a_killed_daemon_costs_no_answered_round_and_no_undo" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    for c in [("ink", "inkscape"), ("small", "gimp"), ("large", "gimp")] {
+        let (s, b): (str, str) = c
+        if s == "large" { large_gimp(env, s)? } else { small_doc(env, s, b)? }
+        round(env, s, b, "é-one")?
+        round(env, s, b, "é-two")?
+        kill9(pid_of_daemon(env, s))?
+        nothing_lost(env, s, ["é-one", "é-two"], [], "${s}: killed after an answer")?
+        round(env, s, b, "é-three")?
+        // Now the checkpoint holds it.
+        sleep_ms(4000)
+        let _u = env.ok(s, "snapshot.undo", "{}")?
+        kill9(pid_of_daemon(env, s))?
+        nothing_lost(env, s, ["é-one", "é-two"], ["é-three"], "${s}: killed after an undo")?
+        let _c = env.ok(s, "session.close", "{}")?
+        check(session_files(env, s, "rescue").len() == 0 && session_files(env, s, "checkpoint").len() == 0, "${s}: closing leaves no file of these behind")
+    }
+} }
+
+/// When GIMP cannot write the last rounds, they are counted.
+@tag("e2e")
+test "a_gimp_that_is_gone_or_busy_or_dies_writing_costs_counted_rounds" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let s: str = "verloren"
+    large_gimp(env, s)?
+    // Each case: the last checkpoint is up to date, then two rounds it does not hold.
+    for how in ["gone", "writing", "busy"] {
+        round(env, s, "gimp", "kept-${how}")?
+        sleep_ms(5000)
+        round(env, s, "gimp", "one-${how}")?
+        round(env, s, "gimp", "two-${how}")?
+        let info = env.ok(s, "session.info", "{}")?
+        let (daemon, gimp): (u64, u64) = (u64_at(info, "daemon_pid"), u64_at(info, "host/pid"))
+        let h: Hub = Hub.new()
+        if how == "busy" {
+            // One step that takes GIMP longer than anybody waits for it to begin.
+            let k: u64 = h.open(env, s)?
+            let _r = h.send(k, "gimp.filter.apply", "{\"layer\": \"kept-busy\", \"op\": \"gegl:bilateral-filter\", \"props\": {\"blur-radius\": 60}}")?
+            sleep_ms(1500)
+        }
+        if how == "gone" { kill9(gimp)? }
+        kill9(daemon)?
+        if how == "writing" {
+            let until: u64 = now_ms() + 5000
+            while now_ms() < until && session_files(env, s, "rescue-${daemon}.part").len() == 0 { sleep_ms(1) }
+            check(session_files(env, s, "rescue-${daemon}.part").len() == 1, "GIMP was at writing its file")
+            kill9(gimp)?
+        }
+        let o: Out = env.cmd(s, "doc.inspect", "{}")?
+        h.close_all()
+        check(!o.ok() && at_path(o.json, "error/details/lost_rounds").as_u64() == .Some(2), "${how}: both rounds are counted: ${first_chars(o.stdout, 600)}")
+        check(o.ms < 12000, "${how}: told after ${o.ms} ms")
+        nothing_lost(env, s, ["kept-${how}"], ["one-${how}", "two-${how}"], how)?
+        check(wait_dead(gimp, 90000), "${how}: the old GIMP is gone")
+        nothing_lost(env, s, ["kept-${how}"], ["one-${how}", "two-${how}"], "${how}, later")?
+    }
+} }
+
+/// What a power cut can leave: the record or the checkpoint empty or cut short. The next command says so once and names
+/// the file it kept, no part of a document passes for the whole, and the session can be used again.
+@tag("e2e")
+test "a_record_or_checkpoint_cut_short_is_told_and_never_taken_for_whole" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    for b in ["inkscape", "gimp"] { for what in ["manifest", "checkpoint"] { for part in [0u64, 50, 95] {
+        let s: str = "${b}-${what}-${part}"
+        small_doc(env, s, b)?
+        for n in ["é-one", "é-two", "é-three"] { round(env, s, b, n)? }
+        sleep_ms(3000)
+        let info = env.ok(s, "session.info", "{}")?
+        // GIMP first: it is not to write anything now.
+        if b == "gimp" { kill9(u64_at(info, "host/pid"))? }
+        kill9(u64_at(info, "daemon_pid"))?
+        let f: str = "${env.rt_path()}/sessions/${s}/${if what == "manifest" { "manifest.json" } else if b == "gimp" { "checkpoint.xcf" } else { "checkpoint.svg" }}"
+        cut_to(f, part)?
+        let o: Out = env.cmd(s, "doc.inspect", "{}")?
+        check(o.err_code()? == "HOST_CRASHED" && !bool_at(o.err()?, "details/executed"), "${s}: told first: ${first_chars(o.stdout, 700)}")
+        let kept: Vec<std.json.Value> = items_at(o.err()?, "details/unrestored")
+        check(kept.len() == 1 && exists(kept[0].as_str() ?? ""), "${s}: the file is kept and named: ${first_chars(o.stdout, 900)}")
+        check(what == "manifest" || str_at(o.err()?, "fix_hint").contains("was cut short") && at_path(o.err()?, "details/lost_rounds").as_u64() == .Some(3), "${s}: says why, and what is lost: ${first_chars(o.stdout, 900)}")
+        let next: Out = env.cmd(s, "doc.inspect", "{}")?
+        check(next.ok() || next.err_code()? == "INVALID_STATE", "${s}: told once: ${first_chars(next.stdout, 500)}")
+        check(!next.stdout.contains("é-"), "${s}: no part of the document passes for it: ${first_chars(next.stdout, 500)}")
+        small_doc(env, s, b)?
+        round(env, s, b, "é-new")?
+        nothing_lost(env, s, ["é-new"], ["é-one"], s)?
+        let _c = env.ok(s, "session.close", "{}")?
+    } } }
+} }
+
+/// Leave the first `percent` of a file.
+fn cut_to(path: str, percent: u64) needs { std.sys.Fs } fails { Stop } {
+    let all: Vec<u8> = read_bytes(path)
+    let part: Vec<u8> = []
+    for i in 0..all.len() * percent / 100 { part.push(all[i]) }
+    std.sys.Fs.write(path, part) catch { std.sys.IoError { .. } => fail stop("cannot write ${path}") }
+}

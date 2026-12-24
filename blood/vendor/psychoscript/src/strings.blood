@@ -680,6 +680,7 @@ priv fn str_concat_sole(mut tbl: StrTable, a: u32, b: u32) -> u32 {
 }
 
 priv fn str_concat(mut tbl: StrTable, a: u32, b: u32) -> u32 {
+    if TRAP_SWITCH { trap_if_asked("script", str_get_utf8(tbl, b)) }
     if b == ATOM_EMPTY && str_entry_ok(tbl, a) { return a }
     if a == ATOM_EMPTY && str_entry_ok(tbl, b) { return b }
     // The shape a builder loop hits most: `a` is the tail of its own grow buffer and `b` is one

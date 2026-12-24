@@ -2,6 +2,8 @@ namespace sumi
 
 priv const CHECKPOINT_IDLE_MS: u64 = 2000
 priv const CHECKPOINT_BUSY_MS: u64 = 2000
+/// Records of a session that never gets quiet are forced to disk this often.
+priv const FORCE_BUSY_MS: u64 = 10000
 priv const CHECKPOINT_CHEAP_MS: u64 = 250
 priv const IDLE_WITHOUT_DOC_MS: u64 = 60000
 priv const CHECKPOINT_RETRY_MS: u64 = 15000
@@ -136,7 +138,12 @@ pub struct Session {
     pub unrestored: bool = false
     pub set_aside: Option<str> = .None
     pub ckpt_pending: bool = false
+    /// See `Manifest.undos`.
+    pub undos: Vec<(u64, u64)> = []
     pub ckpt_failed_ns: Option<u64> = .None
+    /// Records were written since they were last forced to disk, at `forced_ns`.
+    pub unforced: bool = false
+    pub forced_ns: u64 = 0
     pub script_warnings: Vec<std.json.Value> = []
     pub ckpt_written_ns: u64 = 0
     pub ckpt_cost_ns: u64 = 0
@@ -168,7 +175,7 @@ pub fn session_new(args: DaemonArgs, policy: MemoryPolicy) -> Session needs { st
         reg: registry_load(), args: args.clone(), layout: l.clone(), name: name.clone(), session_dir: l.session_dir(name), log_path: l.log_path(name),
         env: env.clone(), policy: policy.clone(), guard: g, bk: backend_new(env, "gimp", false),
         files: journal_new(l.session_dir(name), policy.disk_headroom()),
-        ckpt_written_ns: now, last_activity_ns: now, created_ms: now_ms(),
+        ckpt_written_ns: now, forced_ns: now, last_activity_ns: now, created_ms: now_ms(),
         next_preview: highest_preview_number(l.previews_dir(name)) + 1,
         history: history_open(l.history_dir(name), l.log_path(name)),
         xdg: session_base_setting(),
@@ -229,6 +236,7 @@ pub fn Session.forget_document(mut s: Session) {
     s.dirty = false
     s.undo = []
     s.undo_dropped = 0
+    s.undos = []
     s.origin = .None
     s.named = []
     s.recovery = .None
@@ -255,6 +263,7 @@ pub fn Session.adopt_document(mut s: Session, info: std.json.Value) needs { std.
     s.rev += 1
     s.dirty = false
     s.undo_dropped = 0
+    s.undos = []
     s.recovery = .None
     s.history.document(s.rev, jget_f64(info, "width") ?? 0.0, jget_f64(info, "height") ?? 0.0)
     s.ckpt_pending = true
@@ -692,6 +701,7 @@ pub fn Session.handle_crash(mut s: Session, e0: SumiError) -> SumiError needs { 
     s.named = []
     let reached: u64 = s.rev
     let rounds: u64 = s.round
+    let undos: Vec<(u64, u64)> = s.undos.clone()
     let sources: Vec<Source> = if had_doc { s.sources() } else { [] }
     let ckpt: Option<Checkpoint> = match s.checkpoint { .Some(c) => if is_file(c.path) { .Some(c.clone()) } else { .None }, .None => .None }
     s.has_doc = false
@@ -704,16 +714,18 @@ pub fn Session.handle_crash(mut s: Session, e0: SumiError) -> SumiError needs { 
     let snapshots: u64 = if back is .Some(_) { s.load_snapshots(kept_snaps) } else { kept_snaps.len() }
     s.unrestored = had_doc && back is .None && ckpt is .Some(_)
     let kept: Option<Checkpoint> = if s.unrestored { ckpt.clone() } else { .None }
-    let lost: u64 = match back {
-        .Some(src) => sat_sub(reached, src.at().1),
-        .None => match kept { .Some(c) => sat_sub(reached, c.rev), .None => rounds },
+    let loss: Loss = match back {
+        .Some(src) => loss_since(undos, (rounds, reached), (src.at().0, src.at().1)),
+        .None => match kept { .Some(c) => loss_since(undos, (rounds, reached), (c.round, c.rev)), .None => Loss { rounds } },
     }
+    let lost: u64 = loss.rounds
     match back {
         .Some(src) => { s.recovery = .Some(recovery_info("crashed", src, lost)) },
         .None => match kept {
             .Some(c) => {
                 s.round = c.round
                 s.rev = c.rev
+                s.forget_undos_after(c.rev)
                 s.dirty = c.dirty
             },
             .None => {
@@ -728,17 +740,31 @@ pub fn Session.handle_crash(mut s: Session, e0: SumiError) -> SumiError needs { 
         .detail("recovered_round", match back { .Some(src) => ju(src.at().0), .None => jnull() })
         .detail("lost_rounds", ju(lost))
     if kept is .Some(c) { out = out.detail("checkpoint", jstr(c.path)) }
-    let state: str = s.where_things_stand(back, kept, lost, snapshots)
+    let state: str = s.where_things_stand(back, kept, loss, snapshots)
     s.weigh()
     let known: bool = jeq(out.details, "reason", "memory") || jeq(out.details, "reason", "disk")
     out = out.hint(match (known, out.fix_hint) {
         (true, .Some(w)) => "${w} ${state}",
         _ => state,
     })
-    if had_doc && (lost > 0 || snapshots > 0 || back is .None) { s.notice = .Some(out.clone()) }
-    let from: u64 = if back is .Some(_) || kept is .Some(_) { sat_sub(reached, lost) } else { 0 }
+    if had_doc && (loss.any() || snapshots > 0 || back is .None) { s.notice = .Some(out.clone()) }
+    let from: u64 = match (back, kept) { (.Some(src), _) => src.at().1, (.None, .Some(c)) => c.rev, _ => 0 }
     s.owe_loss(from, reached, out)
     out
+}
+
+/// The undo that made `rev` went back to `round`; one that went back less far says nothing more.
+pub fn Session.note_undo(mut s: Session) {
+    let keep: Vec<(u64, u64)> = []
+    for u in s.undos { if u.1 < s.round { keep.push(u) } }
+    keep.push((s.rev, s.round))
+    s.undos = keep
+}
+
+pub fn Session.forget_undos_after(mut s: Session, rev: u64) {
+    let keep: Vec<(u64, u64)> = []
+    for u in s.undos { if u.0 <= rev { keep.push(u) } }
+    s.undos = keep
 }
 
 pub fn sat_sub(a: u64, b: u64) -> u64 { if a > b { a - b } else { 0 } }
@@ -769,13 +795,14 @@ pub fn Session.bring_back(mut s: Session, sources: Vec<Source>) -> Result<Option
             .Ok(.Some(info)) => {
                 s.doc_path = jget_str(info, "path")
                 let at: (u64, u64, bool) = src.at()
-                s.history.recovered(at.1, s.rev, at.0, jget_f64(info, "width") ?? 0.0, jget_f64(info, "height") ?? 0.0)
+                s.history.recovered(at.1, s.rev, loss_since(s.undos, (s.round, s.rev), (at.0, at.1)).rounds, at.0, jget_f64(info, "width") ?? 0.0, jget_f64(info, "height") ?? 0.0)
                 if at.1 == s.rev && path != s.doc_path {
                     s.bk.set_doc_path(path.clone())
                     s.doc_path = path
                 }
                 s.round = at.0
                 s.rev = at.1
+                s.forget_undos_after(at.1)
                 s.dirty = at.2
                 if s.origin is .Some(o) {
                     let drop: bool = match o.rev() { .Some(r) => r > at.1, .None => true }
@@ -798,14 +825,16 @@ pub fn Session.bring_back(mut s: Session, sources: Vec<Source>) -> Result<Option
     match failed { .Some(e) => .Err(e), .None => .Ok(.None) }
 }
 
-pub fn Session.where_things_stand(s: Session, back: Option<Source>, kept: Option<Checkpoint>, lost: u64, snapshots: u64) -> str needs { std.sys.Fs } {
+pub fn Session.where_things_stand(s: Session, back: Option<Source>, kept: Option<Checkpoint>, loss: Loss, snapshots: u64) -> str needs { std.sys.Fs } {
+    let lost: u64 = loss.rounds
     let gone: str = if snapshots == 0 { "The undo history is gone." } else { "The undo history and ${snapshots} named snapshot(s) are gone." }
-    let rounds: str = if lost == 0 { "no finished round was lost" } else { "${lost} later round(s) are lost and need redoing" }
+    let missing: str = if lost == 0 { "no finished round was lost" } else { "${lost} later round(s) are lost and need redoing" }
+    let rounds: str = if loss.undone == 0 { missing } else { "${missing}, and its last ${loss.undone} round(s), which had been undone, are in it again and need removing" }
     match back {
         .Some(.Ckpt { c }) => "The document is back as it was after round ${c.round}, the last checkpoint: ${rounds}. ${gone}",
         .Some(.Orig { o: .File { f } }) => "The document was reopened from ${f.path}, which holds round ${f.round}: ${rounds}. ${gone}",
         .Some(.Orig { o: .New { .. } }) => if lost == 0 { "The document is back as it was created: nothing was lost." } else {
-            "There was no checkpoint yet, so the document is back as it was created: ${rounds}. ${gone}"
+            "There was no checkpoint to go back to, so the document is back as it was created: ${rounds}. ${gone}"
         },
         .None => match kept {
             .Some(c) => s.unrestored_hint(c, lost),
@@ -925,7 +954,7 @@ pub fn Session.write_checkpoint(mut s: Session) -> Result<(), SumiError> needs {
     }
     // Announced first: whoever finds the file knows what it holds.
     if s.written is .Some(m) {
-        let n: Manifest = Manifest { checkpoint: .Some(fin.clone()), next: .Some(NextCheckpoint { stamp: file_id(tmp), round: s.round, rev: s.rev, dirty: s.dirty }), ..m.clone() }
+        let n: Manifest = Manifest { checkpoint: .Some(fin.clone()), next: .Some(NextCheckpoint { stamp: file_id(tmp), round: s.round, rev: s.rev, dirty: s.dirty, bytes: file_bytes(tmp) }), ..m.clone() }
         n.write_atomic(s.layout.manifest_path(s.name))?
         s.written = .Some(n)
         s.manifest_key = .None
@@ -940,25 +969,23 @@ pub fn Session.write_checkpoint(mut s: Session) -> Result<(), SumiError> needs {
     s.ckpt_written_ns = now
     s.ckpt_bytes = s.weight.document_bytes
     s.unsaved_work_ns = 0
-    s.checkpoint = .Some(Checkpoint { path: fin, round: s.round, rev: s.rev, dirty: s.dirty })
+    let bytes: Option<u64> = file_bytes(fin)
+    s.checkpoint = .Some(Checkpoint { path: fin, round: s.round, rev: s.rev, dirty: s.dirty, bytes })
+    // Nothing older than a checkpoint is ever brought back.
+    s.undos = []
     s.ckpt_pending = false
     .Ok(())
 }
 
-/// A document that lives in the daemon (Inkscape's) dies with it, so it is written after every round as long as
-/// that takes next to no time. Any document that grew a good deal is written before the answer.
+/// A document that lives in the daemon (Inkscape's) dies with it, so it is written before every answer. GIMP's is
+/// when it grew a good deal, or when the checkpoint holds rounds that were undone.
 pub fn Session.checkpoint_at_once(mut s: Session) needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
     if !s.ckpt_pending || !s.has_doc { return }
     let growth: f64 = s.weight.document_bytes.to_f64() / std.num.max(s.ckpt_bytes, 1).to_f64()
-    if s.kind != .Some("inkscape") {
-        if s.kind == .Some("gimp") && growth > 1.25 { s.run_checkpoint("grown") }
-        return
-    }
-    let cost: f64 = s.ckpt_cost_ns.to_f64() * std.num.min(std.num.max(growth, 1.0), 100.0)
-    let since: u64 = std.sys.Clock.now() - s.ckpt_written_ns
-    if s.checkpoint is .None || cost < 30_000_000.0 || growth > 1.25 || since.to_f64() > cost * 20.0 {
-        s.run_checkpoint("round")
-    }
+    let undone: u64 = match s.checkpoint { .Some(c) => loss_since(s.undos, (s.round, s.rev), (c.round, c.rev)).undone, .None => 0 }
+    if s.kind == .Some("inkscape") { s.run_checkpoint("round") }
+    else if s.kind == .Some("gimp") && undone > 0 { s.run_checkpoint("undo") }
+    else if s.kind == .Some("gimp") && growth > 1.25 { s.run_checkpoint("grown") }
 }
 
 pub fn Session.remove_checkpoint_files(mut s: Session) needs { std.sys.Fs } {
@@ -979,7 +1006,8 @@ pub fn Session.manifest(s: Session, state: str) -> Manifest needs { std.os.Libc,
         checkpoint: match s.checkpoint { .Some(c) => .Some(c.path.clone()), .None => .None },
         checkpoint_round: match s.checkpoint { .Some(c) => .Some(c.round), .None => .None },
         checkpoint_dirty: match s.checkpoint { .Some(c) => .Some(c.dirty), .None => .None },
-        checkpoint_rev: match s.checkpoint { .Some(c) => c.rev, .None => 0 },
+        checkpoint_rev: match s.checkpoint { .Some(c) => c.rev, .None => 0 }, undos: s.undos.clone(),
+        checkpoint_bytes: match s.checkpoint { .Some(c) => c.bytes, .None => .None },
         saved: match s.origin { .Some(.File { f }) => .Some(f.clone()), _ => .None },
         created_as: match s.origin { .Some(.New { doc, rev }) => .Some((doc.clone(), rev)), _ => .None },
         document: s.has_doc || s.unrestored, rev: s.rev, named: s.kept_snapshots(), notice: s.notice.clone(),
@@ -996,7 +1024,29 @@ pub fn Session.write_manifest(mut s: Session, state: str) -> Result<(), SumiErro
         return .Err(e)
     }
     s.written = .Some(m)
+    s.unforced = true
+    // Nobody is there to do it later.
+    if state != "running" { s.force_records() }
     .Ok(())
+}
+
+/// After this a power cut finds the session as it is now.
+pub fn Session.force_records(mut s: Session) needs { std.sys.Fs, std.sys.Clock } {
+    s.unforced = false
+    // The manifest last: it names the checkpoint.
+    let files: Vec<str> = []
+    if s.checkpoint is .Some(c) {
+        files.push(c.path.clone())
+        files.push(meta_path(c.path))
+    }
+    files.push(s.layout.manifest_path(s.name))
+    force_to_disk(s.session_dir, files)
+    s.forced_ns = std.sys.Clock.now()
+}
+
+/// After an answer: rounds that follow each other too closely for `on_idle` get to disk as well.
+pub fn Session.force_if_due(mut s: Session) needs { std.sys.Fs, std.sys.Clock } {
+    if s.unforced && std.sys.Clock.now() - s.forced_ns >= FORCE_BUSY_MS * MS { s.force_records() }
 }
 
 /// Rewrite the running manifest when something it records changed.
@@ -1096,15 +1146,19 @@ pub fn Session.init_from_manifest(mut s: Session) needs { std.os.Libc, std.sys.C
     s.rev = m.rev
     s.done_id = m.done.clone()
     s.notice = m.notice.clone()
+    s.undos = m.undos.clone()
     s.round_clients = m.round_clients.clone()
     s.owed = m.owed.clone()
     for f in journal_recover(s.session_dir, m.done) { s.log("put back ${f}") }
     sweep_scratch(s.layout.scratch_dir(s.name), m.last_used_unix_ms, now_ms())
+    m.await_rescue()
+    if s.adopt_rescue(m) is .Some(n) { m = n }
     let ckpt: Option<Checkpoint> = m.checkpoint_now()
-    let _k: Vec<str> = s.keep_unknown_checkpoints(ckpt)
+    let cut: Option<Checkpoint> = m.cut_checkpoint()
+    let aside: Vec<str> = s.keep_unknown_checkpoints(ckpt)
     let es: Vec<std.sys.DirEntry> = std.sys.Fs.list(s.session_dir) catch { std.sys.IoError { .. } => [] }
     for e in es {
-        if e.name.starts_with(".goutputstream-") || e.name.starts_with("checkpoint-new") { remove_quiet("${s.session_dir}/${e.name}") }
+        if e.name.starts_with(".goutputstream-") || e.name.starts_with("checkpoint-new") || e.name.starts_with("rescue-") { remove_quiet("${s.session_dir}/${e.name}") }
     }
     let kind: str = match m.backend { .Some(k) => if m.document || ckpt is .Some(_) { k } else { "" }, .None => "" }
     if kind.len() == 0 {
@@ -1139,10 +1193,11 @@ pub fn Session.init_from_manifest(mut s: Session) needs { std.os.Libc, std.sys.C
     } else { m.named.len() }
     let kept: Option<Checkpoint> = if back is .None { s.checkpoint.clone() } else { .None }
     s.unrestored = kept is .Some(_)
-    let lost: u64 = match back {
-        .Some(src) => sat_sub(m.rev, src.at().1),
-        .None => match kept { .Some(c) => sat_sub(m.rev, c.rev), .None => m.round },
+    let loss: Loss = match back {
+        .Some(src) => loss_since(m.undos, (m.round, m.rev), (src.at().0, src.at().1)),
+        .None => match kept { .Some(c) => loss_since(m.undos, (m.round, m.rev), (c.round, c.rev)), .None => Loss { rounds: m.round } },
     }
+    let lost: u64 = loss.rounds
     match back {
         .Some(src) => {
             s.recovery = .Some(recovery_info(if parked { "parked" } else { "crashed" }, src, lost))
@@ -1152,22 +1207,29 @@ pub fn Session.init_from_manifest(mut s: Session) needs { std.os.Libc, std.sys.C
             if kept is .Some(c) {
                 s.round = c.round
                 s.rev = c.rev
+                s.forget_undos_after(c.rev)
                 s.dirty = c.dirty
             }
         },
     }
-    if lost > 0 || snapshots > 0 || back is .None {
-        let state: str = s.where_things_stand(back, kept, lost, snapshots)
+    if loss.any() || snapshots > 0 || back is .None {
+        let state: str = s.where_things_stand(back, kept, loss, snapshots)
         let before: Option<SumiError> = std.mem.replace(mut s.notice, .None)
-        let all_lost: u64 = lost + match before { .Some(b) => jget_u64(b.details, "lost_rounds") ?? 0, .None => 0 }
+        let earlier_lost: u64 = match before { .Some(b) => jget_u64(b.details, "lost_rounds") ?? 0, .None => 0 }
+        let all_lost: u64 = lost + earlier_lost
         let n: SumiError = e_host_crashed(if parked { "the parked session could not be brought back whole" } else { "sumi's daemon for this session was killed after your last command" })
             .detail("reason", jstr("daemon")).detail("recovered", jbool(back is .Some(_)))
             .detail("recovered_round", match back { .Some(src) => ju(src.at().0), .None => jnull() })
             .detail("lost_rounds", ju(all_lost)).detail("lost_snapshots", ju(snapshots))
         if kept is .Some(c) { n = n.detail("checkpoint", jstr(c.path)) }
         let earlier: str = match before { .Some(b) => " Before that: ${b.message}", .None => "" }
-        n = n.hint("${state}${earlier}")
-        let from: u64 = if back is .Some(_) || kept is .Some(_) { sat_sub(m.rev, all_lost) } else { 0 }
+        let damaged: str = match cut {
+            .Some(c) => " The checkpoint of round ${c.round} was cut short, as a power cut can leave it, and was not used. What there is of it is kept: ${std.text.join(aside, ", ")}.",
+            .None => "",
+        }
+        if cut is .Some(_) { n = n.detail("unrestored", jstrs(aside)) }
+        n = n.hint("${state}${damaged}${earlier}")
+        let from: u64 = match (back, kept) { (.Some(src), _) => sat_sub(src.at().1, earlier_lost), (.None, .Some(c)) => sat_sub(c.rev, earlier_lost), _ => 0 }
         s.owe_loss(from, m.rev, n)
         s.notice = .Some(n)
     }
@@ -1178,6 +1240,35 @@ pub fn Session.init_from_manifest(mut s: Session) needs { std.os.Libc, std.sys.C
         s.origin = .None
     }
     let _w: Result<(), SumiError> = s.write_manifest("running")
+}
+
+/// What a dead daemon's GIMP wrote becomes the checkpoint, announced like any other.
+priv fn Session.adopt_rescue(mut s: Session, m: Manifest) -> Option<Manifest> needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    let .Some(from) = m.rescued() else { return .None }
+    let log: str = read_text("${s.session_dir}/gimp.log") ?? ""
+    let runs: Vec<str> = std.text.split(log, "--- sumi: starting")
+    let last: str = runs.pop() ?? ""
+    if log_tells_lost_pixels(last) {
+        s.log("the last round GIMP wrote lacks pixels it could not swap")
+        remove_quiet(from)
+        return .None
+    }
+    let fin: str = s.layout.checkpoint_path(s.name, "gimp")
+    let meta = std.json.object()
+    meta.push("doc_path", jopt_str(m.doc_path))
+    let n: Manifest = Manifest { checkpoint: .Some(fin.clone()), next: .Some(NextCheckpoint { stamp: file_id(from), round: m.round, rev: m.rev, dirty: m.dirty, bytes: file_bytes(from) }), ..m.clone() }
+    let done: Result<(), std.sys.IoError> = try {
+        write_quick(meta_path(from), std.bytes.of_str(meta.finish().encode()))?
+        if n.write_atomic(s.layout.manifest_path(s.name)) is .Err(e) { s.log("writing manifest: ${e.message}") }
+        std.sys.Fs.rename(meta_path(from), meta_path(fin))?
+        std.sys.Fs.rename(from, fin)?
+    }
+    if done is .Err(e) {
+        s.log("the last round GIMP wrote stays unused: ${io_kind_text(e.kind)}")
+        return .None
+    }
+    s.log("GIMP wrote round ${m.round} after its daemon died")
+    .Some(n)
 }
 
 pub fn Session.keep_unknown_checkpoints(mut s: Session, known: Option<Checkpoint>) -> Vec<str> needs { std.sys.Fs, std.sys.Clock } {
@@ -1317,6 +1408,7 @@ pub fn Session.next_wait_ms(s: Session) -> u64 needs { std.sys.Clock } {
     if s.ckpt_pending && s.has_doc && s.ckpt_failed_ns is .None { wait = std.num.min(wait, sat_sub(CHECKPOINT_IDLE_MS, idle)) }
     let limit: u64 = s.idle_limit_ms()
     if limit > 0 { wait = std.num.min(wait, sat_sub(limit, idle)) }
+    if s.unforced { wait = std.num.min(wait, sat_sub(CHECKPOINT_IDLE_MS, idle)) }
     if s.picture_due() is .Some(d) { wait = std.num.min(wait, sat_sub(d.1, idle)) }
     std.num.max(wait, 1)
 }
@@ -1328,6 +1420,8 @@ pub fn Session.on_idle(mut s: Session) needs { std.os.Libc, std.sys.Clock, std.s
     let failed: bool = match s.ckpt_failed_ns { .Some(t) => (now - t) / MS < CHECKPOINT_RETRY_MS, .None => false }
     if s.ckpt_pending && s.has_doc && idle >= CHECKPOINT_IDLE_MS && !failed {
         s.run_checkpoint("idle")
+    } else if s.unforced && idle >= CHECKPOINT_IDLE_MS {
+        s.force_records()
     } else if s.picture_due() is .Some(d) {
         if idle >= d.1 { s.draw_picture(d.0) }
     }
@@ -1385,10 +1479,12 @@ pub fn Session.shutdown_backend(mut s: Session) needs { std.os.Libc, std.sys.Clo
     s.has_backend = false
 }
 
-pub fn Session.remove_runtime_files(s: Session) needs { std.sys.Fs } {
+pub fn Session.remove_runtime_files(s: Session) needs { std.sys.Fs, std.os.Libc } {
     remove_quiet(s.layout.socket_path(s.name))
     release_socket_alias_in(s.layout.socket_path(s.name), s.xdg)
     remove_quiet(s.layout.pid_path(s.name))
+    // Its GIMP has ended.
+    remove_quiet("${s.session_dir}/rescue-${current_pid()}.lock")
 }
 
 pub fn recovery_info(from: str, src: Source, lost: u64) -> std.json.Value {

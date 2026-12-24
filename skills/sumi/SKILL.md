@@ -128,7 +128,7 @@ return inkscape.query({ids: ["sun", "box"]}).items;
 - `fail_on: ["missing_image", "text_overflow"]` (or `["all"]`) turns those warnings into a rollback: `VALIDATION_ERROR` with `details.warnings`. They are checked before commit, as a preview of the whole document would give them; a warning only a `post` step gives is reported, not failed on.
 - `--rollback` probes without changing anything: run, return what you measured, look at `post.preview`, all is restored.
 - Each committed round is one undo step (20 kept); a top-level mutating command such as `sumi gimp.layer.new` is a
-  round too. Undo lives in memory only: idle parking (10 minutes), a host crash, `session.open` and `session.new` clear
+  round too. Undo lives in memory only: idle parking (10 minutes), a crash of the host or of sumi, `session.open` and `session.new` clear
   it. Named snapshots survive parking, not a crash. `session.save` is the durable copy.
 
 ```sh
@@ -201,7 +201,8 @@ cancel: its round finishes and lands, and the next command waits for it. Only a 
 or timed-out call is cancelled: its round is rolled back and never lands. During a round `session.ping` answers at once, with
 `busy: {cmd, ms}`; other commands wait for the round and see its result. A session parks after 10 idle minutes and wakes on the next
 command with its document and named snapshots intact (undo is gone; `session.info` shows `recovery`). After a host
-crash the daemon restores the last checkpoint and returns `HOST_CRASHED`; its `fix:` says which rounds to redo. If something
+crash the daemon restores the last checkpoint and returns `HOST_CRASHED`; its `fix:` says which rounds to redo. A fault inside sumi (`INTERNAL_ERROR`,
+`details.reason` `fault`) costs the round, the undo history and the named snapshots; earlier rounds stay, or `details.lost_rounds` counts them. If something
 died between two commands, the next one does not run but says so first (`details.executed: false`, `lost_rounds`),
 even when it is `session.new`, `session.open` or `session.close`: send it again to go ahead. Agents sharing a session
 each set their own `SUMI_CLIENT`, so each is told of the rounds it lost. When
@@ -236,6 +237,7 @@ it again (`references/mcp.md`, "After a disconnect").
 | `session.close` is NOT_FOUND | The session is not running; nothing to close |
 | `CANCELLED` | A cancel, a close or SIGTERM ended the round; it was rolled back like a failed one. Run it again if it is still wanted |
 | `HOST_CRASHED` with `details.reason` `daemon` | The round did not end 5 s after it was told to stop, so its daemon ended; the document is back without it. Run it again if it is still wanted |
+| `INTERNAL_ERROR: a fault inside sumi …` | A bug in sumi ended the round; files and document are as before it, undo and named snapshots are gone. Do not repeat the call: do it another way, and tell the user `details.fault` and `details.at` |
 | A GIMP preview is smaller than `max_size` | GIMP previews never upscale: a small image stays small. Zoom with `region: {x, y, width, height}`; Inkscape previews scale to `max_size` |
 | A large sheet preview came out smaller | `max_size` is the longest side (default 1024, up to 4096): for 1:1 pixels pass the page's longest side |
 | `stale element` error | You wrote through a handle taken before an `inkscape.*` command; re-find it with `svg.byId` |

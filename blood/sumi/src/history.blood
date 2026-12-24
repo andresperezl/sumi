@@ -504,8 +504,8 @@ pub fn History.was_restore(mut h: History, of: Option<u64>) {
     }
 }
 
-/// The state `rev` was brought back; `reached` is the one the session had got to.
-pub fn History.recovered(mut h: History, rev: u64, reached: u64, round: u64, width: f64, height: f64) needs { std.sys.Clock, std.sys.Fs } {
+/// The state `rev` was brought back; `reached` is the one the session had got to, `lost` rounds later.
+pub fn History.recovered(mut h: History, rev: u64, reached: u64, lost: u64, round: u64, width: f64, height: f64) needs { std.sys.Clock, std.sys.Fs } {
     // Nobody has heard of what this request did after it.
     let keep: Vec<(u64, Change)> = []
     for rc in h.pending { if rc.0 <= rev { keep.push(rc.clone()) } }
@@ -522,7 +522,7 @@ pub fn History.recovered(mut h: History, rev: u64, reached: u64, round: u64, wid
     let i: u64 = h.pending.len() - 1
     let rc: (u64, Change) = h.pending[i].clone()
     let top: u64 = std.num.max(reached, was ?? 0)
-    h.pending[i] = (rc.0, Change { lost_rounds: .Some(sat_sub(top, rev)), ..rc.1 })
+    h.pending[i] = (rc.0, Change { lost_rounds: .Some(lost + sat_sub(top, reached)), ..rc.1 })
 }
 
 priv fn History.tmp(mut h: History) -> str {

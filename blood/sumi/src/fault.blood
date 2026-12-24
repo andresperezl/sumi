@@ -1,0 +1,45 @@
+namespace sumi
+
+// A trap (a list index out of range, a number that overflows) or a crash signal ends the process it happens in: Blood
+// has no way to catch one in a program. The process prints which it was; whoever waited for its answer reads that here.
+
+pub struct Fault {
+    /// The runtime's name for it.
+    pub code: str
+    /// Where, as the runtime says it.
+    pub at: str
+}
+
+/// The last fault `text` tells of, in what a process wrote to its log or stderr.
+pub fn fault_in(text: str) -> Option<Fault> {
+    let found: Option<Fault> = .None
+    for line in text.split("\n") {
+        if strip_prefix(line, "blood trap: ") is .Some(t) {
+            let n: u64 = t.find(" in ") catch { _ => t.len() }
+            found = .Some(Fault { code: t[0..n].clone(), at: first_chars(if n < t.len() { t[n + 4..t.len()] } else { "" }, 300) })
+        } else if strip_prefix(line, "blood crash: ") is .Some(t) {
+            found = .Some(Fault { code: if t.contains("stack overflow") { "stack_overflow" } else { "crash" }, at: first_chars(t, 300) })
+        }
+    }
+    found
+}
+
+priv fn Fault.words(f: Fault) -> str {
+    match f.code {
+        "bounds_check" => "it read past the end of a list",
+        "integer_overflow" => "a whole number went out of its range",
+        "requires_violation" => "one of its functions was given a value it does not take",
+        "assertion_failed" => "a check of its own failed",
+        "stack_overflow" => "calls were nested too deep for its stack",
+        "crash" => "it touched memory it does not own",
+        _ => std.text.replace(f.code, "_", " "),
+    }
+}
+
+pub const FAULT_HINT: str = "This is a bug in sumi, and the same call would meet it again: do not repeat it as it is. Do the work another way (other commands or built-ins, smaller steps), and report the bug with details.fault and details.at."
+
+/// `outcome` says what became of the call.
+pub fn Fault.error(f: Fault, cmd: str, outcome: str) -> SumiError {
+    e_internal("a fault inside sumi (${f.words()}) ended ${cmd}; ${outcome}").hint(FAULT_HINT)
+        .detail("reason", jstr("fault")).detail("fault", jstr(f.code)).detail("at", jstr(f.at))
+}

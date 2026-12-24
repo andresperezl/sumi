@@ -60,6 +60,9 @@ class _State:
         self.snapshots = {}        # int id -> Gimp.Image (hidden duplicates)
         self.snapshot_canvas = {}  # int id -> (w, h) of snapshots kept on a 1x1 canvas
         self.snapshot_kept = {}    # int id -> bytes of snapshots that kept their canvas
+        # The daemon's `rev` the document is at, None once an op changed it; and what each snapshot holds.
+        self.rev = None
+        self.snapshot_revs = {}
         # Pixels changed since the newest snapshot: layer id -> bytes, or "all" -> bytes.
         self.changed = {}
         # The last selection command left the selection empty. GIMP treats an empty selection as

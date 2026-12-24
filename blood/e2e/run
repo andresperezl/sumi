@@ -1,6 +1,6 @@
 #!/bin/sh
 # Run the e2e tests one at a time against $SUMI_BIN with a private home: e2e/run [-k NAME] [blood test flags]
-# E2E_TAG=release runs the release check instead; tests tagged heavy use a lot of memory and want the machine to themselves.
+# E2E_TAG=release runs the release check instead, E2E_TAG=trap the tests that need scripts/trap-build.sh's sumi; tests tagged heavy use a lot of memory and want the machine to themselves.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 home=${SUMI_E2E_HOME:-${TMPDIR:-/var/tmp}/sumi-e2e-home}
@@ -14,6 +14,7 @@ tmp=${TMPDIR:-/var/tmp}
 mark=$(mktemp "$tmp/sumi-e2e-mark.XXXXXX")
 cd "$here/.."
 rc=0
+[ "${E2E_TAG:-e2e}" = trap ] || set -- --skip-tag trap "$@"
 blood test e2e sumi --tag "${E2E_TAG:-e2e}" --show-output "$@" || rc=$?
 
 "$here/sweep" "$mark" || true

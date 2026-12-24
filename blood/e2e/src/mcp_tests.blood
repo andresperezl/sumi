@@ -198,3 +198,39 @@ test "mcp_session_cancel_beside_a_blocked_script_run_ends_it_and_keeps_the_sessi
     let code: i64 = m.close()
     check(code == 0, "closing stdin must exit 0")
 } }
+
+/// Every tools/call runs in a process of its own; what belongs to the connection must not notice.
+@tag("e2e")
+test "mcp_calls_keep_their_client_origin_cancelling_and_card" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let m: Mcp = Mcp.spawn(env, env.work)?
+    let _i = m.rpc("initialize", jparse("{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"extensions\":{\"io.modelcontextprotocol/ui\":{\"mimeTypes\":[\"text/html;profile=mcp-app\"]}}},\"clientInfo\":{\"name\":\"e2e\",\"version\":\"0\"}}"))
+    m.notify("notifications/initialized")
+    let n = m.call("session_new", jparse("{\"session\":\"eigen\",\"backend\":\"inkscape\",\"width\":64,\"height\":64}"))
+    check(at(n, "_meta") is std.json.Value.Object { .. }, "a new session's answer names its card: ${first_chars(n.encode(), 400)}")
+    for x in ["a", "b"] {
+        let r = m.rpc("tools/call", jparse("{\"name\":\"script_run\",\"_meta\":{\"thread\":\"fäden-${x}\",\"progressToken\":7},\"arguments\":{\"session\":\"eigen\",\"code\":\"svg.el('rect',{id:'${x}',width:5,height:5})\"}}"))
+        check(!bool_at(r, "result/isError"), r.encode())
+    }
+    let story = items(at_path(m.call("sumi_exec", jparse("{\"session\":\"eigen\",\"command\":\"session.history\"}")), "structuredContent/changes"))
+    let by: Vec<str> = []
+    let from: Vec<str> = []
+    for c in story { if str_at(c, "kind") == "round" { by.push(str_at(c, "client")); from.push(at(c, "origin").encode()) } }
+    check(by.len() == 2 && by[0] == by[1] && by[0].starts_with("mcp-"), "one connection is one client: ${std.text.join(by, ", ")}")
+    check(contains_str(from, "{\"thread\":\"fäden-a\"}") && contains_str(from, "{\"thread\":\"fäden-b\"}"), "each round has its caller's labels: ${std.text.join(from, " ")}")
+    // Cancelled: no answer, and the round is put back at once.
+    let long: u64 = m.start_call("script_run", jparse("{\"session\":\"eigen\",\"code\":\"svg.el('rect',{id:'gone',width:5,height:5}); for(;;){}\",\"timeout_ms\":60000}"))
+    sleep_ms(800)
+    let t0: u64 = now_ms()
+    let card = m.call("session_card", jparse("{\"session\":\"eigen\"}"))
+    check(now_ms() - t0 < 500 && !bool_at(card, "isError") && card.encode().contains("eigen"), "the card answers beside a running round: ${first_chars(card.encode(), 400)}")
+    m.notify_cancelled(long)
+    let v = m.call("script_run", jparse("{\"session\":\"eigen\",\"code\":\"return ['a','b','gone'].map(n => !!svg.byId(n))\"}"))
+    check(at_path(v, "structuredContent/result").encode() == "[true,true,false]", "the cancelled round left nothing: ${first_chars(v.encode(), 400)}")
+    check(now_ms() - t0 < 3000, "and ended at once: ${now_ms() - t0} ms")
+    check(!m.answered(long), "a cancelled request gets no answer")
+    let after = m.call("session_card", jparse("{\"session\":\"eigen\"}"))
+    check(at_path(after, "structuredContent/changes").encode().contains("fäden-b") || after.encode().contains("round"), "the card shows the rounds: ${first_chars(after.encode(), 600)}")
+    check(Mcp.close(move m) == 0, "sumi mcp ends as usual")
+} }

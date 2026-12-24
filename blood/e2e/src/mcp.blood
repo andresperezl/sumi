@@ -40,6 +40,17 @@ pub fn Mcp.notify(mut m: Mcp, method: str) needs { std.test.Asserts } {
     m.send(o.finish())
 }
 
+/// The client gives up on request `id`.
+pub fn Mcp.notify_cancelled(mut m: Mcp, id: u64) needs { std.test.Asserts } {
+    m.send(jparse("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":${id}}}"))
+}
+
+/// Whether an answer to `id` came while others were waited for.
+pub fn Mcp.answered(m: Mcp, id: u64) -> bool {
+    for v in m.stash { if at(v, "id").as_u64() == .Some(id) { return true } }
+    false
+}
+
 /// The next complete line out of what was read, if there is one.
 priv fn Mcp.take_line(mut m: Mcp) -> Option<str> {
     for i in 0..m.pending.len() {

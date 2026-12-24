@@ -239,6 +239,10 @@ pub fn Session.handle(mut s: Session, req: Request) -> Result<std.json.Value, Su
     let unrecorded: Option<SumiError> = .None
     if !quiet && !s.done {
         if r is .Ok(_) { s.done_id = .Some(s.request.clone()) }
+        // Before the manifest: whichever rev it names when we die, the bridge has it.
+        if r is .Ok(_) && s.has_doc && s.has_backend {
+            if s.bk.holds(mut s.guard, s.rev) is .Err(e) { s.log("telling GIMP the round: ${e.message}") }
+        }
         unrecorded = match s.sync_manifest() { .Err(e) => .Some(e), .Ok(()) => .None }
         s.checkpoint_at_once()
     }
@@ -384,6 +388,7 @@ priv fn Session.round_cmd(mut s: Session, spec: std.json.Value, params: std.json
     let restores: Option<str> = jget_str(params, "name")
     match s.exec(spec, params, mut cx) {
         .Ok(v) => {
+            if ps.TRAP_SWITCH { ps.trap_if_asked("command", params.encode()) }
             if !Tick.commit() { return .Err(s.abort_round(pre, stopped_error())) }
             s.commit_round(pre, cx.mutated, true)
             if spec_name(spec) == "snapshot.restore" {
@@ -748,6 +753,7 @@ priv fn Session.snapshot_undo(mut s: Session, p: std.json.Value) -> Result<std.j
     for step in gone { s.forget_undone(step) }
     s.round = sat_sub(s.round, steps)
     s.rev += 1
+    s.note_undo()
     s.history.undo(s.rev, s.round, jget_f64(info, "width") ?? 0.0, jget_f64(info, "height") ?? 0.0, target.state)
     s.dirty = true
     s.ckpt_pending = true

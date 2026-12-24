@@ -80,6 +80,18 @@ pub fn rpc_answer(id: jsonrpc.Id, outcome: Result<std.json.Value, (i64, str)>) -
     std.text.from_utf8_lossy(out.view_of())
 }
 
+/// `rpc_answer` for a result that is JSON text already.
+priv fn rpc_answer_raw(id: jsonrpc.Id, outcome: Result<str, (i64, str)>) -> str {
+    match outcome {
+        .Ok(raw) => {
+            let out = std.bytes.Bytes.new()
+            jsonrpc.encode_result_raw_into(id, raw, mut out) catch { jsonrpc.Error { .. } => return rpc_answer(id, .Err((-32603, "the result is not JSON"))) }
+            std.text.from_utf8_lossy(out.view_of())
+        },
+        .Err(e) => rpc_answer(id, .Err((e.0, e.1.clone()))),
+    }
+}
+
 /// An id as the JSON value it was sent as.
 pub fn id_value(id: jsonrpc.Id) -> std.json.Value {
     let out = std.bytes.Bytes.new()
@@ -264,7 +276,10 @@ priv fn McpServer.dispatch(mut s: McpServer, f: McpFixed, sh: McpShared, method:
             o.push("tools", s.tools(f))
             .Ok(o.finish())
         },
-        "tools/call" => tools_call(f, sh, s.card, params, rid),
+        "tools/call" => match tools_call(f, sh, s.card, params, rid) {
+            .Ok(raw) => match jparse(raw) { .Some(v) => .Ok(v), .None => .Err((-32603, "the result is not JSON")) },
+            .Err(e) => .Err(e),
+        },
         "resources/list" => {
             let o = std.json.object()
             o.push("resources", if s.card { jlist([card_resource()]) } else { jlist([]) })
@@ -301,7 +316,8 @@ priv fn cancel_in_flight(f: McpFixed, sh: McpShared, rpc: std.json.Value) needs 
     if found is .Some(x) { cancel_request(f.args.runtime, f.ce, x.0, x.1) }
 }
 
-priv fn tools_call(f: McpFixed, sh: McpShared, card: bool, params: std.json.Value, rid: std.json.Value) -> Result<std.json.Value, (i64, str)> needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys } {
+/// The result as JSON text.
+priv fn tools_call(f: McpFixed, sh: McpShared, card: bool, params: std.json.Value, rid: std.json.Value) -> Result<str, (i64, str)> needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys } {
     let .Some(name) = jget_str(params, "name") else { return .Err((-32602, "tools/call needs a string `name`")) }
     let args: std.json.Value = match jget(params, "arguments") {
         .None => jempty(),
@@ -319,14 +335,23 @@ priv fn tools_call(f: McpFixed, sh: McpShared, card: bool, params: std.json.Valu
     let session: Option<str> = match jget_str(args, "session") { .Some(x) => .Some(x), .None => f.args.default_session.clone() }
     if card && name == CARD_TOOL {
         let rt: Layout = f.args.runtime
-        return .Ok(sh.cards.with { mut c => match card_answer(mut c, rt, args) { .Ok(v) => v, .Err(e) => error_result(e) } })
+        return .Ok(result_text(sh.cards.with { mut c => match card_answer(mut c, rt, args) { .Ok(v) => v, .Err(e) => error_result(e) } }))
     }
-    let r: std.json.Value = call_tool(f, sh, name, args, origin, rid)?
-    if card && (name == "session_new" || name == "session_open") && jget_bool(r, "isError") != .Some(true) {
-        if session is .Some(sn) { r = jset(r, "_meta", sh.cards.with { mut c => card_identity(mut c, sn) }) }
+    let call = ToolCall { name: name.clone(), args, origin, request: new_request_id(), default_session: f.args.default_session.clone(), client: f.client.clone() }
+    if call_session(f, params) is .Some(sn) {
+        // The worker takes the entry off once it knows whether to answer.
+        sh.inflight.with { mut l => l.push(InFlight { rpc: rid.encode(), session: sn.clone(), request: call.request.clone() }) }
     }
-    .Ok(r)
+    let raw: str = call_apart(f, call, call_session(f, params))?
+    if card && (name == "session_new" || name == "session_open") && jparse(raw) is .Some(r) {
+        if jget_bool(r, "isError") != .Some(true) {
+            if session is .Some(sn) { return .Ok(result_text(jset(r, "_meta", sh.cards.with { mut c => card_identity(mut c, sn) }))) }
+        }
+    }
+    .Ok(raw)
 }
+
+pub fn result_text(v: std.json.Value) -> str { int_form(v).encode() }
 
 pub fn error_result(e: SumiError) -> std.json.Value {
     let text: str = "${e.code}: ${e.message}"
@@ -369,14 +394,15 @@ priv fn text_result(t: str) -> std.json.Value {
     ok_result(o.finish(), [], [])
 }
 
-priv fn call_tool(f: McpFixed, sh: McpShared, name: str, args: std.json.Value, origin: Option<std.json.Value>, rid: std.json.Value) -> Result<std.json.Value, (i64, str)> needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys } {
+pub fn call_tool(f: McpFixed, name: str, args: std.json.Value, origin: Option<std.json.Value>, request: str) -> Result<std.json.Value, (i64, str)> needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys } {
+    if ps.TRAP_SWITCH { ps.trap_if_asked("mcp", args.encode()) }
     let outcome: Result<std.json.Value, SumiError> = if name == "sumi_describe" {
         describe_tool(f.reg, args)
     } else if name == "sumi_exec" {
-        exec_tool(f, sh, args, origin, rid)
+        exec_tool(f, args, origin, request)
     } else {
         match f.reg.get_by_mcp_name(name) {
-            .Some(spec) => run_tool(f, sh, spec, args, .None, origin, rid),
+            .Some(spec) => run_tool(f, spec, args, .None, origin, request),
             .None => return .Err((-32602, "unknown tool: ${name}")),
         }
     }
@@ -447,7 +473,7 @@ priv fn mcp_lookup(reg: Registry, cmd_in: str) -> Result<std.json.Value, SumiErr
     }
 }
 
-priv fn exec_tool(f: McpFixed, sh: McpShared, a: std.json.Value, origin: Option<std.json.Value>, rid: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys } {
+priv fn exec_tool(f: McpFixed, a: std.json.Value, origin: Option<std.json.Value>, request: str) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys } {
     let .Some(cmd) = jget_str(a, "command") else { return .Err(e_validation("sumi_exec needs a string `command`")) }
     let params: std.json.Value = match jget(a, "params") {
         .None => jempty(),
@@ -460,11 +486,11 @@ priv fn exec_tool(f: McpFixed, sh: McpShared, a: std.json.Value, origin: Option<
         if !known.contains(k) { return .Err(e_validation("unknown property '${k}' (known: session, command, params)")) }
     }
     let spec: std.json.Value = mcp_lookup(f.reg, cmd)?
-    run_tool(f, sh, spec, params, jget_str(a, "session"), origin, rid)
+    run_tool(f, spec, params, jget_str(a, "session"), origin, request)
 }
 
 /// `session_override` comes from sumi_exec; for direct tools the session rides inside the arguments.
-priv fn run_tool(f: McpFixed, sh: McpShared, spec: std.json.Value, arguments: std.json.Value, session_override: Option<str>, origin: Option<std.json.Value>, rid: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys } {
+priv fn run_tool(f: McpFixed, spec: std.json.Value, arguments: std.json.Value, session_override: Option<str>, origin: Option<std.json.Value>, request: str) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys } {
     let name: str = spec_name(spec)
     let rt: Layout = f.args.runtime
     if spec_scope(spec) == "local" {
@@ -539,10 +565,6 @@ priv fn run_tool(f: McpFixed, sh: McpShared, spec: std.json.Value, arguments: st
     }
     let cwd: str = current_dir()?
     params = mcp_absolutize(spec, params, cwd)
-    let request: str = new_request_id()
-    let key: str = rid.encode()
-    sh.inflight.with { mut l => l.push(InFlight { rpc: key.clone(), session: session.clone(), request: request.clone() }) }
-    // The worker takes the entry off once it knows whether to answer.
     let result: std.json.Value = client_run(f.reg, rt, f.ce, session, false, name, params, origin, .Some(f.client.clone()), false, .Some(request.clone()))?
     let got: (Vec<std.json.Value>, Vec<str>) = collect_images(spec, result, attach)
     .Ok(ok_result(result, got.0, got.1))
@@ -698,7 +720,7 @@ priv fn mcp_work(f: McpFixed, sh: McpShared, jobs: std.sync.Channel<McpJob>) nee
     loop {
         let job: McpJob = jobs.recv() catch { std.sync.ChannelClosed { .. } => break }
         let rid: std.json.Value = id_value(job.id)
-        let reply: str = rpc_answer(job.id, tools_call(f, sh, job.card, job.params, rid))
+        let reply: str = rpc_answer_raw(job.id, tools_call(f, sh, job.card, job.params, rid))
         let key: str = rid.encode()
         // MCP: a cancelled request gets no answer.
         let cancelled: bool = sh.inflight.with { mut l =>

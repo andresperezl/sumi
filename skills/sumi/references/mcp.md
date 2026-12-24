@@ -96,6 +96,10 @@ When a daemon, GIMP or Inkscape dies, sumi brings the document back from its che
 is said: silence means nothing was lost. If rounds were lost, the next call does not run and says so first (`HOST_CRASHED`,
 `details.executed: false`, `details.lost_rounds`); `recovery` in `session_info` says where the document came from.
 
+Each tool call runs in a process of its own. A fault inside sumi (`INTERNAL_ERROR`, `details.reason` `fault`) therefore never ends the
+connection or the calls beside it. If the fault was in the session's daemon, the round, the undo history and the named snapshots
+are gone and the document is as before the round; in the call's own process it costs that call only.
+
 ## Lookups need no session
 
 Catalogue lookups (`gimp.filter.list`, `gimp.filter.describe`, `gimp.font.list`, `gimp.brush.list`, `gimp.pdb.search`,

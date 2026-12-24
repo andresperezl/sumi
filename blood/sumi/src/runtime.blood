@@ -95,6 +95,11 @@ pub fn file_id(p: str) -> Option<(u64, u64)> needs { std.sys.Fs } {
     .Some((st.inode, if ns < 0 { 0 } else { ns.to_u64() }))
 }
 
+pub fn file_bytes(p: str) -> Option<u64> needs { std.sys.Fs } {
+    let st: std.sys.Stat = std.sys.Fs.stat(p) catch { std.sys.IoError { .. } => return .None }
+    if st.kind is std.sys.FileKind.File { .Some(st.len) } else { .None }
+}
+
 pub fn stamp_json(s: Option<(u64, u64)>) -> std.json.Value {
     match s { .Some(t) => jlist([ju(t.0), ju(t.1)]), .None => jnull() }
 }
@@ -181,6 +186,7 @@ pub struct NextCheckpoint {
     pub round: u64
     pub rev: u64
     pub dirty: bool
+    pub bytes: Option<u64> = .None
 }
 
 pub struct KeptSnapshot {
@@ -214,11 +220,16 @@ pub fn KeptSnapshot.from_json(v: std.json.Value) -> KeptSnapshot {
     }
 }
 
+const RESCUE_BEGIN_MS: u64 = 5_000
+const RESCUE_WHOLE_MS: u64 = 60_000
+
 pub struct Checkpoint {
     pub path: str
     pub round: u64
     pub rev: u64
     pub dirty: bool
+    /// How long the file was when it was whole.
+    pub bytes: Option<u64> = .None
 }
 
 /// `manifest.json`, rewritten atomically by the daemon. Field order is 0.4.1's.
@@ -240,6 +251,9 @@ pub struct Manifest {
     pub document: bool = false
     pub rev: u64 = 0
     pub checkpoint_rev: u64 = 0
+    pub checkpoint_bytes: Option<u64> = .None
+    /// The undos no checkpoint is newer than: the `rev` each made and the round it went back to, both rising.
+    pub undos: Vec<(u64, u64)> = []
     pub next: Option<NextCheckpoint> = .None
     pub named: Vec<KeptSnapshot> = []
     pub notice: Option<SumiError> = .None
@@ -251,6 +265,8 @@ pub struct Manifest {
     pub reproducible: bool = false
     pub created_unix_ms: u64 = 0
     pub last_used_unix_ms: u64 = 0
+    /// Where it was read from; not in the file.
+    pub dir: str = ""
 }
 
 pub fn Manifest.to_json(m: Manifest) -> std.json.Value {
@@ -272,6 +288,12 @@ pub fn Manifest.to_json(m: Manifest) -> std.json.Value {
     o.push("document", jbool(m.document))
     o.push("rev", ju(m.rev))
     o.push("checkpoint_rev", ju(m.checkpoint_rev))
+    if m.checkpoint_bytes is .Some(n) { o.push("checkpoint_bytes", ju(n)) }
+    if m.undos.len() > 0 {
+        let us: Vec<std.json.Value> = []
+        for u in m.undos { us.push(jlist([ju(u.0), ju(u.1)])) }
+        o.push("undos", jlist(us))
+    }
     o.push("next", match m.next {
         .Some(n) => {
             let x = std.json.object()
@@ -279,6 +301,7 @@ pub fn Manifest.to_json(m: Manifest) -> std.json.Value {
             x.push("round", ju(n.round))
             x.push("rev", ju(n.rev))
             x.push("dirty", jbool(n.dirty))
+            if n.bytes is .Some(b) { x.push("bytes", ju(b)) }
             x.finish()
         },
         .None => jnull(),
@@ -309,6 +332,11 @@ pub fn Manifest.from_json(v: std.json.Value) -> Manifest {
         let n: u64 = std.text.parse_u64(k) ?? 0
         rc.push((n, jget_str(jat(v, "round_clients"), k) ?? ""))
     }
+    let undos: Vec<(u64, u64)> = []
+    for x in jitems(jat(v, "undos")) {
+        let p: Vec<std.json.Value> = jitems(x)
+        if p.len() == 2 { undos.push((p[0].as_u64() ?? 0, p[1].as_u64() ?? 0)) }
+    }
     let created: Option<(NewDocument, u64)> = {
         let items: Vec<std.json.Value> = jitems(jat(v, "created_as"))
         if items.len() == 2 { .Some((NewDocument.from_json(items[0]), items[1].as_u64() ?? 0)) } else { .None }
@@ -327,6 +355,7 @@ pub fn Manifest.from_json(v: std.json.Value) -> Manifest {
             round: jget_u64(n, "round") ?? 0,
             rev: jget_u64(n, "rev") ?? 0,
             dirty: jflag(n, "dirty", false),
+            bytes: jget_u64(n, "bytes"),
         }),
         _ => .None,
     }
@@ -347,7 +376,8 @@ pub fn Manifest.from_json(v: std.json.Value) -> Manifest {
         created_as: created,
         document: jflag(v, "document", false),
         rev: jget_u64(v, "rev") ?? 0,
-        checkpoint_rev: jget_u64(v, "checkpoint_rev") ?? 0,
+        checkpoint_rev: jget_u64(v, "checkpoint_rev") ?? 0, checkpoint_bytes: jget_u64(v, "checkpoint_bytes"),
+        undos: undos,
         next: next,
         named: named,
         notice: match jget(v, "notice") { .Some(e) if jis_obj(e) => .Some(SumiError.from_json(e)), _ => .None },
@@ -368,6 +398,7 @@ pub fn read_manifest(path: str) -> Result<Manifest, SumiError> needs { std.sys.F
     }
     let .Some(v) = jparse(t) else { return .Err(e_io("${path}: invalid manifest JSON")) }
     let m: Manifest = Manifest.from_json(v)
+    m.dir = parent_dir(path)
     if m.rev == 0 && m.checkpoint is .Some(_) {
         m.rev = m.round
         m.document = true
@@ -379,25 +410,63 @@ pub fn read_manifest(path: str) -> Result<Manifest, SumiError> needs { std.sys.F
 pub fn Manifest.write_atomic(m: Manifest, path: str) -> Result<(), SumiError> needs { std.sys.Fs } {
     let tmp: str = "${std.text.strip_suffix(path, ".json") ?? path}.json.tmp"
     let text: str = std.json.encode_pretty(m.to_json())
-    std.sys.Fs.write(tmp, std.bytes.of_str(text)) catch { std.sys.IoError { kind, path: p } => return .Err(io_error(kind, p)) }
+    write_quick(tmp, std.bytes.of_str(text)) catch { std.sys.IoError { kind, path: p } => return .Err(io_error(kind, p)) }
     std.sys.Fs.rename(tmp, path) catch { std.sys.IoError { kind, path: p } => return .Err(io_error(kind, p)) }
     .Ok(())
 }
 
+/// The last round as GIMP's bridge wrote it when the daemon of this manifest died (`bridge/sumi_bridge/rescue.py`).
+pub fn Manifest.rescued(m: Manifest) -> Option<str> needs { std.sys.Fs } {
+    let .Some(pid) = m.pid else { return .None }
+    if m.state != "running" || !m.document || m.dir.len() == 0 { return .None }
+    let p: str = "${m.dir}/rescue-${pid}.${m.rev}.xcf"
+    if is_file(p) { .Some(p) } else { .None }
+}
+
+/// The manifest's daemon is dead: wait while its GIMP may still write the last round. A GIMP that is gone, or whose
+/// checkpoint is up to date, costs nothing; one that does not begin within RESCUE_BEGIN_MS is taken for hung.
+pub fn Manifest.await_rescue(m: Manifest) needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    let .Some(pid) = m.pid else { return }
+    if m.backend != .Some("gimp") || !m.untold_loss().any() { return }
+    let base: str = "${m.dir}/rescue-${pid}"
+    let start: u64 = std.sys.Clock.now()
+    loop {
+        // One that is gone has let go of its lock.
+        if !is_file("${base}.lock") || lock_free_now("${base}.lock") || m.rescued() is .Some(_) { return }
+        let ms: u64 = ms_since(start)
+        if ms > RESCUE_WHOLE_MS || (ms > RESCUE_BEGIN_MS && !is_file("${base}.part.xcf")) { return }
+        sleep_ms(10)
+    }
+}
+
 /// The checkpoint that is there, also when its writer died right after putting it in place.
 pub fn Manifest.checkpoint_now(m: Manifest) -> Option<Checkpoint> needs { std.sys.Fs } {
+    if m.rescued() is .Some(p) { return .Some(Checkpoint { path: p, round: m.round, rev: m.rev, dirty: m.dirty, bytes: file_bytes(p) }) }
+    let .Some(c) = m.checkpoint_file() else { return .None }
+    if c.bytes is .Some(n) { if file_bytes(c.path) != .Some(n) { return .None } }
+    .Some(c)
+}
+
+/// The checkpoint when its file is not as long as it was written, as a power cut can leave it. GIMP would load the
+/// layers that are whole and say nothing of the others.
+pub fn Manifest.cut_checkpoint(m: Manifest) -> Option<Checkpoint> needs { std.sys.Fs } {
+    if m.checkpoint_file() is .Some(c) { if c.bytes is .Some(n) { if file_bytes(c.path) != .Some(n) { return .Some(c) } } }
+    .None
+}
+
+priv fn Manifest.checkpoint_file(m: Manifest) -> Option<Checkpoint> needs { std.sys.Fs } {
     let .Some(path) = m.checkpoint else { return .None }
     if !is_file(path) { return .None }
     let at: Option<(u64, u64)> = file_id(path)
     if m.next is .Some(n) {
         let same: bool = match (n.stamp, at) { (.Some(a), .Some(b)) => a.0 == b.0 && a.1 == b.1, (.None, .None) => true, _ => false }
-        if same { return .Some(Checkpoint { path: path.clone(), round: n.round, rev: n.rev, dirty: n.dirty }) }
+        if same { return .Some(Checkpoint { path: path.clone(), round: n.round, rev: n.rev, dirty: n.dirty, bytes: n.bytes }) }
     }
     .Some(Checkpoint {
         path: path.clone(),
         round: m.checkpoint_round ?? m.round,
         rev: m.checkpoint_rev,
-        dirty: m.checkpoint_dirty ?? m.dirty,
+        dirty: m.checkpoint_dirty ?? m.dirty, bytes: m.checkpoint_bytes,
     })
 }
 
@@ -418,15 +487,37 @@ pub fn Manifest.concerns(m: Manifest) -> bool needs { std.sys.Fs } {
     m.document || m.notice is .Some(_) || m.recoverable()
 }
 
-/// Rounds that nothing on disk holds, when a daemon died without having been able to say so.
-pub fn Manifest.untold_loss(m: Manifest) -> u64 needs { std.sys.Fs } {
-    if !m.document || m.state != "running" { return 0 }
-    let best: Option<u64> = .None
-    if m.checkpoint_now() is .Some(c) { best = .Some(c.rev) }
-    if m.saved_file() is .Some(f) { best = .Some(std.num.max(best ?? 0, f.rev)) }
-    if m.created_as is .Some(c) { best = .Some(std.num.max(best ?? 0, c.1)) }
+/// What a session that reached one state misses when it comes back at an older one.
+@derive(Copy)
+pub struct Loss {
+    /// Rounds of the document that are gone.
+    pub rounds: u64 = 0
+    /// Rounds that had been undone and are in the document again.
+    pub undone: u64 = 0
+}
+
+pub fn Loss.any(l: Loss) -> bool { l.rounds > 0 || l.undone > 0 }
+
+/// `now` and `at` are (round, rev). Every rev is a round or an undo, so without an undo in between the revs count the rounds.
+pub fn loss_since(undos: Vec<(u64, u64)>, now: (u64, u64), at: (u64, u64)) -> Loss {
+    if now.1 <= at.1 { return Loss {} }
+    let floor: Option<u64> = .None
+    for u in undos { if u.0 > at.1 && u.0 <= now.1 { floor = .Some(std.num.min(floor ?? at.0, u.1)) } }
+    match floor {
+        .Some(f) => Loss { rounds: if now.0 > f { now.0 - f } else { 0 }, undone: at.0 - f },
+        .None => Loss { rounds: now.1 - at.1 },
+    }
+}
+
+/// What nothing on disk holds, when a daemon died without having been able to say so.
+pub fn Manifest.untold_loss(m: Manifest) -> Loss needs { std.sys.Fs } {
+    if !m.document || m.state != "running" { return Loss {} }
+    let best: Option<(u64, u64)> = .None
+    if m.checkpoint_now() is .Some(c) { best = .Some((c.round, c.rev)) }
+    if m.saved_file() is .Some(f) { if f.rev >= (best ?? (0, 0)).1 { best = .Some((f.round, f.rev)) } }
+    if m.created_as is .Some(c) { if c.1 >= (best ?? (0, 0)).1 { best = .Some((0, c.1)) } }
     match best {
-        .Some(rev) => if m.rev > rev { m.rev - rev } else { 0 },
-        .None => std.num.max(m.round, 1),
+        .Some(at) => loss_since(m.undos, (m.round, m.rev), at),
+        .None => Loss { rounds: std.num.max(m.round, 1) },
     }
 }

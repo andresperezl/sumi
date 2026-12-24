@@ -1,0 +1,94 @@
+namespace sumi
+
+// Each tools/call runs in a process of its own (`sumi mcp-call`), so a fault in one costs that call and neither the
+// connection nor the calls beside it.
+
+pub struct ToolCall {
+    pub name: str
+    pub args: std.json.Value
+    pub origin: Option<std.json.Value>
+    /// The daemon request's id, known here so that the call can be cancelled.
+    pub request: str
+    pub default_session: Option<str>
+    pub client: str
+}
+
+priv fn ToolCall.to_json(c: ToolCall, runtime: str) -> std.json.Value {
+    let o = std.json.object()
+    o.push("name", jstr(c.name))
+    o.push("args", c.args.clone())
+    if c.origin is .Some(x) { o.push("origin", x.clone()) }
+    o.push("request", jstr(c.request))
+    o.push("session", jopt_str(c.default_session))
+    o.push("client", jstr(c.client))
+    o.push("runtime", jstr(runtime))
+    o.finish()
+}
+
+/// Answers `=RESULT` or, for a JSON-RPC error, `![CODE, MESSAGE]`, on one line.
+priv fn answer_line(r: Result<std.json.Value, (i64, str)>) -> str {
+    match r {
+        .Ok(v) => "=${result_text(v)}\n",
+        .Err(e) => "!${jlist([ji(e.0), jstr(e.1)]).encode()}\n",
+    }
+}
+
+/// `sumi mcp-call`: one tool call, read from stdin.
+pub fn mcp_call_main(reg: Registry) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys } {
+    no_core_dump()
+    let .Ok(text) = read_stdin_all() else { return 1 }
+    let .Some(v) = jparse(text) else { return 1 }
+    let client: str = jget_str(v, "client") ?? ""
+    let f = McpFixed {
+        args: McpArgs { runtime: Layout { root: jget_str(v, "runtime") ?? "" }, default_session: jget_str(v, "session") },
+        reg: reg.clone(), client: client, ce: ClientEnv.read_with_starter(),
+    }
+    let r: Result<std.json.Value, (i64, str)> = call_tool(f, jget_str(v, "name") ?? "", jat(v, "args"), jget(v, "origin"), jget_str(v, "request") ?? "")
+    put(answer_line(r))
+    0
+}
+
+/// Runs `call` in a process of its own; its result as JSON text.
+pub fn call_apart(f: McpFixed, call: ToolCall, session: Option<str>) -> Result<str, (i64, str)> needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys } {
+    let cmd = std.sys.Command { program: "/proc/self/exe", args: ["mcp-call"], cwd: "", env: .None, stdout: std.sys.Stream.Capture, stderr: std.sys.Stream.Capture, timeout_ns: 0 }
+    let opts = std.sys.SpawnOptions { stdin: std.sys.StdinMode.Pipe, stdout: std.sys.Stream.Capture, stderr: std.sys.Stream.Capture, own_group: false, reset_sigpipe: true }
+    let c: std.sys.IoChild = std.sys.spawn_io(cmd, opts) catch {
+        // Better here than not at all.
+        std.sys.IoError { .. } => {
+            return match call_tool(f, call.name, call.args, call.origin, call.request) { .Ok(v) => .Ok(result_text(v)), .Err(e) => .Err(e) }
+        },
+    }
+    let said: std.bytes.Bytes = std.bytes.Bytes.new()
+    let whole: bool = try {
+        c.write_all(std.bytes.of_str(call.to_json(f.args.runtime.root).encode()).view_of())?
+        c.close_stdin()
+        while said.len() == 0 || said.view_of()[said.len() - 1] != '\n' { if c.read_stdout_some(mut said)? == 0 { break } }
+        said.len() > 0 && said.view_of()[said.len() - 1] == '\n'
+    } catch { std.sys.IoError { .. } => false }
+    let left: Option<std.sys.Output> = (try std.sys.IoChild.close(move c)).ok()
+    let err: str = match left { .Some(o) => o.stderr.clone(), .None => "" }
+    if err.len() > 0 { std.sys.Stdio.eprintln(err.trim()) }
+    if !whole { return .Ok(result_text(error_result(call_died(f, call, session, err)))) }
+    let line: str = std.text.from_utf8_lossy(said.view_of()[1..said.len() - 1])
+    if said.view_of()[0] == '=' { return .Ok(line) }
+    let e: Vec<std.json.Value> = jitems(jparse(line) ?? jnull())
+    if e.len() == 2 { .Err((e[0].as_i64() ?? -32603, e[1].as_str() ?? "")) } else { .Err((-32603, line)) }
+}
+
+/// The process of a call ended without an answer. The session's daemon lives; it may still be at the round.
+priv fn call_died(f: McpFixed, call: ToolCall, session: Option<str>, err: str) -> SumiError needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys } {
+    let done: bool = match session {
+        .Some(s) => {
+            cancel_request(f.args.runtime, f.ce, s, call.request)
+            carried_out(f.args.runtime, s, call.request)
+        },
+        .None => false,
+    }
+    let what: str = if done { "its result is lost, what it did is not" } else { "it did not take effect" }
+    let e: SumiError = match fault_in(err) {
+        .Some(x) => x.error(call.name, what),
+        .None => e_internal("the process of ${call.name} was killed; ${what}").detail("reason", jstr("process")).retry(!done),
+    }
+    let next: str = "The session, its undo history and its snapshots are as they were."
+    e.detail("executed", jbool(done)).detail("lost_rounds", ju(0)).hint("${if e.retryable { "" } else { "${FAULT_HINT} " }}${next}")
+}

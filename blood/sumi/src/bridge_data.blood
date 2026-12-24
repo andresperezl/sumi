@@ -17,7 +17,7 @@ import sys
 import io
 import traceback
 
-from . import util
+from . import rescue, util
 
 OP_MODULES = (
     "ops_doc", "ops_image", "ops_layer", "ops_text", "ops_select", "ops_path",
@@ -169,6 +169,7 @@ def handle(req):
     try:
         _guard_selection(op, params)
         if _mutating:
+            util.STATE.rev = None
             _track_change(op, params)
         try:
             result = fn(params)
@@ -215,19 +216,22 @@ class _Pipe:
 
 
 def _connect():
-    """(file object of the connection, closer)."""
+    """(file object of the connection, closer, descriptor or None)."""
     address = os.environ["SUMI_BRIDGE_SOCK"]
     if os.name == "nt":
         pipe = _Pipe(address)
-        return pipe, pipe.close
+        return pipe, pipe.close, None
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     sock.connect(address)
-    return sock.makefile("rwb"), sock.close
+    return sock.makefile("rwb"), sock.close, sock.fileno()
 
 
 def main():
     failed = _load_ops()
-    f, close = _connect()
+    f, close, fd = _connect()
+    ending = rescue.Rescue.of_session()
+    if ending:
+        ending.watch(fd)
     hello = {
         "bridge": "sumi-gimp",
         "protocol": util.BRIDGE_PROTOCOL_VERSION,
@@ -239,10 +243,24 @@ def main():
         hello["load_errors"] = failed
     f.write((json.dumps(hello) + "\n").encode())
     f.flush()
+    try:
+        asked = _serve(f)
+    except OSError:
+        asked = False
+    if ending and not asked:
+        ending.write()
+    try:
+        close()
+    except Exception:
+        pass
+
+
+def _serve(f):
+    """Answers requests; True when the daemon said goodbye, False when it was gone without."""
     while True:
         line = f.readline()
-        if not line:
-            break
+        if not line.endswith(b"\n"):
+            return False
         try:
             req = json.loads(line)
             rid = req["id"]
@@ -251,18 +269,103 @@ def main():
             continue
         if req.get("op") == "_shutdown":
             _reply(f, rid, True, {})
-            break
+            return True
         ok, out = handle(req)
         if ok:
             _reply(f, rid, True, result=out)
         else:
             _reply(f, rid, False, error=out)
-    try:
-        close()
-    except Exception:
-        pass
 "####
-priv const BRIDGE_2: str = r####""""Shared bridge helpers. Op modules import from here and must not
+priv const BRIDGE_2: str = r####""""What GIMP does when its daemon died: write the last finished round, if no checkpoint holds it.
+
+The daemon names every state of the document by its `rev` and puts the last finished one in the session's manifest
+before it answers. The bridge knows which rev the document and each snapshot hold, so it writes that one and nothing
+else. Whoever comes next waits on the lock GIMP holds while it lives; a file has its name only once it is whole.
+"""
+
+import json
+import os
+import select
+import signal
+import threading
+import time
+
+from . import util
+
+# A GIMP still there this long after its daemon died hangs; nobody waits this long (RESCUE_WHOLE_MS in runtime.blood).
+LAST_SECONDS = 70
+
+
+class Rescue:
+    def __init__(self, folder, pid):
+        import fcntl
+        self.folder, self.pid = folder, pid
+        self.lock = open(self.path("lock"), "w")
+        fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    @classmethod
+    def of_session(cls):
+        folder, pid = os.environ.get("SUMI_SESSION_DIR"), os.environ.get("SUMI_DAEMON_PID")
+        if not folder or not pid or os.name == "nt":
+            return None
+        try:
+            return cls(folder, int(pid))
+        except (OSError, ValueError, ImportError):
+            return None
+
+    def path(self, end):
+        return os.path.join(self.folder, f"rescue-{self.pid}.{end}")
+
+    def watch(self, fd):
+        """GIMP must not outlive its daemon for good, also when it hangs."""
+        gimp = os.getppid()
+
+        def run():
+            p = select.poll()
+            p.register(fd, 0)
+            p.poll()
+            time.sleep(LAST_SECONDS)
+            for pid in (gimp, os.getpid()):
+                os.kill(pid, signal.SIGKILL)
+        threading.Thread(target=run, daemon=True).start()
+
+    def write(self):
+        part = self.path("part.xcf")
+        try:
+            rev = self.wanted()
+            if rev is None:
+                return
+            # Whoever waits sees that the file is on its way.
+            open(part, "wb").close()
+            st, img = util.STATE, None
+            if st.rev == rev:
+                img = st.image
+            else:
+                from .ops_doc import unshelved
+                for sid, r in st.snapshot_revs.items():
+                    if r == rev:
+                        img = unshelved(sid)
+                        break
+            if img is not None and util.Gimp.file_save(util.Gimp.RunMode.NONINTERACTIVE, img, util.gfile(part), None):
+                os.rename(part, self.path(f"{rev}.xcf"))
+        except Exception as e:
+            print(f"sumi: the last round was not written: {type(e).__name__}: {e}", flush=True)
+        finally:
+            try:
+                os.unlink(part)
+            except OSError:
+                pass
+
+    def wanted(self):
+        """The rev the manifest names, if our daemon wrote it and its checkpoint is older."""
+        with open(os.path.join(self.folder, "manifest.json"), encoding="utf-8") as f:
+            m = json.load(f)
+        if m.get("state") != "running" or m.get("pid") != self.pid or m.get("backend") != "gimp" or not m.get("document"):
+            return None
+        rev = m.get("rev")
+        return None if m.get("checkpoint") and m.get("checkpoint_rev") == rev else rev
+"####
+priv const BRIDGE_3: str = r####""""Shared bridge helpers. Op modules import from here and must not
 redefine these. Add private helpers inside your own ops_*.py module instead.
 
 Conventions for op handlers:
@@ -324,6 +427,9 @@ class _State:
         self.snapshots = {}        # int id -> Gimp.Image (hidden duplicates)
         self.snapshot_canvas = {}  # int id -> (w, h) of snapshots kept on a 1x1 canvas
         self.snapshot_kept = {}    # int id -> bytes of snapshots that kept their canvas
+        # The daemon's `rev` the document is at, None once an op changed it; and what each snapshot holds.
+        self.rev = None
+        self.snapshot_revs = {}
         # Pixels changed since the newest snapshot: layer id -> bytes, or "all" -> bytes.
         self.changed = {}
         # The last selection command left the selection empty. GIMP treats an empty selection as
@@ -839,7 +945,7 @@ def upright(img, path):
 def gfile(path):
     return Gio.File.new_for_path(path)
 "####
-priv const BRIDGE_3: str = r####""""Internal document ops: _ping, _doc.* and _snapshot.*."""
+priv const BRIDGE_4: str = r####""""Internal document ops: _ping, _doc.* and _snapshot.*."""
 
 import hashlib
 
@@ -891,6 +997,7 @@ def snapshot_take(p):
     sid = int(p["id"])
     snapshot_drop(p)
     _shelve(sid, img.duplicate(), img)
+    STATE.snapshot_revs[sid] = STATE.rev
     STATE.changed = {}
     return {}
 
@@ -920,11 +1027,18 @@ def doc_weight(p):
 
 @op("_snapshot.restore", mutating=True)
 def snapshot_restore(p):
-    set_image(_unshelved(int(p["id"])), keep_path=True)
+    set_image(unshelved(int(p["id"])), keep_path=True)
+    STATE.rev = STATE.snapshot_revs.get(int(p["id"]))
     return doc_info()
 
 
-def _unshelved(sid):
+@op("_doc.holds", mutating=False)
+def doc_holds(p):
+    STATE.rev = p["rev"]
+    return {}
+
+
+def unshelved(sid):
     snap = STATE.snapshots.get(sid)
     if snap is None or not snap.is_valid():
         raise OpError("NOT_FOUND", f"snapshot {sid} does not exist")
@@ -937,7 +1051,7 @@ def _unshelved(sid):
 
 @op("_snapshot.write", mutating=False)
 def snapshot_write(p):
-    img = _unshelved(int(p["id"]))
+    img = unshelved(int(p["id"]))
     try:
         if not Gimp.file_save(Gimp.RunMode.NONINTERACTIVE, img, gfile(p["path"]), None):
             raise OpError("HOST_ERROR", f"GIMP could not write '{p['path']}'")
@@ -962,6 +1076,7 @@ def snapshot_drop(p):
     snap = STATE.snapshots.pop(sid, None)
     STATE.snapshot_canvas.pop(sid, None)
     STATE.snapshot_kept.pop(sid, None)
+    STATE.snapshot_revs.pop(sid, None)
     if snap is not None and snap.is_valid():
         snap.delete()
     return {}
@@ -1602,7 +1717,7 @@ def debug_calls(p):
         _CALLS[key] = 0
     return out
 "####
-priv const BRIDGE_4: str = r####""""gimp.image.* ops. Register handlers with @op from .util; names and params are
+priv const BRIDGE_5: str = r####""""gimp.image.* ops. Register handlers with @op from .util; names and params are
 fixed by the registry (blood/sumi/src/spec_data.blood)."""
 
 from .ops_doc import to_srgb
@@ -1746,7 +1861,7 @@ def convert(p):
     settle_empty_groups(img)
     return doc_info()
 "####
-priv const BRIDGE_5: str = r####""""gimp.layer.* ops. Register handlers with @op from .util; names and params are
+priv const BRIDGE_6: str = r####""""gimp.layer.* ops. Register handlers with @op from .util; names and params are
 fixed by the registry (blood/sumi/src/spec_data.blood)."""
 
 import os
@@ -2116,7 +2231,7 @@ def layer_mask(p):
         raise OpError("VALIDATION_ERROR", f"unknown mask action '{action}'")
     return layer_out(layer)
 "####
-priv const BRIDGE_6: str = r####""""gimp.text.* ops. Register handlers with @op from .util; names and params are
+priv const BRIDGE_7: str = r####""""gimp.text.* ops. Register handlers with @op from .util; names and params are
 fixed by the registry (blood/sumi/src/spec_data.blood)."""
 
 import difflib
@@ -2212,7 +2327,7 @@ def font_list(p):
     limit = int(p.get("limit", 50))
     return {"fonts": names[:limit], "total": len(names)}
 "####
-priv const BRIDGE_7: str = r####""""gimp.select.* ops. Register handlers with @op from .util; names and params are
+priv const BRIDGE_8: str = r####""""gimp.select.* ops. Register handlers with @op from .util; names and params are
 fixed by the registry (blood/sumi/src/spec_data.blood)."""
 
 from .util import (Gimp, OpError, all_layers, channel_op, color, enum_value, find_layer, find_path,
@@ -2353,7 +2468,7 @@ def select_from_path(p):
 def select_bounds(p):
     return selection_out()
 "####
-priv const BRIDGE_8: str = r####""""gimp.path.* ops. Register handlers with @op from .util; names and params are
+priv const BRIDGE_9: str = r####""""gimp.path.* ops. Register handlers with @op from .util; names and params are
 fixed by the registry (blood/sumi/src/spec_data.blood)."""
 
 import math
@@ -2455,7 +2570,7 @@ def path_stroke(p):
     layer.edit_stroke_item(path)
     return {"layer": layer.get_name()}
 "####
-priv const BRIDGE_9: str = r####""""gimp.draw.* ops. Register handlers with @op from .util; names and params are
+priv const BRIDGE_10: str = r####""""gimp.draw.* ops. Register handlers with @op from .util; names and params are
 fixed by the registry (blood/sumi/src/spec_data.blood)."""
 
 import difflib
@@ -2826,7 +2941,7 @@ def draw_clone(p):
         raise OpError("HOST_ERROR", Gimp.get_pdb().get_last_error() or "GIMP could not clone")
     return layer_out(layer)
 "####
-priv const BRIDGE_10: str = r####""""gimp.filter.* ops.
+priv const BRIDGE_11: str = r####""""gimp.filter.* ops.
 
 GEGL operations are applied through Gimp.DrawableFilter. Operations that read or write files,
 run scripts, or touch the display are refused (is_refused): the rules are by name and by property
@@ -3182,7 +3297,7 @@ def filter_describe(p):
         "properties": props,
     })
 "####
-priv const BRIDGE_11: str = r####""""gimp.color.* ops. All of them respect the selection."""
+priv const BRIDGE_12: str = r####""""gimp.color.* ops. All of them respect the selection."""
 
 from .util import Gimp, OpError, color, find_layer, layer_out, op, target_of
 
@@ -3277,7 +3392,7 @@ def color_invert(p):
     layer.invert(bool(p.get("linear", False)))
     return layer_out(layer)
 "####
-priv const BRIDGE_12: str = r####""""gimp.pixels.* ops. Coordinates are image pixels; data is non-linear sRGB RGBA8."""
+priv const BRIDGE_13: str = r####""""gimp.pixels.* ops. Coordinates are image pixels; data is non-linear sRGB RGBA8."""
 
 import base64
 import contextlib
@@ -3449,7 +3564,7 @@ def pixels_histogram(p):
     return out
 
 "####
-priv const BRIDGE_13: str = r####""""gimp.pdb.* ops. THIS FILE IS A SECURITY BOUNDARY.
+priv const BRIDGE_14: str = r####""""gimp.pdb.* ops. THIS FILE IS A SECURITY BOUNDARY.
 
 GIMP's Python is unconfined, so what stops agent input from reaching procedures that run code,
 read or write files outside the session root, or use the network is the allowlist below. It is a
@@ -3976,17 +4091,18 @@ pub fn bridge_files() -> Vec<(str, str)> {
     [
         ("sumi_bridge/__init__.py", BRIDGE_0),
         ("sumi_bridge/server.py", BRIDGE_1),
-        ("sumi_bridge/util.py", BRIDGE_2),
-        ("sumi_bridge/ops_doc.py", BRIDGE_3),
-        ("sumi_bridge/ops_image.py", BRIDGE_4),
-        ("sumi_bridge/ops_layer.py", BRIDGE_5),
-        ("sumi_bridge/ops_text.py", BRIDGE_6),
-        ("sumi_bridge/ops_select.py", BRIDGE_7),
-        ("sumi_bridge/ops_path.py", BRIDGE_8),
-        ("sumi_bridge/ops_draw.py", BRIDGE_9),
-        ("sumi_bridge/ops_filter.py", BRIDGE_10),
-        ("sumi_bridge/ops_color.py", BRIDGE_11),
-        ("sumi_bridge/ops_pixels.py", BRIDGE_12),
-        ("sumi_bridge/ops_pdb.py", BRIDGE_13),
+        ("sumi_bridge/rescue.py", BRIDGE_2),
+        ("sumi_bridge/util.py", BRIDGE_3),
+        ("sumi_bridge/ops_doc.py", BRIDGE_4),
+        ("sumi_bridge/ops_image.py", BRIDGE_5),
+        ("sumi_bridge/ops_layer.py", BRIDGE_6),
+        ("sumi_bridge/ops_text.py", BRIDGE_7),
+        ("sumi_bridge/ops_select.py", BRIDGE_8),
+        ("sumi_bridge/ops_path.py", BRIDGE_9),
+        ("sumi_bridge/ops_draw.py", BRIDGE_10),
+        ("sumi_bridge/ops_filter.py", BRIDGE_11),
+        ("sumi_bridge/ops_color.py", BRIDGE_12),
+        ("sumi_bridge/ops_pixels.py", BRIDGE_13),
+        ("sumi_bridge/ops_pdb.py", BRIDGE_14),
     ]
 }

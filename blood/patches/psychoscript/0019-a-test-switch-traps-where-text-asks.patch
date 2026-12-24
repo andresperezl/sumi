@@ -1,0 +1,50 @@
+--- a/src/builtin/string.blood
++++ b/src/builtin/string.blood
+@@ -1901,6 +1901,7 @@ priv fn bi_str_m_normalize(mut vm: Vm, this_val: Slot, args: Vec<Slot>) -> Slot
+ /// String.prototype.repeat.
+ priv fn bi_str_m_repeat(mut vm: Vm, this_val: Slot, args: Vec<Slot>) -> Slot needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
+     let this_id: u32 = match bi_str_this_id(mut vm, this_val, "repeat") { .Some(v) => v, .None => return SLOT_UNDEF }
++    if TRAP_SWITCH { trap_if_asked("builtin", str_get_utf8(vm.strs, this_id)) }
+     let arg0: Slot = if args.len() > 0u64 { args[0u64] } else { SLOT_UNDEF }
+     if !bi_str_check_data(mut vm, arg0, "repeat", 1u64) { return SLOT_UNDEF }
+     let count_opt: Option<f64> = ops_to_number(mut vm, arg0)
+--- a/src/strings.blood
++++ b/src/strings.blood
+@@ -680,6 +680,7 @@ priv fn str_concat_sole(mut tbl: StrTable, a: u32, b: u32) -> u32 {
+ }
+ 
+ priv fn str_concat(mut tbl: StrTable, a: u32, b: u32) -> u32 {
++    if TRAP_SWITCH { trap_if_asked("script", str_get_utf8(tbl, b)) }
+     if b == ATOM_EMPTY && str_entry_ok(tbl, a) { return a }
+     if a == ATOM_EMPTY && str_entry_ok(tbl, b) { return b }
+     // The shape a builder loop hits most: `a` is the tail of its own grow buffer and `b` is one
+--- /dev/null
++++ b/src/trap_switch.blood
+@@ -0,0 +1,27 @@
++namespace ps
++
++/// Test only (sumi fix): `true` makes text that names a place and a fault, `trap-SITE-KIND`, trap there, to test what
++/// a fault inside the engine or sumi costs. Set only in a scratch copy by `scripts/trap-build.sh`.
++pub const TRAP_SWITCH: bool = false
++
++/// Traps when `text` asks for it at `site`; KIND is bounds, overflow, utf8, assert or stack.
++pub fn trap_if_asked(site: str, text: str) {
++    if !TRAP_SWITCH { return }
++    let ask: str = "trap-${site}-"
++    let n: u64 = text.len()
++    if text.contains("${ask}bounds") {
++        let bytes: Vec<u8> = std.bytes.of_str(text)
++        let _b: u8 = bytes[n]
++    }
++    if text.contains("${ask}overflow") { let _o: u64 = n - (n + 1u64) }
++    if text.contains("${ask}utf8") {
++        let b = std.text.Builder.new()
++        for c in std.bytes.of_str("é") { b.push_byte(c) }
++        let _s: str = b.finish()
++    }
++    if text.contains("${ask}assert") { assert n == 0u64 }
++    if text.contains("${ask}stack") { let _d: u64 = trap_deep(n) }
++}
++
++/// Not a tail call, so every level keeps its frame until the stack ends.
++priv fn trap_deep(n: u64) -> u64 { if n == std.u64.MAX { 0u64 } else { (trap_deep(n + 1u64) ^ n) + 1u64 } }

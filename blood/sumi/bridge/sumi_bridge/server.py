@@ -12,7 +12,7 @@ import sys
 import io
 import traceback
 
-from . import util
+from . import rescue, util
 
 OP_MODULES = (
     "ops_doc", "ops_image", "ops_layer", "ops_text", "ops_select", "ops_path",
@@ -164,6 +164,7 @@ def handle(req):
     try:
         _guard_selection(op, params)
         if _mutating:
+            util.STATE.rev = None
             _track_change(op, params)
         try:
             result = fn(params)
@@ -210,19 +211,22 @@ class _Pipe:
 
 
 def _connect():
-    """(file object of the connection, closer)."""
+    """(file object of the connection, closer, descriptor or None)."""
     address = os.environ["SUMI_BRIDGE_SOCK"]
     if os.name == "nt":
         pipe = _Pipe(address)
-        return pipe, pipe.close
+        return pipe, pipe.close, None
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     sock.connect(address)
-    return sock.makefile("rwb"), sock.close
+    return sock.makefile("rwb"), sock.close, sock.fileno()
 
 
 def main():
     failed = _load_ops()
-    f, close = _connect()
+    f, close, fd = _connect()
+    ending = rescue.Rescue.of_session()
+    if ending:
+        ending.watch(fd)
     hello = {
         "bridge": "sumi-gimp",
         "protocol": util.BRIDGE_PROTOCOL_VERSION,
@@ -234,10 +238,24 @@ def main():
         hello["load_errors"] = failed
     f.write((json.dumps(hello) + "\n").encode())
     f.flush()
+    try:
+        asked = _serve(f)
+    except OSError:
+        asked = False
+    if ending and not asked:
+        ending.write()
+    try:
+        close()
+    except Exception:
+        pass
+
+
+def _serve(f):
+    """Answers requests; True when the daemon said goodbye, False when it was gone without."""
     while True:
         line = f.readline()
-        if not line:
-            break
+        if not line.endswith(b"\n"):
+            return False
         try:
             req = json.loads(line)
             rid = req["id"]
@@ -246,13 +264,9 @@ def main():
             continue
         if req.get("op") == "_shutdown":
             _reply(f, rid, True, {})
-            break
+            return True
         ok, out = handle(req)
         if ok:
             _reply(f, rid, True, result=out)
         else:
             _reply(f, rid, False, error=out)
-    try:
-        close()
-    except Exception:
-        pass

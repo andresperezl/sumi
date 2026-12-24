@@ -1,0 +1,19 @@
+namespace sumi
+
+// Rounds count what an agent made, revs every state: a round and an undo each make one.
+test "a_loss_counts_missing_rounds_and_undone_ones_apart" {
+    let cases: Vec<(Vec<(u64, u64)>, (u64, u64), (u64, u64), u64, u64, str)> = [
+        ([], (5, 5), (3, 3), 2, 0, "no undo"),
+        ([(6, 3)], (3, 6), (5, 5), 0, 2, "the checkpoint holds both undone rounds"),
+        ([(6, 3)], (4, 7), (5, 5), 1, 2, "and a round made after the undo is gone"),
+        ([(6, 3)], (4, 7), (2, 2), 2, 0, "an older checkpoint holds nothing undone"),
+        ([(6, 3)], (4, 7), (3, 6), 1, 0, "a checkpoint after the undo"),
+        ([(6, 3)], (3, 6), (3, 3), 0, 0, "the undone rounds were never written: nothing is missing"),
+        ([(6, 3), (9, 4)], (4, 9), (4, 4), 1, 1, "two undos, the deeper one counts"),
+        ([], (5, 5), (5, 5), 0, 0, "up to date"),
+    ]
+    for c in cases {
+        let l: Loss = loss_since(c.0, c.1, c.2)
+        assert "${c.5}: ${l.rounds} ${l.undone}" == "${c.5}: ${c.3} ${c.4}"
+    }
+}

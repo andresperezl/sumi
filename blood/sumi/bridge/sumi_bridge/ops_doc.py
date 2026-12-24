@@ -50,6 +50,7 @@ def snapshot_take(p):
     sid = int(p["id"])
     snapshot_drop(p)
     _shelve(sid, img.duplicate(), img)
+    STATE.snapshot_revs[sid] = STATE.rev
     STATE.changed = {}
     return {}
 
@@ -79,11 +80,18 @@ def doc_weight(p):
 
 @op("_snapshot.restore", mutating=True)
 def snapshot_restore(p):
-    set_image(_unshelved(int(p["id"])), keep_path=True)
+    set_image(unshelved(int(p["id"])), keep_path=True)
+    STATE.rev = STATE.snapshot_revs.get(int(p["id"]))
     return doc_info()
 
 
-def _unshelved(sid):
+@op("_doc.holds", mutating=False)
+def doc_holds(p):
+    STATE.rev = p["rev"]
+    return {}
+
+
+def unshelved(sid):
     snap = STATE.snapshots.get(sid)
     if snap is None or not snap.is_valid():
         raise OpError("NOT_FOUND", f"snapshot {sid} does not exist")
@@ -96,7 +104,7 @@ def _unshelved(sid):
 
 @op("_snapshot.write", mutating=False)
 def snapshot_write(p):
-    img = _unshelved(int(p["id"]))
+    img = unshelved(int(p["id"]))
     try:
         if not Gimp.file_save(Gimp.RunMode.NONINTERACTIVE, img, gfile(p["path"]), None):
             raise OpError("HOST_ERROR", f"GIMP could not write '{p['path']}'")
@@ -121,6 +129,7 @@ def snapshot_drop(p):
     snap = STATE.snapshots.pop(sid, None)
     STATE.snapshot_canvas.pop(sid, None)
     STATE.snapshot_kept.pop(sid, None)
+    STATE.snapshot_revs.pop(sid, None)
     if snap is not None and snap.is_valid():
         snap.delete()
     return {}

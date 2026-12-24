@@ -132,6 +132,7 @@ pub fn cli_main(args: Vec<str>) -> u8 needs { std.sys.Host, std.sys.ProcSys, CSy
         }
         return daemon_main(g.session, g.runtime_dir, rest)
     }
+    if cmd == "mcp-call" { return mcp_call_main(reg) }
     if cmd == "mcp" {
         let fwd: Vec<str> = [cmd.clone()]
         if g.session is .Some(s) {
@@ -165,7 +166,7 @@ priv fn mcp_cli(reg: Registry, args: Vec<str>) -> Result<(), SumiError> needs { 
     run_mcp_stdio(reg, args_mcp)
 }
 
-priv fn read_stdin_all() -> Result<str, SumiError> needs { std.sys.Stdio } {
+pub fn read_stdin_all() -> Result<str, SumiError> needs { std.sys.Stdio } {
     let b: std.bytes.Bytes = std.bytes.Bytes.new()
     let ok: bool = try {
         while std.sys.Stdio.read_in(mut b)? > 0 {}

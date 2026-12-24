@@ -1,0 +1,27 @@
+namespace ps
+
+/// Test only (sumi fix): `true` makes text that names a place and a fault, `trap-SITE-KIND`, trap there, to test what
+/// a fault inside the engine or sumi costs. Set only in a scratch copy by `scripts/trap-build.sh`.
+pub const TRAP_SWITCH: bool = false
+
+/// Traps when `text` asks for it at `site`; KIND is bounds, overflow, utf8, assert or stack.
+pub fn trap_if_asked(site: str, text: str) {
+    if !TRAP_SWITCH { return }
+    let ask: str = "trap-${site}-"
+    let n: u64 = text.len()
+    if text.contains("${ask}bounds") {
+        let bytes: Vec<u8> = std.bytes.of_str(text)
+        let _b: u8 = bytes[n]
+    }
+    if text.contains("${ask}overflow") { let _o: u64 = n - (n + 1u64) }
+    if text.contains("${ask}utf8") {
+        let b = std.text.Builder.new()
+        for c in std.bytes.of_str("é") { b.push_byte(c) }
+        let _s: str = b.finish()
+    }
+    if text.contains("${ask}assert") { assert n == 0u64 }
+    if text.contains("${ask}stack") { let _d: u64 = trap_deep(n) }
+}
+
+/// Not a tail call, so every level keeps its frame until the stack ends.
+priv fn trap_deep(n: u64) -> u64 { if n == std.u64.MAX { 0u64 } else { (trap_deep(n + 1u64) ^ n) + 1u64 } }

@@ -157,6 +157,8 @@ pub struct Env {
     pub extra_env: Vec<str>
     pub small: Option<str> = .None
     pub disk_pid: Option<u64> = .None
+    /// sumi gets PATH, HOME and what the test sets, nothing else: no locale, no session bus.
+    pub bare: bool = false
 }
 
 /// `TMPDIR`, else /var/tmp: /tmp is memory on some machines, and what a session writes there is
@@ -326,6 +328,11 @@ pub fn Env.command(e: Env, extra: Vec<str>) -> (Vec<str>, Vec<str>) needs { std.
     for d in XDG_DIRS { vars.push("${d.0}=${xdg(d.0)}") }
     for x in e.extra_env { vars.push(x.clone()) }
     for x in extra { vars.push(x.clone()) }
+    if e.bare {
+        vars.push("PATH=${std.sys.Env.var("PATH") ?? "/usr/bin:/bin"}")
+        vars.push("HOME=${e.work}")
+        return (argv, last_wins(vars))
+    }
     (argv, env_with(last_wins(vars), ["SUMI_SESSION"]))
 }
 

@@ -209,6 +209,28 @@ pub fn write_plain(path: str, data: Vec<u8>) needs { std.sys.Fs } fails { std.sy
     std.sys.Fs.close(move fd)?
 }
 
+/// For sumi's own records, to be renamed into place: `std.sys.Fs.write` also forces every file and its directory to
+/// disk, which takes longer than most rounds. `force_to_disk` does that once the session is quiet.
+pub fn write_quick(path: str, data: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd: std.os.Fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), std.sys.OpenHow.Truncate, 0o600u32)?
+    let r: Result<(), std.sys.IoError> = try { std.sys.Fs.write_all(fd, data.view_of())? }
+    if r is .Err(e) {
+        std.sys.Fs.close_quiet(move fd)
+        fail e
+    }
+    std.sys.Fs.close(move fd)?
+}
+
+/// Makes files in `dir` and their names survive a power cut; one that is not there is left out.
+pub fn force_to_disk(dir: str, files: Vec<str>) needs { std.sys.Fs } {
+    for f in files {
+        let fd: std.os.Fd = std.sys.Fs.open(f, std.sys.OpenHow.Read) catch { std.sys.IoError { .. } => continue }
+        std.sys.Fs.sync(fd, std.os.SyncMode.Stable) catch { std.sys.IoError { .. } => {} }
+        std.sys.Fs.close_quiet(move fd)
+    }
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir)) catch { std.sys.IoError { .. } => {} }
+}
+
 /// Append one `[ms] line` to a log file.
 pub fn log_line(path: str, msg: str) needs { std.sys.Fs, std.sys.Clock } {
     append_text(path, "[${now_ms()}] ${msg}\n")

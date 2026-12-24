@@ -227,6 +227,8 @@ pub struct LaunchSpec {
     pub doc_limit: Option<u64> = .None
     pub scoped: bool = false
     pub session_limit: Option<u64> = .None
+    /// Where its bridge leaves the last round should this daemon die.
+    pub session_dir: Option<str> = .None
 }
 
 pub fn gimp_console_args(bridge_dir: str) -> Vec<str> {
@@ -334,7 +336,8 @@ pub struct HostCommand {
     pub unit: Option<str> = .None
 }
 
-pub fn host_command(binary: str, args: Vec<str>, label: str, scoped: bool, session_limit: Option<u64>) -> HostCommand needs { std.sys.Fs, std.sys.Clock, std.os.Libc, CSys, std.sys.ProcSys } {
+/// `outlives`: the program ends by itself when the daemon is gone.
+pub fn host_command(binary: str, args: Vec<str>, label: str, scoped: bool, session_limit: Option<u64>, outlives: bool = false) -> HostCommand needs { std.sys.Fs, std.sys.Clock, std.os.Libc, CSys, std.sys.ProcSys } {
     if is_file(binary) && scoped {
         let name: str = "sumi-${label}-${current_pid()}-${std.sys.Clock.now() % 1000000}.scope"
         let wrapped: Vec<str> = ["--user", "--scope", "-q", "--slice", "sumi.slice", "--unit", name.clone(), "-p", "MemorySwapMax=0", "-p", "OOMPolicy=kill"]
@@ -344,7 +347,7 @@ pub fn host_command(binary: str, args: Vec<str>, label: str, scoped: bool, sessi
         for a in args { wrapped.push(a.clone()) }
         return HostCommand { program: "systemd-run", args: wrapped, unit: .Some(name) }
     }
-    if is_file(binary) && is_file("/usr/bin/setpriv") {
+    if !outlives && is_file(binary) && is_file("/usr/bin/setpriv") {
         // The host dies with the daemon, however the daemon ends.
         let wrapped: Vec<str> = ["--pdeathsig", "KILL", "--", binary.clone()]
         for a in args { wrapped.push(a.clone()) }
@@ -374,8 +377,12 @@ pub fn host_launch(spec: LaunchSpec) -> Result<Host, SumiError> needs { std.sys.
     if std.sys.Env.var("BABL_LUT") is .None { env.push("BABL_LUT=0") }
     if std.sys.Env.var("BABL_PATH_LENGTH") is .None { env.push("BABL_PATH_LENGTH=2") }
     if spec.reproducible { env.push("BABL_TOLERANCE=-1") }
+    if spec.session_dir is .Some(d) {
+        env.push("SUMI_SESSION_DIR=${d}")
+        env.push("SUMI_DAEMON_PID=${current_pid()}")
+    }
     if spec.doc_limit is .Some(l) { env.push("SUMI_DOC_LIMIT_BYTES=${l}") }
-    let cmd: HostCommand = host_command(spec.binary, gimp_console_args(spec.bridge_dir), "gimp", spec.scoped, spec.session_limit)
+    let cmd: HostCommand = host_command(spec.binary, gimp_console_args(spec.bridge_dir), "gimp", spec.scoped, spec.session_limit, spec.session_dir is .Some(_))
     let unit: Option<str> = cmd.unit.clone()
     let program: str = cmd.program.clone()
     let args: Vec<str> = cmd.args.clone()
@@ -584,6 +591,11 @@ pub fn Host.request(mut h: Host, mut g: GuardState, op: str, params: std.json.Va
 }
 
 /// GIMP goes on without the pixels when its swap file cannot take any more; it only warns.
+pub fn log_tells_lost_pixels(text: str) -> bool {
+    text.contains("unable to write tile data") || text.contains("no swap storage allocated for tile")
+        || text.contains("failed to resize swap file") || text.contains("could not open swap file")
+}
+
 pub fn Host.lost_pixels(mut h: Host) -> bool needs { std.sys.Fs } {
     let st: std.sys.Stat = std.sys.Fs.stat(h.log) catch { std.sys.IoError { .. } => return false }
     if st.len <= h.log_seen { return false }
@@ -591,9 +603,7 @@ pub fn Host.lost_pixels(mut h: Host) -> bool needs { std.sys.Fs } {
     let got: Vec<u8> = std.sys.Fs.read_exact_at(fd, h.log_seen, st.len - h.log_seen) catch { std.sys.IoError { .. } => [] }
     std.sys.Fs.close_quiet(move fd)
     h.log_seen = st.len
-    let text: str = std.text.from_utf8_lossy(got)
-    text.contains("unable to write tile data") || text.contains("no swap storage allocated for tile")
-        || text.contains("failed to resize swap file") || text.contains("could not open swap file")
+    log_tells_lost_pixels(std.text.from_utf8_lossy(got))
 }
 
 /// Ask the bridge to quit, wait up to `grace_ms` for GIMP to exit, then kill the group.

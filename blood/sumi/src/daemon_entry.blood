@@ -6,6 +6,7 @@ namespace sumi
 pub fn daemon_main(session: Option<str>, runtime_dir: Option<str>, rest: Vec<str>) -> u8 needs { std.sys.Host, std.sys.ProcSys, CSys, std.os.Libc, std.tasks.Tasks } {
     let l: Layout = match runtime_dir { .Some(d) => Layout { root: d.clone() }, .None => match daemon_flag(rest, "--runtime-dir") { .Some(d) => Layout { root: d }, .None => layout_from_env() } }
     drop_inherited_files()
+    no_core_dump()
     let name: str = session.clone() ?? daemon_flag(rest, "--session") ?? "default"
     let undo: u64 = match std.sys.Env.var("SUMI_UNDO_DEPTH") { .Some(v) => parse_u64_opt(v) ?? 20, .None => 20 }
     let idle: u64 = match std.sys.Env.var("SUMI_IDLE_TIMEOUT_SECS") { .Some(v) => parse_u64_opt(v) ?? 600, .None => 600 }

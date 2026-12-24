@@ -231,6 +231,8 @@ pub struct Gimp {
     pub pid: Option<u64> = .None
     pub doc_path: Option<str> = .None
     pub reproducible: bool = false
+    /// The `rev` the bridge was last told the document is at.
+    pub told_rev: Option<u64> = .None
 }
 
 pub fn Gimp.log(g: Gimp, line: str) needs { std.sys.Fs } {
@@ -312,8 +314,9 @@ pub fn Gimp.start_host(mut b: Gimp, p: MemoryPolicy, mut g: GuardState) -> Resul
         sock: "${b.env.session_dir}/bridge.sock", log: "${b.env.session_dir}/gimp.log",
         startup_timeout_ms: b.env.startup_timeout_ms, host_tmp: b.env.host_tmp.clone(),
         data_home: b.env.layout.host_data_home()?, doc_limit: p.document_limit(b.env.host_tmp),
-        scoped: p.scoped(), session_limit: p.session_limit,
+        scoped: p.scoped(), session_limit: p.session_limit, session_dir: .Some(b.env.session_dir.clone()),
     })?
+    b.told_rev = .None
     if h.load_errors is .Some(errs) {
         h.kill_group()
         return .Err(e_host_unavailable("the GIMP bridge failed to import some of its modules").detail("load_errors", errs))
@@ -459,6 +462,16 @@ pub fn Gimp.snapshot_load(mut b: Gimp, mut g: GuardState, id: u64, path: str) ->
 }
 
 /// undo_bytes, document_bytes, width, height[, layers]
+/// The document is at `rev` now, for a bridge that has to write it when this daemon dies.
+pub fn Gimp.holds(mut b: Gimp, mut g: GuardState, rev: u64) -> Result<(), SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    if b.told_rev == .Some(rev) { return .Ok(()) }
+    let o = std.json.object()
+    o.push("rev", ju(rev))
+    let _v: std.json.Value = b.op(mut g, "_doc.holds", o.finish())?
+    b.told_rev = .Some(rev)
+    .Ok(())
+}
+
 pub fn Gimp.weight(mut b: Gimp, mut g: GuardState) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
     b.op(mut g, "_doc.weight", jempty())
 }
@@ -473,7 +486,7 @@ pub fn Gimp.checkpoint_write(mut b: Gimp, mut g: GuardState, path: str) -> Resul
     let meta: str = meta_path(path)
     let m = std.json.object()
     m.push("doc_path", jopt_str(b.doc_path))
-    std.sys.Fs.write("${meta}.tmp", std.bytes.of_str(m.finish().encode())) catch { std.sys.IoError { kind, path: q } => return .Err(io_error(kind, q)) }
+    write_quick("${meta}.tmp", std.bytes.of_str(m.finish().encode())) catch { std.sys.IoError { kind, path: q } => return .Err(io_error(kind, q)) }
     std.sys.Fs.rename("${meta}.tmp", meta) catch { std.sys.IoError { kind, path: q } => return .Err(io_error(kind, q)) }
     .Ok(())
 }

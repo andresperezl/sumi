@@ -805,6 +805,7 @@ priv fn serve(mut s: Session, hub: std.sync.Shared<std.sync.Mutex<Hub>>, wake: s
                 run_job(mut s, hub, wake, large, shrunk, job)
                 if activity {
                     s.checkpoint_if_busy()
+                    s.force_if_due()
                     s.last_activity_ns = std.sys.Clock.now()
                 }
             },

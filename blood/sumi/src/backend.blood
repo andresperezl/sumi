@@ -93,6 +93,10 @@ pub fn Backend.snapshot_load(mut b: Backend, mut g: GuardState, id: u64, path: s
     if b.ink_kind { b.ink.snapshot_load(mut g, id, path) } else { b.gimp.snapshot_load(mut g, id, path) }
 }
 
+pub fn Backend.holds(mut b: Backend, mut g: GuardState, rev: u64) -> Result<(), SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    if b.ink_kind { .Ok(()) } else { b.gimp.holds(mut g, rev) }
+}
+
 pub fn Backend.weight(mut b: Backend, mut g: GuardState) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
     if b.ink_kind { b.ink.weight(mut g) } else { b.gimp.weight(mut g) }
 }

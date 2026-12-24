@@ -3,6 +3,17 @@ namespace sumi
 priv shareable extern service CSys {
     fn statvfs(path: std.ffi.CStr, mut out: [u8]) -> i32 = "statvfs"
     fn statfs(path: std.ffi.CStr, mut out: [u8]) -> i32 = "statfs"
+    fn getrlimit(what: i32, mut out: [u8]) -> i32 = "getrlimit"
+    fn setrlimit(what: i32, limits: [u8]) -> i32 = "setrlimit"
+}
+
+/// A crash of this process ends it at once. Where a program collects core dumps the kernel hands it all of a dying
+/// process first, 20 s for a stack overflow, while the caller waits; it leaves out one whose limit is 1.
+pub fn no_core_dump() needs { CSys } {
+    let lim: Vec<u8> = std.Vec.filled(16, 0u8)
+    if CSys.getrlimit(4, mut lim) != 0 { return }
+    for i in 0..8 { lim[i] = if i == 0 { 1u8 } else { 0u8 } }
+    let _r: i32 = CSys.setrlimit(4, lim)
 }
 
 /// chmod through a descriptor: std has fchmod, not chmod.

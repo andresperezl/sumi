@@ -1,0 +1,14 @@
+namespace sumi
+
+test "a_fault_is_read_from_what_the_runtime_printed_last" {
+    let log: str = "[1] daemon starting (pid 7)\nblood trap: integer_overflow in a.b at x.blood:1\n[2] daemon starting (pid 8)\nblood blame: caller c\nblood trap: bounds_check in ps.é at y.blood:14: index 18 out of bounds for len 18\nbacktrace:\n  #0 0x55\n"
+    let .Some(f) = fault_in(log) else { assert false; return }
+    assert f.code == "bounds_check"
+    assert f.at == "ps.é at y.blood:14: index 18 out of bounds for len 18"
+    let e: SumiError = f.error("script.run", "it did not take effect")
+    assert e.message == "a fault inside sumi (it read past the end of a list) ended script.run; it did not take effect"
+    assert !e.retryable
+    let .Some(s) = fault_in("blood crash: SIGSEGV (signal 11) addr=0x7f (possible stack overflow)") else { assert false; return }
+    assert s.code == "stack_overflow"
+    assert fault_in("[1] daemon starting (pid 7)\n[2] parking: SIGTERM\n") is .None
+}

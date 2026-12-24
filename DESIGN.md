@@ -70,7 +70,12 @@ Behaviour of the hosts and libraries that the code depends on, seen with GIMP 3.
 
 **Processes and clients**
 - Hosts die with the daemon: they run in a systemd scope under `sumi.slice` when the user manager can make one, else through
-  `setpriv --pdeathsig KILL`.
+  `setpriv --pdeathsig KILL`. GIMP is not tied like that: it may have the last round to write first (§7), and a thread of its bridge
+  kills it 70 s after the daemon went if it hangs.
+- Blood cannot catch a trap in a program: the process prints `blood trap: CODE in FUNCTION at FILE:LINE` and exits 101; a stack overflow is
+  a SIGSEGV. A kernel that hands core dumps to a program does so before anybody sees the process end (20 s for a stack
+  overflow), except with `RLIMIT_CORE` 1, which the daemon and `sumi mcp-call` set and their hosts inherit.
+- `std.sys.Fs.write` calls `fsync` for the file and its directory, about 1 to 6 ms each: `write_quick` is for records every round writes.
 - Unix socket paths over 100 bytes go through `socket_address` (`blood/sumi/src/host.blood`): a private directory (`<base>/sumi-sock`
   or `/tmp/sumi-sock-<uid>`, mode 0700) with a symlink to the session's, named by a hash. Only the side that listens makes
   the link, and removes it with its socket; clients only follow an existing one. Making a link also sweeps links whose
@@ -426,8 +431,23 @@ stops an agent from installing by habit, not one determined to.
 - The manifest announces a checkpoint (inode, time, `rev`) before the rename that puts it in place, so it is known whichever
   side of it the daemon dies on. A new daemon keeps everything its predecessor recorded until the document is loaded,
   and sets aside checkpoints no record mentions. Files are deleted only after the manifest stopped referring to them.
-- A daemon that dies takes an Inkscape document with it, so that is written out before each answer as long as it takes
-  less than 30 ms (or a twentieth of the time).
+- A daemon that dies takes an Inkscape document with it, so that is written out before each answer (not measurable beside the round, up to 45 MiB).
+- An undo goes back before what a checkpoint may hold; one that holds undone rounds is written anew before the undo is answered. The manifest
+  keeps the undos since the checkpoint (`undos`), so `lost_rounds` counts rounds that are missing and not revs (`loss_since`).
+- **A GIMP whose daemon died writes the last finished round** (`bridge/sumi_bridge/rescue.py`). The daemon tells the bridge which `rev` the
+  document is at, before the manifest names it; each snapshot keeps the rev it was taken at. When the connection ends without
+  `_shutdown`, the bridge writes the image or snapshot that holds the manifest's `rev`, if the checkpoint is older, to
+  `rescue-PID.part.xcf` and renames it to `rescue-PID.REV.xcf`: a file with that name is whole. The dead daemon's caller and the next daemon
+  wait while GIMP holds the lock on `rescue-PID.lock`: at most 5 s for it to begin and 60 s to finish. The daemon then puts
+  the file in the checkpoint's place. A GIMP that is gone holds no lock and costs no wait; the checkpoint and its count remain.
+- What a power cut leaves empty or cut short is said once and never passes for whole: an unreadable manifest leaves the session without a
+  document, and a checkpoint shorter than the manifest says (`checkpoint_bytes`; GIMP would load its whole layers and not mention the others) is
+  not loaded, so the session goes back to the saved or blank document. The file is kept as `unrestored-N`. A checkpoint of the right length
+  that does not load is tried again before each command until `session.open`, `new` or `close`, as it may only lack memory.
+- **Faults.** Whoever waited for a daemon that died reads the runtime's last line from its log (`fault.blood`), waits for GIMP's file, puts the
+  round's files back and answers `INTERNAL_ERROR` with `reason: fault`, not retryable. Named snapshots a daemon had not yet written
+  are gone; when that is all that is lost, this answer is the notice. `scripts/trap-build.sh` builds a sumi that faults on
+  demand, for `blood/e2e/src/trap_tests.blood`.
 - Host crash (HOST_CRASHED from any backend call): the daemon calls `recover(checkpoint)`,
   clears snapshots and the ring, returns the original error with `details.recovered: bool`,
   `details.recovered_round` and `details.lost_rounds`, and session.info carries `recovery`. Inkscape's document and history are in
@@ -460,6 +480,8 @@ images]. For `returns_image` results the PNG at `path` (or the last of `previews
 true`, text `CODE: message\nfix: hint`, `structuredContent: {error}`. Relative paths resolve
 against the server's cwd. Daemons are spawned on demand. One tool call per core (at least 8, at most 64) runs at once; calls to one session run in the
 order sent, and answers are matched by id. `notifications/cancelled` sends `session.cancel` for its call's round.
+Each `tools/call` runs in a process of its own (`sumi mcp-call`, `mcp_apart.blood`; about 3 ms), so a fault costs that call only; the
+server keeps the connection, the order of calls, the cards and the request ids that cancelling needs.
 
 ## 9. Session lifecycle
 
@@ -657,12 +679,17 @@ What a user meets first is in the [README](README.md#limits). Further, by area:
   session recovers as after a crash.
 
 **State and recovery**
-- Records are not forced to disk (`fsync`) after each round, so a power cut can lose the last seconds unnoticed. So can a disk that is
-  completely full when the daemon is killed; the answer before that carries `record_warning`.
+- Manifest and checkpoint are forced to disk (`fsync`) when a session has been quiet for 2 s, and after an answer when the last time was 10 s
+  ago. A power cut can thus cost the rounds answered in the last 10 s before it, or before the round that was running, and sumi may not
+  notice. GIMP dies too and writes nothing then: its rounds since the last checkpoint go as well (§7), which are counted if the
+  manifest that names them got to disk.
+- A disk that is completely full when the daemon is killed can lose the last rounds unnoticed as well; the answer before that carries `record_warning`.
 - GIMP continues without the pixels it could not swap to a full disk. sumi notices after the step, sometimes one round late.
 - The memory guard samples: a single allocation larger than the reserve within 15 ms reaches the kernel's OOM killer first.
 - Several unnamed callers in one session: only the first to call hears of a loss. Name them with `SUMI_CLIENT`; MCP connections are named.
-- After an undo followed by a crash, sumi may report one lost round too many.
+- A daemon that dies while GIMP is gone, busy with one step for over 5 s, or out of disk or memory loses the GIMP rounds since the last
+  checkpoint; so does a crash of GIMP itself. They are counted.
+- A fault in `sumi mcp` outside a tool call (reading a message, the cards) still ends the connection.
 - A daemon killed during an export can leave a `.sumi-part-*` or `.sumi-undo-*` beside the file until any session starts.
 
 **GIMP**

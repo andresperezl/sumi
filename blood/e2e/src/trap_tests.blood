@@ -1,0 +1,163 @@
+namespace e2e
+
+// A fault inside sumi or its script engine (a trap, a stack overflow) costs the round it happens in, nothing else.
+// These need the sumi scripts/trap-build.sh makes, which traps where text says `trap-SITE-KIND`. sumi gets a bare
+// environment without a locale, and the names are not ASCII.
+
+/// A stack overflow must not make the caller wait for the system to write a core dump.
+priv const ANSWER_MS: u64 = 10000
+
+/// How the answer names each fault, in `details.fault`.
+priv fn fault_name(kind: str) -> str {
+    match kind {
+        "bounds" => "bounds_check",
+        "overflow" => "integer_overflow",
+        "utf8" => "requires_violation",
+        "assert" => "assertion_failed",
+        _ => "stack_overflow",
+    }
+}
+
+fn fault_words(kind: str) -> str {
+    match kind {
+        "bounds" => "past the end of a list",
+        "overflow" => "out of its range",
+        "utf8" => "a value it does not take",
+        "assert" => "a check of its own failed",
+        _ => "nested too deep",
+    }
+}
+
+/// The error says that sumi is at fault, which fault it was, and that nothing else was lost.
+fn check_fault(e: std.json.Value, kind: str, words: str, what: str) needs { std.test.Asserts } {
+    let said: str = first_chars(e.encode(), 700)
+    check(str_at(e, "code") == "INTERNAL_ERROR" && str_at(e, "message").contains("fault inside sumi"), "${what}: the error says that sumi is at fault: ${said}")
+    check(!bool_at(e, "retryable") && str_at(e, "fix_hint").contains("do not repeat it"), "${what}: the error does not ask for the same call again: ${said}")
+    check(str_at(e, "details/at").len() > 0 && str_at(e, "message").contains("${words}"), "${what}: the error says in words what went wrong, and where: ${said}")
+    check(str_at(e, "details/fault") == fault_name(kind), "${what}: the error names the fault (${fault_name(kind)}): ${said}")
+    check(at_path(e, "details/executed").as_bool() == .Some(false), "${what}: the error says the call did not take effect: ${said}")
+    check(at_path(e, "details/lost_rounds").as_u64() == .Some(0), "${what}: the error says no round was lost: ${said}")
+}
+
+fn layer(backend: str, name: str) -> str {
+    if backend == "gimp" { "gimp.layer.new({name: ${q(name)}, width: 8, height: 8});" } else { "svg.el('rect', {id: ${q(name)}, width: 5, height: 5});" }
+}
+
+/// One fault at `site`; the session and its files are then as the last finished round left them.
+fn costs_the_round(env: Env, backend: str, site: str, kind: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.test.Asserts } fails { Stop } {
+    let what: str = "${backend} ${site} ${kind}"
+    let op: bool = site == "extension"
+    let ask: str = "trap-${if op { "script" } else { site }}-${kind}"
+    let s: str = "${backend}-${site}-${kind}"
+    let _n = env.ok(s, "session.new", "{\"backend\": ${q(backend)}, \"width\": 64, \"height\": 64}")?
+    let old: str = env.path("${s}-é.txt")
+    let new: str = env.path("${s}-日本.txt")
+    write_file(old, "before")?
+    let _a = env.script_ok(s, "${layer(backend, "é-kept")} return 1", "")?
+    // The object command below works on this one.
+    let _b = env.script_ok(s, "${layer(backend, if site == "command" { ask } else { "ü-kept" })} return 1", "")?
+    let _s = env.ok(s, "snapshot.save", "{\"name\": \"before\"}")?
+    let o: Out = if site == "command" {
+        if backend == "gimp" { env.cmd(s, "gimp.layer.duplicate", "{\"layer\": ${q(ask)}}")? } else { env.cmd(s, "inkscape.object.to_path", "{\"ids\": [${q(ask)}]}")? }
+    } else {
+        let work: str = match site {
+            "script" => "let t = 'é'; t = t + params.ask;",
+            "extension" => "sumi.ext.run({id: 'example.fault', op: 'fault', input: {kind: ${q(kind)}}});",
+            _ => "params.ask.repeat(2);",
+        }
+        let code: str = "fs.write(${q(file_of(old))}, 'after'); fs.write(${q(file_of(new))}, 'x'); ${layer(backend, "gone")} ${work} return 'finished'"
+        env.cmd(s, "script.run", "{\"code\": ${q(code)}, \"root\": ${q(env.work)}, \"params\": {\"ask\": ${q(ask)}}}")?
+    }
+    if o.ok() { fail stop("${what}: nothing trapped; is SUMI_BIN from scripts/trap-build.sh? ${first_chars(o.stdout, 200)}") }
+    check(o.ms < ANSWER_MS, "${what}: answered after ${o.ms} ms (< ${ANSWER_MS})")
+    check_fault(o.err()?, kind, fault_words(kind), what)
+    check(str_at(o.err()?, "fix_hint").contains("Its undo history and 1 named snapshot(s) are gone") && at_path(o.err()?, "details/lost_snapshots").as_u64() == .Some(1), "${what}: the error says that the undo history and the snapshot are gone: ${o.stdout}")
+    if site != "command" { check(read_file(old) == "before" && !exists(new), "${what}: the files are as before when the answer comes") }
+    // The caller knows already, so the next call runs.
+    let i: Out = env.cmd(s, "doc.inspect", "{}")?
+    check(i.ok(), "${what}: the next call runs: ${first_chars(i.stdout, 500)}")
+    let doc: str = (if i.ok() { i } else { env.cmd(s, "doc.inspect", "{}")? }).json.encode()
+    check(doc.contains("é-kept") && !doc.contains("gone") && !doc.contains("${ask} copy") && (backend == "gimp" || !doc.contains("path")), "${what}: the document holds the finished rounds only: ${first_chars(doc, 500)}")
+    let r = env.script_ok(s, "${layer(backend, "ñ-later")} return 1", "")?
+    check(u64_at(r, "round") == 3, "${what}: the next round is the third: ${first_chars(r.encode(), 200)}")
+    check(read_file(old) == "before" && !exists(new), "${what}: the files are as before")
+    let _c = env.cmd(s, "session.close", "{}")?
+}
+
+priv fn file_of(path: str) -> str { std.path.file_name(path) ?? path.clone() }
+
+fn bare_env() -> Env needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } fails { Stop } {
+    let env: Env = Env.new()?
+    env.bare = true
+    env
+}
+
+@tag("e2e", "trap")
+test "trap_in_a_script_costs_the_round" { provide { std.sys.Host } {
+    let env: Env = bare_env()?
+    defer env.cleanup()
+    for b in ["inkscape", "gimp"] { costs_the_round(env, b, "script", "bounds")? }
+    for k in ["overflow", "utf8", "assert", "stack"] { costs_the_round(env, "inkscape", "script", k)? }
+} }
+
+@tag("e2e", "trap")
+test "trap_in_a_built_in_costs_the_round" { provide { std.sys.Host } {
+    let env: Env = bare_env()?
+    defer env.cleanup()
+    for b in ["inkscape", "gimp"] { costs_the_round(env, b, "builtin", "bounds")? }
+} }
+
+@tag("e2e", "trap")
+test "trap_in_a_command_costs_the_round" { provide { std.sys.Host } {
+    let env: Env = bare_env()?
+    defer env.cleanup()
+    for b in ["inkscape", "gimp"] { costs_the_round(env, b, "command", "bounds")? }
+} }
+
+fn run_args(s: str, code: str, ask: str) -> std.json.Value {
+    jparse("{\"session\": ${q(s)}, \"code\": ${q(code)}, \"params\": {\"ask\": ${q(ask)}}}")
+}
+
+const FAULT_EXT: str = r###"{"schema":"sumi.extension/1","id":"example.fault","version":"1.0.0","summary":"Ends in a fault.","keywords":["fault"],
+"operations":{"fault":{"entry":"fäult.js#fault","program":"any","effects":["document"],"usage":"Edits the document, then faults.","input":{"type":"object"}}}}"###
+
+/// The caller has edited the document and written files; the operation it calls has edited the document too.
+@tag("e2e", "trap")
+test "trap_in_an_extension_costs_the_callers_round" { provide { std.sys.Host } {
+    let env: Env = bare_env()?
+    defer env.cleanup()
+    let dir: str = env.path("fäult")
+    mkdirs(dir)?
+    write_file("${dir}/sumi.ext.json", FAULT_EXT)?
+    write_file("${dir}/fäult.js", "export function fault(i) { if (typeof svg !== 'undefined') svg.el('rect', {id: 'gone-too'}); else gimp.layer.new({name: 'gone-too'}); const parts = ['trap', 'script', i.kind]; let t = 'é'; t = t + parts.join('-'); return t; }\n")?
+    let o: Out = at_terminal(env, "y", "ext.install ${dir} --grant document")?
+    check(o.code == 0 && str_at(o.json, "id") == "example.fault", o.stdout)
+    for b in ["inkscape", "gimp"] { costs_the_round(env, b, "extension", "bounds")? }
+} }
+
+/// Three calls run at once: one takes a while, one traps inside `sumi mcp`, one traps in its session's daemon.
+@tag("e2e", "trap")
+test "trap_in_one_mcp_call_leaves_the_others_and_the_connection" { provide { std.sys.Host } {
+    let env: Env = bare_env()?
+    defer env.cleanup()
+    for s in ["slow", "server", "daemon"] { let _n = env.ok(s, "session.new", "{\"backend\": \"inkscape\", \"width\": 64, \"height\": 64}")? }
+    let m: Mcp = Mcp.spawn(env, env.work)?
+    let _i = m.initialize()
+    let slow: u64 = m.start_call("script_run", run_args("slow", "${layer("inkscape", "é-slow")} ${busy(3000)}", ""))
+    sleep_ms(500)
+    let server: u64 = m.start_call("script_run", run_args("server", "return 1", "é trap-mcp-bounds"))
+    let daemon: u64 = m.start_call("script_run", run_args("daemon", "let t = 'é'; return t + params.ask", "trap-script-bounds"))
+    for c in [(server, "the server's fault"), (daemon, "the daemon's fault")] {
+        let v: std.json.Value = at(m.wait_for(c.0, ANSWER_MS, c.1), "result")
+        check(bool_at(v, "isError"), "${c.1}: the call fails: ${first_chars(v.encode(), 300)}")
+        let e = jparse(mcp_texts(v)[1])
+        check_fault(at(e, "error"), "bounds", fault_words("bounds"), c.1)
+    }
+    let ok: std.json.Value = at(m.wait_for(slow, 30000, "the slow call"), "result")
+    check(u64_at(ok, "structuredContent/result") == 1 && u64_at(ok, "structuredContent/round") == 1, "the call beside them finishes: ${first_chars(ok.encode(), 300)}")
+    for s in ["slow", "server", "daemon"] {
+        let v: std.json.Value = m.call("script_run", run_args(s, "return 'é'", ""))
+        check(str_at(v, "structuredContent/result") == "é", "${s}: the same connection serves the next call: ${first_chars(v.encode(), 300)}")
+    }
+    if m.dead { Mcp.kill(move m) } else { check(Mcp.close(move m) == 0, "sumi mcp ends as usual") }
+} }

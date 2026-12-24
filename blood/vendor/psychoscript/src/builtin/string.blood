@@ -1901,6 +1901,7 @@ priv fn bi_str_m_normalize(mut vm: Vm, this_val: Slot, args: Vec<Slot>) -> Slot 
 /// String.prototype.repeat.
 priv fn bi_str_m_repeat(mut vm: Vm, this_val: Slot, args: Vec<Slot>) -> Slot needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
     let this_id: u32 = match bi_str_this_id(mut vm, this_val, "repeat") { .Some(v) => v, .None => return SLOT_UNDEF }
+    if TRAP_SWITCH { trap_if_asked("builtin", str_get_utf8(vm.strs, this_id)) }
     let arg0: Slot = if args.len() > 0u64 { args[0u64] } else { SLOT_UNDEF }
     if !bi_str_check_data(mut vm, arg0, "repeat", 1u64) { return SLOT_UNDEF }
     let count_opt: Option<f64> = ops_to_number(mut vm, arg0)

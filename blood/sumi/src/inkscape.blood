@@ -481,10 +481,12 @@ pub fn Inkscape.weight(mut b: Inkscape, mut _g: GuardState) -> Result<std.json.V
 
 pub fn Inkscape.checkpoint_write(mut b: Inkscape, mut _g: GuardState, path: str) -> Result<(), SumiError> needs { std.sys.Fs } {
     if !b.has_doc { return .Err(e_state("no document is open")) }
-    write_atomic(path, std.bytes.of_str(b.text))?
+    // The caller renames both into place.
+    write_quick(path, std.bytes.of_str(b.text)) catch { std.sys.IoError { kind, path: q } => return .Err(io_error(kind, q)) }
     let m = std.json.object()
     m.push("doc_path", jopt_str(b.doc_path))
-    write_atomic(meta_path(path), std.bytes.of_str(m.finish().encode()))
+    write_quick(meta_path(path), std.bytes.of_str(m.finish().encode())) catch { std.sys.IoError { kind, path: q } => return .Err(io_error(kind, q)) }
+    .Ok(())
 }
 
 /// The text a script's edits serialized to, as the new document; refused when it would add
