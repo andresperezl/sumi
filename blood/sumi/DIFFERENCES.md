@@ -398,37 +398,43 @@ Corpus note: `script/rooting/` cases that use these constructs have their 0.5.0 
 
 ### Values the engine reads wrongly
 
-What changed: these give a wrong answer without an error, all in rare code:
+What changed: these give a wrong answer, most without an error, all in rare code.
+
+Faults, which Psychoscript's other engines do not have:
+- `Object.entries`, `Object.values`, `Object.assign` and object spread still list a key that a getter earlier in the
+  same call deleted, with `undefined` for its value.
+- `Math.log1p(2)` is `1.0986122886681098`, one unit in the last place above the correctly rounded value.
+- `Array.from(array, mapper)` stops at the length the array had when it started, though the mapper adds to it.
+- `sort` with a comparator that shortens the array keeps the shorter array; the standard writes every element back.
+- `Buffer`'s `write(obj)` writes the object's text, where Node throws `TypeError`. Pass `String(x)`.
+- `Buffer.fill(string, encoding)` and `fill(string, offset, encoding)` ignore the encoding: `fill('61', 'hex')` writes
+  the text `61`. Pass all four arguments. `fill('')` changes nothing, where Node writes zeros, and a negative `offset`
+  or an `end` out of range is clamped, where Node throws `RangeError`.
+- `structuredClone` gives an empty array for an array written far past its end (`a[70000] = 1`), drops an array's named
+  properties, and of an error ignores an own `name` or `message` set later and keeps other own properties.
+
+Known differences, which Psychoscript lists as unsupported or which its other engines do not do as Node either:
 - `Array.prototype` methods read an object given as an index, start, end or count (`at`, `slice`, `splice`,
   `toSpliced`, `with`, `fill`, `includes`, `indexOf`, `lastIndexOf`) as `0`, without calling its `valueOf` or
   `Symbol.toPrimitive`; assigning such an object to `length` is `RangeError: Invalid array length`. Numbers, numeric
   strings and `Date`s work, as do the string and typed-array methods.
 - `String.fromCharCode(obj)` gives `"\0"`, not the code its `valueOf` gives.
 - `JSON.parse(obj)` returns the object itself instead of parsing its `toString`.
-- `Object.entries`, `Object.values`, `Object.assign` and object spread still list a key that a getter earlier in the
-  same call deleted, with `undefined` for its value.
-- `Math.log1p(2)` is `1.0986122886681098`, one unit in the last place above the correctly rounded value.
 - `Reflect.get(target, key, receiver)` runs a getter with `this` the target, not the receiver.
 - `new Map(entries)` and `new Set(values)` do not call a replaced `Map.prototype.set` or `Set.prototype.add`.
-- `Array.from(array, mapper)` stops at the length the array had when it started, though the mapper adds to it.
-- `sort` with a comparator that shortens the array keeps the shorter array; the standard writes every element back.
 - `Buffer`'s `writeIntBE` and kin, and `writeBigInt64BE` and kin, throw `TypeError` for an object with a `valueOf`, and
-  `Buffer.alloc(obj)` and `write(obj)` answer where Node throws `TypeError`. Pass `Number(x)` or `String(x)`.
-- `Buffer.fill(string, encoding)` and `fill(string, offset, encoding)` ignore the encoding: `fill('61', 'hex')` writes
-  the text `61`. Pass all four arguments. `fill('')` changes nothing, where Node writes zeros, and an `offset` or `end`
-  out of range is clamped, where Node throws `RangeError`.
-- `structuredClone` gives an empty array for an array written far past its end (`a[70000] = 1`), drops an array's named
-  properties, and of an error ignores an own `name` or `message` set later and keeps other own properties.
+  `Buffer.alloc(obj)` answers where Node throws `TypeError`. Pass `Number(x)` or `BigInt(x)`.
 - `URLSearchParams.prototype.forEach` and `Headers.prototype.forEach` walk a copy taken when they start: a pair the
   callback deletes is still visited, one it appends is not. Change the list after the walk.
 
-Why: faults in Psychoscript, listed in `blood/patches/psychoscript/README.md`.
+Why: the first group are open candidates in `blood/patches/psychoscript/README.md`, which also has the yardstick; the
+second is Psychoscript's scope as an embedded language and is not going to be patched here.
 
 What an agent writes now: what each line says; `Number(x)` before an array index and `String(x)` before a string
 function, and no changes to a collection while a built-in walks it.
 
 Corpus note: the `script/rooting/` cases that show these have their 0.5.0 records in
-`blood/conform/rooting/expected/`, and each comes out when its fault is fixed.
+`blood/conform/rooting/expected/`; one of the first group comes out when its fault is fixed.
 
 ### Three answers 0.4.1 got wrong
 
