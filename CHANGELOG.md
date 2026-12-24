@@ -2,44 +2,39 @@
 
 ## 0.6.1
 
-### Changed
-
-- **Some damaged PNGs are read instead of refused.** In `image.stats`, `image.compare` and `inkscape.trace`, a pixel whose colour is
-  missing from the file's palette counts as opaque black, and extra data after the picture's own is ignored.
-- **Exporting a very large PDF can fail** when sumi has to set its page boxes, date or page sizes: a file with a list or dictionary
-  of more than 1,048,576 entries answers `HOST_ERROR` ("the PDF Inkscape wrote has an unexpected structure").
-
-- **The skill has a page on JavaScript**, `references/javascript.md`: what scripts cannot do or do differently from Node, what to
-  write instead, and the limits. It replaces two lists of differences from 0.4.1 that were only in the repository.
+Close your 0.6.0 sessions before updating: 0.6.1 does not carry them on, and the installer refuses to switch while one runs or
+is parked. Then replace the copy of the skill your agent uses.
 
 ### Fixed
 
-- **A damaged recovery file no longer blocks the session.** Every command used to fail until `session.open`, `new` or `close`. Now
-  the next command says once what happened, how many rounds are lost and where the file is kept, the document goes back to
-  the saved or blank one, and work goes on. An intact file that GIMP or Inkscape cannot load, for example for lack of memory, is still kept
-  and tried again, and the error now says so, with what the program answered and how to go on without it.
-- **Damage in the middle of a recovery file is noticed.** GIMP loaded such a file with layers missing and nothing was said.
-- **A full disk no longer costs the whole session after a crash.** When the last rounds GIMP had written could not be taken over, that file
-  was deleted and the document went back to the saved or blank one. Now it goes back to the last checkpoint, and the answer names the
-  kept file with the missing rounds.
-- **`structuredClone` copies arrays with large gaps.** An array written far past its end (`a[70000] = 1`) or made with
-  `new Array(n)` for more than 65,536 elements came out empty, without an error; the copy now has its length, gaps and values.
-  Named properties of an array, such as `index` and `groups` of a `match` result, are copied too.
-- **`session.cancel` that answers `cancelled: true` always ends that round, and only that one.** One that arrived just as a round
-  began or ended could say so while the round landed, or cancel the next round or stop its host. A cancel that comes too late
-  now says why in `reason`. A cancelled `session.save`, `session.close`, `snapshot.save` or `snapshot.delete` no longer leaves the
-  session marked as saved, closed or its snapshots changed, and `snapshot.undo` can no longer be cancelled once it has begun.
-- **A cancelled MCP call no longer lands because it had not begun.** One cancelled right after it was sent, while its session was
-  starting or while it waited behind another round ran all the same, usually without an answer. It now does not run, and
-  `session.cancel` with the `id` of a waiting request takes it out of the queue.
-- **A stopped round no longer hides lost work.** When earlier rounds were lost while a round was cancelled or sumi shut down, the
-  answer said the document was as before, and the loss was not told again. It said so too when the cancel itself had to stop GIMP
-  and that cost rounds. Now the answer says which round the document is back at, how many are lost and that the undo history is
-  gone, and the next command tells a loss in full.
-- **A cancelled `doc.export`, `render.preview` or `image.compare` puts its files back**, as a script does. The new file stayed, and
-  with `overwrite` the old one was lost. A call that fails after writing puts them back too.
-- **`session.close` no longer denies a `session.save` that is done.** The save could answer that it did not land with the file in
-  place.
+- **A damaged recovery file no longer blocks the session.** Every command failed until `session.open`, `new` or `close`. Now the
+  next command says how many rounds are lost and where the file is kept, the document goes back to the saved or blank one, and
+  work goes on. An intact file that GIMP or Inkscape cannot load, for example for lack of memory, is still kept and tried again;
+  the error now says what the program answered and how to go on without it.
+- **Damage in the middle of a recovery file is noticed.** GIMP loaded such a file with layers missing, and nothing was said.
+- **A crash on a full disk no longer costs the last GIMP rounds.** The file that held them was deleted, and the document went back
+  to the saved or blank one. Now it goes back to the last checkpoint, and the answer names the file with the missing rounds.
+- **A cancel that answers `cancelled: true` ends that round, and only that one.** The round could land all the same, or the cancel
+  could hit the next one. One that comes too late now says why in `reason`.
+- **A cancelled MCP call that has not begun does not run.** It ran all the same while its session was starting or while it waited
+  behind another round. `session.cancel` with the `id` of a waiting request now takes it out of the queue.
+- **A stopped round says what is lost.** When a cancel had to stop GIMP, or earlier rounds were lost, the answer still said the
+  document was as before. Now it says which round the document is back at and how many are lost.
+- **A cancelled or failed `doc.export`, `render.preview` or `image.compare` puts your files back.** The new file could stay, and with
+  `overwrite` the old one was lost.
+- **A cancelled `session.save` or `session.close` no longer leaves the session marked as saved or closed,** and `session.close` no
+  longer reports a finished `session.save` as failed. `snapshot.undo` cannot be cancelled once it has begun.
+- **`structuredClone` copies arrays with large gaps** (`a[70000] = 1`, or `new Array(n)` for more than 65,536 elements). The copy came
+  out empty, without an error. Named properties of an array, such as `index` and `groups` of a `match` result, are copied too.
+
+### Changed
+
+- **The skill has a page on JavaScript**, `references/javascript.md`: what scripts cannot do or do differently from Node, what to
+  write instead, and the limits.
+- **Some damaged PNGs are read instead of refused** by `image.stats`, `image.compare` and `inkscape.trace`: a pixel whose colour is
+  missing from the file's palette counts as opaque black, and extra data after the picture's own is ignored.
+- **Exporting a very large PDF can fail** with `HOST_ERROR` when sumi has to set its page boxes, date or page sizes: one with a list
+  or dictionary of more than 1,048,576 entries.
 
 ## 0.6.0
 
