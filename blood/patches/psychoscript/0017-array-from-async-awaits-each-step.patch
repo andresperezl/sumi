@@ -1,0 +1,528 @@
+--- a/src/builtin/array.blood
++++ b/src/builtin/array.blood
+@@ -15,6 +15,7 @@
+ priv const BI_ARR_OF: u32 = 302u32
+ priv const BI_ARR_FROM: u32 = 303u32
+ priv const BI_ARR_FROM_ASYNC: u32 = 304u32
++priv const BI_ARR_FROM_ASYNC_STEP: u32 = 305u32
+ 
+ priv const BI_ARR_PUSH: u32 = 310u32
+ priv const BI_ARR_POP: u32 = 311u32
+@@ -183,6 +184,10 @@
+     if native_id == BI_ARR_OF { return bi_arr_static_of(mut vm, args) }
+     if native_id == BI_ARR_CTOR { return bi_arr_construct(mut vm, args) }
+     if native_id == BI_ARR_FROM_ASYNC { return bi_arr_static_from_async(mut vm, args) }
++    if native_id == BI_ARR_FROM_ASYNC_STEP {
++        bi_arr_fa_step(mut vm, args)
++        return SLOT_UNDEF
++    }
+     if native_id == BI_ARR_TO_STRING { return bi_arr_to_string(mut vm, this_val, args) }
+     // Any object is a receiver, as an array-like; a primitive is boxed first (ToObject).
+     if val_is_nullish(this_val) {
+@@ -974,176 +979,270 @@
+     true
+ }
+ 
+-/// `Array.fromAsync(items, mapFn, thisArg)`: the promise `bi_arr_from_async_into` settles.
++/// What one `Array.fromAsync` keeps between its awaits: the elements of an array no script sees, which the two
++/// handlers of every await carry as a bound argument, so the collector and a snapshot follow it as any value.
++priv const BI_ARR_FA_PROMISE: u64 = 0u64
++priv const BI_ARR_FA_OUT: u64 = 1u64
++/// The iterator and its `next`; both `undefined` for an array-like, which is read from ITEMS up to LEN.
++priv const BI_ARR_FA_ITER: u64 = 2u64
++priv const BI_ARR_FA_NEXT: u64 = 3u64
++priv const BI_ARR_FA_ITEMS: u64 = 4u64
++priv const BI_ARR_FA_LEN: u64 = 5u64
++priv const BI_ARR_FA_MAPPER: u64 = 6u64
++priv const BI_ARR_FA_THIS: u64 = 7u64
++priv const BI_ARR_FA_INDEX: u64 = 8u64
++priv const BI_ARR_FA_PHASE: u64 = 9u64
++priv const BI_ARR_FA_ERROR: u64 = 10u64
++priv const BI_ARR_FA_ON_OK: u64 = 11u64
++priv const BI_ARR_FA_ON_FAIL: u64 = 12u64
++priv const BI_ARR_FA_SLOTS: u64 = 13u64
++
++/// What the pending await waits for: a `next()` result, an array-like's element, a mapped value, or the
++/// `return()` of an iterator being closed for ERROR.
++priv const BI_ARR_FA_AT_NEXT: i32 = 0i32
++priv const BI_ARR_FA_AT_VALUE: i32 = 1i32
++priv const BI_ARR_FA_AT_MAPPED: i32 = 2i32
++priv const BI_ARR_FA_AT_CLOSE: i32 = 3i32
++
++priv fn bi_arr_fa_get(vm: Vm, st: u32, i: u64) -> Slot { iter_array_get(vm, st, i) }
++
++priv fn bi_arr_fa_set(mut vm: Vm, st: u32, i: u64, v: Slot) {
++    vm.heap.arrays[vm.heap.objs[st.to_u64()].payload.to_u64()][i] = v
++}
++
++/// `Array.fromAsync(items, mapFn, thisArg)`: the steps of the standard's async function, run up to its first
++/// await here and on from each one by `bi_arr_fa_step`.
+ priv fn bi_arr_static_from_async(mut vm: Vm, args: Vec<Slot>) -> Slot needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
+     let pid: u32 = prom_new(mut vm)
++    if pid == PROM_BAD { return SLOT_UNDEF }
+     let promise: Slot = val_obj(pid)
+-    // The promise, the iterator and each value on its way in are held while awaiting and mapping
+-    // run user code (sumi fix); the built-in's call truncates.
++    // On the stack while user code runs; the built-in's call truncates.
+     vm.stack.push(promise)
+     let items: Slot = bi_arr_arg(args, 0u64)
+     let mapper: Slot = bi_arr_arg(args, 1u64)
+-    let this_arg: Slot = bi_arr_arg(args, 2u64)
+-    let has_map: bool = !val_is_undef(mapper)
+     if val_is_nullish(items) {
+         let err: Slot = vm_make_error(mut vm, "TypeError", "Array.fromAsync expects an iterable or array-like value.")
+         prom_reject(mut vm, pid, err)
+         return promise
+     }
+-    if has_map && !ops_is_callable(vm, mapper) {
++    if !val_is_undef(mapper) && !ops_is_callable(vm, mapper) {
+         let err: Slot = vm_make_error(mut vm, "TypeError", "Array.fromAsync expects a function callback.")
+         prom_reject(mut vm, pid, err)
+         return promise
+     }
++    let st: u32 = bi_arr_new(mut vm)
++    vm.stack.push(val_obj(st))
++    for i: u64 in 0u64..BI_ARR_FA_SLOTS { let _ = iter_array_push(mut vm, st, SLOT_UNDEF) }
+     let out: u32 = bi_arr_new(mut vm)
+-    bi_arr_pin(mut vm, out)
+-    let op: u64 = bi_arr_payload(vm, val_obj(out))
+-    let ok: bool = bi_arr_from_async_into(mut vm, items, mapper, has_map, this_arg, op, pid)
+-    bi_arr_unpin(mut vm, out)
+-    if !ok { return promise }
+-    prom_resolve(mut vm, pid, val_obj(out))
++    bi_arr_fa_set(mut vm, st, BI_ARR_FA_PROMISE, promise)
++    bi_arr_fa_set(mut vm, st, BI_ARR_FA_OUT, val_obj(out))
++    bi_arr_fa_set(mut vm, st, BI_ARR_FA_ITEMS, items)
++    bi_arr_fa_set(mut vm, st, BI_ARR_FA_MAPPER, mapper)
++    bi_arr_fa_set(mut vm, st, BI_ARR_FA_THIS, bi_arr_arg(args, 2u64))
++    bi_arr_fa_set(mut vm, st, BI_ARR_FA_INDEX, val_int(0i32))
++    let step: Slot = iter_new_native(mut vm, "", BI_ARR_FROM_ASYNC_STEP, 0i64, 1u8, false)
++    vm.stack.push(step)
++    let fp: i32 = vm.protos.function_proto.to_i32()
++    let on_ok: u32 = heap_alloc_bound(mut vm.heap, fp, step, SLOT_UNDEF, [val_obj(st), val_bool(false)])
++    bi_arr_fa_set(mut vm, st, BI_ARR_FA_ON_OK, val_obj(on_ok))
++    let on_fail: u32 = heap_alloc_bound(mut vm.heap, fp, step, SLOT_UNDEF, [val_obj(st), val_bool(true)])
++    bi_arr_fa_set(mut vm, st, BI_ARR_FA_ON_FAIL, val_obj(on_fail))
++    if bi_arr_fa_open(mut vm, st, items) {
++        bi_arr_fa_advance(mut vm, st)
++    } else {
++        bi_arr_fa_fail(mut vm, st)
++    }
++    if vm.has_fatal { return SLOT_UNDEF }
+     promise
+ }
+ 
+-/// Collects every value of `items` into the array at `op`, awaiting each one and each mapped
+-/// value, then resolves `pid` (or rejects it, when it returns `false`).
+-priv fn bi_arr_from_async_into(mut vm: Vm, items: Slot, mapper: Slot, has_map: bool, this_arg: Slot, op: u64, pid: u32) -> bool needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
+-    let ai: Slot = if ops_get_prop(mut vm, items, SYM_ASYNC_ITERATOR, true) is .Some(v) { v } else { SLOT_UNDEF }
+-    let si: Slot = if ops_get_prop(mut vm, items, SYM_ITERATOR, true) is .Some(v) { v } else { SLOT_UNDEF }
+-    let idx: u64 = 0
+-    if !val_is_nullish(ai) || !val_is_nullish(si) {
+-        let use_async: bool = !val_is_nullish(ai)
+-        let got: Option<Slot> = Option.None
+-        if use_async {
+-            got = iter_get_async(mut vm, items)
+-        } else {
+-            got = iter_get(mut vm, items)
+-        }
+-        if !(got is .Some(_)) {
+-            bi_arr_fail_promise(mut vm, pid)
+-            return false
+-        }
+-        let it: Slot = if got is .Some(v) { v } else { SLOT_UNDEF }
+-        vm.stack.push(it)
+-        let held: u64 = vm.stack.len()
+-        let done: bool = false
+-        while !done {
+-            vm.stack.truncate(held)
+-            let step: Option<(Slot, bool)> = iter_next(mut vm, it, SLOT_UNDEF)
+-            if !(step is .Some(_)) {
+-                bi_arr_fail_promise(mut vm, pid)
+-                return false
+-            }
+-            let (item, fin): (Slot, bool) = if step is .Some(p) { p } else { (SLOT_UNDEF, true) }
+-            if fin {
+-                done = true
+-            } else {
+-                if !bi_arr_async_take(mut vm, item, idx, mapper, has_map, this_arg, items, op, pid) {
+-                    iter_close(mut vm, it)
+-                    return false
+-                }
+-                idx += 1u64
+-            }
+-            if !vm_check_limits(mut vm, 16u64) {
+-                iter_close(mut vm, it)
+-                bi_arr_fail_promise(mut vm, pid)
+-                return false
+-            }
+-        }
++/// Finds how `items` is read: its async iterator, its iterator behind an async one, or as an array-like.
++priv fn bi_arr_fa_open(mut vm: Vm, st: u32, items: Slot) -> bool needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
++    let ai: Option<Slot> = ops_get_prop(mut vm, items, SYM_ASYNC_ITERATOR, true)
++    if ai is .None { return false }
++    let si: Option<Slot> = ops_get_prop(mut vm, items, SYM_ITERATOR, true)
++    if si is .None { return false }
++    let has_ai: bool = if ai is .Some(f) { !val_is_nullish(f) } else { false }
++    let has_si: bool = if si is .Some(f) { !val_is_nullish(f) } else { false }
++    if !has_ai && !has_si {
++        let len: Option<u64> = bi_arr_len_ok(mut vm, items)
++        if len is .None { return false }
++        bi_arr_fa_set(mut vm, st, BI_ARR_FA_LEN, val_num(if len is .Some(n) { n.to_f64() } else { 0.0f64 }))
+         return true
+     }
+-    let len_opt: Option<u64> = bi_arr_len_ok(mut vm, items)
+-    if !(len_opt is .Some(_)) {
+-        bi_arr_fail_promise(mut vm, pid)
+-        return false
+-    }
+-    let len: u64 = if len_opt is .Some(x) { x } else { 0u64 }
+-    let held_al: u64 = vm.stack.len()
+-    let i: u64 = 0
+-    while i < len {
+-        vm.stack.truncate(held_al)
+-        let v: Slot = bi_arr_get(mut vm, items, i)
+-        if !bi_arr_async_take(mut vm, v, i, mapper, has_map, this_arg, items, op, pid) { return false }
+-        i += 1u64
+-        if !vm_check_limits(mut vm, 16u64) {
+-            bi_arr_fail_promise(mut vm, pid)
+-            return false
++    let got: Option<Slot> = iter_get_async(mut vm, items)
++    if got is .None { return false }
++    let it: Slot = if got is .Some(x) { x } else { SLOT_UNDEF }
++    vm.stack.push(it)
++    if iter_is_kind(vm, it, KIND_ITER) {
++        let p: u64 = iter_payload(vm, val_as_id(it))
++        if vm.heap.iters[p].kind == ITER_CUSTOM {
++            bi_arr_fa_set(mut vm, st, BI_ARR_FA_ITER, vm.heap.iters[p].target)
++            bi_arr_fa_set(mut vm, st, BI_ARR_FA_NEXT, vm.heap.iters[p].callback)
++            return true
+         }
+     }
++    let next: Option<Slot> = ops_get_prop(mut vm, it, ATOM_NEXT, false)
++    if next is .None { return false }
++    bi_arr_fa_set(mut vm, st, BI_ARR_FA_ITER, it)
++    bi_arr_fa_set(mut vm, st, BI_ARR_FA_NEXT, if next is .Some(f) { f } else { SLOT_UNDEF })
+     true
+ }
+ 
+-/// Awaits `value`, maps it, awaits the mapped value and appends it. `false` when the promise was
+-/// rejected (the promise `pid` is then already rejected).
+-priv fn bi_arr_async_take(mut vm: Vm, value: Slot, index: u64, mapper: Slot, has_map: bool, this_arg: Slot, array: Slot, op: u64, pid: u32) -> bool needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
+-    vm.stack.push(value)
+-    let (awaited, kind): (Slot, u8) = bi_arr_settle(mut vm, value)
+-    vm.stack.push(awaited)
+-    if kind == 1u8 {
+-        prom_reject(mut vm, pid, awaited)
+-        return false
++/// Awaits `v`: its outcome comes back to `bi_arr_fa_step` in `phase`.
++priv fn bi_arr_fa_await(mut vm: Vm, st: u32, v: Slot, phase: i32) needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
++    bi_arr_fa_set(mut vm, st, BI_ARR_FA_PHASE, val_int(phase))
++    vm.stack.push(v)
++    let waited: u32 = if prom_is_promise(vm, v) { val_as_id(v) } else { prom_new(mut vm) }
++    if waited == PROM_BAD {
++        bi_arr_fa_fail(mut vm, st)
++        return
+     }
+-    if kind == 2u8 {
+-        bi_arr_reject_unsettled(mut vm, pid)
+-        return false
++    vm.stack.push(val_obj(waited))
++    if !prom_is_promise(vm, v) { prom_resolve(mut vm, waited, v) }
++    prom_attach_reaction(mut vm, waited, Reaction {
++        kind: REACT_THEN,
++        on_fulfill: bi_arr_fa_get(vm, st, BI_ARR_FA_ON_OK),
++        on_reject: bi_arr_fa_get(vm, st, BI_ARR_FA_ON_FAIL),
++        child_promise: -1i32,
++        aux_id: 0u32,
++        aux_idx: 0u32,
++    })
++}
++
++/// Rejects the result with the pending exception. A run that must stop keeps its reason.
++priv fn bi_arr_fa_fail(mut vm: Vm, st: u32) {
++    if vm.has_fatal { return }
++    let e: Slot = if vm.has_exception { vm.exception } else { vm_make_error(mut vm, "TypeError", "Array.fromAsync could not iterate the value.") }
++    vm.has_exception = false
++    vm.exception = SLOT_UNDEF
++    prom_reject(mut vm, val_as_id(bi_arr_fa_get(vm, st, BI_ARR_FA_PROMISE)), e)
++}
++
++/// Rejects the result with the mapper's `e`, once the iterator's `return` has settled; `e` wins over it.
++priv fn bi_arr_fa_close(mut vm: Vm, st: u32, e: Slot) needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
++    bi_arr_fa_set(mut vm, st, BI_ARR_FA_ERROR, e)
++    let it: Slot = bi_arr_fa_get(vm, st, BI_ARR_FA_ITER)
++    if val_is_obj(it) {
++        let ret: Option<Slot> = ops_get_prop(mut vm, it, ATOM_RETURN, false)
++        let f: Slot = if ret is .Some(x) { x } else { SLOT_UNDEF }
++        if ops_is_callable(vm, f) {
++            if vm_call(mut vm, f, it, []) is .Some(r) {
++                bi_arr_fa_await(mut vm, st, r, BI_ARR_FA_AT_CLOSE)
++                return
++            }
++        }
++        if vm.has_fatal { return }
+     }
+-    let mapped: Slot = awaited
+-    if has_map {
+-        let res: Option<Slot> = bi_arr_invoke3(mut vm, mapper, this_arg, awaited, index, array)
+-        if !(res is .Some(_)) {
+-            bi_arr_fail_promise(mut vm, pid)
+-            return false
++    vm.has_exception = true
++    vm.exception = e
++    bi_arr_fa_fail(mut vm, st)
++}
++
++/// Asks for the next element, or resolves the result when an array-like has no more.
++priv fn bi_arr_fa_advance(mut vm: Vm, st: u32) needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
++    let it: Slot = bi_arr_fa_get(vm, st, BI_ARR_FA_ITER)
++    if !val_is_undef(it) {
++        if vm_call(mut vm, bi_arr_fa_get(vm, st, BI_ARR_FA_NEXT), it, []) is .Some(r) {
++            bi_arr_fa_await(mut vm, st, r, BI_ARR_FA_AT_NEXT)
++        } else {
++            bi_arr_fa_fail(mut vm, st)
+         }
+-        mapped = if res is .Some(x) { x } else { SLOT_UNDEF }
+-        vm.stack.push(mapped)
++        return
+     }
+-    let (final_v, kind2): (Slot, u8) = bi_arr_settle(mut vm, mapped)
+-    if kind2 == 1u8 {
+-        prom_reject(mut vm, pid, final_v)
+-        return false
++    let i: f64 = val_as_num(bi_arr_fa_get(vm, st, BI_ARR_FA_INDEX))
++    if i >= val_as_num(bi_arr_fa_get(vm, st, BI_ARR_FA_LEN)) {
++        bi_arr_fa_done(mut vm, st)
++        return
+     }
+-    if kind2 == 2u8 {
+-        bi_arr_reject_unsettled(mut vm, pid)
+-        return false
++    let v: Slot = bi_arr_get(mut vm, bi_arr_fa_get(vm, st, BI_ARR_FA_ITEMS), i.to_u64())
++    if vm.has_exception || vm.has_fatal {
++        bi_arr_fa_fail(mut vm, st)
++        return
+     }
+-    vm.heap.arrays[op].push(final_v)
+-    true
++    bi_arr_fa_await(mut vm, st, v, BI_ARR_FA_AT_VALUE)
+ }
+ 
+-/// Drains microtasks until `s` (a promise) settles. Kind 0 is a value, 1 a rejection reason and
+-/// 2 a promise that is still pending.
+-priv fn bi_arr_settle(mut vm: Vm, s: Slot) -> (Slot, u8) needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
+-    if !val_is_obj(s) { return (s, 0u8) }
+-    let at: u64 = val_as_id(s).to_u64()
+-    if vm.heap.objs[at].kind != KIND_PROMISE { return (s, 0u8) }
+-    let p: u64 = vm.heap.objs[at].payload.to_u64()
+-    let guard: u64 = 0
+-    while vm.heap.promises[p].state == PROM_PENDING && guard < 4096u64 {
+-        prom_drain_jobs(mut vm)
+-        guard += 1u64
+-    }
+-    if vm.heap.promises[p].state == PROM_FULFILLED { return (vm.heap.promises[p].result, 0u8) }
+-    if vm.heap.promises[p].state == PROM_REJECTED { return (vm.heap.promises[p].result, 1u8) }
+-    (SLOT_UNDEF, 2u8)
+-}
+-
+-/// Rejects `pid` with the pending exception, or with a generic TypeError when there is none.
+-priv fn bi_arr_fail_promise(mut vm: Vm, pid: u32) {
+-    if vm.has_exception {
+-        let e: Slot = vm.exception
+-        vm.has_exception = false
+-        vm.exception = SLOT_UNDEF
+-        prom_reject(mut vm, pid, e)
++priv fn bi_arr_fa_done(mut vm: Vm, st: u32) needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
++    prom_resolve(mut vm, val_as_id(bi_arr_fa_get(vm, st, BI_ARR_FA_PROMISE)), bi_arr_fa_get(vm, st, BI_ARR_FA_OUT))
++}
++
++/// Appends `v` and goes on to the next element.
++priv fn bi_arr_fa_store(mut vm: Vm, st: u32, v: Slot) needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
++    let out: u32 = val_as_id(bi_arr_fa_get(vm, st, BI_ARR_FA_OUT))
++    let n: u64 = iter_array_len(vm, out)
++    if n >= vm.limits.max_array_length {
++        let err: Slot = vm_make_error(mut vm, "RangeError", "Invalid array length")
++        bi_arr_fa_close(mut vm, st, err)
+         return
+     }
+-    let err: Slot = vm_make_error(mut vm, "TypeError", "Array.fromAsync could not iterate the value.")
+-    prom_reject(mut vm, pid, err)
++    let _ = iter_array_push(mut vm, out, v)
++    bi_arr_fa_set(mut vm, st, BI_ARR_FA_INDEX, val_num((n + 1u64).to_f64()))
++    if vm.has_fatal || !vm_check_limits(mut vm, 16u64) { return }
++    bi_arr_fa_advance(mut vm, st)
+ }
+ 
+-/// Rejects `pid` because a value never settled.
+-priv fn bi_arr_reject_unsettled(mut vm: Vm, pid: u32) {
+-    let err: Slot = vm_make_error(mut vm, "TypeError", "Array.fromAsync cannot await a promise that is still pending.")
+-    prom_reject(mut vm, pid, err)
++/// The outcome of the pending await: `args` is the state, whether it was rejected, and the value.
++priv fn bi_arr_fa_step(mut vm: Vm, args: Vec<Slot>) needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
++    let st: u32 = val_as_id(bi_arr_arg(args, 0u64))
++    let value: Slot = bi_arr_arg(args, 2u64)
++    let phase: Slot = bi_arr_fa_get(vm, st, BI_ARR_FA_PHASE)
++    if val_as_num(phase) == BI_ARR_FA_AT_CLOSE.to_f64() {
++        vm.has_exception = true
++        vm.exception = bi_arr_fa_get(vm, st, BI_ARR_FA_ERROR)
++        bi_arr_fa_fail(mut vm, st)
++        return
++    }
++    let mapped: bool = val_as_num(phase) == BI_ARR_FA_AT_MAPPED.to_f64()
++    if val_as_bool(bi_arr_arg(args, 1u64)) {
++        if mapped {
++            bi_arr_fa_close(mut vm, st, value)
++            return
++        }
++        vm.has_exception = true
++        vm.exception = value
++        bi_arr_fa_fail(mut vm, st)
++        return
++    }
++    if mapped {
++        bi_arr_fa_store(mut vm, st, value)
++        return
++    }
++    let item: Slot = value
++    if val_as_num(phase) == BI_ARR_FA_AT_NEXT.to_f64() {
++        if !val_is_obj(value) {
++            vm_throw_type(mut vm, "Iterator next() result must be an object.")
++            bi_arr_fa_fail(mut vm, st)
++            return
++        }
++        let read: Option<(Slot, bool)> = iter_read_result(mut vm, value)
++        if read is .None {
++            bi_arr_fa_fail(mut vm, st)
++            return
++        }
++        let (v, fin): (Slot, bool) = if read is .Some(p) { p } else { (SLOT_UNDEF, true) }
++        if fin {
++            bi_arr_fa_done(mut vm, st)
++            return
++        }
++        item = v
++    }
++    let mapper: Slot = bi_arr_fa_get(vm, st, BI_ARR_FA_MAPPER)
++    if val_is_undef(mapper) {
++        bi_arr_fa_store(mut vm, st, item)
++        return
++    }
++    vm.stack.push(item)
++    let res: Option<Slot> = vm_call(mut vm, mapper, bi_arr_fa_get(vm, st, BI_ARR_FA_THIS), [item, bi_arr_fa_get(vm, st, BI_ARR_FA_INDEX)])
++    if res is .Some(r) {
++        bi_arr_fa_await(mut vm, st, r, BI_ARR_FA_AT_MAPPED)
++        return
++    }
++    if vm.has_fatal { return }
++    let e: Slot = vm.exception
++    vm.has_exception = false
++    vm.exception = SLOT_UNDEF
++    bi_arr_fa_close(mut vm, st, e)
+ }
+ 
+ // -- mutating methods ----------------------------------------------------------------------
+--- a/src/builtins_tests.blood
++++ b/src/builtins_tests.blood
+@@ -722,3 +722,27 @@
+         assert tbi_text(mut rt, "(()=>{let o={}; for(let i=0;i<3000;i++)o={o}; return typeof structuredClone(o)})()") == "object"
+     }
+ }
++
++/// Runs `src`, an async function's call, and returns the text of what it settles with.
++priv fn tbi_awaited(mut rt: Runtime, src: str) -> str needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
++    tbi_text(mut rt, "await ${src}")
++}
++
++test "builtins: Array.fromAsync awaits each step" {
++    provide { ps.NoHost, ps.InternalSecrets, ps.NoCodeStore, ps.NoOs, std.sys.Clock.Live } {
++        let rt: Runtime = rt_new()
++        let gen: str = "async function* g(){yield 1; yield Promise.resolve(2)}"
++        let it: str = "const it=(steps,x={})=>({[Symbol.asyncIterator](){let i=0; return {next:()=>steps[i++],...x}}});"
++        assert tbi_awaited(mut rt, "(async()=>{${gen} return JSON.stringify(await Array.fromAsync(g()))})()") == "[1,2]"
++        assert tbi_awaited(mut rt, "(async()=>{${gen} return JSON.stringify(await Array.fromAsync(g(),async function(...a){return [this.k,a.length,...a]},{k:'T'}))})()") == "[[\"T\",2,1,0],[\"T\",2,2,1]]"
++        assert tbi_awaited(mut rt, "(async()=>{${it} return JSON.stringify(await Array.fromAsync(it([Promise.resolve({value:1}),{value:2},{then(f){f({value:3})}},{done:true,value:9}])))})()") == "[1,2,3]"
++        assert tbi_awaited(mut rt, "(async()=>{${it} let l=''; try{await Array.fromAsync(it([{value:1}],{async return(){await 0;l+='closed';throw 1}}),async()=>{throw 'M'})}catch(e){return l+e}})()") == "closedM"
++        assert tbi_awaited(mut rt, "(async()=>{${it} let l=''; try{await Array.fromAsync(it([Promise.reject('no')],{return(){l+='closed'}}))}catch(e){return l+e}})()") == "no"
++        assert tbi_awaited(mut rt, "(async()=>{let f=0; try{await Array.fromAsync((function*(){try{yield Promise.reject('S')}finally{f=1}})())}catch(e){return e+f}})()") == "S1"
++        // A promise that settles only after the call returned.
++        assert tbi_awaited(mut rt, "(async()=>{let go; const p=new Promise(f=>{go=f}); const q=Array.fromAsync((async function*(){yield await p; yield 2})()), r=Array.fromAsync([p]); go('L'); return (await q).join()+(await r).join()})()") == "L,2L"
++        assert tbi_awaited(mut rt, "(async()=>{const l=[]; const a=Array.fromAsync([1,2],x=>l.push('a'+x)), b=(async()=>{for(let i=0;i<9;i++){await 0;l.push(i)}})(); await a; l.push('done'); await b; return l.join()})()") == "0,a1,1,2,3,a2,4,5,6,7,done,8"
++        assert tbi_awaited(mut rt, "(async()=>{const r=[]; for (const x of [null,undefined,{[Symbol.asyncIterator]:5},{[Symbol.asyncIterator](){return 5}}]) await Array.fromAsync(x).catch(e=>r.push(e.name)); await Array.fromAsync([1],5).catch(e=>r.push(e.name)); return r.join()})()") == "TypeError,TypeError,TypeError,TypeError,TypeError"
++        assert tbi_awaited(mut rt, "(async()=>JSON.stringify([await Array.fromAsync({length:2,0:1,1:Promise.resolve(2)},x=>x*2),await Array.fromAsync('ab'),await Array.fromAsync(5)]))()") == "[[2,4],[\"a\",\"b\"],[]]"
++    }
++}
+--- a/src/vm/iter.blood
++++ b/src/vm/iter.blood
+@@ -2477,10 +2477,19 @@
+         vm_throw_type(mut vm, "Async-from-sync iterator next called on incompatible receiver.")
+         return SLOT_UNDEF
+     }
+-    let oid: u32 = val_as_id(this_val)
+-    let p: u64 = iter_payload(vm, oid)
+     let pid: u32 = prom_new(mut vm)
+     if pid == PROM_BAD { return SLOT_UNDEF }
++    let mark: u64 = vm.stack.len()
++    vm.stack.push(val_obj(pid))
++    vm.stack.push(send_val)
++    let out: Slot = iter_afs_next_held(mut vm, this_val, send_val, pid)
++    vm.stack.truncate(mark)
++    out
++}
++
++/// `iter_afs_next_native` once its promise and argument are held (sumi fix): the source's code runs in it.
++priv fn iter_afs_next_held(mut vm: Vm, this_val: Slot, send_val: Slot, pid: u32) -> Slot needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
++    let p: u64 = iter_payload(vm, val_as_id(this_val))
+     let done: bool = vm.heap.iters[p].done
+     let src: Slot = vm.heap.iters[p].target
+     let step: Option<(Slot, bool)> = if done { .Some((SLOT_UNDEF, true)) } else { iter_next(mut vm, src, send_val) }
+@@ -2505,6 +2514,16 @@
+     }
+     let pid: u32 = prom_new(mut vm)
+     if pid == PROM_BAD { return SLOT_UNDEF }
++    let mark: u64 = vm.stack.len()
++    vm.stack.push(val_obj(pid))
++    vm.stack.push(val)
++    let out: Slot = iter_afs_return_held(mut vm, this_val, val, pid)
++    vm.stack.truncate(mark)
++    out
++}
++
++/// `iter_afs_return_native` once its promise and argument are held (sumi fix): the source's code runs in it.
++priv fn iter_afs_return_held(mut vm: Vm, this_val: Slot, val: Slot, pid: u32) -> Slot needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
+     let p: u64 = iter_payload(vm, val_as_id(this_val))
+     let src: Slot = iter_unwrap_custom(vm, vm.heap.iters[p].target)
+     if !val_is_obj(src) {
+@@ -2547,7 +2566,6 @@
+         prom_reject(mut vm, pid, err)
+         return val_obj(pid)
+     }
+-    vm.stack.push(val_obj(pid))
+     vm.stack.push(r_obj)
+     let d_opt: Option<Slot> = ops_get_prop(mut vm, r_obj, ATOM_DONE, false)
+     if d_opt is .None {
+@@ -2578,6 +2596,16 @@
+     }
+     let pid: u32 = prom_new(mut vm)
+     if pid == PROM_BAD { return SLOT_UNDEF }
++    let mark: u64 = vm.stack.len()
++    vm.stack.push(val_obj(pid))
++    vm.stack.push(val)
++    let out: Slot = iter_afs_throw_held(mut vm, this_val, val, pid)
++    vm.stack.truncate(mark)
++    out
++}
++
++/// `iter_afs_throw_native` once its promise and argument are held (sumi fix): the source's code runs in it.
++priv fn iter_afs_throw_held(mut vm: Vm, this_val: Slot, val: Slot, pid: u32) -> Slot needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
+     let p: u64 = iter_payload(vm, val_as_id(this_val))
+     let src: Slot = iter_unwrap_custom(vm, vm.heap.iters[p].target)
+     if !val_is_obj(src) {
+@@ -2624,7 +2652,6 @@
+         prom_reject(mut vm, pid, err)
+         return val_obj(pid)
+     }
+-    vm.stack.push(val_obj(pid))
+     vm.stack.push(r_obj)
+     let d_opt: Option<Slot> = ops_get_prop(mut vm, r_obj, ATOM_DONE, false)
+     if d_opt is .None {

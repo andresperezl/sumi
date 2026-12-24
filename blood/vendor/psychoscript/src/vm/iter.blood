@@ -2477,10 +2477,19 @@ priv fn iter_afs_next_native(mut vm: Vm, this_val: Slot, send_val: Slot) -> Slot
         vm_throw_type(mut vm, "Async-from-sync iterator next called on incompatible receiver.")
         return SLOT_UNDEF
     }
-    let oid: u32 = val_as_id(this_val)
-    let p: u64 = iter_payload(vm, oid)
     let pid: u32 = prom_new(mut vm)
     if pid == PROM_BAD { return SLOT_UNDEF }
+    let mark: u64 = vm.stack.len()
+    vm.stack.push(val_obj(pid))
+    vm.stack.push(send_val)
+    let out: Slot = iter_afs_next_held(mut vm, this_val, send_val, pid)
+    vm.stack.truncate(mark)
+    out
+}
+
+/// `iter_afs_next_native` once its promise and argument are held (sumi fix): the source's code runs in it.
+priv fn iter_afs_next_held(mut vm: Vm, this_val: Slot, send_val: Slot, pid: u32) -> Slot needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
+    let p: u64 = iter_payload(vm, val_as_id(this_val))
     let done: bool = vm.heap.iters[p].done
     let src: Slot = vm.heap.iters[p].target
     let step: Option<(Slot, bool)> = if done { .Some((SLOT_UNDEF, true)) } else { iter_next(mut vm, src, send_val) }
@@ -2505,6 +2514,16 @@ priv fn iter_afs_return_native(mut vm: Vm, this_val: Slot, val: Slot) -> Slot ne
     }
     let pid: u32 = prom_new(mut vm)
     if pid == PROM_BAD { return SLOT_UNDEF }
+    let mark: u64 = vm.stack.len()
+    vm.stack.push(val_obj(pid))
+    vm.stack.push(val)
+    let out: Slot = iter_afs_return_held(mut vm, this_val, val, pid)
+    vm.stack.truncate(mark)
+    out
+}
+
+/// `iter_afs_return_native` once its promise and argument are held (sumi fix): the source's code runs in it.
+priv fn iter_afs_return_held(mut vm: Vm, this_val: Slot, val: Slot, pid: u32) -> Slot needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
     let p: u64 = iter_payload(vm, val_as_id(this_val))
     let src: Slot = iter_unwrap_custom(vm, vm.heap.iters[p].target)
     if !val_is_obj(src) {
@@ -2547,7 +2566,6 @@ priv fn iter_afs_return_native(mut vm: Vm, this_val: Slot, val: Slot) -> Slot ne
         prom_reject(mut vm, pid, err)
         return val_obj(pid)
     }
-    vm.stack.push(val_obj(pid))
     vm.stack.push(r_obj)
     let d_opt: Option<Slot> = ops_get_prop(mut vm, r_obj, ATOM_DONE, false)
     if d_opt is .None {
@@ -2578,6 +2596,16 @@ priv fn iter_afs_throw_native(mut vm: Vm, this_val: Slot, val: Slot) -> Slot nee
     }
     let pid: u32 = prom_new(mut vm)
     if pid == PROM_BAD { return SLOT_UNDEF }
+    let mark: u64 = vm.stack.len()
+    vm.stack.push(val_obj(pid))
+    vm.stack.push(val)
+    let out: Slot = iter_afs_throw_held(mut vm, this_val, val, pid)
+    vm.stack.truncate(mark)
+    out
+}
+
+/// `iter_afs_throw_native` once its promise and argument are held (sumi fix): the source's code runs in it.
+priv fn iter_afs_throw_held(mut vm: Vm, this_val: Slot, val: Slot, pid: u32) -> Slot needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
     let p: u64 = iter_payload(vm, val_as_id(this_val))
     let src: Slot = iter_unwrap_custom(vm, vm.heap.iters[p].target)
     if !val_is_obj(src) {
@@ -2624,7 +2652,6 @@ priv fn iter_afs_throw_native(mut vm: Vm, this_val: Slot, val: Slot) -> Slot nee
         prom_reject(mut vm, pid, err)
         return val_obj(pid)
     }
-    vm.stack.push(val_obj(pid))
     vm.stack.push(r_obj)
     let d_opt: Option<Slot> = ops_get_prop(mut vm, r_obj, ATOM_DONE, false)
     if d_opt is .None {

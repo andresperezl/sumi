@@ -1,0 +1,1 @@
+{"name": "script/rooting/Buffer.from.toPrimitive", "from": "rooting entry: coerce:toPrimitive, blood/vendor/psychoscript/src/builtin/typed.blood:3349", "result": {"exit": "0", "out": {"result": ["stringheap12", "heap12"]}}}

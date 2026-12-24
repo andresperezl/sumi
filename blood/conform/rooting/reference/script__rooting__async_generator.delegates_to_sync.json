@@ -1,0 +1,1 @@
+{"name": "script/rooting/async_generator.delegates_to_sync", "from": "rooting entry: iterator, blood/vendor/psychoscript/src/vm/iter.blood:2491", "result": {"exit": "0", "out": {"result": {"settled": [[{"undefined": true}, "0heap12"], ["nheap12", "1heap12"], "teheap12heap12", "heap12"]}}}}

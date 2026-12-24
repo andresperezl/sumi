@@ -2286,8 +2286,44 @@ priv fn bi_web_throw_clone(mut vm: Vm) {
     vm_throw_err(mut vm, "Error", "DataCloneError: the value could not be cloned.")
 }
 
-// Deep-clone one value; None after a thrown DataCloneError.
-priv fn bi_web_clone_value(mut vm: Vm, v: Slot, mut seen: Map<u32, Slot>) -> Option<Slot> {
+// How many levels deep a clone goes before it is refused: a getter can go down without end, and each level
+// takes native stack.
+priv const BI_WEB_CLONE_DEPTH: u32 = 4000u32
+
+// What one structuredClone holds while getters run user code: the clone of every object met, and an array
+// of the objects themselves, since an object a getter made is held by nothing else and its id, once reused,
+// would answer for another one.
+priv struct CloneState {
+    seen: Map<u32, Slot>,
+    held: u64,
+}
+
+// Deep-clone one value; None after a throw. The value and its clone are on the stack meanwhile.
+priv fn bi_web_clone_value(mut vm: Vm, v: Slot, mut st: CloneState) -> Option<Slot> needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
+    if !val_is_obj(v) || st.seen.lookup(val_as_id(v)) is .Some(_) { return bi_web_clone_held(mut vm, v, mut st) }
+    if vm.clone_depth >= BI_WEB_CLONE_DEPTH {
+        vm_throw_range(mut vm, "Maximum call stack size exceeded")
+        return .None
+    }
+    vm.clone_depth = vm.clone_depth + 1u32
+    let mark: u64 = vm.stack.len()
+    vm.stack.push(v)
+    vm.heap.arrays[st.held].push(v)
+    let out: Option<Slot> = bi_web_clone_held(mut vm, v, mut st)
+    vm.stack.truncate(mark)
+    vm.clone_depth = vm.clone_depth - 1u32
+    out
+}
+
+// The value the clone of `oid` gets for its own property `key`: what a getter returns, `undefined` for a setter
+// alone. `.None` when the getter threw.
+priv fn bi_web_clone_read(mut vm: Vm, oid: u32, key: u32, p: Prop) -> Option<Slot> needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
+    if (p.flags & PROP_ACCESSOR) == 0u8 { return .Some(p.val) }
+    ops_get_prop(mut vm, val_obj(oid), key, false)
+}
+
+// By kind, each in a function of its own: what one level takes of the native stack bounds how deep a clone goes.
+priv fn bi_web_clone_held(mut vm: Vm, v: Slot, mut st: CloneState) -> Option<Slot> needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
     if val_is_sym(v) {
         bi_web_throw_clone(mut vm)
         return .None
@@ -2296,63 +2332,182 @@ priv fn bi_web_clone_value(mut vm: Vm, v: Slot, mut seen: Map<u32, Slot>) -> Opt
     let oid: u32 = val_as_id(v)
     let oi: u64 = oid.to_u64()
     if oi >= vm.heap.objs.len() || !vm.heap.objs[oi].alive { return .Some(v) }
-    let memo: Option<Slot> = seen.lookup(oid)
+    let memo: Option<Slot> = st.seen.lookup(oid)
     if memo is .Some(c) { return .Some(c) }
     let kind: u8 = vm.heap.objs[oi].kind
-    if kind == KIND_ARRAY || kind == KIND_ARGUMENTS {
-        let proto: i32 = vm.protos.array_proto.to_i32()
-        let nid: u32 = heap_alloc_array(mut vm.heap, proto)
-        seen.insert(oid, val_obj(nid))
-        let src: u64 = vm.heap.objs[oi].payload.to_u64()
-        let dst: u64 = vm.heap.objs[nid.to_u64()].payload.to_u64()
-        let n: u64 = vm.heap.arrays[src].len()
-        let i: u64 = 0u64
-        while i < n {
-            let item: Slot = vm.heap.arrays[src][i]
-            let cloned: Option<Slot> = bi_web_clone_value(mut vm, item, mut seen)
-            if cloned is .None { return .None }
-            let cv: Slot = if cloned is .Some(c) { c } else { item }
-            vm.heap.arrays[dst].push(cv)
-            i = i + 1u64
-        }
-        return .Some(val_obj(nid))
+    if kind == KIND_ORDINARY { return bi_web_clone_object(mut vm, oid, mut st) }
+    if kind == KIND_ARRAY || kind == KIND_ARGUMENTS { return bi_web_clone_array(mut vm, oid, mut st) }
+    if kind == KIND_MAP || kind == KIND_SET { return bi_web_clone_map(mut vm, oid, mut st) }
+    if kind == KIND_ERROR { return bi_web_clone_error(mut vm, oid, mut st) }
+    bi_web_clone_leaf(mut vm, oid, mut st)
+}
+
+// An array, element by element.
+priv fn bi_web_clone_array(mut vm: Vm, oid: u32, mut st: CloneState) -> Option<Slot> needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
+    let oi: u64 = oid.to_u64()
+    let proto: i32 = vm.protos.array_proto.to_i32()
+    let nid: u32 = heap_alloc_array(mut vm.heap, proto)
+    st.seen.insert(oid, val_obj(nid))
+    vm.stack.push(val_obj(nid))
+    let src: u64 = vm.heap.objs[oi].payload.to_u64()
+    let dst: u64 = vm.heap.objs[nid.to_u64()].payload.to_u64()
+    let n: u64 = vm.heap.arrays[src].len()
+    let i: u64 = 0u64
+    while i < n {
+        // A getter in an element before this one can have shortened the source.
+        let item: Slot = if i < vm.heap.arrays[src].len() { vm.heap.arrays[src][i] } else { SLOT_UNINIT }
+        let cloned: Option<Slot> = bi_web_clone_value(mut vm, item, mut st)
+        if cloned is .None { return .None }
+        let cv: Slot = if cloned is .Some(c) { c } else { item }
+        vm.heap.arrays[dst].push(cv)
+        i = i + 1u64
     }
-    if kind == KIND_ORDINARY {
-        let proto: i32 = vm.protos.object_proto.to_i32()
-        let nid: u32 = heap_alloc_obj(mut vm.heap, KIND_ORDINARY, proto, 0u32)
-        seen.insert(oid, val_obj(nid))
-        let keys: Vec<PropKey> = obj_own_keys(vm.heap, oid, false, false)
-        let i: u64 = 0u64
-        while i < keys.len() {
-            let k: PropKey = keys[i]
-            if !k.is_sym {
-                if obj_get_own(vm.heap, oid, k.key, false) is .Some(p) {
-                    let cloned: Option<Slot> = bi_web_clone_value(mut vm, p.val, mut seen)
-                    if cloned is .None { return .None }
-                    if cloned is .Some(c) {
-                        obj_define_prop(mut vm.heap, nid, k.key, false, c, PROP_DEFAULT)
-                    }
+    return .Some(val_obj(nid))
+}
+
+// A plain object, its own enumerable string keys in order.
+priv fn bi_web_clone_object(mut vm: Vm, oid: u32, mut st: CloneState) -> Option<Slot> needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
+    let proto: i32 = vm.protos.object_proto.to_i32()
+    let nid: u32 = heap_alloc_obj(mut vm.heap, KIND_ORDINARY, proto, 0u32)
+    st.seen.insert(oid, val_obj(nid))
+    vm.stack.push(val_obj(nid))
+    let keys: Vec<PropKey> = obj_own_keys(vm.heap, oid, false, false)
+    for k: u64 in 0u64..keys.len() { vm.stack.push(val_str(keys[k].key)) }
+    let i: u64 = 0u64
+    while i < keys.len() {
+        let k: PropKey = keys[i]
+        if !k.is_sym {
+            if obj_get_own(vm.heap, oid, k.key, false) is .Some(p) {
+                let read: Option<Slot> = bi_web_clone_read(mut vm, oid, k.key, p)
+                if read is .None { return .None }
+                let val: Slot = if read is .Some(x) { x } else { SLOT_UNDEF }
+                let cloned: Option<Slot> = bi_web_clone_value(mut vm, val, mut st)
+                if cloned is .None { return .None }
+                if cloned is .Some(c) {
+                    obj_define_prop(mut vm.heap, nid, k.key, false, c, PROP_DEFAULT)
                 }
             }
-            i = i + 1u64
         }
-        return .Some(val_obj(nid))
+        i = i + 1u64
     }
+    return .Some(val_obj(nid))
+}
+
+// A Map or Set.
+priv fn bi_web_clone_map(mut vm: Vm, oid: u32, mut st: CloneState) -> Option<Slot> needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
+    let oi: u64 = oid.to_u64()
+    let is_set: bool = vm.heap.objs[oi].kind == KIND_SET
+    let proto: i32 = if is_set { vm.protos.set_proto.to_i32() } else { vm.protos.map_proto.to_i32() }
+    let nid: u32 = if is_set {
+        heap_alloc_set(mut vm.heap, proto)
+    } else {
+        heap_alloc_map(mut vm.heap, proto)
+    }
+    st.seen.insert(oid, val_obj(nid))
+    vm.stack.push(val_obj(nid))
+    let mp: u32 = vm.heap.objs[nid.to_u64()].payload
+    let src: u64 = vm.heap.objs[oi].payload.to_u64()
+    // Copied first: a getter in an entry can change the source.
+    let base: u64 = vm.stack.len()
+    let n: u64 = vm.heap.maps[src].entries.len()
+    let i: u64 = 0u64
+    while i < n {
+        if vm.heap.maps[src].entries[i].alive {
+            vm.stack.push(vm.heap.maps[src].entries[i].key)
+            vm.stack.push(if is_set { SLOT_UNDEF } else { vm.heap.maps[src].entries[i].val })
+        }
+        i = i + 1u64
+    }
+    let end: u64 = vm.stack.len()
+    let at: u64 = base
+    while at < end {
+        let ck_opt: Option<Slot> = bi_web_clone_value(mut vm, vm.stack[at], mut st)
+        if ck_opt is .None { return .None }
+        let ck: Slot = if ck_opt is .Some(c) { c } else { SLOT_UNDEF }
+        vm.stack[at] = ck
+        let cv_opt: Option<Slot> = bi_web_clone_value(mut vm, vm.stack[at + 1u64], mut st)
+        if cv_opt is .None { return .None }
+        omap_heap_set(mut vm.heap, mp, vm.strs, ck, if cv_opt is .Some(c) { c } else { SLOT_UNDEF })
+        at = at + 2u64
+    }
+    return .Some(val_obj(nid))
+}
+
+// An Error.
+priv fn bi_web_clone_error(mut vm: Vm, oid: u32, mut st: CloneState) -> Option<Slot> needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
+    let oi: u64 = oid.to_u64()
+    let ep: u64 = vm.heap.objs[oi].payload.to_u64()
+    let name_id: u32 = vm.heap.errors[ep].kind_name
+    let msg: u32 = vm.heap.errors[ep].message
+    let named: Option<Prop> = obj_get_own(vm.heap, oid, ATOM_NAME, false)
+    if named is .Some(np) {
+        if (np.flags & PROP_ACCESSOR) != 0u8 {
+            // The clone's class comes from `name`, read as any property; an unknown one makes an Error.
+            let got: Option<Slot> = bi_web_clone_read(mut vm, oid, ATOM_NAME, np)
+            if got is .None { return .None }
+            let nv: Slot = if got is .Some(x) { x } else { SLOT_UNDEF }
+            let text: Option<u32> = ops_to_string(mut vm, nv)
+            if text is .None { return .None }
+            name_id = if text is .Some(t) { t } else { ATOM_EMPTY }
+            if bi_web_error_proto(vm, name_id) == vm.protos.error_proto { name_id = str_intern(mut vm.strs, "Error") }
+            vm.stack.push(val_str(name_id))
+        }
+    }
+    // An accessor on an error is not read: a clone takes `message` and `cause` from data properties only.
+    if obj_get_own(vm.heap, oid, ATOM_MESSAGE, false) is .Some(mp) {
+        if (mp.flags & PROP_ACCESSOR) != 0u8 { msg = ATOM_EMPTY }
+    }
+    let proto: u32 = bi_web_error_proto(vm, name_id)
+    let nid: u32 = heap_alloc_error(mut vm.heap, proto.to_i32(), name_id, msg)
+    st.seen.insert(oid, val_obj(nid))
+    vm.stack.push(val_obj(nid))
+    if msg != ATOM_EMPTY {
+        obj_define_prop(mut vm.heap, nid, ATOM_MESSAGE, false, val_str(msg), PROP_WRIT)
+    }
+    let keys: Vec<PropKey> = obj_own_keys(vm.heap, oid, true, false)
+    for k: u64 in 0u64..keys.len() { vm.stack.push(val_str(keys[k].key)) }
+    let i: u64 = 0u64
+    while i < keys.len() {
+        let k: PropKey = keys[i]
+        if !k.is_sym && k.key != ATOM_MESSAGE && k.key != ATOM_NAME && k.key != ATOM_STACK {
+            if obj_get_own(vm.heap, oid, k.key, false) is .Some(p) {
+                if (p.flags & PROP_ACCESSOR) != 0u8 {
+                    i = i + 1u64
+                    continue
+                }
+                let cloned: Option<Slot> = bi_web_clone_value(mut vm, p.val, mut st)
+                if cloned is .None { return .None }
+                if cloned is .Some(c) {
+                    obj_define_prop(mut vm.heap, nid, k.key, false, c, PROP_WRIT)
+                }
+            }
+        }
+        i = i + 1u64
+    }
+    return .Some(val_obj(nid))
+}
+
+// A boxed primitive, a Date, a RegExp or bytes; anything else cannot be cloned.
+priv fn bi_web_clone_leaf(mut vm: Vm, oid: u32, mut st: CloneState) -> Option<Slot> needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
+    let oi: u64 = oid.to_u64()
+    let kind: u8 = vm.heap.objs[oi].kind
     if kind == KIND_BOXED_PRIM {
         let inner: Slot = vm.heap.boxed_prims[vm.heap.objs[oi].payload.to_u64()]
-        let cloned: Option<Slot> = bi_web_clone_value(mut vm, inner, mut seen)
+        let cloned: Option<Slot> = bi_web_clone_value(mut vm, inner, mut st)
         if cloned is .None { return .None }
         let cv: Slot = if cloned is .Some(c) { c } else { inner }
         let proto: i32 = vm.heap.objs[oi].proto
         let nid: u32 = heap_alloc_boxed_prim(mut vm.heap, proto, cv)
-        seen.insert(oid, val_obj(nid))
+        st.seen.insert(oid, val_obj(nid))
+        vm.stack.push(val_obj(nid))
         return .Some(val_obj(nid))
     }
     if kind == KIND_DATE {
         let t: f64 = vm.heap.dates[vm.heap.objs[oi].payload.to_u64()]
         let proto: i32 = vm.protos.date_proto.to_i32()
         let nid: u32 = heap_alloc_date(mut vm.heap, proto, t)
-        seen.insert(oid, val_obj(nid))
+        st.seen.insert(oid, val_obj(nid))
+        vm.stack.push(val_obj(nid))
         return .Some(val_obj(nid))
     }
     if kind == KIND_REGEXP {
@@ -2364,67 +2519,8 @@ priv fn bi_web_clone_value(mut vm: Vm, v: Slot, mut seen: Map<u32, Slot>) -> Opt
         let np: u64 = vm.heap.objs[nid.to_u64()].payload.to_u64()
         let last: Slot = vm.heap.regexps[rp].last_index
         vm.heap.regexps[np].last_index = last
-        seen.insert(oid, val_obj(nid))
-        return .Some(val_obj(nid))
-    }
-    if kind == KIND_MAP || kind == KIND_SET {
-        let is_set: bool = kind == KIND_SET
-        let proto: i32 = if is_set { vm.protos.set_proto.to_i32() } else { vm.protos.map_proto.to_i32() }
-        let nid: u32 = if is_set {
-            heap_alloc_set(mut vm.heap, proto)
-        } else {
-            heap_alloc_map(mut vm.heap, proto)
-        }
-        seen.insert(oid, val_obj(nid))
-        let mp: u32 = vm.heap.objs[nid.to_u64()].payload
-        let src: u64 = vm.heap.objs[oi].payload.to_u64()
-        let n: u64 = vm.heap.maps[src].entries.len()
-        let i: u64 = 0u64
-        while i < n {
-            if vm.heap.maps[src].entries[i].alive {
-                let key: Slot = vm.heap.maps[src].entries[i].key
-                let val: Slot = vm.heap.maps[src].entries[i].val
-                let ck_opt: Option<Slot> = bi_web_clone_value(mut vm, key, mut seen)
-                if ck_opt is .None { return .None }
-                let ck: Slot = if ck_opt is .Some(c) { c } else { key }
-                if is_set {
-                    omap_heap_set(mut vm.heap, mp, vm.strs, ck, SLOT_UNDEF)
-                } else {
-                    let cv_opt: Option<Slot> = bi_web_clone_value(mut vm, val, mut seen)
-                    if cv_opt is .None { return .None }
-                    let cv: Slot = if cv_opt is .Some(c) { c } else { val }
-                    omap_heap_set(mut vm.heap, mp, vm.strs, ck, cv)
-                }
-            }
-            i = i + 1u64
-        }
-        return .Some(val_obj(nid))
-    }
-    if kind == KIND_ERROR {
-        let ep: u64 = vm.heap.objs[oi].payload.to_u64()
-        let name_id: u32 = vm.heap.errors[ep].kind_name
-        let msg: u32 = vm.heap.errors[ep].message
-        let proto: u32 = bi_web_error_proto(vm, name_id)
-        let nid: u32 = heap_alloc_error(mut vm.heap, proto.to_i32(), name_id, msg)
-        seen.insert(oid, val_obj(nid))
-        if msg != ATOM_EMPTY {
-            obj_define_prop(mut vm.heap, nid, ATOM_MESSAGE, false, val_str(msg), PROP_WRIT)
-        }
-        let keys: Vec<PropKey> = obj_own_keys(vm.heap, oid, true, false)
-        let i: u64 = 0u64
-        while i < keys.len() {
-            let k: PropKey = keys[i]
-            if !k.is_sym && k.key != ATOM_MESSAGE && k.key != ATOM_NAME && k.key != ATOM_STACK {
-                if obj_get_own(vm.heap, oid, k.key, false) is .Some(p) {
-                    let cloned: Option<Slot> = bi_web_clone_value(mut vm, p.val, mut seen)
-                    if cloned is .None { return .None }
-                    if cloned is .Some(c) {
-                        obj_define_prop(mut vm.heap, nid, k.key, false, c, PROP_WRIT)
-                    }
-                }
-            }
-            i = i + 1u64
-        }
+        st.seen.insert(oid, val_obj(nid))
+        vm.stack.push(val_obj(nid))
         return .Some(val_obj(nid))
     }
     if kind == KIND_STORAGE {
@@ -2434,7 +2530,8 @@ priv fn bi_web_clone_value(mut vm: Vm, v: Slot, mut seen: Map<u32, Slot>) -> Opt
         let nid: u32 = heap_alloc_storage(mut vm.heap, proto, move data)
         let nsid: u32 = vm.heap.objs[nid.to_u64()].payload
         vm.heap.storages[nsid.to_u64()].buffer_obj = nid.to_i32()
-        seen.insert(oid, val_obj(nid))
+        st.seen.insert(oid, val_obj(nid))
+        vm.stack.push(val_obj(nid))
         return .Some(val_obj(nid))
     }
     if kind == KIND_TYPED_VIEW {
@@ -2442,13 +2539,14 @@ priv fn bi_web_clone_value(mut vm: Vm, v: Slot, mut seen: Map<u32, Slot>) -> Opt
         let proto: i32 = vm.heap.objs[oi].proto
         if view.buffer_obj >= 0i32 {
             let buf_slot: Slot = val_obj(view.buffer_obj.to_u32())
-            let cbuf_opt: Option<Slot> = bi_web_clone_value(mut vm, buf_slot, mut seen)
+            let cbuf_opt: Option<Slot> = bi_web_clone_value(mut vm, buf_slot, mut st)
             if cbuf_opt is .None { return .None }
             let cbuf: Slot = if cbuf_opt is .Some(c) { c } else { buf_slot }
             let bid: u32 = val_as_id(cbuf)
             let nsid: u32 = vm.heap.objs[bid.to_u64()].payload
             let nid: u32 = heap_alloc_typed(mut vm.heap, proto, nsid, view.elem_kind, view.elem_len, view.byte_offset, view.byte_len, bid.to_i32())
-            seen.insert(oid, val_obj(nid))
+            st.seen.insert(oid, val_obj(nid))
+            vm.stack.push(val_obj(nid))
             return .Some(val_obj(nid))
         }
         let sid: u64 = view.store_id.to_u64()
@@ -2458,7 +2556,8 @@ priv fn bi_web_clone_value(mut vm: Vm, v: Slot, mut seen: Map<u32, Slot>) -> Opt
         let nasid: u32 = vm.heap.objs[ab.to_u64()].payload
         vm.heap.storages[nasid.to_u64()].buffer_obj = ab.to_i32()
         let nid: u32 = heap_alloc_typed(mut vm.heap, proto, nasid, view.elem_kind, view.elem_len, view.byte_offset, view.byte_len, ab.to_i32())
-        seen.insert(oid, val_obj(nid))
+        st.seen.insert(oid, val_obj(nid))
+        vm.stack.push(val_obj(nid))
         return .Some(val_obj(nid))
     }
     bi_web_throw_clone(mut vm)
@@ -2466,13 +2565,17 @@ priv fn bi_web_clone_value(mut vm: Vm, v: Slot, mut seen: Map<u32, Slot>) -> Opt
 }
 
 // structuredClone(value).
-priv fn bi_web_structured_clone(mut vm: Vm, args: Vec<Slot>) -> Slot {
+priv fn bi_web_structured_clone(mut vm: Vm, args: Vec<Slot>) -> Slot needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
     if args.len() == 0u64 {
         vm_throw_type(mut vm, "structuredClone requires 1 argument")
         return SLOT_UNDEF
     }
-    let seen: Map<u32, Slot> = Map.new<u32, Slot>()
-    let cloned: Option<Slot> = bi_web_clone_value(mut vm, args[0u64], mut seen)
+    let mark: u64 = vm.stack.len()
+    let held: u32 = heap_alloc_array(mut vm.heap, vm.protos.array_proto.to_i32())
+    vm.stack.push(val_obj(held))
+    let st: CloneState = CloneState { seen: Map.new<u32, Slot>(), held: vm.heap.objs[held.to_u64()].payload.to_u64() }
+    let cloned: Option<Slot> = bi_web_clone_value(mut vm, args[0u64], mut st)
+    vm.stack.truncate(mark)
     if cloned is .None { return SLOT_UNDEF }
     if cloned is .Some(v) { return v }
     SLOT_UNDEF

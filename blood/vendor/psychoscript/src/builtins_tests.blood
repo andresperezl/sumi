@@ -685,3 +685,83 @@ test "builtins: regexp cached matcher test exec and snapshot roundtrip" {
     }
 }
 
+
+test "builtins: normalize follows UAX 15 in all four forms" {
+    provide { ps.NoHost, ps.InternalSecrets, ps.NoCodeStore, ps.NoOs, std.sys.Clock.Live } {
+        let rt: Runtime = rt_new()
+        let hex: str = "const h=s=>Array.from({length:s.length},(_,i)=>s.charCodeAt(i).toString(16)).join(' '),n=(s,f)=>h(s.normalize(f));"
+        assert tbi_text(mut rt, "(()=>{${hex} return n('\\u00e9','NFD')+'|'+n('e\\u0301')+'|'+n('\\ufb01','NFKC')+'|'+n('\\ufb01','NFC')})()") == "65 301|e9|66 69|fb01"
+        assert tbi_text(mut rt, "(()=>{${hex} const s='\\u1e9b\\u0323'; return ['NFC','NFD','NFKC','NFKD'].map(f=>n(s,f)).join('|')})()") == "1e9b 323|17f 323 307|1e69|73 323 307"
+        // Hangul by its algorithm, an excluded composition, a pair past the BMP and starters that compose.
+        assert tbi_text(mut rt, "(()=>{${hex} return n('\\uac01','NFD')+'|'+n('\\u1100\\u1161\\u11a8')+'|'+n('\\u0958')+'|'+n('\\ud834\\udd5e')+'|'+n('\\u09c7\\u09be')})()") == "1100 1161 11a8|ac01|915 93c|d834 dd57 d834 dd65|9cb"
+        // Marks go in order of class and stay in place when equal; a blocked one does not compose.
+        assert tbi_text(mut rt, "(()=>{${hex} return n('q\\u0307\\u0323','NFC')+'|'+n('a\\u0300\\u0301\\u0316','NFC')+'|'+n('\\u1100\\u1161\\u0301\\u11a8','NFC')})()") == "71 323 307|e0 316 301|ac00 301 11a8"
+        assert tbi_text(mut rt, "(()=>{${hex} return n('a\\ud800\\u0301','NFD')+'|'+n('\\udc00\\u00e9\\ud800','NFD')})()") == "61 d800 301|dc00 65 301 d800"
+        assert tbi_text(mut rt, "(()=>{const s='a'+'\\u0301\\u0323'.repeat(40000),d=s.normalize('NFD'); return [d.length,d.charCodeAt(1),d.charCodeAt(40000),d.charCodeAt(40001),s.normalize().length].join()})()") == "80001,803,803,769,80000"
+        assert tbi_text(mut rt, "(()=>{try{'a'.normalize('nfc')}catch(e){return e.name}})()") == "RangeError"
+        assert tbi_text(mut rt, "(()=>{try{'\\ufdfa'.repeat(2**20).normalize('NFKD')}catch(e){return e.message}})()") == "Invalid string length"
+    }
+}
+
+test "builtins: structuredClone reads getters" {
+    provide { ps.NoHost, ps.InternalSecrets, ps.NoCodeStore, ps.NoOs, std.sys.Clock.Live } {
+        let rt: Runtime = rt_new()
+        assert tbi_text(mut rt, "JSON.stringify(structuredClone({v:3,get a(){return this.v},get b(){return {x:[1]}}}))") == "{\"v\":3,\"a\":3,\"b\":{\"x\":[1]}}"
+        assert tbi_text(mut rt, "(()=>{const d=Object.getOwnPropertyDescriptor(structuredClone({get a(){return 1}}),'a'); return d.value+'|'+d.writable})()") == "1|true"
+        assert tbi_text(mut rt, "(()=>{const c=structuredClone({set a(v){}}); return ('a' in c)+'|'+c.a})()") == "true|undefined"
+        assert tbi_text(mut rt, "(()=>{const o={get me(){return o}}; const c=structuredClone(o); return c.me===c})()") == "true"
+        assert tbi_text(mut rt, "(()=>{try{structuredClone({get a(){throw new RangeError('x')}})}catch(e){return e.name+e.message}})()") == "RangeErrorx"
+        assert tbi_text(mut rt, "(()=>{const m=new Map([['a',{get x(){m.delete('b');m.set('c',1);return 1}}],['b',2]]); return JSON.stringify([...structuredClone(m)])})()") == "[[\"a\",{\"x\":1}],[\"b\",2]]"
+        assert tbi_text(mut rt, "(()=>{const a=[{get x(){a.length=1;return 1}},2,3]; const c=structuredClone(a); return c.length+'|'+(1 in c)})()") == "3|false"
+        assert tbi_text(mut rt, "(()=>{const e=new Error('m'); let n=0; Object.defineProperty(e,'code',{enumerable:true,get(){n++;return 5}}); Object.defineProperty(e,'message',{get(){n++;return 'g'}}); const c=structuredClone(e); return [c.message,'code' in c,n].join('|')})()") == "|false|0"
+        assert tbi_text(mut rt, "(()=>{const e=new Error('m'); Object.defineProperty(e,'name',{get(){return 'TypeError'}}); const c=structuredClone(e); return (c instanceof TypeError)+c.message})()") == "truem"
+        // A getter can go down without end, also through clones of its own.
+        assert tbi_text(mut rt, "(()=>{const f=()=>({get n(){return f()}}); try{structuredClone(f())}catch(e){return e.name}})()") == "RangeError"
+        assert tbi_text(mut rt, "(()=>{const f=()=>new Map([[1,{get n(){return f()}}]]); try{structuredClone(f())}catch(e){return e.name}})()") == "RangeError"
+        assert tbi_text(mut rt, "(()=>{const f=()=>({get n(){return structuredClone(f())}}); try{structuredClone(f())}catch(e){return e.name}})()") == "RangeError"
+        assert tbi_text(mut rt, "(()=>{let o={}; for(let i=0;i<3000;i++)o={o}; return typeof structuredClone(o)})()") == "object"
+    }
+}
+
+/// Runs `src`, an async function's call, and returns the text of what it settles with.
+priv fn tbi_awaited(mut rt: Runtime, src: str) -> str needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
+    tbi_text(mut rt, "await ${src}")
+}
+
+test "builtins: Array.fromAsync awaits each step" {
+    provide { ps.NoHost, ps.InternalSecrets, ps.NoCodeStore, ps.NoOs, std.sys.Clock.Live } {
+        let rt: Runtime = rt_new()
+        let gen: str = "async function* g(){yield 1; yield Promise.resolve(2)}"
+        let it: str = "const it=(steps,x={})=>({[Symbol.asyncIterator](){let i=0; return {next:()=>steps[i++],...x}}});"
+        assert tbi_awaited(mut rt, "(async()=>{${gen} return JSON.stringify(await Array.fromAsync(g()))})()") == "[1,2]"
+        assert tbi_awaited(mut rt, "(async()=>{${gen} return JSON.stringify(await Array.fromAsync(g(),async function(...a){return [this.k,a.length,...a]},{k:'T'}))})()") == "[[\"T\",2,1,0],[\"T\",2,2,1]]"
+        assert tbi_awaited(mut rt, "(async()=>{${it} return JSON.stringify(await Array.fromAsync(it([Promise.resolve({value:1}),{value:2},{then(f){f({value:3})}},{done:true,value:9}])))})()") == "[1,2,3]"
+        assert tbi_awaited(mut rt, "(async()=>{${it} let l=''; try{await Array.fromAsync(it([{value:1}],{async return(){await 0;l+='closed';throw 1}}),async()=>{throw 'M'})}catch(e){return l+e}})()") == "closedM"
+        assert tbi_awaited(mut rt, "(async()=>{${it} let l=''; try{await Array.fromAsync(it([Promise.reject('no')],{return(){l+='closed'}}))}catch(e){return l+e}})()") == "no"
+        assert tbi_awaited(mut rt, "(async()=>{let f=0; try{await Array.fromAsync((function*(){try{yield Promise.reject('S')}finally{f=1}})())}catch(e){return e+f}})()") == "S1"
+        // A promise that settles only after the call returned.
+        assert tbi_awaited(mut rt, "(async()=>{let go; const p=new Promise(f=>{go=f}); const q=Array.fromAsync((async function*(){yield await p; yield 2})()), r=Array.fromAsync([p]); go('L'); return (await q).join()+(await r).join()})()") == "L,2L"
+        assert tbi_awaited(mut rt, "(async()=>{const l=[]; const a=Array.fromAsync([1,2],x=>l.push('a'+x)), b=(async()=>{for(let i=0;i<9;i++){await 0;l.push(i)}})(); await a; l.push('done'); await b; return l.join()})()") == "0,a1,1,2,3,a2,4,5,6,7,done,8"
+        assert tbi_awaited(mut rt, "(async()=>{const r=[]; for (const x of [null,undefined,{[Symbol.asyncIterator]:5},{[Symbol.asyncIterator](){return 5}}]) await Array.fromAsync(x).catch(e=>r.push(e.name)); await Array.fromAsync([1],5).catch(e=>r.push(e.name)); return r.join()})()") == "TypeError,TypeError,TypeError,TypeError,TypeError"
+        assert tbi_awaited(mut rt, "(async()=>JSON.stringify([await Array.fromAsync({length:2,0:1,1:Promise.resolve(2)},x=>x*2),await Array.fromAsync('ab'),await Array.fromAsync(5)]))()") == "[[2,4],[\"a\",\"b\"],[]]"
+    }
+}
+
+test "builtins: Buffer.from and fill read objects as Node does" {
+    provide { ps.NoHost, ps.InternalSecrets, ps.NoCodeStore, ps.NoOs, std.sys.Clock.Live } {
+        let rt: Runtime = rt_new()
+        let f: str = "const f=(...a)=>{try{return Buffer.from(...a).toString('hex')}catch(e){return e.name+(e.code??'')}};"
+        let bad: str = "TypeErrorERR_INVALID_ARG_TYPE"
+        assert tbi_text(mut rt, "(()=>{${f} return [f({valueOf(){return 'hi'}}),f({valueOf(){return [1,300]}}),f({[Symbol.toPrimitive](h){return h}}),f({valueOf(){return '6162'}},'hex')].join()})()") == "6869,012c,737472696e67,6162"
+        assert tbi_text(mut rt, "(()=>{${f} return f({toString(){return 'ab'}})})()") == bad
+        assert tbi_text(mut rt, "(()=>{${f} return [{},()=>1,new Map([[1,2]]),new Set([1]),{valueOf(){return 5}},5,null].every(x=>f(x)==='${bad}')})()") == "true"
+        assert tbi_text(mut rt, "(()=>{${f} return [f({length:2,0:5,1:{valueOf(){return 6}}}),f({length:'2',0:5}),f({type:'Buffer',data:[1,2]}),f([1,'2',null,-1]),f(new Float64Array([1.5,300]))].join()})()") == "0506,,0102,010200ff,012c"
+        assert tbi_text(mut rt, "(()=>{${f} return f({valueOf(){throw new RangeError('x')}})})()") == "RangeError"
+        assert tbi_text(mut rt, "(()=>{${f} const o={valueOf(){return {valueOf:o.valueOf}}}; return f(o)})()") == "RangeError"
+        let g: str = "const g=(...a)=>{try{return Buffer.alloc(3,1).fill(...a).toString('hex')}catch(e){return e.name+(e.code??'')}};"
+        assert tbi_text(mut rt, "(()=>{${g} return [g({valueOf(){return 7}}),g({[Symbol.toPrimitive](){return 263}},1),g({}),g({valueOf(){return 7}},0,2),g(new Uint16Array([258])),g(new DataView(new Uint8Array([7,8,9]).buffer,1))].join()})()") == "070707,010707,000000,070701,020102,080908"
+        assert tbi_text(mut rt, "(()=>{${g} const o={valueOf(){return 1}}; return [g(7,o),g(7,0,o)].every(x=>x==='${bad}')+g(Object.create(null))+g({valueOf(){return 5n}})})()") == "trueTypeErrorTypeError"
+        assert tbi_text(mut rt, "Buffer.alloc(3,{valueOf(){return 9}}).toString('hex')") == "090909"
+        assert tbi_text(mut rt, "(()=>{const b=Buffer.from([1,2,3,4]); return b.fill(b.subarray(1,3)).toString('hex')})()") == "02030203"
+    }
+}

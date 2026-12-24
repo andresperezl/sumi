@@ -233,6 +233,8 @@ priv struct Vm {
     program_rejected: bool
     metadata_json: str
     native_depth: u32
+    /// Levels of `structuredClone` on the native stack, nested calls from getters included.
+    clone_depth: u32
     pending_new_target: Slot
     session_exports: Slot
     has_running_job: bool
@@ -533,6 +535,7 @@ priv fn vm_new(limits: VmLimits, translate: TranslateCfg) -> Vm needs { std.sys.
         program_rejected: false
         metadata_json: ""
         native_depth: 0u32
+        clone_depth: 0u32
         pending_new_target: SLOT_UNDEF
         session_exports: SLOT_UNDEF
         has_running_job: false

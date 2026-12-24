@@ -200,6 +200,8 @@ python3 -I ../scripts/gen-rooting-corpus.py --check                 # the genera
 ../scripts/rooting-stress.sh ../target/sumi ../target/conform       # the generated cases, collecting at every allocation
 ```
 
+`scripts/normalization-test.py` checks `normalize` against Unicode's conformance file, after a change to its tables.
+
 The guide and the error list are `blood/sumi/texts/`; after editing them run `python3 blood/sumi/gen_texts.py`. Every
 difference from 0.4.1 is listed in `blood/sumi/DIFFERENCES.md` and `blood/svgdom/DIFFERENCES.md`, and the conform corpus in
 `blood/conform/` compares the two builds' answers. Try things by hand with a temporary `SUMI_RUNTIME_DIR`, and end with

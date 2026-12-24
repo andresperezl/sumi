@@ -86,9 +86,8 @@ There is no `Proxy`, `WeakRef`, `FinalizationRegistry`, `SharedArrayBuffer`, `At
 `Symbol.replace`, …) are `undefined`, so an object passed to `replace` or `split` is read as its text.
 `toLocale*String` always formats en-US in UTC and `localeCompare` ignores its options, so format dates yourself from
 `getUTC*` when the zone matters.
-`normalize` returns its string unchanged, and `new String`/`Number`/`Boolean` throw: use the primitives (`new` works
-only on classes, and `Symbol()` and `Symbol.for` are not available). Collect an async iterable with `for await`, not `Array.fromAsync` (it gives `[]`),
-and clone plain data only: `structuredClone` breaks own getters (spread the object first).
+`new String`/`Number`/`Boolean` throw: use the primitives (`new` works only on classes, and `Symbol()` and `Symbol.for`
+are not available).
 
 ```js
 inkscape.object.align({ids: ["sun", "box"], v: "vcenter"});

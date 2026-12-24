@@ -5,6 +5,11 @@
 - **Extensions.** `sumi ext.install PATH` installs a package of JavaScript operations (a directory or `.tar.gz`) after showing what it is and
   asking on the terminal; agents find, read about and run the operations with `ext.list`, `ext.describe` and `ext.run`. An
   operation may do only what it declares, you granted and its caller may do. See [docs/extensions.md](docs/extensions.md).
+- **Four answers scripts got wrong without an error are JavaScript's own now.** `normalize` gives all four Unicode forms
+  (it returned its string unchanged); `structuredClone` copies what a getter returns, not a tiny number;
+  `Array.fromAsync` collects async generators and async iterables (it gave `[]`); `Buffer.from`, `fill` and `alloc`
+  read objects as Node does, with its `TypeError` for one that holds no bytes.
+- `for await` and `yield*` over a sync generator that does a lot of work no longer give `undefined` for its values.
 
 ## 0.5.0
 

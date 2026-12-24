@@ -1,0 +1,1 @@
+{"name": "script/rooting/Array.fromAsync.arraylike.getters", "from": "rooting entry: getter, blood/vendor/psychoscript/src/builtin/array.blood:1186", "result": {"exit": "0", "out": {"result": {"settled": [["aheap12", "bheap12", "cheap12"], "heap12"]}}}}

@@ -3174,6 +3174,29 @@ priv fn bi_typed_pattern(mut vm: Vm, val: Slot, enc: u8) -> Vec<u8> {
     out
 }
 
+/// What `fill` and `alloc` repeat for a value, as Node reads it: the encoded bytes of a
+/// string, the bytes of a view, else one byte, the value as a number modulo 256. `.None` after a throw.
+priv fn bi_typed_fill_pattern(mut vm: Vm, val: Slot, enc: u8) -> Option<Vec<u8>> needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
+    if val_is_str(val) {
+        let bytes: Option<Vec<u8>> = bi_typed_encode_str(mut vm, val_as_id(val), enc)
+        return .Some(if bytes is .Some(b) { b } else { [] })
+    }
+    if val_is_obj(val) {
+        if bi_typed_view_of(vm, val_as_id(val)) is .Some(view) {
+            if view.elem_kind != ELEM_ARRAY_BUFFER {
+                if view.byte_len == 0u64 || !bi_typed_view_fits(vm, view) {
+                    bi_typed_buf_throw_coded(mut vm, "TypeError", "The argument 'value' is invalid. Received an empty view", "ERR_INVALID_ARG_VALUE")
+                    return .None
+                }
+                return .Some(bi_typed_copy_range(vm, view.store_id.to_u64(), view.byte_offset, view.byte_offset + view.byte_len))
+            }
+        }
+    }
+    let n: Option<f64> = ops_to_number(mut vm, val)
+    if n is .Some(x) { return .Some([(val_to_uint32(x) & 0xffu32).to_u8()]) }
+    .None
+}
+
 /// Repeat `pat` over bytes `[from, to)` of the view `id`.
 ///
 /// The remainder of a `%` per byte is gone: a one-byte pattern is replicated into an 8-byte word and
@@ -3285,10 +3308,15 @@ priv fn bi_typed_buf_alloc(mut vm: Vm, args: Vec<Slot>, mode: u32) -> Slot needs
         let made: Option<u32> = bi_typed_new_buf(mut vm, move data)
         if made is .Some(id) {
             if mode == 0u32 && args.len() > 1u64 && !val_is_undef(args[1]) {
-                let enc: Option<u8> = bi_typed_enc_arg(mut vm, args, 2u64)
+                if n == 0u64 { return val_obj(id) }
+                // Held while the fill value's conversion runs user code; the dispatcher truncates.
+                vm.stack.push(val_obj(id))
+                // An encoding counts only for a string.
+                let enc: Option<u8> = if val_is_str(args[1]) { bi_typed_enc_arg(mut vm, args, 2u64) } else { .Some(0u8) }
                 if enc is .Some(code) {
-                    let pat: Vec<u8> = bi_typed_pattern(mut vm, args[1], code)
-                    if pat.len() > 0u64 { bi_typed_fill_with(mut vm, id, pat, 0u64, n) }
+                    let pat: Option<Vec<u8>> = bi_typed_fill_pattern(mut vm, args[1], code)
+                    if pat is .None { return SLOT_UNDEF }
+                    if pat is .Some(p) { bi_typed_fill_with(mut vm, id, p, 0u64, n) }
                 }
             }
             return val_obj(id)
@@ -3298,16 +3326,118 @@ priv fn bi_typed_buf_alloc(mut vm: Vm, args: Vec<Slot>, mode: u32) -> Slot needs
     SLOT_UNDEF
 }
 
+/// How many objects `Buffer.from` follows from one `valueOf` to the next before it gives up.
+priv const BI_TYPED_FROM_CHAIN: u32 = 1000u32
+
 /// `Buffer.from(value, encodingOrOffset, length)`.
-@overflow(wrap)
 priv fn bi_typed_buf_from(mut vm: Vm, args: Vec<Slot>) -> Slot needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
-    if args.len() == 0u64 {
-        vm_throw_type(mut vm, "The first argument must be a string, a Buffer, an ArrayBuffer or an array")
+    bi_typed_buf_from_value(mut vm, bi_typed_slot_arg(args, 0u64), args, 0u32)
+}
+
+priv fn bi_typed_slot_arg(args: Vec<Slot>, i: u64) -> Slot { if i < args.len() { args[i] } else { SLOT_UNDEF } }
+
+/// Node's TypeError for a value `Buffer.from` cannot read.
+priv fn bi_typed_throw_from(mut vm: Vm, src: Slot) -> Slot {
+    let got: str = if ops_is_callable(vm, src) { "function ${ops_fn_name(vm, src)}" } else { bi_typed_buf_received(vm, src) }
+    bi_typed_buf_throw_coded(mut vm, "TypeError", "The first argument must be of type string or an instance of Buffer, ArrayBuffer, or Array or an Array-like Object. Received ${got}", "ERR_INVALID_ARG_TYPE")
+    SLOT_UNDEF
+}
+
+/// `Buffer.from` of an object that is no byte view or ArrayBuffer, in Node's order: a string or another object
+/// its `valueOf` returns, its elements when it has a `length`, the `data` of a Buffer's JSON, a string its
+/// `Symbol.toPrimitive` returns. A `toString` alone is not asked.
+priv fn bi_typed_buf_from_object(mut vm: Vm, src: Slot, args: Vec<Slot>, chain: u32) -> Slot needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
+    if ops_is_callable(vm, src) { return bi_typed_throw_from(mut vm, src) }
+    let vf: Option<Slot> = ops_get_prop(mut vm, src, ATOM_VALUE_OF, false)
+    if vf is .None { return SLOT_UNDEF }
+    let vfn: Slot = if vf is .Some(f) { f } else { SLOT_UNDEF }
+    if ops_truthy(vm, vfn) {
+        let got: Option<Slot> = vm_call(mut vm, vfn, src, [])
+        if got is .None { return SLOT_UNDEF }
+        let v: Slot = if got is .Some(x) { x } else { SLOT_UNDEF }
+        let other: bool = val_is_obj(v) && !(val_is_obj(src) && val_as_id(v) == val_as_id(src)) && !ops_is_callable(vm, v)
+        if val_is_str(v) || other {
+            if chain >= BI_TYPED_FROM_CHAIN {
+                vm_throw_range(mut vm, "Maximum call stack size exceeded")
+                return SLOT_UNDEF
+            }
+            vm.stack.push(v)
+            return bi_typed_buf_from_value(mut vm, v, args, chain + 1u32)
+        }
+    }
+    let lv: Option<Slot> = ops_get_prop(mut vm, src, ATOM_LENGTH, false)
+    if lv is .None { return SLOT_UNDEF }
+    let len: Slot = if lv is .Some(x) { x } else { SLOT_UNDEF }
+    if !val_is_undef(len) { return bi_typed_buf_from_elements(mut vm, src, len) }
+    let bv: Option<Slot> = ops_get_prop(mut vm, src, str_intern(mut vm.strs, "buffer"), false)
+    if bv is .None { return SLOT_UNDEF }
+    if bv is .Some(b) {
+        if bi_typed_array_buffer_of(vm, b) is .Some(_) { return bi_typed_buf_from_elements(mut vm, src, SLOT_UNDEF) }
+    }
+    let data: Slot = bi_typed_buffer_payload(mut vm, src)
+    if vm.has_exception || vm.has_fatal { return SLOT_UNDEF }
+    if !val_is_undef(data) {
+        vm.stack.push(data)
+        let dl: Option<Slot> = ops_get_prop(mut vm, data, ATOM_LENGTH, false)
+        if dl is .None { return SLOT_UNDEF }
+        return bi_typed_buf_from_elements(mut vm, data, if dl is .Some(x) { x } else { SLOT_UNDEF })
+    }
+    let pf: Option<Slot> = ops_get_prop(mut vm, src, SYM_TO_PRIMITIVE, true)
+    if pf is .None { return SLOT_UNDEF }
+    let pfn: Slot = if pf is .Some(f) { f } else { SLOT_UNDEF }
+    if ops_is_callable(vm, pfn) {
+        let hint: Slot = val_str(str_intern(mut vm.strs, "string"))
+        let got: Option<Slot> = vm_call(mut vm, pfn, src, [hint])
+        if got is .None { return SLOT_UNDEF }
+        if got is .Some(p) {
+            if val_is_str(p) {
+                vm.stack.push(p)
+                return bi_typed_buf_from_value(mut vm, p, args, chain)
+            }
+        }
+    }
+    bi_typed_throw_from(mut vm, src)
+}
+
+/// A Buffer of elements `0..len` of `src`, each as a number modulo 256; empty when `len` is no number.
+priv fn bi_typed_buf_from_elements(mut vm: Vm, src: Slot, len: Slot) -> Slot needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
+    let n: u64 = if val_is_num(len) { val_to_length(val_as_num(len)) } else { 0u64 }
+    if n > vm.limits.max_array_length {
+        vm_throw_range(mut vm, "Invalid array length")
         return SLOT_UNDEF
     }
-    let src: Slot = args[0]
+    let bytes: Vec<u8> = Vec.with_capacity<u8>(n)
+    let i: u64 = 0u64
+    let mark: u64 = vm.stack.len()
+    // The numbers a dense array starts with run no user code, so they are read in place.
+    if bi_arr_is_array(vm, src) {
+        let p: u64 = bi_arr_payload(vm, src)
+        while i < n && i < vm.heap.arrays[p].len() && val_is_num(vm.heap.arrays[p][i]) {
+            bytes.push((val_to_uint32(val_as_num(vm.heap.arrays[p][i])) & 0xffu32).to_u8())
+            i += 1u64
+        }
+    }
+    while i < n {
+        if (i & 63u64) == 63u64 && !vm_check_limits(mut vm, 64u64) { return SLOT_UNDEF }
+        let ev: Option<Slot> = ops_get_elem(mut vm, src, val_num(i.to_f64()))
+        if ev is .None { return SLOT_UNDEF }
+        let e: Slot = if ev is .Some(x) { x } else { SLOT_UNDEF }
+        vm.stack.push(e)
+        let nv: Option<f64> = ops_to_number(mut vm, e)
+        vm.stack.truncate(mark)
+        if nv is .Some(x) { bytes.push((val_to_uint32(x) & 0xffu32).to_u8()) } else { return SLOT_UNDEF }
+        i += 1u64
+    }
+    let made: Option<u32> = bi_typed_new_buf(mut vm, move bytes)
+    if made is .Some(id) { return val_obj(id) }
+    SLOT_UNDEF
+}
+
+@overflow(wrap)
+priv fn bi_typed_buf_from_value(mut vm: Vm, src: Slot, args: Vec<Slot>, chain: u32) -> Slot needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
     if val_is_str(src) {
-        let enc: Option<u8> = bi_typed_enc_arg(mut vm, args, 1u64)
+        // Node reads the encoding only from a string.
+        let enc: Option<u8> = if val_is_str(bi_typed_slot_arg(args, 1u64)) { bi_typed_enc_arg(mut vm, args, 1u64) } else { .Some(0u8) }
         if enc is .Some(code) {
             if code == 255u8 {
                 let label: str = str_get_utf8(vm.strs, val_as_id(src))
@@ -3360,44 +3490,24 @@ priv fn bi_typed_buf_from(mut vm: Vm, args: Vec<Slot>) -> Slot needs { ps.Host, 
         }
         return SLOT_UNDEF
     }
-    if val_is_obj(src) {
-        let target: Slot = bi_typed_buffer_payload(mut vm, src)
-        let items: Option<Vec<Slot>> = bi_typed_collect(mut vm, target)
-        if items is .Some(got) {
-            let bytes3: Vec<u8> = Vec.with_capacity<u8>(got.len())
-            let i: u64 = 0
-            while i < got.len() {
-                let nv: Option<f64> = ops_to_number(mut vm, got[i])
-                if nv is .Some(x) {
-                    bytes3.push((val_to_uint32(x) & 0xffu32).to_u8())
-                } else {
-                    return SLOT_UNDEF
-                }
-                i += 1u64
-            }
-            let made3: Option<u32> = bi_typed_new_buf(mut vm, move bytes3)
-            if made3 is .Some(id4) { return val_obj(id4) }
-        }
-        return SLOT_UNDEF
-    }
-    vm_throw_type(mut vm, "The first argument must be a string, a Buffer, an ArrayBuffer or an array")
-    SLOT_UNDEF
+    if val_is_obj(src) { return bi_typed_buf_from_object(mut vm, src, args, chain) }
+    bi_typed_throw_from(mut vm, src)
 }
 
-/// `{ type: "Buffer", data: [...] }` reads as the array it wraps, as Node's `Buffer.from` does.
+/// `{ type: "Buffer", data: [...] }` reads as the array it wraps, as Node's `Buffer.from` does; `undefined` for any other object.
 priv fn bi_typed_buffer_payload(mut vm: Vm, src: Slot) -> Slot needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
     let tk: u32 = str_intern(mut vm.strs, "type")
     let tv: Option<Slot> = ops_get_prop(mut vm, src, tk, false)
-    if tv is .None { return src }
+    if tv is .None { return SLOT_UNDEF }
     let t: Slot = if tv is .Some(v) { v } else { SLOT_UNDEF }
-    if !val_is_str(t) { return src }
+    if !val_is_str(t) { return SLOT_UNDEF }
     let want: u32 = str_intern(mut vm.strs, "Buffer")
-    if !str_eq(vm.strs, val_as_id(t), want) { return src }
+    if !str_eq(vm.strs, val_as_id(t), want) { return SLOT_UNDEF }
     let dk: u32 = str_intern(mut vm.strs, "data")
     let dv: Option<Slot> = ops_get_prop(mut vm, src, dk, false)
-    if dv is .None { return src }
+    if dv is .None { return SLOT_UNDEF }
     let d: Slot = if dv is .Some(v) { v } else { SLOT_UNDEF }
-    if !val_is_obj(d) { return src }
+    if !bi_arr_is_array(vm, d) { return SLOT_UNDEF }
     d
 }
 
@@ -3956,18 +4066,27 @@ priv fn bi_typed_buf_fill(mut vm: Vm, this_val: Slot, args: Vec<Slot>) -> Slot n
             // re-validated before any byte of it is written.
             if !bi_typed_view_fits(vm, view) { return this_val }
             let total: u64 = view.elem_len
-            let enc: Option<u8> = bi_typed_enc_arg(mut vm, args, 3u64)
+            let value: Slot = if args.len() > 0u64 { args[0] } else { SLOT_UNDEF }
+            let enc: Option<u8> = if val_is_str(value) { bi_typed_enc_arg(mut vm, args, 3u64) } else { .Some(0u8) }
             if enc is .Some(code) {
-                let value: Slot = if args.len() > 0u64 { args[0] } else { val_num(0.0f64) }
-                let pat: Vec<u8> = bi_typed_pattern(mut vm, value, code)
+                for i: u64 in 1u64..3u64 {
+                    if i < args.len() && val_is_obj(args[i]) {
+                        let what: str = if i == 1u64 { "offset" } else { "end" }
+                        bi_typed_buf_throw_coded(mut vm, "TypeError", "The \"${what}\" argument must be of type number. Received ${bi_typed_buf_received(vm, args[i])}", "ERR_INVALID_ARG_TYPE")
+                        return SLOT_UNDEF
+                    }
+                }
                 let r: Option<(u64, u64)> = bi_typed_range2(mut vm, args, 1u64, total)
                 if r is .Some(rp) {
+                    if rp.0 >= rp.1 { return this_val }
+                    let pat: Option<Vec<u8>> = bi_typed_fill_pattern(mut vm, value, code)
+                    if pat is .None { return SLOT_UNDEF }
                     let live: Option<TypedViewObj> = bi_typed_view_of(vm, id)
                     if live is .Some(lv) {
                         if !bi_typed_view_fits(vm, lv) { return this_val }
                         let hi: u64 = if rp.1 > lv.elem_len { lv.elem_len } else { rp.1 }
                         let lo: u64 = if rp.0 > hi { hi } else { rp.0 }
-                        bi_typed_fill_with(mut vm, id, pat, lo, hi)
+                        if pat is .Some(p) { bi_typed_fill_with(mut vm, id, p, lo, hi) }
                     }
                     return this_val
                 }

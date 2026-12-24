@@ -1,9 +1,0 @@
-{
- "#why": "known fault: blood/patches/psychoscript/README.md, open candidate \"Array.fromAsync over an async iterator is []\"",
- ".result.out.result": {
-  "settled": [
-   [],
-   "heap12"
-  ]
- }
-}

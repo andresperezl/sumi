@@ -398,20 +398,7 @@ Corpus note: `script/rooting/` cases that use these constructs have their 0.5.0 
 
 ### Values the engine reads wrongly
 
-What changed: these give a wrong answer without an error. The first three are the ones ordinary scripts meet:
-- `normalize` returns the string unchanged for every form: `'é'.normalize('NFD').length` is `1`, not `2`, and
-  `'\ufb01'.normalize('NFKC')` stays `ﬁ`. A form other than the four is still a `RangeError`.
-- `await Array.fromAsync(asyncIterable)` is `[]` for an async generator or any object with `Symbol.asyncIterator`;
-  arrays and sync iterables, of values or promises, work. Collect with `for await (const x of it) out.push(x)`.
-- `structuredClone` copies an own getter as a meaningless tiny number, not the value the getter returns:
-  `structuredClone({get b() { return 'y'; }}).b` is `5.1e-322`. Getters on a class's prototype are skipped, as
-  specified. Clone plain data, or spread the object first (`structuredClone({...o})`, which reads its getters).
-  For the fix: an accessor property stores the index of its getter/setter pair as raw slot bits; the clone copies
-  that slot instead of calling the getter (`bi_web_clone_value`, `src/builtin/web.blood:2329-2336` for ordinary
-  objects and `2418-2425` for errors), and index 103 read as a double is `5.1e-322`. It is the pair's index, not
-  freed memory.
-
-Rare:
+What changed: these give a wrong answer without an error, all in rare code:
 - `Array.prototype` methods read an object given as an index, start, end or count (`at`, `slice`, `splice`,
   `toSpliced`, `with`, `fill`, `includes`, `indexOf`, `lastIndexOf`) as `0`, without calling its `valueOf` or
   `Symbol.toPrimitive`; assigning such an object to `length` is `RangeError: Invalid array length`. Numbers, numeric
@@ -425,18 +412,20 @@ Rare:
 - `new Map(entries)` and `new Set(values)` do not call a replaced `Map.prototype.set` or `Set.prototype.add`.
 - `Array.from(array, mapper)` stops at the length the array had when it started, though the mapper adds to it.
 - `sort` with a comparator that shortens the array keeps the shorter array; the standard writes every element back.
-- `Buffer.prototype.fill(obj)` leaves the bytes as they were, without calling its `valueOf`
-  (`Buffer.alloc(2).fill({valueOf() { return 7; }})` stays `[0, 0]`), and `writeIntBE` and kin throw `TypeError` for
-  such a value; `Buffer.from(obj)` with only a `toString` is an empty buffer, and `Buffer.alloc(obj)` and `write(obj)`
-  answer where Node throws `TypeError`. Pass `Number(x)` or `String(x)`.
+- `Buffer`'s `writeIntBE` and kin, and `writeBigInt64BE` and kin, throw `TypeError` for an object with a `valueOf`, and
+  `Buffer.alloc(obj)` and `write(obj)` answer where Node throws `TypeError`. Pass `Number(x)` or `String(x)`.
+- `Buffer.fill(string, encoding)` and `fill(string, offset, encoding)` ignore the encoding: `fill('61', 'hex')` writes
+  the text `61`. Pass all four arguments. `fill('')` changes nothing, where Node writes zeros, and an `offset` or `end`
+  out of range is clamped, where Node throws `RangeError`.
+- `structuredClone` gives an empty array for an array written far past its end (`a[70000] = 1`), drops an array's named
+  properties, and of an error ignores an own `name` or `message` set later and keeps other own properties.
 - `URLSearchParams.prototype.forEach` and `Headers.prototype.forEach` walk a copy taken when they start: a pair the
   callback deletes is still visited, one it appends is not. Change the list after the walk.
 
 Why: faults in Psychoscript, listed in `blood/patches/psychoscript/README.md`.
 
-What an agent writes now: what each line says; for the rare ones, `Number(x)` before an array index and
-`String(x)` before a string function, and no changes to a collection while a built-in walks it. Strip accents with a
-table of your own, not `normalize('NFD')`.
+What an agent writes now: what each line says; `Number(x)` before an array index and `String(x)` before a string
+function, and no changes to a collection while a built-in walks it.
 
 Corpus note: the `script/rooting/` cases that show these have their 0.5.0 records in
 `blood/conform/rooting/expected/`, and each comes out when its fault is fixed.

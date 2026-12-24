@@ -1,0 +1,1 @@
+{"name": "script/rooting/Buffer.fill.toPrimitive", "from": "rooting entry: coerce:toPrimitive, blood/vendor/psychoscript/src/builtin/typed.blood:3179", "result": {"exit": "0", "out": {"result": [[1, 6, 6, 1], "heap12"]}}}

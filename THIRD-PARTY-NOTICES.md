@@ -10,6 +10,10 @@ under its own licence. A release archive carries these notices and every licence
   [`blood/patches/psychoscript`](blood/patches/psychoscript/README.md).
 - Copyright (c) 2026 Anomaly. MIT License: [`blood/vendor/psychoscript/LICENSE`](blood/vendor/psychoscript/LICENSE).
 - It carries no third-party code of its own; its Unicode case mapping comes from Blood's standard library (below).
+- Its Unicode normalization tables, `blood/vendor/psychoscript/src/builtin/normalize_data.blood`, are sumi's addition
+  (patch 0015): `blood/vendor/psychoscript/gen_normalize.py` generates them from the Unicode Character Database 16.0.0
+  (`UnicodeData.txt`, `DerivedNormalizationProps.txt`), <https://www.unicode.org/Public/16.0.0/ucd/>, under the Unicode
+  License V3, below.
 
 ## Blood's standard library and runtime
 

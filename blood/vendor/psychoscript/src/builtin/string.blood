@@ -1877,9 +1877,11 @@ priv fn bi_str_m_case(mut vm: Vm, this_val: Slot, _args: Vec<Slot>, name: str, u
     val_str(bi_str_case_id(mut vm, this_id, upper))
 }
 
-/// String.prototype.normalize: the form is validated, the text is returned unchanged.
+/// String.prototype.normalize: NFC unless the argument names another form.
 priv fn bi_str_m_normalize(mut vm: Vm, this_val: Slot, args: Vec<Slot>) -> Slot needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
     let this_id: u32 = match bi_str_this_id(mut vm, this_val, "normalize") { .Some(v) => v, .None => return SLOT_UNDEF }
+    let compat: bool = false
+    let compose: bool = true
     if args.len() > 0u64 && !val_is_undef(args[0]) {
         if !bi_str_check_data(mut vm, args[0], "normalize", 1u64) { return SLOT_UNDEF }
         let form_opt: Option<u32> = bi_str_to_string_rooted(mut vm, args[0])
@@ -1889,8 +1891,11 @@ priv fn bi_str_m_normalize(mut vm: Vm, this_val: Slot, args: Vec<Slot>) -> Slot 
             vm_throw_range(mut vm, "String.normalize expects the form \"NFC\", \"NFD\", \"NFKC\", or \"NFKD\" (got \"$text\").")
             return SLOT_UNDEF
         }
+        let name: str = str_get_utf8(vm.strs, form)
+        compat = name.len() == 4u64
+        compose = name.byte(name.len() - 1u64) == 'C'
     }
-    val_str(this_id)
+    match norm_string(mut vm, this_id, compat, compose) { .Some(id) => val_str(id), .None => SLOT_UNDEF }
 }
 
 /// String.prototype.repeat.

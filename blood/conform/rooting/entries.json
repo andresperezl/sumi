@@ -5317,5 +5317,119 @@
   "root": true,
   "reference_from": "sumi 0.4.1",
   "reference_note": "sumi's own API, which Node does not have: the reference is sumi 0.4.1's answer"
+ },
+ {
+  "id": "for_await.sync_generator",
+  "form": "(async () => { const s = ['h', 'e', 'a', 'p'].join('') + [1, 2].map(String).join(''); function* g() { for (let i = 0; i < 3; i++) { CHURN(); yield i + s; } } const o = []; for await (const x of g()) o.push(x); return [o, s]; })()",
+  "kind": "generator",
+  "where": "blood/vendor/psychoscript/src/vm/iter.blood:2491"
+ },
+ {
+  "id": "for_await.sync_iterable.break",
+  "form": "(async () => { const s = ['h', 'e', 'a', 'p'].join('') + [1, 2].map(String).join(''); const log = []; const it = {[Symbol.iterator]() { let i = 0; return {next() { CHURN(); return {value: Promise.resolve(i++ + s)}; }, return(v) { CHURN(); log.push('closed' + s); return {get done() { CHURN(); return true; }}; }}; }}; const f = async () => { for await (const x of it) { if (x[0] === '1') return [x, x + s]; } }; return [await f(), log, s]; })()",
+  "kind": "iterator",
+  "where": "blood/vendor/psychoscript/src/vm/iter.blood:2491"
+ },
+ {
+  "id": "async_generator.delegates_to_sync",
+  "form": "(async () => { const s = ['h', 'e', 'a', 'p'].join('') + [1, 2].map(String).join(''); const it = {[Symbol.iterator]() { let i = 0; return {next(v) { CHURN(); return {value: [v, i++ + s], done: i > 2}; }, throw(e) { CHURN(); return {value: 't' + e + s, done: true}; }}; }}; async function* g() { return yield* it; } const q = g(); return [(await q.next()).value, (await q.next('n' + s)).value, (await q.throw('e' + s)).value, s]; })()",
+  "kind": "iterator",
+  "where": "blood/vendor/psychoscript/src/vm/iter.blood:2491"
+ },
+ {
+  "id": "structuredClone.getter.fresh_objects",
+  "form": "(() => { const s = ['h', 'e', 'a', 'p'].join('') + [1, 2].map(String).join(''); const o = {}; for (let i = 0; i < 6; i++) Object.defineProperty(o, 'k' + i, {enumerable: true, get() { CHURN(); return {v: i + s, w: [i]}; }}); return [structuredClone(o), s]; })()",
+  "kind": "getter",
+  "where": "blood/vendor/psychoscript/src/builtin/web.blood:2320"
+ },
+ {
+  "id": "structuredClone.getter.drops_the_source",
+  "form": "(() => { const s = ['h', 'e', 'a', 'p'].join('') + [1, 2].map(String).join(''); const o = {a: {get x() { CHURN(); o.a = null; return {y: 'y' + s}; }, z: {q: 'q' + s}}, get b() { return this.a; }}; return [structuredClone(o), s]; })()",
+  "kind": "getter",
+  "where": "blood/vendor/psychoscript/src/builtin/web.blood:2320"
+ },
+ {
+  "id": "structuredClone.set.getters",
+  "form": "(() => { const s = ['h', 'e', 'a', 'p'].join('') + [1, 2].map(String).join(''); const t = new Set(); t.add({get v() { CHURN(); t.clear(); return 'v' + s; }}); t.add({w: 'w' + s}); return [[...structuredClone(t)], s]; })()",
+  "kind": "getter",
+  "where": "blood/vendor/psychoscript/src/builtin/web.blood:2320"
+ },
+ {
+  "id": "structuredClone.array.getter_shortens",
+  "form": "(() => { const s = ['h', 'e', 'a', 'p'].join('') + [1, 2].map(String).join(''); const a = [{get v() { CHURN(); a.length = 1; return 'v' + s; }}, {w: s}, s]; const c = structuredClone(a); return [c.length, 1 in c, c[0], s]; })()",
+  "kind": "getter",
+  "where": "blood/vendor/psychoscript/src/builtin/web.blood:2320"
+ },
+ {
+  "id": "structuredClone.error.name.getter",
+  "form": "(() => { const s = ['h', 'e', 'a', 'p'].join('') + [1, 2].map(String).join(''); const e = new Error('m' + s, {cause: {c: 'c' + s}}); Object.defineProperty(e, 'name', {get() { CHURN(); return 'Type' + 'Error'; }}); const c = structuredClone(e); return [c instanceof TypeError, c.message, c.cause, s]; })()",
+  "kind": "getter",
+  "where": "blood/vendor/psychoscript/src/builtin/web.blood:2320"
+ },
+ {
+  "id": "Array.fromAsync.async_iterable",
+  "form": "(async () => { const s = ['h', 'e', 'a', 'p'].join('') + [1, 2].map(String).join(''); const it = {[Symbol.asyncIterator]() { CHURN(); let i = 0; return {next() { CHURN(); return {get done() { CHURN(); return i > 2; }, get value() { CHURN(); return i++ + s; }}; }}; }}; return [await Array.fromAsync(it), s]; })()",
+  "kind": "iterator",
+  "where": "blood/vendor/psychoscript/src/builtin/array.blood:1186"
+ },
+ {
+  "id": "Array.fromAsync.async_iterable.mapper",
+  "form": "(async () => { const s = ['h', 'e', 'a', 'p'].join('') + [1, 2].map(String).join(''); async function* g() { for (let i = 0; i < 3; i++) yield i + s; } return [await Array.fromAsync(g(), async (v, i) => { CHURN(); await 0; CHURN(); return {v: v + i}; }), s]; })()",
+  "kind": "callback",
+  "where": "blood/vendor/psychoscript/src/builtin/array.blood:1186"
+ },
+ {
+  "id": "Array.fromAsync.mapper.throws",
+  "form": "(async () => { const s = ['h', 'e', 'a', 'p'].join('') + [1, 2].map(String).join(''); const log = []; const it = {[Symbol.asyncIterator]() { return {next() { return {value: 'n' + s}; }, async return() { CHURN(); log.push('closed' + s); return {}; }}; }}; let m; try { await Array.fromAsync(it, v => { CHURN(); throw new Error(v); }); } catch (e) { m = e.message; } return [m, log, s]; })()",
+  "kind": "callback",
+  "where": "blood/vendor/psychoscript/src/builtin/array.blood:1186"
+ },
+ {
+  "id": "Array.fromAsync.arraylike.getters",
+  "form": "(async () => { const s = ['h', 'e', 'a', 'p'].join('') + [1, 2].map(String).join(''); return [await Array.fromAsync({length: 3, get 0() { CHURN(); return 'a' + s; }, get 1() { CHURN(); return Promise.resolve('b' + s); }, 2: {then(f) { CHURN(); f('c' + s); }}}), s]; })()",
+  "kind": "getter",
+  "where": "blood/vendor/psychoscript/src/builtin/array.blood:1186"
+ },
+ {
+  "id": "Array.fromAsync.sync_generator",
+  "form": "(async () => { const s = ['h', 'e', 'a', 'p'].join('') + [1, 2].map(String).join(''); function* g() { for (let i = 0; i < 3; i++) { CHURN(); yield Promise.resolve(i + s); } } return [await Array.fromAsync(g()), s]; })()",
+  "kind": "generator",
+  "where": "blood/vendor/psychoscript/src/builtin/array.blood:1186"
+ },
+ {
+  "id": "Buffer.from.valueOf.string",
+  "form": "(() => { const s = ['h', 'e', 'a', 'p'].join('') + [1, 2].map(String).join(''); return [Buffer.from({valueOf() { CHURN(); return 'v' + s; }}).toString(), s]; })()",
+  "kind": "coerce:valueOf",
+  "where": "blood/vendor/psychoscript/src/builtin/typed.blood:3349"
+ },
+ {
+  "id": "Buffer.from.valueOf.object",
+  "form": "(() => { const s = ['h', 'e', 'a', 'p'].join('') + [1, 2].map(String).join(''); return [Array.from(Buffer.from({valueOf() { CHURN(); return {length: 2, get 0() { CHURN(); return 1; }, 1: {valueOf() { CHURN(); return s.length; }}}; }})), s]; })()",
+  "kind": "coerce:valueOf",
+  "where": "blood/vendor/psychoscript/src/builtin/typed.blood:3349"
+ },
+ {
+  "id": "Buffer.from.toPrimitive",
+  "form": "(() => { const s = ['h', 'e', 'a', 'p'].join('') + [1, 2].map(String).join(''); return [Buffer.from({[Symbol.toPrimitive](h) { CHURN(); return h + s; }}).toString(), s]; })()",
+  "kind": "coerce:toPrimitive",
+  "where": "blood/vendor/psychoscript/src/builtin/typed.blood:3349"
+ },
+ {
+  "id": "Buffer.from.json.getters",
+  "form": "(() => { const s = ['h', 'e', 'a', 'p'].join('') + [1, 2].map(String).join(''); return [Array.from(Buffer.from({get type() { CHURN(); return 'Buf' + 'fer'; }, get data() { CHURN(); return [1, {valueOf() { CHURN(); return s.length; }}, 3]; }})), s]; })()",
+  "kind": "getter",
+  "where": "blood/vendor/psychoscript/src/builtin/typed.blood:3349"
+ },
+ {
+  "id": "Buffer.fill.toPrimitive",
+  "form": "(() => { const s = ['h', 'e', 'a', 'p'].join('') + [1, 2].map(String).join(''); const b = Buffer.alloc(4, 1); b.fill({[Symbol.toPrimitive]() { CHURN(); return s.length; }}, 1, 3); return [Array.from(b), s]; })()",
+  "kind": "coerce:toPrimitive",
+  "where": "blood/vendor/psychoscript/src/builtin/typed.blood:3179"
+ },
+ {
+  "id": "Buffer.alloc.fill.valueOf",
+  "form": "(() => { const s = ['h', 'e', 'a', 'p'].join('') + [1, 2].map(String).join(''); return [Array.from(Buffer.alloc(4, {valueOf() { CHURN(); return s.length; }})), s]; })()",
+  "kind": "coerce:valueOf",
+  "where": "blood/vendor/psychoscript/src/builtin/typed.blood:3179"
  }
 ]

@@ -1,0 +1,1 @@
+{"name": "script/rooting/for_await.sync_iterable.break", "from": "rooting entry: iterator, blood/vendor/psychoscript/src/vm/iter.blood:2491", "result": {"exit": "0", "out": {"result": {"settled": [["1heap12", "1heap12heap12"], ["closedheap12"], "heap12"]}}}}

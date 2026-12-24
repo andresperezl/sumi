@@ -1,0 +1,1 @@
+{"name": "script/rooting/structuredClone.error.name.getter", "from": "rooting entry: getter, blood/vendor/psychoscript/src/builtin/web.blood:2320", "result": {"exit": "0", "out": {"result": [true, "mheap12", {"c": "cheap12"}, "heap12"]}}}

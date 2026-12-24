@@ -1,0 +1,227 @@
+/// `String.prototype.normalize`: the four Unicode normalization forms (UAX #15) over UTF-16.
+///
+/// Text is decomposed one code point at a time into a segment, one starter and the marks after it. A finished
+/// segment has its marks put in order and, for NFC and NFKC, composed. An unpaired surrogate is a starter that
+/// takes part in nothing.
+namespace ps
+
+priv const NORM_S_BASE: u32 = 0xAC00u32
+priv const NORM_L_BASE: u32 = 0x1100u32
+priv const NORM_V_BASE: u32 = 0x1161u32
+priv const NORM_T_BASE: u32 = 0x11A7u32
+priv const NORM_S_COUNT: u32 = 11172u32
+
+/// The code points of one segment and their combining classes.
+priv struct NormSeg {
+    cps: Vec<u32>,
+    ccc: Vec<u8>,
+}
+
+/// The canonical combining class of `cp`.
+priv fn norm_class(cp: u32) -> u8 {
+    if cp < 0x300u32 { return 0u8 }
+    let lo: u64 = 0u64
+    let hi: u64 = NORM_CLASS.len()
+    while lo < hi {
+        let mid: u64 = (lo + hi) / 2u64
+        if (NORM_CLASS[mid] >> 15u32) <= cp { lo = mid + 1u64 } else { hi = mid }
+    }
+    if lo == 0u64 { return 0u8 }
+    let run: u32 = NORM_CLASS[lo - 1u64]
+    if cp - (run >> 15u32) > ((run >> 8u32) & 0x7fu32) { return 0u8 }
+    (run & 0xffu32).to_u8()
+}
+
+/// The entry of `NORM_KEY` for `cp`, or its length when `cp` has no mapping.
+priv fn norm_entry(cp: u32) -> u64 {
+    let lo: u64 = 0u64
+    let hi: u64 = NORM_KEY.len()
+    while lo < hi {
+        let mid: u64 = (lo + hi) / 2u64
+        let at: u32 = NORM_KEY[mid] & 0x7fff_ffffu32
+        if at == cp { return mid }
+        if at < cp { lo = mid + 1u64 } else { hi = mid }
+    }
+    NORM_KEY.len()
+}
+
+/// The code point at `at` of `NORM_POOL`, and how many units it takes.
+priv fn norm_pool_at(at: u64) -> (u32, u64) {
+    let u: u32 = NORM_POOL[at].to_u32()
+    if u < 0xd800u32 || u > 0xdbffu32 { return (u, 1u64) }
+    (0x10000u32 + ((u & 0x3ffu32) << 10u32) + (NORM_POOL[at + 1u64].to_u32() & 0x3ffu32), 2u64)
+}
+
+/// Appends the full decomposition of `cp` to `out`. A mapping's own code points can have mappings; the
+/// deepest chain in the data is a few steps.
+priv fn norm_decompose(cp: u32, compat: bool, mut out: Vec<u32>) {
+    if cp < 0xA0u32 {
+        out.push(cp)
+        return
+    }
+    if cp >= NORM_S_BASE && cp < NORM_S_BASE + NORM_S_COUNT {
+        let s: u32 = cp - NORM_S_BASE
+        out.push(NORM_L_BASE + s / 588u32)
+        out.push(NORM_V_BASE + (s % 588u32) / 28u32)
+        if s % 28u32 != 0u32 { out.push(NORM_T_BASE + s % 28u32) }
+        return
+    }
+    let e: u64 = norm_entry(cp)
+    if e == NORM_KEY.len() || (!compat && (NORM_KEY[e] >> 31u32) != 0u32) {
+        out.push(cp)
+        return
+    }
+    let at: u64 = if e == 0u64 { 0u64 } else { NORM_END[e - 1u64].to_u64() }
+    let end: u64 = NORM_END[e].to_u64()
+    while at < end {
+        let (c, n): (u32, u64) = norm_pool_at(at)
+        norm_decompose(c, compat, mut out)
+        at = at + n
+    }
+}
+
+/// The primary composite of `a` and `b`, or 0.
+priv fn norm_compose(a: u32, b: u32) -> u32 {
+    if a >= NORM_L_BASE && a < NORM_L_BASE + 19u32 && b >= NORM_V_BASE && b < NORM_V_BASE + 21u32 {
+        return NORM_S_BASE + ((a - NORM_L_BASE) * 21u32 + (b - NORM_V_BASE)) * 28u32
+    }
+    if a >= NORM_S_BASE && a < NORM_S_BASE + NORM_S_COUNT && b > NORM_T_BASE && b < NORM_T_BASE + 28u32 {
+        return if (a - NORM_S_BASE) % 28u32 == 0u32 { a + (b - NORM_T_BASE) } else { 0u32 }
+    }
+    if b < 0x300u32 { return 0u32 }
+    let lo: u64 = 0u64
+    let hi: u64 = NORM_PAIR.len()
+    while lo < hi {
+        let mid: u64 = (lo + hi) / 2u64
+        let e: u64 = NORM_PAIR[mid].to_u64()
+        let at: u64 = NORM_END[e - 1u64].to_u64()
+        let (x, n): (u32, u64) = norm_pool_at(at)
+        let (y, _m): (u32, u64) = norm_pool_at(at + n)
+        if x == a && y == b { return NORM_KEY[e] }
+        if x < a || (x == a && y < b) { lo = mid + 1u64 } else { hi = mid }
+    }
+    0u32
+}
+
+/// Puts the marks of `seg` in order of class, keeping the order of equal ones. A long run is counted into
+/// place, so text that is nothing but marks costs no square of its length.
+priv fn norm_order(mut seg: NormSeg) {
+    let n: u64 = seg.cps.len()
+    let first: u64 = if n > 0u64 && seg.ccc[0u64] == 0u8 { 1u64 } else { 0u64 }
+    if n < first + 2u64 { return }
+    if n - first <= 24u64 {
+        for i: u64 in (first + 1u64)..n {
+            let c: u8 = seg.ccc[i]
+            let cp: u32 = seg.cps[i]
+            let j: u64 = i
+            while j > first && seg.ccc[j - 1u64] > c {
+                seg.ccc[j] = seg.ccc[j - 1u64]
+                seg.cps[j] = seg.cps[j - 1u64]
+                j = j - 1u64
+            }
+            seg.ccc[j] = c
+            seg.cps[j] = cp
+        }
+        return
+    }
+    let at: Vec<u64> = Vec.filled<u64>(257u64, 0u64)
+    for i: u64 in first..n {
+        let c: u64 = seg.ccc[i].to_u64()
+        at[c + 1u64] = at[c + 1u64] + 1u64
+    }
+    for c: u64 in 0u64..256u64 { at[c + 1u64] = at[c + 1u64] + at[c] }
+    let cps: Vec<u32> = seg.cps.clone()
+    let ccc: Vec<u8> = seg.ccc.clone()
+    for i: u64 in first..n {
+        let c: u64 = ccc[i].to_u64()
+        let to: u64 = first + at[c]
+        at[c] = at[c] + 1u64
+        seg.cps[to] = cps[i]
+        seg.ccc[to] = ccc[i]
+    }
+}
+
+/// Orders `seg` and, with `compose`, joins its marks to its starter where nothing blocks them.
+priv fn norm_finish(mut seg: NormSeg, compose: bool) {
+    norm_order(mut seg)
+    let n: u64 = seg.cps.len()
+    if !compose || n < 2u64 || seg.ccc[0u64] != 0u8 { return }
+    let kept: u64 = 1u64
+    for i: u64 in 1u64..n {
+        let c: u8 = seg.ccc[i]
+        if kept == 1u64 || seg.ccc[kept - 1u64] < c {
+            let joined: u32 = norm_compose(seg.cps[0u64], seg.cps[i])
+            if joined != 0u32 {
+                seg.cps[0u64] = joined
+                continue
+            }
+        }
+        seg.cps[kept] = seg.cps[i]
+        seg.ccc[kept] = c
+        kept = kept + 1u64
+    }
+    seg.cps.truncate(kept)
+    seg.ccc.truncate(kept)
+}
+
+priv fn norm_flush(mut seg: NormSeg, mut out: Vec<u16>) {
+    for i: u64 in 0u64..seg.cps.len() { bi_str_push_cp(mut out, seg.cps[i]) }
+    seg.cps.truncate(0u64)
+    seg.ccc.truncate(0u64)
+}
+
+/// The normal form of string `id`: `compat` for the K forms, `compose` for the C forms. The same id when no
+/// unit of it can change; `.None` when the result passes the string limit or the run must stop.
+priv fn norm_string(mut vm: Vm, id: u32, compat: bool, compose: bool) -> Option<u32> needs { std.sys.Clock } {
+    // Below these no code point decomposes, composes with the one before it or has a class.
+    let plain: u16 = if compat { 0xA0u16 } else if compose { 0x300u16 } else { 0xC0u16 }
+    if str_entry_ascii(vm.strs, id) { return .Some(id) }
+    let units: Vec<u16> = str_to_utf16(vm.strs, id)
+    let n: u64 = units.len()
+    let from: u64 = 0u64
+    while from < n && units[from] < plain { from = from + 1u64 }
+    if from == n { return .Some(id) }
+    let out: Vec<u16> = Vec.with_capacity<u16>(n)
+    let seg: NormSeg = NormSeg { cps: Vec.new<u32>(), ccc: Vec.new<u8>() }
+    let parts: Vec<u32> = Vec.new<u32>()
+    let next_look: u64 = 65536u64
+    let i: u64 = 0u64
+    while i < n {
+        let cp: u32 = units[i].to_u32()
+        i = i + 1u64
+        if cp >= 0xd800u32 && cp <= 0xdbffu32 && i < n {
+            let lo: u32 = units[i].to_u32()
+            if lo >= 0xdc00u32 && lo <= 0xdfffu32 {
+                cp = 0x10000u32 + ((cp & 0x3ffu32) << 10u32) + (lo & 0x3ffu32)
+                i = i + 1u64
+            }
+        }
+        parts.truncate(0u64)
+        norm_decompose(cp, compat, mut parts)
+        for k: u64 in 0u64..parts.len() {
+            let c: u32 = parts[k]
+            let cls: u8 = norm_class(c)
+            if cls == 0u8 && seg.cps.len() > 0u64 {
+                norm_finish(mut seg, compose)
+                let joined: u32 = if compose && seg.cps.len() == 1u64 { norm_compose(seg.cps[0u64], c) } else { 0u32 }
+                if joined != 0u32 {
+                    seg.cps[0u64] = joined
+                    continue
+                }
+                norm_flush(mut seg, mut out)
+            }
+            seg.cps.push(c)
+            seg.ccc.push(cls)
+        }
+        if i >= next_look {
+            next_look = i + 65536u64
+            if bi_str_too_long(mut vm, out) || !vm_check_limits(mut vm, 1024u64) { return .None }
+        }
+    }
+    norm_finish(mut seg, compose)
+    norm_flush(mut seg, mut out)
+    if bi_str_too_long(mut vm, out) { return .None }
+    let made: u32 = bi_str_from_units(mut vm, move out)
+    if vm.has_exception || vm.has_fatal { return .None }
+    .Some(made)
+}

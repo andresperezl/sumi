@@ -1,0 +1,1 @@
+{"name": "script/rooting/structuredClone.array.getter_shortens", "from": "rooting entry: getter, blood/vendor/psychoscript/src/builtin/web.blood:2320", "result": {"exit": "0", "out": {"result": [3, false, {"v": "vheap12"}, "heap12"]}}}
