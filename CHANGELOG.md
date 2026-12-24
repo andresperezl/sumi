@@ -2,31 +2,40 @@
 
 ## 0.6.0
 
-- **Path effects.** `inkscape.effect.add` puts one of 15 live Inkscape path effects on an object: rounded corners, offset,
-  roughen, tapered strokes, a pattern along a path, mirrored and rotated copies and more. `list`, `stack`, `set`, `delete` and
-  `flatten` find, show, change and remove them or make them permanent. The original stays in the file, and Inkscape opens it
-  with the effects.
-- **Extensions.** `sumi ext.install PATH` installs a package of JavaScript operations (a directory or `.tar.gz`) after showing what it is and
-  asking on the terminal; agents find, read about and run the operations with `ext.list`, `ext.describe` and `ext.run`. An
-  operation may do only what it declares, you granted and its caller may do. See [docs/extensions.md](docs/extensions.md).
-- **Four answers scripts got wrong without an error are JavaScript's own now.** `normalize` gives all four Unicode forms
-  (it returned its string unchanged); `structuredClone` copies what a getter returns, not a tiny number;
-  `Array.fromAsync` collects async generators and async iterables (it gave `[]`); `Buffer.from`, `fill` and `alloc`
-  read objects as Node does, with its `TypeError` for one that holds no bytes.
-- `for await` and `yield*` over a sync generator that does a lot of work no longer give `undefined` for its values.
-- **A fault inside sumi costs the round, the undo history and the named snapshots, not the session.** The call answers `INTERNAL_ERROR` with
-  what went wrong (`details.fault`, `details.at`), files and document are as before the round, and the next call runs. Rounds answered
-  before it are kept, on large GIMP documents too, unless GIMP is gone or stuck as well; then `details.lost_rounds` counts them. Over MCP each tool
-  call runs in a process of its own, so a fault there costs that call only.
-- An undone round no longer comes back after a crash, and is not counted as lost. Rounds are faster: sumi's records are forced to disk once
-  the session is quiet, and every 10 s while it is not, instead of in every round.
-- `session.save` returns only once the file is on disk, so a power cut right after it no longer costs the file. If that
-  fails, the call fails and the session stays unsaved.
-- A GIMP checkpoint that a power cut left cut short no longer comes back with layers missing and nothing said.
+Close your 0.5.0 sessions before updating: 0.6.0 does not carry them on, and the installer refuses to switch while one runs or
+is parked. Then replace the copy of the skill your agent uses.
+
+### New
+
+- **Extensions.** `sumi ext.install PATH` installs a package of JavaScript operations (a directory or `.tar.gz`) after showing what
+  it is and asking on the terminal; agents find, read about and run the operations with `ext.list`, `ext.describe` and `ext.run`.
+  An operation may do only what it declares, you granted and its caller may do. See [docs/extensions.md](docs/extensions.md).
 - **Editable GIMP filters.** `gimp.filter.add` puts a GEGL filter on a layer or group without touching its pixels;
   `gimp.filter.stack`, `set`, `move`, `delete` and `merge` list, change, reorder, remove and merge filters later. Undo,
   snapshots, `.xcf` files and recovery keep them, and `doc.inspect` shows them. Seven ops with a second input and five
   that GIMP draws differently each time can only be merged, with `gimp.filter.apply`, which works as before.
+- **Path effects.** `inkscape.effect.add` puts one of 15 live Inkscape path effects on an object: rounded corners, offset,
+  roughen, tapered strokes, a pattern along a path, mirrored and rotated copies and more. `list`, `stack`, `set`, `delete` and
+  `flatten` find, show, change and remove them or make them permanent. The original stays in the file, and Inkscape opens it
+  with the effects.
+- **Rounds on small documents are faster**, as sumi forces its own records to disk once the session is quiet, and every 10 s while it
+  is not, instead of in every round. On large ones you will hardly notice. A power cut can cost the rounds since then, and in GIMP
+  those since its last checkpoint.
+
+### Fixed
+
+- **A fault inside sumi costs the round, the undo history and the named snapshots, not the session.** The call answers
+  `INTERNAL_ERROR` with what went wrong (`details.fault`, `details.at`), files and document are as before the round, and the next
+  call runs. Earlier rounds are kept, on large GIMP documents too, unless GIMP is gone or stuck as well; then
+  `details.lost_rounds` counts them. Over MCP each tool call runs in a process of its own, so a fault there costs that call only.
+- **A finished `session.save` survives a power cut.** It returns only once the file is on disk. If that fails, the call fails and the
+  session stays unsaved.
+- A crash no longer brings an undone round back or counts it as lost, and a GIMP checkpoint that a power cut left cut short no
+  longer comes back with layers missing and nothing said.
+- **Scripts got some values wrong without an error.** `normalize` gives all four Unicode forms (it returned its string unchanged);
+  `structuredClone` copies what a getter returns, not a tiny number; `Array.fromAsync` collects async generators and async
+  iterables (it gave `[]`); `Buffer.from`, `fill` and `alloc` read objects as Node does, with its `TypeError` for one that holds no
+  bytes; `for await` and `yield*` over a sync generator that does a lot of work no longer give `undefined`.
 
 ## 0.5.0
 

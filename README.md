@@ -10,7 +10,7 @@ GIMP and Inkscape for AI agents.
 Both run warm and headless. No plug-ins, no arbitrary Python: agents write confined JavaScript, every round commits whole or rolls
 back exactly, and a cheap preview shows the result. Use it from the command line (`sumi`) or over MCP (`sumi mcp`).
 
-0.5.0 runs on Linux; 0.4.1 is the last version for macOS and Windows until further notice.
+sumi runs on Linux; 0.4.1 is the last version for macOS and Windows until further notice.
 
 It needs x86_64 with glibc 2.36 or newer, a CPU with AVX2 (x86-64-v3: Intel Haswell, AMD Excavator and later), and GIMP 3.2
 and Inkscape 1.4, which it does not install. On a CPU without AVX2, 0.4.1 is the last version: see [CHANGELOG.md](CHANGELOG.md).

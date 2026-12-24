@@ -159,6 +159,8 @@ but leaves the filter on the layer, so you can still change it rounds later:
 - Undo, snapshots, `.xcf` files and recovery keep them. Other export formats show the result.
 - If someone will open the `.xcf` in GIMP itself, `merge` patterns (`gegl:grid`, `checkerboard`, `waves`, `pixelize`, noise)
   added under a selection first: GIMP starts them at the selection's corner instead. Blurs look the same there.
+- On a layer without an alpha channel, `gegl:lens-correct` and `gegl:inner-glow` can turn pixels at the area's edge black after the
+  `.xcf` is saved and reopened: look at a preview then.
 - **A filter covers the selection there was when you added it**, and that area stays where it is on the canvas if the layer
   moves. Selecting something else later changes nothing. The operation sees the whole layer: a blur takes in what lies
   around the area, and a grid starts at the layer's corner, not at the area's as with `apply`. To change the area, delete the
