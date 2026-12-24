@@ -1,0 +1,861 @@
+namespace sumi
+
+// Live path effects. sumi keeps the definitions and originals in the document itself; Inkscape
+// computes the shapes in a scratch document that holds only the object, and just their `d` is
+// taken from it, so nothing else in the document is rewritten.
+
+/// Longest Inkscape may compute; some effects never end on some paths.
+priv const EFFECT_WAIT_NS: u64 = 20_000_000_000
+priv const EFFECT_ID: str = "sumieffect"
+priv const SATELLITES: str = "nodesatellites_param"
+
+/// One effect of an object's stack.
+priv struct Eff {
+    pub id: str
+    pub op: str
+    pub visible: bool
+    pub attrs: Vec<(str, str)>
+    /// The document has the definition.
+    pub defined: bool
+    pub changed: bool
+}
+
+priv struct Computed {
+    /// By place in the object's shapes.
+    pub d: Map<u64, str>
+    pub satellites: Vec<Option<str>>
+}
+
+// ---- the table
+
+priv fn effect_table() -> std.json.Value { jparse(EFFECTS_JSON) ?? jempty() }
+
+priv fn effect_row(op: str) -> Option<std.json.Value> {
+    for r in jitems(jat(effect_table(), "effects")) { if jeq(r, "op", op) { return .Some(r.clone()) } }
+    .None
+}
+
+priv fn effect_rows(rows: std.json.Value, query: Option<str>) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    for r in jitems(rows) {
+        if query is .Some(w) { if !ascii_lower("${jget_str(r, "op") ?? ""} ${jget_str(r, "summary") ?? ""}").contains(ascii_lower(w)) { continue } }
+        out.push(jremove(r, "version"))
+    }
+    jlist(out)
+}
+
+priv fn effect_list(params: std.json.Value) -> std.json.Value {
+    let t: std.json.Value = effect_table()
+    let o = std.json.object()
+    o.push("effects", effect_rows(jat(t, "effects"), jget_str(params, "query")))
+    o.push("refused", effect_rows(jat(t, "refused"), jget_str(params, "query")))
+    o.finish()
+}
+
+priv fn row_checked(op: str) -> Result<std.json.Value, SumiError> {
+    if effect_row(op) is .Some(r) { return .Ok(r) }
+    for r in jitems(jat(effect_table(), "refused")) {
+        if jeq(r, "op", op) { return .Err(e_unsupported("the effect ${op} is not supported: ${jget_str(r, "reason") ?? ""}").hint("inkscape.effect.list shows the effects there are.")) }
+    }
+    .Err(e_unsupported("the effect '${op}' is not supported").hint("inkscape.effect.list shows the effects there are."))
+}
+
+// ---- values
+
+priv fn within(p: std.json.Value, x: f64) -> bool {
+    if !x.is_finite() { return false }
+    if jget_f64(p, "min") is .Some(lo) { if x < lo { return false } }
+    if jget_f64(p, "max") is .Some(hi) { if x > hi { return false } }
+    true
+}
+
+priv fn range_text(p: std.json.Value) -> str {
+    match (jget(p, "min"), jget(p, "max")) { (.Some(a), .Some(b)) => " from ${a.encode()} to ${b.encode()}", _ => "" }
+}
+
+priv fn pair(v: std.json.Value) -> Option<(f64, f64)> {
+    let xs: Vec<std.json.Value> = jitems(v)
+    if xs.len() != 2 { return .None }
+    match (xs[0].as_f64(), xs[1].as_f64()) {
+        (.Some(x), .Some(y)) => if x.is_finite() && y.is_finite() && x.abs() <= 1e6 && y.abs() <= 1e6 { .Some((x, y)) } else { .None },
+        _ => .None,
+    }
+}
+
+/// `v` as Inkscape writes the parameter `p`, or what it should have been.
+priv fn effect_value(p: std.json.Value, v: std.json.Value) -> Result<str, str> {
+    let t: str = jget_str(p, "type") ?? ""
+    match t {
+        "boolean" => match v.as_bool() { .Some(b) => .Ok(if b { "true" } else { "false" }), .None => .Err("true or false") },
+        "choice" => {
+            if v.as_str() is .Some(s) { if str_list(p, "values").contains(s) { return .Ok(s) } }
+            .Err("one of ${std.text.join(str_list(p, "values"), ", ")}")
+        },
+        "point" => match pair(v) { .Some(q) => .Ok("${svgdom.fmt_num(q.0)},${svgdom.fmt_num(q.1)}"), .None => .Err("a point [x, y]") },
+        "path" => {
+            let want: str = "path data with at least one segment, such as \"M 0,0 L 10,5\""
+            let .Some(s) = v.as_str() else { return .Err(want) }
+            if s.len() > 100_000 { return .Err("path data of at most 100000 characters") }
+            match parse_path(s) { .Some(segs) => if segs.len() >= 2 { .Ok(s) } else { .Err(want) }, .None => .Err(want) }
+        },
+        "widths" => {
+            let want: str = "a list of 1 to 1000 pairs [position, half width], neither below 0"
+            let out: Vec<str> = []
+            for x in jitems(v) {
+                let .Some(q) = pair(x) else { return .Err(want) }
+                if q.0 < 0.0 || q.1 < 0.0 { return .Err(want) }
+                out.push("${svgdom.fmt_num(q.0)},${svgdom.fmt_num(q.1)}")
+            }
+            if out.len() == 0 || out.len() > 1000 { return .Err(want) }
+            .Ok(std.text.join(out, " | "))
+        },
+        _ => {
+            let whole: bool = t == "integer"
+            if v.as_f64() is .Some(x) { if within(p, x) && (!whole || x.trunc() == x) { return .Ok("${svgdom.fmt_num(x)}${if t == "random" { ";1" } else { "" }}") } }
+            .Err("${if whole { "a whole number" } else { "a number" }}${range_text(p)}")
+        },
+    }
+}
+
+/// What the attribute `s` says for the parameter `p`; its text where it is not of that kind.
+priv fn effect_shown(p: std.json.Value, s: str) -> std.json.Value {
+    match jget_str(p, "type") ?? "" {
+        "boolean" => jbool(s == "true"),
+        "choice" | "path" => jstr(s),
+        "point" => {
+            let xs: Vec<str> = std.text.split(s, ",")
+            if xs.len() != 2 { return jstr(s) }
+            match (num_opt(xs[0]), num_opt(xs[1])) { (.Some(x), .Some(y)) => jlist([jnum(x), jnum(y)]), _ => jstr(s) }
+        },
+        "widths" => {
+            let out: Vec<std.json.Value> = []
+            for part in std.text.split(s, "|") {
+                let xs: Vec<str> = std.text.split(part, ",")
+                if xs.len() != 2 { return jstr(s) }
+                let (.Some(x), .Some(y)) = (num_opt(xs[0]), num_opt(xs[1])) else { return jstr(s) }
+                out.push(jlist([jnum(x), jnum(y)]))
+            }
+            jlist(out)
+        },
+        _ => match num_opt(std.text.split(s, ";")[0]) { .Some(x) => jnum(x), .None => jstr(s) },
+    }
+}
+
+/// The attributes `props` ask for, each checked; `have` holds what is set already.
+priv fn effect_props(row: std.json.Value, props: std.json.Value, have: Vec<(str, str)>, adding: bool) -> Result<Vec<(str, str)>, SumiError> {
+    let op: str = jget_str(row, "op") ?? ""
+    let table: Vec<std.json.Value> = jitems(jat(row, "params"))
+    let bad: Vec<str> = []
+    let out: Vec<(str, str)> = have.clone()
+    if adding { for p in table { if jget(p, "default") is .Some(v) { if effect_value(p, v) is .Ok(s) { out.push((jget_str(p, "name") ?? "", s)) } } } }
+    for k in jkeys(props) {
+        let found: bool = false
+        for p in table {
+            if !jeq(p, "name", k) { continue }
+            found = true
+            match effect_value(p, jat(props, k)) { .Ok(s) => put_attr(mut out, k, s), .Err(want) => bad.push("${k} must be ${want}, not ${short(jat(props, k))}") }
+        }
+        if !found {
+            let names: Vec<str> = []
+            for p in table { names.push(jget_str(p, "name") ?? "") }
+            bad.push(if names.len() == 0 { "${op} has no parameters, so no '${k}'" } else { "${op} has no parameter '${k}'; it has ${std.text.join(names, ", ")}" })
+        }
+    }
+    if bad.len() == 0 {
+        for p in table {
+            let n: str = jget_str(p, "name") ?? ""
+            if value_of(out, n) is .Some(_) { continue }
+            let when: Vec<str> = str_list(p, "when")
+            if jis_true(p, "required") || when.len() == 2 && value_of(out, when[0]) == .Some(when[1].clone()) { bad.push("${n} is required: ${jget_str(p, "description") ?? ""}") }
+        }
+    }
+    if bad.len() == 0 { return .Ok(out) }
+    .Err(e_validation("${op}: ${std.text.join(bad, "; ")}").hint("inkscape.effect.list {\"query\": \"${op}\"} shows its parameters.").detail("errors", jstrs(bad)))
+}
+
+priv fn put_attr(mut xs: Vec<(str, str)>, k: str, v: str) {
+    for i in 0..xs.len() {
+        if xs[i].0 == k {
+            xs[i] = (k.clone(), v.clone())
+            return
+        }
+    }
+    xs.push((k.clone(), v.clone()))
+}
+
+priv fn value_of(xs: Vec<(str, str)>, k: str) -> Option<str> {
+    for x in xs { if x.0 == k { return .Some(x.1.clone()) } }
+    .None
+}
+
+// ---- the document
+
+priv fn find_id(d: svgdom.Dom, id: str) -> Option<u64> {
+    for e in svgdom.elements(d) { if svgdom.attr(d, e, "id") == .Some(id.clone()) { return .Some(e) } }
+    .None
+}
+
+priv fn effect_refs(d: svgdom.Dom, e: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for t in std.text.split(svgdom.attr_ns(d, e, svgdom.INKSCAPE_NS, "path-effect") ?? "", ";") {
+        let s: str = t.trim().clone()
+        if s.starts_with("#") && s.len() > 1 { out.push(s[1..s.len()].clone()) }
+    }
+    out
+}
+
+/// How often each definition is used in the document.
+priv fn effect_uses(d: svgdom.Dom) -> Map<str, u64> {
+    let uses: Map<str, u64> = Map.new()
+    for e in svgdom.elements(d) { for i in effect_refs(d, e) { uses.insert(i.clone(), (uses.get_cloned(i) ?? 0) + 1) } }
+    uses
+}
+
+priv fn stack_of(d: svgdom.Dom, e: u64) -> Vec<Eff> {
+    let out: Vec<Eff> = []
+    let not_params: Vec<str> = ["id", "effect", "is_visible", "lpeversion"]
+    for id in effect_refs(d, e) {
+        let x = Eff { id: id.clone(), op: "", visible: true, attrs: [], defined: false, changed: false }
+        if find_id(d, id) is .Some(n) {
+            if svgdom.local_name(d, n) == "path-effect" {
+                x.defined = true
+                x.op = svgdom.attr(d, n, "effect") ?? ""
+                x.visible = svgdom.attr(d, n, "is_visible") != .Some("false")
+                for a in 0..d.nodes[n].anames.len() {
+                    let k: str = d.nodes[n].anames[a].clone()
+                    if !not_params.contains(k) && !k.contains(":") { x.attrs.push((k, d.nodes[n].avals[a].clone())) }
+                }
+            }
+        }
+        out.push(x)
+    }
+    out
+}
+
+/// "path", "rect", "circle", "ellipse", "arc" (a circle or ellipse written as a path), "drawn" (a star, spiral or
+/// open arc, whose `d` Inkscape computes), "g", "" (nothing drawn), or "no" (Inkscape would ignore the effect).
+priv fn shape_kind(d: svgdom.Dom, e: u64) -> str {
+    let n: str = svgdom.local_name(d, e)
+    match n {
+        "g" | "rect" | "circle" | "ellipse" => n,
+        "path" => match svgdom.attr_ns(d, e, SODIPODI_NS, "type") {
+            .None => "path",
+            .Some("rect") => "rect",
+            .Some("arc") => if svgdom.attr_ns(d, e, SODIPODI_NS, "start") is .None { "arc" } else { "drawn" },
+            .Some("star") => "drawn",
+            .Some("spiral") => "drawn",
+            .Some(_) => "no",
+        },
+        "title" | "desc" | "metadata" | "defs" | "style" => "",
+        _ => "no",
+    }
+}
+
+/// The shapes an effect on `e` changes, in document order.
+priv fn shapes_of(d: svgdom.Dom, e: u64, mut out: Vec<u64>) {
+    match shape_kind(d, e) {
+        "g" => { for k in d.nodes[e].kids { if d.nodes[k].kind == svgdom.ELEMENT { shapes_of(d, k, mut out) } } },
+        "" | "no" => (),
+        _ => out.push(e),
+    }
+}
+
+priv fn clipped(d: svgdom.Dom, e: u64) -> bool {
+    for k in ["clip-path", "mask"] {
+        if svgdom.attr(d, e, k) is .Some(v) { if v.trim() != "none" { return true } }
+        if (svgdom.attr(d, e, "style") ?? "").contains("${k}:") { return true }
+    }
+    false
+}
+
+/// Why Inkscape cannot compute effects on `e`.
+priv fn effect_target(d: svgdom.Dom, e: u64, id: str) -> Result<(), SumiError> {
+    let below: Vec<u64> = svgdom.subtree_elements(d, e)
+    let shapes: Vec<u64> = []
+    shapes_of(d, e, mut shapes)
+    for x in below {
+        let kind: str = shape_kind(d, x)
+        let name: str = svgdom.local_name(d, x)
+        let who: str = if x == e { "'${id}' is a <${name}>" } else { "the group '${id}' holds a <${name}>${match svgdom.attr(d, x, "id") { .Some(i) => " ('${i}')", .None => "" }}" }
+        if kind == "no" {
+            // What is inside a text or in defs is not a shape of its own.
+            if x != e && svgdom.local_name(d, d.nodes[x].parent) != "g" { continue }
+            let convert: bool = one_of(["polygon", "polyline", "line", "text"], name)
+            return .Err(e_validation("${who}, on which Inkscape ignores path effects")
+                .hint(if convert { "Convert it first with inkscape.object.to_path {\"ids\": [\"its id\"]}." } else { "Path effects work on paths, rects, circles, ellipses, stars, spirals and groups of them." }))
+        }
+        if kind == "" { continue }
+        if clipped(d, x) {
+            return .Err(e_validation("${who} with a clip-path or mask, which Inkscape would change with the shape")
+                .hint("Put the object in a group, and the clip-path or mask on the group."))
+        }
+        if x != e && effect_refs(d, x).len() > 0 {
+            return .Err(e_state("${who} that has path effects of its own").hint("Flatten those first with inkscape.effect.flatten."))
+        }
+    }
+    if shapes.len() == 0 { return .Err(e_validation("'${id}' holds no shape to change")) }
+    for s in shapes { if shape_kind(d, s) == "path" && (svgdom.attr(d, s, "d") ?? "").trim().len() == 0 { return .Err(e_validation("a path in '${id}' has no d")) } }
+    .Ok(())
+}
+
+priv fn effect_object(d: svgdom.Dom, params: std.json.Value) -> Result<(u64, str), SumiError> {
+    let id: str = str_req(params, "id")?
+    let .Some(e) = find_id(d, id) else { return .Err(e_not_found("no element with id '${id}'").detail("missing", jstrs([id]))) }
+    .Ok((e, id))
+}
+
+priv fn outside_effects(d: svgdom.Dom, e: u64, id: str) -> Result<(), SumiError> {
+    for a in svgdom.ancestors(d, e) {
+        if a != e && effect_refs(d, a).len() > 0 {
+            let g: str = svgdom.attr(d, a, "id") ?? ""
+            return .Err(e_state("'${id}' is in the group '${g}', whose path effects shape it").hint("Work on '${g}', or flatten or delete its effects first."))
+        }
+    }
+    .Ok(())
+}
+
+// ---- edits of start tags
+
+priv struct Retag {
+    /// Another local name, or empty.
+    pub name: str
+    pub drop: Vec<str>
+    pub set: Vec<(str, str)>
+}
+
+priv fn one_of(xs: Vec<str>, s: str) -> bool { xs.contains(s) }
+
+priv fn space(c: u8) -> bool { c == ' ' || c == '\n' || c == '\t' || c == '\r' }
+
+priv fn retag(text: str, d: svgdom.Dom, e: u64, r: Retag, mut edits: Vec<svgdom.Edit>) {
+    let at: u64 = d.nodes[e].at
+    let old: str = d.nodes[e].name.clone()
+    let name_end: u64 = at + 1 + old.len()
+    let v: [u8] = text
+    if r.name.len() > 0 && r.name != svgdom.local_part(old) {
+        let new: str = "${old[0..old.len() - svgdom.local_part(old).len()]}${r.name}"
+        edits.push(svgdom.Edit { start: at + 1, end: name_end, with: new.clone() })
+        if v[d.nodes[e].tag_end - 2] != '/' {
+            let p: u64 = d.nodes[e].elem_end
+            while p > name_end && !(v[p] == '<' && v[p + 1] == '/') { p -= 1 }
+            edits.push(svgdom.Edit { start: p + 2, end: p + 2 + old.len(), with: new })
+        }
+    }
+    let spans: Vec<svgdom.AttrSpan> = svgdom.attr_spans(text, d, e)
+    let added: str = ""
+    for s in r.set {
+        let written: bool = false
+        for a in spans { if a.name == s.0 { written = true } }
+        if !written { added = "${added} ${s.0}=\"${svgdom.xml_escape(s.1)}\"" }
+    }
+    if added.len() > 0 { edits.push(svgdom.Edit { start: name_end, end: name_end, with: added }) }
+    for a in spans {
+        if value_of(r.set, a.name) is .Some(x) {
+            if x != a.value { edits.push(svgdom.Edit { start: a.start, end: a.end, with: "${a.name}=\"${svgdom.xml_escape(x)}\"" }) }
+        } else if r.drop.contains(a.name) {
+            let from: u64 = a.start
+            while from > name_end && space(v[from - 1]) { from -= 1 }
+            edits.push(svgdom.Edit { start: from, end: a.end, with: "" })
+        }
+    }
+}
+
+/// The names of `e`'s attributes in the namespace `ns`, as written.
+priv fn names_in(d: svgdom.Dom, e: u64, ns: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for n in d.nodes[e].anames {
+        let parts: Vec<str> = std.text.split(n, ":")
+        if parts.len() == 2 && parts[0] != "xmlns" && svgdom.prefix_ns(d, e, parts[0]) == .Some(ns.clone()) { out.push(n.clone()) }
+    }
+    out
+}
+
+/// The prefix the root gives `ns`, declared there if need be, and the text.
+priv fn root_prefix(text: str, ns: str, wanted: str) -> Result<(str, str), SumiError> needs { Tick } {
+    let d: svgdom.Dom = parse_checked(text)?
+    let root: u64 = svgdom.elements(d)[0]
+    for a in 0..d.nodes[root].anames.len() {
+        let n: str = d.nodes[root].anames[a].clone()
+        if n.starts_with("xmlns:") && d.nodes[root].avals[a] == ns { return .Ok((n[6..n.len()].clone(), text.clone())) }
+    }
+    let p: str = if svgdom.attr(d, root, "xmlns:${wanted}") is .None { wanted.clone() } else { "${wanted}-ns" }
+    let edits: Vec<svgdom.Edit> = []
+    retag(text, d, root, Retag { name: "", drop: [], set: [("xmlns:${p}", ns.clone())] }, mut edits)
+    .Ok((p, svgdom.apply_edits(text, edits)))
+}
+
+// ---- the scratch document
+
+priv fn tag_attr(k: str, v: Option<str>) -> str { match v { .Some(x) => " ${k}=\"${svgdom.xml_escape(x)}\"", .None => "" } }
+
+priv fn attr_either(d: svgdom.Dom, e: u64, name: str) -> Option<str> {
+    if svgdom.attr_ns(d, e, SODIPODI_NS, name) is .Some(v) { return .Some(v) }
+    svgdom.attr(d, e, name)
+}
+
+priv fn scratch_shape(d: svgdom.Dom, e: u64, kind: str) -> str {
+    let out: str = ""
+    for k in ["style", "transform", "fill-rule"] { out = "${out}${tag_attr(k, svgdom.attr(d, e, k))}" }
+    match kind {
+        "path" => {
+            let own: str = svgdom.attr_ns(d, e, svgdom.INKSCAPE_NS, "original-d") ?? svgdom.attr(d, e, "d") ?? ""
+            "path${out}${tag_attr("d", .Some(own.clone()))}${tag_attr("inkscape:original-d", .Some(own))}"
+        },
+        "drawn" => {
+            for a in 0..d.nodes[e].anames.len() {
+                let n: str = d.nodes[e].anames[a].clone()
+                let l: str = svgdom.local_part(n)
+                if svgdom.attr_ns(d, e, SODIPODI_NS, l) is .Some(v) { if n.contains(":") { out = "${out}${tag_attr("sodipodi:${l}", .Some(v))}" } }
+                if one_of(["flatsided", "rounded", "randomized"], l) { out = "${out}${tag_attr("inkscape:${l}", .Some(d.nodes[e].avals[a].clone()))}" }
+            }
+            "path${out} d=\"M 0,0 L 1,0\""
+        },
+        "rect" => {
+            for k in ["x", "y", "width", "height", "rx", "ry"] { out = "${out}${tag_attr(k, svgdom.attr(d, e, k))}" }
+            "rect${out}"
+        },
+        "circle" => "circle${out}${tag_attr("cx", svgdom.attr(d, e, "cx"))}${tag_attr("cy", svgdom.attr(d, e, "cy"))}${tag_attr("r", svgdom.attr(d, e, "r"))}",
+        _ => {
+            for k in ["cx", "cy", "rx", "ry"] { out = "${out}${tag_attr(k, attr_either(d, e, k))}" }
+            "ellipse${out}"
+        },
+    }
+}
+
+/// `e` and the shapes in it, numbered in document order (`n`); `on` goes on `e` itself.
+priv fn scratch_object(d: svgdom.Dom, e: u64, on: str, mut n: u64) -> str {
+    let kind: str = shape_kind(d, e)
+    if kind == "" || kind == "no" { return "" }
+    if kind != "g" {
+        n += 1
+        return "<${scratch_shape(d, e, kind)} id=\"${EFFECT_ID}${n - 1}\"${on}/>"
+    }
+    let inner = std.text.Builder.new()
+    for k in d.nodes[e].kids { if d.nodes[k].kind == svgdom.ELEMENT { inner.push_str(scratch_object(d, k, "", mut n)) } }
+    "<g${tag_attr("style", svgdom.attr(d, e, "style"))}${tag_attr("transform", svgdom.attr(d, e, "transform"))}${if on.len() > 0 { " id=\"${EFFECT_ID}-g\"${on}" } else { "" }}>${inner.finish()}</g>"
+}
+
+priv fn definition(x: Eff, tag: str, id: str) -> str {
+    let version: Option<str> = match effect_row(x.op) { .Some(r) => jget_str(r, "version"), .None => .None }
+    let out: str = "<${tag} id=\"${svgdom.xml_escape(id)}\" effect=\"${svgdom.xml_escape(x.op)}\" is_visible=\"${if x.visible { "true" } else { "false" }}\"${tag_attr("lpeversion", version)}"
+    for a in x.attrs { out = "${out}${tag_attr(a.0, .Some(a.1.clone()))}" }
+    "${out}/>"
+}
+
+priv fn scratch_document(d: svgdom.Dom, e: u64, effs: Vec<Eff>) -> str {
+    let out = std.text.Builder.new()
+    let above: Vec<u64> = svgdom.ancestors(d, e)
+    out.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:sodipodi=\"${SODIPODI_NS}\" xmlns:inkscape=\"${svgdom.INKSCAPE_NS}\"")
+    for k in ["width", "height", "viewBox"] { out.push_str(tag_attr(k, svgdom.attr(d, above[above.len() - 1], k))) }
+    out.push_str("><defs>")
+    let refs_: Vec<str> = []
+    for i in 0..effs.len() {
+        out.push_str(definition(effs[i], "inkscape:path-effect", "${EFFECT_ID}-d${i}"))
+        refs_.push("#${EFFECT_ID}-d${i}")
+    }
+    out.push_str("</defs>")
+    let depth: u64 = 0
+    for k in 1..above.len() - 1 {
+        out.push_str("<g${tag_attr("transform", svgdom.attr(d, above[above.len() - 1 - k], "transform"))}>")
+        depth += 1
+    }
+    let n: u64 = 0
+    out.push_str(scratch_object(d, e, if refs_.len() > 0 { " inkscape:path-effect=\"${std.text.join(refs_, ";")}\"" } else { "" }, mut n))
+    for _i in 0..depth { out.push_str("</g>") }
+    out.push_str("</svg>")
+    out.finish()
+}
+
+// ---- computing
+
+priv fn effect_names(effs: Vec<Eff>) -> str {
+    let ops: Vec<str> = []
+    for x in effs { ops.push(x.op.clone()) }
+    if ops.len() == 0 { "the original shape" } else { std.text.join(ops, " and ") }
+}
+
+priv fn Inkscape.compute_once(mut b: Inkscape, d: svgdom.Dom, e: u64, effs: Vec<Eff>, deadline_ns: Option<u64>) -> Result<Computed, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    b.ensure_shell()?
+    b.load_scratch(scratch_document(d, e, effs))?
+    let file: str = b.scratch_file("svg")?
+    let target: str = if shape_kind(d, e) == "g" { "${EFFECT_ID}-g" } else { "${EFFECT_ID}0" }
+    let own: u64 = std.sys.Clock.now() + EFFECT_WAIT_NS
+    let ours: bool = match deadline_ns { .Some(x) => own < x, .None => true }
+    // Moving an object by nothing makes Inkscape compute its effects; opening a file does not.
+    let r: Result<ShellOutput, SumiError> = b.run_line("select-clear; select-by-id:${target}; transform-translate:0,0; select-clear; ${RESET}export-filename:${file}; export-type:svg; export-overwrite; export-do", if ours { .Some(own) } else { deadline_ns })
+    let what: str = effect_names(effs)
+    let out: ShellOutput = match r {
+        .Ok(o) => o,
+        .Err(x) => {
+            remove_quiet(file)
+            if x.code == "TIMEOUT" && ours { return .Err(e_host_crashed("Inkscape did not finish ${what} within ${EFFECT_WAIT_NS / 1_000_000_000} s and was ended; try other values or a simpler path").retry(false).detail("reason", jstr("timeout")).detail("effect", jstr(what))) }
+            if x.code == "HOST_CRASHED" { return .Err(SumiError { message: "while computing ${what}: ${x.message}", ..x.clone() }.retry(false).detail("effect", jstr(what))) }
+            return .Err(x)
+        },
+    }
+    for l in out.err {
+        if l.contains("LPE") || l.contains("Exception") {
+            remove_quiet(file)
+            return .Err(e_host("Inkscape could not compute ${what} on this object").hint("Check the values against the path: it may have too few nodes or subpaths for them.").detail("host_message", jstrs(out.err)).detail("effect", jstr(what)))
+        }
+    }
+    let p: svgdom.Dom = parse_checked(read_produced(file, out)?)?
+    let c = Computed { d: Map.new(), satellites: [] }
+    let want: Vec<u64> = []
+    shapes_of(d, e, mut want)
+    for i in 0..want.len() {
+        let got: str = match find_id(p, "${EFFECT_ID}${i}") { .Some(n) => svgdom.attr(p, n, "d") ?? "", .None => "" }
+        // A rect or ellipse the effect left alone keeps its own tag.
+        if got.len() == 0 && effs.len() > 0 && !one_of(["rect", "circle", "ellipse", "arc"], shape_kind(d, want[i])) || got.contains("nan") || got.contains("inf") {
+            return .Err(e_host("Inkscape drew nothing for ${what} on this object").hint("Try other values.").detail("effect", jstr(what)))
+        }
+        if got.len() > 0 { c.d.insert(i, got) }
+    }
+    for i in 0..effs.len() { c.satellites.push(match find_id(p, "${EFFECT_ID}-d${i}") { .Some(n) => svgdom.attr(p, n, SATELLITES), .None => .None }) }
+    .Ok(c)
+}
+
+/// Every corner as the effect's own values say; corners set one by one in Inkscape's window differ.
+priv fn corners(x: Eff, like: str) -> str {
+    let subs: Vec<str> = []
+    for s in std.text.split(like, "|") {
+        let nodes: Vec<str> = []
+        for _n in std.text.split(s, "@") { nodes.push("${value_of(x.attrs, "mode") ?? "F"},0,0,1,0,${value_of(x.attrs, "radius") ?? "0"},0,${value_of(x.attrs, "chamfer_steps") ?? "1"}") }
+        subs.push(std.text.join(nodes, " @ "))
+    }
+    std.text.join(subs, " | ")
+}
+
+/// The shapes `effs` give `e`, and `effs` as they are to be written.
+priv fn Inkscape.compute(mut b: Inkscape, d: svgdom.Dom, e: u64, mut effs: Vec<Eff>, deadline_ns: Option<u64>) -> Result<Map<u64, str>, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    // Inkscape gives each node a corner of size 0; the values go in once it has said how many there are.
+    let open: Vec<bool> = []
+    let any: bool = false
+    for x in effs {
+        let o: bool = x.op == "fillet_chamfer" && match value_of(x.attrs, SATELLITES) { .Some(s) => std.text.replace(s, " ", "") == std.text.replace(corners(x, s), " ", ""), .None => true }
+        open.push(o)
+        if o { any = true }
+    }
+    if any {
+        let first: Vec<Eff> = []
+        for i in 0..effs.len() { first.push(if open[i] { Eff { attrs: without(effs[i].attrs, SATELLITES), ..effs[i].clone() } } else { effs[i].clone() }) }
+        let c: Computed = b.compute_once(d, e, first, deadline_ns)?
+        for i in 0..effs.len() {
+            if !open[i] { continue }
+            let .Some(s) = c.satellites[i].clone() else { continue }
+            let now: str = corners(effs[i], s)
+            if value_of(effs[i].attrs, SATELLITES) != .Some(now.clone()) {
+                let xs: Vec<(str, str)> = effs[i].attrs.clone()
+                put_attr(mut xs, SATELLITES, now)
+                effs[i] = Eff { attrs: xs, changed: true, ..effs[i].clone() }
+            }
+        }
+    }
+    .Ok(b.compute_once(d, e, effs, deadline_ns)?.d)
+}
+
+priv fn without(xs: Vec<(str, str)>, k: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for x in xs { if x.0 != k { out.push(x.clone()) } }
+    out
+}
+
+// ---- writing it back
+
+/// `e`'s tag with the shape an effect gave it.
+priv fn effected(d: svgdom.Dom, e: u64, kind: str, shape: Option<str>, ink: str, sodi: str) -> Retag {
+    let r = Retag { name: "", drop: [], set: [] }
+    let .Some(s) = shape else { return r }
+    r.set.push(("d", s.clone()))
+    if kind == "path" {
+        if svgdom.attr_ns(d, e, svgdom.INKSCAPE_NS, "original-d") is .None { r.set.push(("${ink}:original-d", svgdom.attr(d, e, "d") ?? "")) }
+        return r
+    }
+    let n: str = svgdom.local_name(d, e)
+    if n == "path" { return r }
+    r.name = "path"
+    r.set.push(("${sodi}:type", if n == "rect" { "rect" } else { "arc" }))
+    if n == "rect" { return r }
+    for k in ["cx", "cy", "rx", "ry"] {
+        let from: str = if n == "circle" && k.starts_with("r") { "r" } else { k.clone() }
+        r.set.push(("${sodi}:${k}", svgdom.attr(d, e, from) ?? "0"))
+        r.drop.push(from)
+    }
+    r
+}
+
+/// `e`'s tag as it was before its effects; `drawn` is what a star or spiral draws.
+priv fn restored(d: svgdom.Dom, e: u64, kind: str, drawn: Option<str>) -> Retag {
+    let r = Retag { name: "", drop: [], set: [] }
+    if kind == "path" {
+        if svgdom.attr_ns(d, e, svgdom.INKSCAPE_NS, "original-d") is .Some(o) {
+            r.set.push(("d", o))
+            for n in names_in(d, e, svgdom.INKSCAPE_NS) { if svgdom.local_part(n) == "original-d" { r.drop.push(n.clone()) } }
+        }
+        return r
+    }
+    if kind == "drawn" {
+        if drawn is .Some(s) { r.set.push(("d", s.clone())) }
+        return r
+    }
+    if svgdom.local_name(d, e) != "path" { return r }
+    r.drop.push("d")
+    for n in names_in(d, e, SODIPODI_NS) { r.drop.push(n.clone()) }
+    if kind == "rect" {
+        r.name = "rect"
+        return r
+    }
+    let (rx, ry) = (attr_either(d, e, "rx") ?? "0", attr_either(d, e, "ry") ?? "0")
+    r.name = if rx == ry { "circle" } else { "ellipse" }
+    for k in ["cx", "cy"] { r.set.push((k.clone(), attr_either(d, e, k) ?? "0")) }
+    if rx == ry { r.set.push(("r", rx)) } else {
+        r.set.push(("rx", rx))
+        r.set.push(("ry", ry))
+    }
+    r
+}
+
+/// `e`'s tag as a plain path of what it shows now.
+priv fn flattened(d: svgdom.Dom, e: u64, kind: str) -> Retag {
+    let r = Retag { name: "", drop: [], set: [] }
+    for n in names_in(d, e, svgdom.INKSCAPE_NS) { if one_of(["original-d", "flatsided", "rounded", "randomized"], svgdom.local_part(n)) { r.drop.push(n.clone()) } }
+    if kind == "path" || svgdom.local_name(d, e) != "path" { return r }
+    for n in names_in(d, e, SODIPODI_NS) { r.drop.push(n.clone()) }
+    if kind == "rect" { for k in ["x", "y", "width", "height", "rx", "ry"] { r.drop.push(k.clone()) } }
+    r
+}
+
+/// `text` without those of the definitions `ids` that nothing refers to any more.
+priv fn drop_unused(text: str, ids: Vec<str>) -> Result<str, SumiError> needs { Tick } {
+    let d: svgdom.Dom = parse_checked(text)?
+    let used: Map<str, u64> = effect_uses(d)
+    let edits: Vec<svgdom.Edit> = []
+    let v: [u8] = text
+    for i in ids {
+        if used.contains(i) { continue }
+        let .Some(n) = find_id(d, i) else { continue }
+        if svgdom.local_name(d, n) != "path-effect" { continue }
+        let at: u64 = d.nodes[n].at
+        while at > 0 && space(v[at - 1]) { at -= 1 }
+        edits.push(svgdom.Edit { start: at, end: d.nodes[n].elem_end, with: "" })
+    }
+    .Ok(svgdom.apply_edits(text, edits))
+}
+
+/// Where definitions go: past the start tag of the root's first `defs`, or a new one.
+priv fn into_defs(text: str, d: svgdom.Dom, defs: str) -> svgdom.Edit {
+    let root: u64 = svgdom.elements(d)[0]
+    let v: [u8] = text
+    for k in d.nodes[root].kids {
+        if d.nodes[k].kind != svgdom.ELEMENT || svgdom.local_name(d, k) != "defs" { continue }
+        let end: u64 = d.nodes[k].tag_end
+        if v[end - 2] == '/' { return svgdom.Edit { start: end - 2, end: end, with: ">${defs}</${d.nodes[k].name}>" } }
+        return svgdom.Edit { start: end, end: end, with: defs.clone() }
+    }
+    let n: str = d.nodes[root].name.clone()
+    let tag: str = "${n[0..n.len() - svgdom.local_part(n).len()]}defs"
+    let end: u64 = d.nodes[root].tag_end
+    svgdom.Edit { start: end, end: end, with: "<${tag}>${defs}</${tag}>" }
+}
+
+/// The document with `effs` as the stack of `id`: shapes computed, definitions written, unused ones gone.
+priv fn Inkscape.settle(mut b: Inkscape, id: str, want: Vec<Eff>, deadline_ns: Option<u64>) -> Result<Vec<str>, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    let effs: Vec<Eff> = want.clone()
+    let (ink, with_ink) = root_prefix(b.text, svgdom.INKSCAPE_NS, "inkscape")?
+    let (sodi, text) = root_prefix(with_ink, SODIPODI_NS, "sodipodi")?
+    let d: svgdom.Dom = parse_checked(text)?
+    let .Some(e) = find_id(d, id) else { return .Err(e_not_found("no element with id '${id}'")) }
+    let old: Vec<str> = effect_refs(d, e)
+    let shapes: Vec<u64> = []
+    shapes_of(d, e, mut shapes)
+    let compute: bool = effs.len() > 0
+    for s in shapes { if shape_kind(d, s) == "drawn" { compute = true } }
+    let got: Map<u64, str> = if compute { b.compute(d, e, mut effs, deadline_ns)? } else { Map.new() }
+
+    let uses: Map<str, u64> = effect_uses(d)
+    let taken: Map<str, bool> = svgdom.all_ids(d)
+    let edits: Vec<svgdom.Edit> = []
+    let fresh: str = ""
+    let ids: Vec<str> = []
+    let hrefs: Vec<str> = []
+    for x in effs {
+        let name: str = x.id.clone()
+        if !x.defined || x.changed && (uses.get_cloned(x.id) ?? 0) > 1 {
+            // A definition another object uses too stays as it is; this object gets its own.
+            let k: u64 = 1
+            while taken.contains("path-effect${k}") { k += 1 }
+            name = "path-effect${k}"
+            taken.insert(name.clone(), true)
+            fresh = "${fresh}${definition(x, "${ink}:path-effect", name)}"
+        } else if x.changed && find_id(d, x.id) is .Some(n) {
+            let set: Vec<(str, str)> = x.attrs.clone()
+            put_attr(mut set, "is_visible", if x.visible { "true" } else { "false" })
+            retag(text, d, n, Retag { name: "", drop: [], set: set }, mut edits)
+        }
+        hrefs.push("#${name}")
+        ids.push(name)
+    }
+    if fresh.len() > 0 { edits.push(into_defs(text, d, fresh)) }
+    let refs_written: str = "${ink}:path-effect"
+    for n in names_in(d, e, svgdom.INKSCAPE_NS) { if svgdom.local_part(n) == "path-effect" { refs_written = n.clone() } }
+    for i in 0..shapes.len() {
+        let kind: str = shape_kind(d, shapes[i])
+        let r: Retag = if effs.len() > 0 { effected(d, shapes[i], kind, got.get_cloned(i), ink, sodi) } else { restored(d, shapes[i], kind, got.get_cloned(i)) }
+        if shapes[i] == e { if effs.len() > 0 { r.set.push((refs_written.clone(), std.text.join(hrefs, ";"))) } else { r.drop.push(refs_written.clone()) } }
+        retag(text, d, shapes[i], r, mut edits)
+    }
+    if shape_kind(d, e) == "g" {
+        retag(text, d, e, if effs.len() > 0 { Retag { name: "", drop: [], set: [(refs_written, std.text.join(hrefs, ";"))] } } else { Retag { name: "", drop: [refs_written], set: [] } }, mut edits)
+    }
+    b.commit_text(drop_unused(svgdom.apply_edits(text, edits), old)?, false)?
+    .Ok(ids)
+}
+
+// ---- commands
+
+priv fn effect_answer(id: str, effect: str, position: Option<u64>) -> std.json.Value {
+    let o = std.json.object()
+    o.push("id", jstr(id))
+    o.push("effect", jstr(effect))
+    if position is .Some(p) { o.push("position", ju(p)) }
+    o.finish()
+}
+
+priv fn effect_at(effs: Vec<Eff>, params: std.json.Value, id: str) -> Result<u64, SumiError> {
+    let names: Vec<str> = []
+    for x in effs { names.push(x.id.clone()) }
+    let v: std.json.Value = jat(params, "effect")
+    if v.as_u64() is .Some(n) { if n < effs.len() { return .Ok(n) } }
+    if v.as_str() is .Some(s) { for i in 0..names.len() { if names[i] == s { return .Ok(i) } } }
+    .Err(e_not_found("'${id}' has no effect ${short(v)}").hint("inkscape.effect.stack shows its effects.").detail("effects", jstrs(names)))
+}
+
+/// Inkscape computes the whole stack, so all of it has to be known.
+priv fn all_supported(effs: Vec<Eff>, id: str) -> Result<(), SumiError> {
+    for x in effs {
+        if effect_row(x.op) is .None {
+            return .Err(e_state("'${id}' also has the effect ${if x.op.len() > 0 { "${x.op} ('${x.id}')" } else { "'${x.id}', which the document does not define" }}, which sumi does not compute")
+                .hint("Leave the object as it is, keep its shape with inkscape.effect.flatten, or delete that effect first."))
+        }
+    }
+    .Ok(())
+}
+
+priv fn effect_stack_json(id: str, effs: Vec<Eff>) -> std.json.Value {
+    let items: Vec<std.json.Value> = []
+    for x in effs {
+        let o = std.json.object()
+        o.push("effect", jstr(x.id))
+        o.push("op", jstr(x.op))
+        o.push("visible", jbool(x.visible))
+        o.push("supported", jbool(effect_row(x.op) is .Some(_)))
+        let props = std.json.object()
+        if effect_row(x.op) is .Some(row) {
+            for p in jitems(jat(row, "params")) {
+                let k: str = jget_str(p, "name") ?? ""
+                match value_of(x.attrs, k) { .Some(s) => props.push(k, effect_shown(p, s)), .None => { if jget(p, "default") is .Some(v) { props.push(k, v) } } }
+            }
+        } else { for a in x.attrs { props.push(a.0, jstr(a.1)) } }
+        o.push("props", props.finish())
+        items.push(o.finish())
+    }
+    let o = std.json.object()
+    o.push("id", jstr(id))
+    o.push("effects", jlist(items))
+    o.finish()
+}
+
+pub fn Inkscape.effect_call(mut b: Inkscape, cmd: str, params: std.json.Value, deadline_ns: Option<u64>) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    if cmd == "inkscape.effect.list" { return .Ok(effect_list(params)) }
+    let d: svgdom.Dom = parse_checked(b.text)?
+    let (e, id) = effect_object(d, params)?
+    let effs: Vec<Eff> = stack_of(d, e)
+    if cmd == "inkscape.effect.stack" { return .Ok(effect_stack_json(id, effs)) }
+    outside_effects(d, e, id)?
+    let props: std.json.Value = jget(params, "props") ?? jempty()
+    match cmd {
+        "inkscape.effect.add" => {
+            let row: std.json.Value = row_checked(str_req(params, "op")?)?
+            let op: str = jget_str(row, "op") ?? ""
+            let attrs: Vec<(str, str)> = effect_props(row, props, [], true)?
+            effect_target(d, e, id)?
+            all_supported(effs, id)?
+            let at: u64 = std.num.min(jget_u64(params, "position") ?? effs.len(), effs.len())
+            let x = Eff { id: "", op: op, visible: jflag(params, "visible", true), attrs: attrs, defined: false, changed: true }
+            let all: Vec<Eff> = []
+            for i in 0..effs.len() {
+                if i == at { all.push(x.clone()) }
+                all.push(effs[i].clone())
+            }
+            if at == effs.len() { all.push(x.clone()) }
+            no_corners_on_group(d, e, id, all)?
+            enough_subpaths(d, e, id, all[0])?
+            let ids: Vec<str> = b.settle(id, all, deadline_ns)?
+            .Ok(effect_answer(id, ids[at], .Some(at)))
+        },
+        "inkscape.effect.set" => {
+            let at: u64 = effect_at(effs, params, id)?
+            effect_target(d, e, id)?
+            all_supported(effs, id)?
+            let x: Eff = effs[at].clone()
+            let attrs: Vec<(str, str)> = effect_props(effect_row(x.op) ?? jempty(), props, x.attrs, false)?
+            // New corner values are for every corner.
+            for k in ["radius", "mode", "chamfer_steps"] { if x.op == "fillet_chamfer" && jhas(props, k) { attrs = without(attrs, SATELLITES) } }
+            let visible: bool = jflag(params, "visible", x.visible)
+            effs[at] = Eff { attrs: attrs, visible: visible, changed: jhas(params, "visible") || jkeys(props).len() > 0, ..x }
+            no_corners_on_group(d, e, id, effs)?
+            let ids: Vec<str> = b.settle(id, effs, deadline_ns)?
+            .Ok(effect_answer(id, ids[at], .None))
+        },
+        "inkscape.effect.delete" => {
+            let at: u64 = effect_at(effs, params, id)?
+            let left: Vec<Eff> = []
+            for i in 0..effs.len() { if i != at { left.push(effs[i].clone()) } }
+            if left.len() > 0 {
+                effect_target(d, e, id)?
+                all_supported(left, id)?
+            }
+            b.settle(id, left, deadline_ns)?
+            .Ok(effect_answer(id, effs[at].id, .None))
+        },
+        "inkscape.effect.flatten" => {
+            if effs.len() == 0 { return .Err(e_state("'${id}' has no path effects").hint("inkscape.effect.stack shows the effects of an object.")) }
+            let shapes: Vec<u64> = []
+            shapes_of(d, e, mut shapes)
+            let edits: Vec<svgdom.Edit> = []
+            let on: Vec<str> = []
+            for n in names_in(d, e, svgdom.INKSCAPE_NS) { if svgdom.local_part(n) == "path-effect" { on.push(n.clone()) } }
+            for s in shapes {
+                if s != e && effect_refs(d, s).len() > 0 { continue }
+                let r: Retag = flattened(d, s, shape_kind(d, s))
+                if s == e { for n in on { r.drop.push(n.clone()) } }
+                retag(b.text, d, s, r, mut edits)
+            }
+            if !shapes.contains(e) { retag(b.text, d, e, Retag { name: "", drop: on, set: [] }, mut edits) }
+            let gone: Vec<str> = []
+            for x in effs { gone.push(x.id.clone()) }
+            b.commit_text(drop_unused(svgdom.apply_edits(b.text, edits), gone)?, false)?
+            let o = std.json.object()
+            o.push("id", jstr(id))
+            o.push("flattened", jstrs(gone))
+            .Ok(o.finish())
+        },
+        _ => .Err(e_unsupported("${cmd} is not implemented by the Inkscape backend")),
+    }
+}
+
+/// Inkscape leaves a single line as it is without a word.
+priv fn enough_subpaths(d: svgdom.Dom, e: u64, id: str, first: Eff) -> Result<(), SumiError> {
+    let kind: str = shape_kind(d, e)
+    if first.op != "interpolate" || kind == "g" { return .Ok(()) }
+    let own: str = if kind == "path" { ascii_lower(svgdom.attr_ns(d, e, svgdom.INKSCAPE_NS, "original-d") ?? svgdom.attr(d, e, "d") ?? "") } else { "" }
+    if std.text.split(own, "m").len() > 2 { return .Ok(()) }
+    .Err(e_validation("interpolate draws steps between two subpaths, and '${id}' has one").hint("Join two paths first with inkscape.path.boolean {\"op\": \"combine\"}."))
+}
+
+priv fn no_corners_on_group(d: svgdom.Dom, e: u64, id: str, effs: Vec<Eff>) -> Result<(), SumiError> {
+    if shape_kind(d, e) == "g" {
+        for x in effs { if x.op == "fillet_chamfer" { return .Err(e_validation("fillet_chamfer works on a shape, and '${id}' is a group").hint("Add it to each object in the group.")) } }
+    }
+    .Ok(())
+}

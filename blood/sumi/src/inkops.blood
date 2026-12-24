@@ -373,7 +373,8 @@ priv fn Inkscape.action_list(mut b: Inkscape, params: std.json.Value) -> Result<
 
 pub fn Inkscape.call(mut b: Inkscape, mut _g: GuardState, cmd: str, params: std.json.Value, deadline_ns: Option<u64>) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
     if !cmd.starts_with("inkscape.") { return .Err(e_unsupported("${cmd} is not an Inkscape command")) }
-    if !b.has_doc && cmd != "inkscape.action.list" && cmd != "inkscape.font.list" { return .Err(e_state("no document is open")) }
+    if !b.has_doc && cmd != "inkscape.action.list" && cmd != "inkscape.font.list" && cmd != "inkscape.effect.list" { return .Err(e_state("no document is open")) }
+    if cmd.starts_with("inkscape.effect.") { return b.effect_call(cmd, params, deadline_ns) }
     match cmd {
         "inkscape.action.list" => b.action_list(params),
         "inkscape.font.list" => b.font_list(params),

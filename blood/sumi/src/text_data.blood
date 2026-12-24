@@ -33,7 +33,7 @@ exact parameters and results; this guide gives the model and the traps.
   `sumi session.watch --all` lets a person or program follow along (one JSON line per change) without disturbing the work.
   A call's change is written to the history just after its answer: read at once, it may not be there yet.
 - Catalogue lookups (`gimp.filter.list/describe`, `gimp.font.list`, `gimp.brush.list`, `gimp.pdb.search/describe`,
-  `inkscape.action.list`, `inkscape.font.list`) work without a document; other backend commands need one
+  `inkscape.action.list`, `inkscape.font.list`, `inkscape.effect.list`) work without a document; other backend commands need one
   (`session.new`/`session.open`). A session that only answered lookups ends by itself after a minute.
 - The daemon starts on the first command. `session.open` / `session.new` start the right host
   (backend from the file extension, or `backend`) and **replace** the document, clearing snapshots and undo.
@@ -205,6 +205,10 @@ EOF
   simplify only curved shapes.
 - Geometry commands make Inkscape rewrite the whole file (formatting, attribute order, added `sodipodi`
   metadata). Do ordinary edits in the DOM and keep geometry commands to the end of a round.
+- Path effects: `inkscape.effect.add {id, op, props}` rounds corners, offsets, roughens, tapers, bends, mirrors, repeats and more,
+  and keeps the original. `list` gives the effects and their parameters, `stack {id}` those on an object, `set` and `delete`
+  take `effect` (its id or position), `flatten {id}` keeps the result as a plain path. The object's `d` is computed: an edit
+  of it is lost at the next `inkscape.effect.*` call on that object, so edit `inkscape:original-d` or flatten first.
 - `inkscape.query {selector}` assigns ids to the elements it matches, so it changes the document (a round that
   only queries by `ids` records no undo step).
 - Elements may nest 500 deep; deeper documents are refused.
@@ -638,6 +642,118 @@ request("ui/initialize", {
 </body></html>
 "###
 
+/// The path effects `inkscape.effect.list` gives, and those it refuses.
+pub const EFFECTS_JSON: str = r###"{"effects":[
+{"op":"fillet_chamfer","summary":"Round or cut off corners","version":"1","params":[
+  {"name":"radius","type":"number","default":0,"min":0,"max":1000000,"description":"Size of each corner; a percentage when flexible"},
+  {"name":"mode","type":"choice","default":"F","values":["F","IF","C","IC"],"description":"F round, IF round inwards, C cut off, IC cut inwards"},
+  {"name":"chamfer_steps","type":"integer","default":1,"min":1,"max":100,"description":"Segments of a cut corner (modes C and IC)"},
+  {"name":"method","type":"choice","default":"auto","values":["auto","arc","bezier"],"description":"How round corners are drawn"},
+  {"name":"flexible","type":"boolean","default":false,"description":"Measure radius in percent of the segment"}],"note":"Not on a group: add it to each object."},
+{"op":"offset","summary":"Grow or shrink the outline","version":"1.2","params":[
+  {"name":"offset","type":"number","default":0,"min":-1000000,"max":1000000,"description":"Distance outwards, in unit; negative shrinks"},
+  {"name":"unit","type":"choice","default":"px","values":["px","mm","cm","in","pt","pc"],"description":"Unit of offset"},
+  {"name":"linejoin_type","type":"choice","default":"miter","values":["bevel","round","miter","miter-clip","extrp_arc","extrp_arc1","extrp_arc2","extrp_arc3"],"description":"Shape of the corners"},
+  {"name":"miter_limit","type":"number","default":4,"min":0,"max":1000000,"description":"Longest miter, as a multiple of offset"},
+  {"name":"attempt_force_join","type":"boolean","default":false,"description":"Draw the join also past miter_limit"}]},
+{"op":"roughen","summary":"Add nodes and shift them at random","version":"1.2","params":[
+  {"name":"method","type":"choice","default":"size","values":["size","segments"],"description":"Split by max_segment_size or into segments"},
+  {"name":"max_segment_size","type":"number","default":10,"min":0.5,"max":1000000,"description":"Longest segment (method size)"},
+  {"name":"segments","type":"integer","default":2,"min":1,"max":100,"description":"Parts per segment (method segments)"},
+  {"name":"displace_x","type":"random","default":10,"min":0,"max":1000000,"description":"Most a node moves sideways"},
+  {"name":"displace_y","type":"random","default":10,"min":0,"max":1000000,"description":"Most a node moves up or down"},
+  {"name":"global_randomize","type":"random","default":1,"min":0,"max":1000000,"description":"Factor on both"},
+  {"name":"handles","type":"choice","default":"along","values":["along","rand","retract","smooth"],"description":"What the curve handles do"},
+  {"name":"shift_nodes","type":"boolean","default":true,"description":"Move the nodes too, not only handles"},
+  {"name":"fixed_displacement","type":"boolean","default":false,"description":"Move each node by a fixed third of the segment"}]},
+{"op":"taper_stroke","summary":"An outline of the stroke that tapers at its ends","version":"1.2","params":[
+  {"name":"stroke_width","type":"number","required":true,"description":"Width of the stroke","min":0.001,"max":1000000},
+  {"name":"attach_start","type":"number","default":0.2,"min":0,"max":1000000,"description":"Where the start taper ends: segment.fraction"},
+  {"name":"end_offset","type":"number","default":0.2,"min":0,"max":1000000,"description":"The same from the end"},
+  {"name":"start_smoothing","type":"number","default":0.5,"min":0,"max":1,"description":"Roundness of the start taper"},
+  {"name":"end_smoothing","type":"number","default":0.5,"min":0,"max":1,"description":"Roundness of the end taper"},
+  {"name":"jointype","type":"choice","default":"extrapolated","values":["bevel","round","miter","extrapolated"],"description":"Corners"},
+  {"name":"start_shape","type":"choice","default":"center","values":["center","left","right"],"description":"Side the start tapers to"},
+  {"name":"end_shape","type":"choice","default":"center","values":["center","left","right"],"description":"Side the end tapers to"},
+  {"name":"miter_limit","type":"number","default":100,"min":0,"max":1000000,"description":"Longest miter"}],"note":"Draws an outline: give the object the stroke's colour as fill and stroke none."},
+{"op":"powerstroke","summary":"An outline of a stroke of varying width","version":"1.3","params":[
+  {"name":"offset_points","type":"widths","required":true,"description":"[[position, half width], ...]; position is node index plus fraction, 0.5 is halfway along the first segment"},
+  {"name":"interpolator_type","type":"choice","default":"CentripetalCatmullRom","values":["CubicBezierSmooth","Linear","CubicBezierFit","CubicBezierJohan","SpiroInterpolator","CentripetalCatmullRom"],"description":"How width changes between points"},
+  {"name":"interpolator_beta","type":"number","default":0.2,"min":0,"max":1,"description":"Smoothness (CubicBezierJohan)"},
+  {"name":"scale_width","type":"number","default":1,"min":0,"max":100,"description":"Factor on all widths"},
+  {"name":"start_linecap_type","type":"choice","default":"zerowidth","values":["butt","square","round","peak","zerowidth"],"description":"Start of the stroke"},
+  {"name":"end_linecap_type","type":"choice","default":"zerowidth","values":["butt","square","round","peak","zerowidth"],"description":"End of the stroke"},
+  {"name":"linejoin_type","type":"choice","default":"round","values":["bevel","round","extrapolated","extrp_arc","miter","spiro"],"description":"Corners"},
+  {"name":"miter_limit","type":"number","default":4,"min":0,"max":1000000,"description":"Longest miter"},
+  {"name":"sort_points","type":"boolean","default":true,"description":"Sort points by position"}],"note":"Draws an outline: give the object the stroke's colour as fill and stroke none."},
+{"op":"skeletal","summary":"Repeat or stretch a pattern along the path","version":"1","params":[
+  {"name":"pattern","type":"path","required":true,"description":"Path data of the pattern, drawn along the x axis"},
+  {"name":"copytype","type":"choice","default":"single_stretched","values":["single","single_stretched","repeated","repeated_stretched"],"description":"How many copies, and whether they stretch to fit"},
+  {"name":"prop_scale","type":"number","default":1,"min":-1000,"max":1000,"description":"Width of the pattern"},
+  {"name":"scale_y_rel","type":"boolean","default":false,"description":"Scale the width with the length"},
+  {"name":"spacing","type":"number","default":0,"min":-1000000,"max":1000000,"description":"Space between copies"},
+  {"name":"normal_offset","type":"number","default":0,"min":-1000000,"max":1000000,"description":"Shift away from the path"},
+  {"name":"tang_offset","type":"number","default":0,"min":-1000000,"max":1000000,"description":"Shift along the path"},
+  {"name":"prop_units","type":"boolean","default":false,"description":"Offsets and spacing are fractions of the pattern size"},
+  {"name":"vertical_pattern","type":"boolean","default":false,"description":"The pattern runs along the y axis"}]},
+{"op":"bend_path","summary":"Bend the object along a curve","version":"1","params":[
+  {"name":"bendpath","type":"path","required":true,"description":"Path data of the curve the object follows"},
+  {"name":"prop_scale","type":"number","default":1,"min":-1000,"max":1000,"description":"Width of the result"},
+  {"name":"scale_y_rel","type":"boolean","default":false,"description":"Scale the width with the length"},
+  {"name":"vertical","type":"boolean","default":false,"description":"The object runs along the y axis"}]},
+{"op":"mirror_symmetry","summary":"Add a mirrored copy","version":"1.2","params":[
+  {"name":"mode","type":"choice","default":"free","values":["free","vertical","horizontal"],"description":"free: across the line start_point to end_point; vertical, horizontal: across that line through the middle of the page"},
+  {"name":"start_point","type":"point","when":["mode","free"],"description":"A point on the mirror line"},
+  {"name":"end_point","type":"point","when":["mode","free"],"description":"Another point on it"},
+  {"name":"discard_orig_path","type":"boolean","default":false,"description":"Keep only the mirrored copy"},
+  {"name":"fuse_paths","type":"boolean","default":false,"description":"Join the copy with the original at the line"},
+  {"name":"oposite_fuse","type":"boolean","default":false,"description":"With fuse_paths, keep the other side"}]},
+{"op":"copy_rotate","summary":"Copies turned around a point","version":"1.2","params":[
+  {"name":"origin","type":"point","required":true,"description":"The centre of rotation"},
+  {"name":"num_copies","type":"integer","default":6,"min":1,"max":500,"description":"Copies, with the original"},
+  {"name":"copies_to_360","type":"boolean","default":true,"description":"Spread the copies over a full turn"},
+  {"name":"rotation_angle","type":"number","default":60,"min":-360,"max":360,"description":"Degrees between copies when copies_to_360 is false"},
+  {"name":"starting_angle","type":"number","default":0,"min":-360,"max":360,"description":"Degrees the first copy is turned"},
+  {"name":"mirror_copies","type":"boolean","default":false,"description":"Mirror every other copy (method kaleidoskope or fuse_paths)"},
+  {"name":"method","type":"choice","default":"normal","values":["normal","kaleidoskope","fuse_paths"],"description":"Whole copies, slices, or slices joined"},
+  {"name":"gap","type":"number","default":-0.01,"min":-1000000,"max":1000000,"description":"Space between slices"}]},
+{"op":"dashed_stroke","summary":"Cut the path into dashes that fit its corners","version":"1","params":[
+  {"name":"numberdashes","type":"integer","default":3,"min":2,"max":1000,"description":"Dashes per segment"},
+  {"name":"holefactor","type":"number","default":0,"min":-0.99999,"max":0.99999,"description":"Length of the gaps: -1 none to 1 all"},
+  {"name":"splitsegments","type":"boolean","default":true,"description":"Count dashes per segment, not per path"},
+  {"name":"halfextreme","type":"boolean","default":true,"description":"Half dashes at the ends"},
+  {"name":"unifysegment","type":"boolean","default":true,"description":"Same dash length in all segments"}]},
+{"op":"interpolate","summary":"Steps between the first two subpaths","version":"1","params":[
+  {"name":"trajectory","type":"path","required":true,"description":"Path data the steps follow"},
+  {"name":"steps","type":"integer","default":5,"min":2,"max":500,"description":"Paths, with the first and last"},
+  {"name":"equidistant_spacing","type":"boolean","default":true,"description":"Even spacing along the trajectory"}],"note":"The path needs two subpaths."},
+{"op":"transform_2pts","summary":"Move, turn and scale so that two nodes land on two points","version":"1","params":[
+  {"name":"start","type":"point","required":true,"description":"Where first_knot lands"},
+  {"name":"end","type":"point","required":true,"description":"Where last_knot lands"},
+  {"name":"first_knot","type":"integer","default":1,"min":1,"max":1000000,"description":"Node number, from 1"},
+  {"name":"last_knot","type":"integer","default":2,"min":1,"max":1000000,"description":"Node number, from 1"},
+  {"name":"elastic","type":"boolean","default":false,"description":"Stretch only along the line"},
+  {"name":"stretch","type":"number","default":1,"min":0,"max":999,"description":"Factor across the line"},
+  {"name":"offset","type":"number","default":0,"min":-1000000,"max":1000000,"description":"Shift across the line"},
+  {"name":"flip_horizontal","type":"boolean","default":false,"description":"Mirror along"},
+  {"name":"flip_vertical","type":"boolean","default":false,"description":"Mirror across"},
+  {"name":"from_original_width","type":"boolean","default":false,"description":"Use the left and right middle of the box as nodes"}]},
+{"op":"construct_grid","summary":"A grid from the first three nodes","version":"1","params":[
+  {"name":"nr_x","type":"integer","default":5,"min":1,"max":200,"description":"Cells along the first side"},
+  {"name":"nr_y","type":"integer","default":5,"min":1,"max":200,"description":"Cells along the second side"}],"note":"The path needs three nodes."},
+{"op":"vonkoch","summary":"A fractal: copies placed as the generator segments lie on the reference","version":"1","params":[
+  {"name":"ref_path","type":"path","required":true,"description":"Path data of the reference segment"},
+  {"name":"generator","type":"path","required":true,"description":"Path data with one segment per copy"},
+  {"name":"nbgenerations","type":"integer","default":1,"min":0,"max":6,"description":"Generations"},
+  {"name":"similar_only","type":"boolean","default":false,"description":"Only turn and scale evenly"},
+  {"name":"drawall","type":"boolean","default":true,"description":"Draw all generations, not only the last"}]},
+{"op":"spiro","summary":"Smooth the path with Euler spirals","version":"1","params":[]}],
+"refused":[
+{"op":"bspline","reason":"none of its parameters changes the result without a window; use spiro, or draw the curve"},
+{"op":"simplify","reason":"it hangs Inkscape on some paths; use inkscape.path.simplify"},
+{"op":"measure_segments","reason":"it adds labels and lines to the document instead of changing the object; draw them with svg.el"}]}
+"###
+
 /// Command names in the order they are registered: session, gimp, inkscape, local.
 pub const REGISTRATION_ORDER: str = r###"session.new
 session.open
@@ -728,6 +844,12 @@ inkscape.path.stroke_to_path
 inkscape.object.to_path
 inkscape.object.align
 inkscape.object.distribute
+inkscape.effect.list
+inkscape.effect.stack
+inkscape.effect.add
+inkscape.effect.set
+inkscape.effect.delete
+inkscape.effect.flatten
 inkscape.trace
 inkscape.action.run
 inkscape.action.list

@@ -1,0 +1,4 @@
+{
+ "#why": "docs/extensions.md: the ext commands and the guide topic Extensions are new",
+ ".result.text": "snapshot.undo          Step back over committed rounds\nsnapshot.list          List named snapshots and the undo history depth\next.run                Run one operation of an installed extension as a round\nsession.new            Replace the session's document with a new empty one\nsession.open           Replace the session's document with a file\nsnapshot.restore       Make a named snapshot the current document\nsnapshot.save          Keep the current document state under a name\n"
+}

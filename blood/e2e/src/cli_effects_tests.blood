@@ -1,0 +1,231 @@
+namespace e2e
+
+// Live path effects (inkscape.effect.*): what they do to each kind of shape, and what must carry them.
+
+priv const X: str = "x"
+
+/// Adds to every script: `add`, `html` (an element without its xmlns), `fails` (what a call was refused with).
+priv const FX: str = "const add = (id, op, props, more) => inkscape.effect.add({id, op, props, ...more}).effect; const html = id => svg.byId(id).outerHTML.replace(/ xmlns(:\\w+)?=\"[^\"]*\"/g, ''); const fails = f => { try { f(); return 'done' } catch (e) { return e.code + ' ' + e.message } }; const defs = () => doc.documentElement.outerHTML.split('path-effect id=').length - 1; "
+
+priv fn drawing(env: Env, s: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    env.ok(s, "session.new", "{\"backend\":\"inkscape\",\"width\":200,\"height\":200}")?
+    ()
+}
+
+priv fn fx(env: Env, code: str) -> std.json.Value needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    at(env.script_ok(X, "${FX}${code}", "")?, "result")
+}
+
+priv fn seen(env: Env, s: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    str_at(env.ok(s, "render.preview", "{\"max_size\": 200}")?, "path")
+}
+
+priv fn whole(env: Env, s: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    str_at(env.script_ok(s, "return doc.documentElement.outerHTML", "")?, "result")
+}
+
+@tag("e2e")
+test "effects_all_compute_and_give_the_original_back" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    drawing(env, X)?
+    let r = fx(env, r##"const P = {fillet_chamfer: {radius: 8}, offset: {offset: 5}, taper_stroke: {stroke_width: 6}, powerstroke: {offset_points: [[0.2, 2], [1, 5]]}, skeletal: {pattern: 'M 0,0 L 10,5 L 0,10 Z'}, bend_path: {bendpath: 'M 10,50 C 30,10 70,90 90,50'}, mirror_symmetry: {start_point: [50, 0], end_point: [50, 100]}, copy_rotate: {origin: [50, 50]}, interpolate: {trajectory: 'M 0,0 L 100,100'}, transform_2pts: {start: [20, 5], end: [90, 60]}, vonkoch: {ref_path: 'M 0,50 L 100,50', generator: 'M 0,50 L 33,40 M 66,50 L 100,50'}};
+const id = 'é 层;,x', bad = [];
+const list = inkscape.effect.list({}).effects;
+for (const e of list) {
+  const d = e.op == 'interpolate' ? 'M 0,20 L 40,20 M 0,80 L 40,90' : 'M 10,20 L 50,70 L 90,20 L 60,90 L 20,85';
+  svg.byId(id)?.remove(); svg.el('path', {id, d, style: 'fill:none;stroke:#000'});
+  const before = html(id), effect = add(id, e.op, P[e.op] || {}), s = inkscape.effect.stack({id}).effects;
+  if (svg.byId(id).getAttribute('d') == d || s.length != 1 || s[0].op != e.op || Object.keys(s[0].props).length != e.params.length) bad.push(e.op);
+  for (const [k, v] of Object.entries(P[e.op] || {})) if (JSON.stringify(s[0].props[k]) != JSON.stringify(v)) bad.push(e.op + '.' + k);
+  inkscape.effect.delete({id, effect}); if (html(id) != before || defs() != 0) bad.push(e.op + ' deleted: ' + html(id));
+}
+return {n: list.length, bad}"##)?
+    check(u64_at(r, "n") == 15 && items_at(r, "bad").len() == 0, r.encode())
+} }
+
+@tag("e2e")
+test "effects_delete_gives_back_rects_ellipses_groups_and_stars" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    drawing(env, X)?
+    fx(env, r##"svg.el('rect', {id: 'r', x: 10, y: 20, width: 50, height: 40, rx: 5, fill: '#c00'}).appendChild(svg.el('title', {})); svg.el('ellipse', {id: 'e', cx: 140, cy: 50, rx: 30, ry: 20, fill: '#0a0'}); svg.el('circle', {id: 'c', cx: 50, cy: 130, r: 25, fill: '#00c'});
+const g = svg.el('g', {id: 'g', transform: 'translate(90,90)'}); g.append(svg.el('path', {id: 'gp', d: 'M 10,10 L 50,10 L 50,40 Z'}), svg.el('rect', {id: 'gr', x: 60, y: 60, width: 20, height: 15}));
+const s = svg.el('path', {id: 's', d: 'M 0,0'}); for (const [k, v] of Object.entries({type: 'star', sides: 5, cx: 30, cy: 80, r1: 14, r2: 7, arg1: 0, arg2: 0.6})) s.setAttributeNS('http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd', 'sodipodi:' + k, String(v));
+add('s', 'offset', {offset: 1}); inkscape.effect.delete({id: 's', effect: 0});"##)?
+    let before: str = seen(env, X)?
+    let r = fx(env, r##"const was = {}, out = {}; const all = ['r', 'e', 'c', 'g', 's'];
+const as = e => [e.tagName, ...[...e.attributes].map(a => a.name + '=' + a.value).sort(), ...[...e.children].map(as)].join(' ');
+for (const id of all) { was[id] = as(svg.byId(id)); add(id, 'offset', {offset: 4}); }
+out.tags = all.map(id => svg.byId(id).tagName).join(); out.defs = defs();
+for (const id of all) { inkscape.effect.delete({id, effect: 0}); if (as(svg.byId(id)) != was[id]) out[id] = as(svg.byId(id)) + ' was ' + was[id]; }
+out.left = defs(); return out"##)?
+    check(je(r, "", "{\"tags\":\"path,path,path,g,path\",\"defs\":5,\"left\":0}"), r.encode())
+    check(compare(before, seen(env, X)?)?.rmse == 0.0, "the picture changed")
+} }
+
+@tag("e2e")
+test "effects_stack_share_and_flatten" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    drawing(env, X)?
+    let r = fx(env, r##"const D = 'M 10,20 L 90,20 L 90,80 L 10,80 Z', d = id => svg.byId(id).getAttribute('d'), o = {};
+svg.el('path', {id: 'a', d: D}); const first = add('a', 'offset', {offset: 5}), one = d('a');
+add('a', 'fillet_chamfer', {radius: 8}, {position: 0}); o.order = inkscape.effect.stack({id: 'a'}).effects.map(e => e.op).join();
+inkscape.effect.set({id: 'a', effect: 0, visible: false}); o.hidden = d('a') == one; inkscape.effect.delete({id: 'a', effect: 0}); o.back = d('a') == one;
+const b = svg.byId('a').cloneNode(true); b.id = 'b'; svg.root.appendChild(b);
+const own = inkscape.effect.set({id: 'b', effect: first, props: {offset: 12}}).effect; o.own = own != first && d('a') == one && d('b') != one && inkscape.effect.stack({id: 'a'}).effects[0].props.offset == 5;
+const c = svg.byId('a').cloneNode(true); c.id = 'c'; svg.root.appendChild(c);
+inkscape.effect.delete({id: 'a', effect: first}); o.kept = d('a') == D && defs() == 2 && d('c') == one;
+inkscape.effect.flatten({id: 'c'}); o.flat = d('c') == one && !/path-effect|original-d/.test(html('c')) && defs() == 1;
+svg.el('rect', {id: 'r', x: 1, y: 2, width: 30, height: 20}); add('r', 'roughen'); const rd = d('r'); inkscape.effect.flatten({id: 'r'}); o.rect = html('r') == `<path d="${rd}" id="r" />` || html('r');
+return o"##)?
+    check(je(r, "", "{\"order\":\"fillet_chamfer,offset\",\"hidden\":true,\"back\":true,\"own\":true,\"kept\":true,\"flat\":true,\"rect\":true}"), r.encode())
+} }
+
+@tag("e2e")
+test "effects_that_cannot_work_are_refused" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    drawing(env, X)?
+    let r = fx(env, r##"svg.el('polygon', {id: 'p', points: '10,20 90,20 50,80'}); svg.el('text', {id: 't', x: 9, y: 90}).textContent = 'Hé'; svg.el('path', {id: 'a', d: 'M 0,0 L 50,20'}); svg.el('path', {id: 'k', d: 'M 0,0 L 50,20', style: 'clip-path:url(#z)'}); svg.el('g', {id: 'g'}).appendChild(svg.el('path', {id: 'in', d: 'M 0,0 L 9,9 L 0,9'}));
+const o = {}, before = doc.documentElement.outerHTML, no = (n, f) => { o[n] = fails(f) };
+no('polygon', () => add('p', 'offset')); no('text', () => add('t', 'offset')); no('clip', () => add('k', 'offset')); no('value', () => add('a', 'offset', {offset: 'x'})); no('simplify', () => add('a', 'simplify')); no('measure', () => add('a', 'measure_segments')); no('bspline', () => add('a', 'bspline')); no('other', () => add('a', 'ruler')); no('one', () => add('a', 'interpolate', {trajectory: 'M 0,0 L 5,5'})); no('corners', () => add('g', 'fillet_chamfer')); no('none', () => inkscape.effect.flatten({id: 'a'})); no('missing', () => inkscape.effect.set({id: 'a', effect: 3})); no('dash', () => add('a', 'dashed_stroke'));
+o.same = doc.documentElement.outerHTML == before;
+add('g', 'offset', {offset: 2}); no('inside', () => add('in', 'offset'));
+o.converted = ['p', 't'].map(id => { inkscape.object.to_path({ids: [id]}); return add(id, 'offset', {offset: 2}).length > 0 }).join(); return o"##)?
+    for c in [("polygon", "VALIDATION_ERROR 'p' is a <polygon>"), ("text", "VALIDATION_ERROR 't' is a <text>"), ("clip", "VALIDATION_ERROR 'k' is a <path> with a clip-path"), ("value", "VALIDATION_ERROR offset: offset must be a number from -1000000 to 1000000"),
+        ("simplify", "UNSUPPORTED the effect simplify is not supported: it hangs"), ("measure", "UNSUPPORTED the effect measure_segments is not supported: it adds"), ("bspline", "UNSUPPORTED the effect bspline"), ("other", "UNSUPPORTED the effect 'ruler'"),
+        ("one", "VALIDATION_ERROR interpolate"), ("corners", "VALIDATION_ERROR fillet_chamfer works on a shape"), ("none", "INVALID_STATE"), ("missing", "NOT_FOUND"), ("dash", "HOST_ERROR Inkscape could not compute dashed_stroke"), ("inside", "INVALID_STATE 'in' is in the group 'g'"), ("converted", "true,true")] {
+        check(str_at(r, c.0).starts_with(c.1), "${c.0}: ${str_at(r, c.0)}")
+    }
+    check(bool_at(r, "same"), "a refusal changed the document")
+    // This pattern keeps Inkscape busy for good.
+    let was: str = whole(env, X)?
+    let o: Out = env.script(X, "${FX}add('a', 'skeletal', {pattern: 'M 0,0 L 0.0001,0 L 0,0.0001', copytype: 'repeated'})", "")?
+    check(o.err_code()? == "HOST_CRASHED" && o.stdout.contains("did not finish skeletal within 20 s") && str_at(o.err()?, "details/effect") == "skeletal", o.stdout)
+    check(whole(env, X)? == was, "the round was not undone")
+    check(fx(env, "return add('a', 'offset', {offset: 3})")?.is_str(), "sumi goes on")
+} }
+
+/// Two of the effects sumi has and one it has not.
+priv const TWO: str = "svg.el('path', {id: 'é 层', d: 'M 30,40 L 120,40 L 120,110 Z', fill: '#c04020'}); add('é 层', 'fillet_chamfer', {radius: 9}); add('é 层', 'copy_rotate', {origin: [100, 100], num_copies: 3}); svg.el('rect', {id: 'r', x: 140, y: 20, width: 40, height: 30}); add('r', 'roughen', {displace_x: 4}); "
+
+@tag("e2e")
+test "effects_survive_rollback_undo_snapshots_files_and_a_crash" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    drawing(env, X)?
+    fx(env, TWO)?
+    let was: str = whole(env, X)?
+    let shown: str = seen(env, X)?
+    let change: str = "inkscape.effect.set({id: 'é 层', effect: 1, props: {num_copies: 5}}); inkscape.effect.delete({id: 'r', effect: 0}); "
+    let failed: Out = env.script(X, "${FX}${change}throw new Error('no')", "")?
+    check(failed.code == 1 && bool_at(failed.err()?, "details/rolled_back") && whole(env, X)? == was, failed.stdout)
+    env.ok(X, "snapshot.save", "{\"name\": \"effects\"}")?
+    fx(env, change)?
+    let changed: str = whole(env, X)?
+    let after: str = seen(env, X)?
+    check(changed != was && compare(shown, after)?.rmse > 0.0, "the change shows")
+    env.ok(X, "snapshot.undo", "{}")?
+    check(whole(env, X)? == was && compare(shown, seen(env, X)?)?.rmse == 0.0, "after undo")
+    fx(env, "inkscape.effect.flatten({id: 'é 层'}); return 1")?
+    env.ok(X, "snapshot.restore", "{\"name\": \"effects\"}")?
+    check(whole(env, X)? == was, "after the restore")
+
+    let file: str = env.path("Effekte é 层.svg")
+    env.ok(X, "session.save", "{\"path\": ${q(file)}}")?
+    env.ok("y", "session.open", "{\"path\": ${q(file)}}")?
+    check(compare(shown, seen(env, "y")?)?.rmse == 0.0, "reopened")
+    env.script_ok("y", "${FX}${change}return 1", "")?
+    check(compare(after, seen(env, "y")?)?.rmse == 0.0, "changed after reopening")
+    sleep_ms(3000)
+    kill9(host_pid(env, "y")?)?
+    let _o: Out = env.cmd("y", "render.preview", "{\"max_size\": 200}")?
+    check(compare(after, seen(env, "y")?)?.rmse == 0.0, "after the crash")
+    env.script_ok("y", "${FX}inkscape.effect.set({id: 'é 层', effect: 1, props: {num_copies: 3}}); inkscape.effect.delete({id: 'é 层', effect: 1}); return inkscape.effect.delete({id: 'é 层', effect: 0})", "")?
+    check(whole(env, "y")?.contains("d=\"M 30,40 L 120,40 L 120,110 Z\""), whole(env, "y")?)
+} }
+
+@tag("e2e")
+test "effects_export_what_they_draw" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    drawing(env, X)?
+    fx(env, TWO)?
+    let clean: str = env.path("clean é.svg")
+    let c = env.ok(X, "doc.export", "{\"path\": ${q(clean)}, \"format\": \"svg\", \"clean\": true}")?
+    check(!c.encode().contains("redrawn_shape"), c.encode())
+    let t: str = read_file(clean)
+    check(!t.contains("inkscape") && !t.contains("sodipodi") && !t.contains("path-effect"), t)
+    env.ok(X, "doc.export", "{\"path\": ${q(env.path("live.png"))}, \"width\": 400}")?
+    // The same shapes as plain paths, in a document of their own.
+    let ds = fx(env, "return ['é 层', 'r'].map(id => svg.byId(id).getAttribute('d'))")?
+    drawing(env, "plain")?
+    env.cmd("plain", "script.run", "{\"code\": \"params.d.forEach((d, i) => svg.el('path', {d, fill: ['#c04020', '#000'][i]})); return 1\", \"params\": {\"d\": ${ds.encode()}}}")?
+    env.ok("plain", "doc.export", "{\"path\": ${q(env.path("plain.png"))}, \"width\": 400}")?
+    check(compare(env.path("live.png"), env.path("plain.png"))?.rmse == 0.0, "the PNG differs from the new d")
+    // Clean files round, so the one of the plain shapes is what to compare with.
+    let flat: str = env.path("plain clean.svg")
+    env.ok("plain", "doc.export", "{\"path\": ${q(flat)}, \"format\": \"svg\", \"clean\": true}")?
+    for f in [("again", clean, "clean.png"), ("flat", flat, "flat.png")] {
+        env.ok(f.0, "session.open", "{\"path\": ${q(f.1)}}")?
+        env.ok(f.0, "doc.export", "{\"path\": ${q(env.path(f.2))}, \"width\": 400}")?
+    }
+    check(compare(env.path("clean.png"), env.path("flat.png"))?.rmse == 0.0, "the clean file differs: ${t}")
+} }
+
+@tag("e2e")
+test "effects_and_a_d_edited_by_hand" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    drawing(env, X)?
+    let r = fx(env, r##"const D = 'M 10,20 L 90,20 L 90,80 Z', H = 'M 100,100 L 150,100 L 150,150 Z', o = {}, d = () => svg.byId('a').getAttribute('d');
+svg.el('path', {id: 'a', d: D}); add('a', 'offset', {offset: 5}); const made = d();
+svg.byId('a').setAttribute('d', H); o.box = Math.round(inkscape.query({ids: ['a']}).items[0].bbox_px?.x ?? -1); o.kept = d() == H;
+inkscape.effect.set({id: 'a', effect: 0}); o.computed = d() == made;
+svg.byId('a').setAttribute('inkscape:original-d', H); inkscape.effect.set({id: 'a', effect: 0}); o.original = d() != made && d().includes('155');
+svg.byId('a').setAttribute('d', H); inkscape.effect.flatten({id: 'a'}); o.flat = d() == H; return o"##)?
+    check(bool_at(r, "kept") && bool_at(r, "computed") && bool_at(r, "original") && bool_at(r, "flat"), r.encode())
+} }
+
+@tag("e2e")
+test "effects_sumi_does_not_know_stay_as_they_are" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let file: str = env.path("fremd é.svg")
+    let body: str = r##"<path id="ü" d="M 1,1 L 9,9" inkscape:original-d="M 0,0 L 10,10" inkscape:path-effect="#lpe-é"/>"##
+    let def: str = r##"<inkscape:path-effect effect="ruler" id="lpe-é" is_visible="true" mark_length="14"/>"##
+    write_file(file, "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"200\"><defs>${def}</defs>${body}<path id=\"a\" d=\"M 10,20 L 90,20 L 90,80 Z\"/></svg>")?
+    env.ok(X, "session.open", "{\"path\": ${q(file)}}")?
+    let s = env.ok(X, "inkscape.effect.stack", "{\"id\": \"ü\"}")?
+    check(je(s, "effects", "[{\"effect\":\"lpe-é\",\"op\":\"ruler\",\"visible\":true,\"supported\":false,\"props\":{\"mark_length\":\"14\"}}]"), s.encode())
+    let r = fx(env, "const o = [fails(() => add('ü', 'offset')), fails(() => inkscape.effect.set({id: 'ü', effect: 0, visible: false}))]; add('a', 'offset', {offset: 5}); inkscape.effect.set({id: 'a', effect: 0, props: {offset: 6}}); return o")?
+    for x in items(r) { check(x.encode().starts_with("\"INVALID_STATE 'ü' also has the effect ruler"), r.encode()) }
+    env.ok(X, "session.save", "{\"path\": ${q(env.path("nach é.svg"))}}")?
+    let t: str = read_file(env.path("nach é.svg"))
+    check(t.contains(body) && t.contains(def), t)
+} }
+
+/// No locale and next to nothing else set: only where this test's sumi keeps its files.
+@tag("e2e")
+test "effects_work_in_a_stripped_environment" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let c: (Vec<str>, Vec<str>) = env.command([])?
+    let bare: Vec<str> = ["HOME=${env.work}"]
+    for kv in c.1 { if kv.starts_with("XDG_") && kv.contains("_HOME=") || kv.starts_with("SUMI_RUNTIME_DIR=") || kv.starts_with("SUMI_SESSION_BASE=") { bare.push(kv.clone()) } }
+    let last: str = ""
+    for x in [
+        ("session.new", "{\"backend\":\"inkscape\",\"width\":200,\"height\":200}"),
+        ("script.run", "{\"code\": ${q("${FX}${TWO}")}}"),
+        ("inkscape.effect.set", "{\"id\": \"é 层\", \"effect\": 0, \"props\": {\"radius\": 4}}"),
+        ("session.save", "{\"path\": ${q(env.path("ohne é.svg"))}}"),
+        ("inkscape.effect.stack", "{\"id\": \"é 层\"}"),
+    ] {
+        let o: std.sys.BytesOutput = run(c.0[0], ["--session", "b", x.0.clone(), "--json", x.1.clone()], env.work, .Some(bare.clone()), 60)?
+        last = text(o.stdout)
+        check(exit_code(o.status) == 0, "${x.0}: ${last} ${text(o.stderr)}")
+    }
+    check(last.contains("\"radius\":4") && last.contains("copy_rotate") && exists(env.path("ohne é.svg")), last)
+} }

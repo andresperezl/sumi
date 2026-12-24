@@ -142,6 +142,7 @@ All take element **ids** and need no selection. They run in Inkscape on the live
 | `inkscape.object.to_path {ids}` | shapes and text become `<path>` (text keeps an `aria-label`) |
 | `inkscape.object.align {ids, h, v, relative_to, as_group}` | `h` left/hcenter/right, `v` top/vcenter/bottom; `relative_to` selection, page, drawing, first, last, biggest, smallest |
 | `inkscape.object.distribute {ids, mode}` | at least 3 ids; `hgap`, `vgap`, `left`, `hcenter`, `right`, `top`, `vcenter`, `bottom` |
+| `inkscape.effect.add {id, op, props}` and `list`, `stack`, `set`, `delete`, `flatten` | live path effects that stay editable (see *Path effects*) |
 | `inkscape.trace {path, threshold, levels, ...}` | PNG/JPEG to filled paths with potrace (see *Raster ink to vector paths*); it adds elements rather than editing existing ones |
 | `inkscape.action.run {actions}` / `action.list {query}` | allowlisted Inkscape actions; file, export, window, dialog and quit actions are refused |
 
@@ -175,6 +176,39 @@ const merged = svg.byId(u.ids[0]);
 merged.setAttribute("fill", "#a22");
 inkscape.object.align({ids: [u.ids[0], "b3"], v: "vcenter"});
 return {union: u, boxes: inkscape.query({ids: [u.ids[0], "b3"]}).items};
+EOF
+```
+
+### Path effects
+
+`inkscape.effect.add` puts an effect on an object and keeps its original in the document, so you can change or delete the
+effect rounds later: rounded corners, offset, roughen, tapered and variable-width strokes, a pattern along a path, bend,
+mirror, rotated copies, dashes, interpolation, a transform by two points, a grid, fractals and spiro curves.
+
+- `list {query}` gives every effect with its parameters, ranges and defaults, and says which effects are refused and why.
+- `add {id, op, props, position}` returns the effect's id. `stack {id}` lists an object's effects in the order they are
+  applied, with all values. `set {id, effect, props, visible}` changes only what you give; `effect` is the id or the position.
+- `delete {id, effect}` gives the original shape back (a `<rect>` is a `<rect>` again). `flatten {id}` keeps the shape as it is
+  and drops the effects and the original.
+- **While it has an effect, the object is a `<path>` whose `d` is the result.** If you edit that `d`, the picture shows your
+  edit, but the next `inkscape.effect.*` call on the object computes it again from the original. To change the original, set
+  its `inkscape:original-d` (a rect's `x`, `width` ...) and call `set` with only `id` and `effect`. To keep a `d` you edited, `flatten`.
+- Works on paths, rects, circles, ellipses, stars, spirals and groups of them. Convert polygons, lines and text first with
+  `inkscape.object.to_path`. A clip-path or mask goes on a group around the object.
+- `taper_stroke` and `powerstroke` draw the stroke's outline: set `fill` to the stroke's colour and `stroke` to `none`.
+- If a copy of the object shares its effect, `set` gives the object you name its own and leaves the other as it is.
+- Values that keep Inkscape busy for more than 20 s end the round with `HOST_CRASHED`, which names the effect. The document
+  comes back, but not the undo history.
+- Unlike the other geometry commands these leave the rest of the file as you wrote it.
+
+```sh
+sumi --session ref-v script - --json '{"post":{"preview":{"max_size":512}}}' <<'EOF'
+svg.el("rect", {id: "plate", x: 20, y: 220, width: 90, height: 50, fill: "#264"});
+const corners = inkscape.effect.add({id: "plate", op: "fillet_chamfer", props: {radius: 12}}).effect;
+inkscape.effect.add({id: "plate", op: "roughen", props: {displace_x: 2, displace_y: 2}});
+inkscape.effect.set({id: "plate", effect: corners, props: {mode: "C"}});
+inkscape.effect.delete({id: "plate", effect: 1});
+return inkscape.effect.stack({id: "plate"}).effects;
 EOF
 ```
 

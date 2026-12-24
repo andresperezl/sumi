@@ -34,7 +34,7 @@ pub fn param_names(s: std.json.Value) -> Vec<str> { jkeys(jat(jat(s, "params"), 
 
 /// Catalogue lookups need no document; with no session named they go to their own.
 pub fn lookup_session(cmd: str) -> Option<str> {
-    let catalog: Vec<str> = ["gimp.filter.list", "gimp.filter.describe", "gimp.font.list", "gimp.brush.list", "gimp.pdb.search", "gimp.pdb.describe", "inkscape.action.list", "inkscape.font.list"]
+    let catalog: Vec<str> = ["gimp.filter.list", "gimp.filter.describe", "gimp.font.list", "gimp.brush.list", "gimp.pdb.search", "gimp.pdb.describe", "inkscape.action.list", "inkscape.font.list", "inkscape.effect.list"]
     if !catalog.contains(cmd) { return .None }
     let parts: Vec<str> = cmd.split(".")
     .Some("lookup-${parts[0]}")

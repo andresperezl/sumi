@@ -20,7 +20,7 @@ pub struct Cx {
     pub crash: Option<SumiError> = .None
 }
 
-pub const CATALOG: [str; 8] = ["gimp.filter.list", "gimp.filter.describe", "gimp.font.list", "gimp.brush.list", "gimp.pdb.search", "gimp.pdb.describe", "inkscape.action.list", "inkscape.font.list"]
+pub const CATALOG: [str; 9] = ["gimp.filter.list", "gimp.filter.describe", "gimp.font.list", "gimp.brush.list", "gimp.pdb.search", "gimp.pdb.describe", "inkscape.action.list", "inkscape.font.list", "inkscape.effect.list"]
 
 /// The commands that are a round of script.
 pub fn is_run(name: str) -> bool { name == "script.run" || name == "ext.run" }

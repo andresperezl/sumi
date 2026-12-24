@@ -144,7 +144,7 @@ sample, histogram · pdb: search, describe, run (allowlisted escape hatch).
 **Inkscape** (`inkscape.*`, only what needs Inkscape's geometry; plain editing is DOM work in
 script.run) — query (visual bboxes), text.measure, font.list, path.boolean (union/difference/intersection/exclusion/
 division/cut/combine), path.break_apart, path.simplify, path.stroke_to_path, object.to_path,
-object.align, object.distribute, trace (PNG/JPEG → filled paths with `potrace`, §10.1), action.run (allowlisted escape hatch), action.list.
+object.align, object.distribute, effect: list, stack, add, set, delete, flatten (live path effects, §4.2), trace (PNG/JPEG → filled paths with `potrace`, §10.1), action.run (allowlisted escape hatch), action.list.
 
 **Local** (CLI/MCP process, no daemon) — guide, describe, search, session.list,
 session.stop_all, session.watch (CLI only), session.history, doctor · ext.list, ext.describe (also in scripts), and for the user
@@ -153,6 +153,23 @@ alone, on the command line: ext.install, ext.grant, ext.enable, ext.disable, ext
 Why this split: GIMP state lives in GIMP, so every raster operation is a command. SVG state lives in
 sumi as text, so the agent edits it with the DOM it already knows, and commands exist only for
 things a DOM cannot do (geometry, text metrics, rendering).
+
+### 4.2 Path effects
+
+`inkscape.effect.*` keeps Inkscape's live path effects in the document as Inkscape itself does: a `<inkscape:path-effect>` in
+`defs`, its reference and `inkscape:original-d` on the object, and the computed `d`. A file therefore opens in Inkscape with
+its effects, and undo, snapshots, checkpoints and saves carry them because they carry the text.
+
+- **Computing.** Inkscape computes an effect when the object is moved, by nothing too (`transform-translate:0,0`), but not when a
+  file is opened or exported. sumi writes a scratch document with only the object, its originals and its effects, moves it,
+  and takes just the shapes' `d` from the result. The rest of the document is not rewritten, so effects sumi does not know stay
+  as they are; an object that has one takes no other change than flattening or deleting that effect.
+- **The table** (`blood/sumi/texts/effects.json`): Inkscape cannot list its effects or their parameters, and wrong values make it
+  crash, hang or say nothing. Each parameter in the table was seen to change the result in a headless Inkscape 1.4.4. All
+  values are checked against it first, and computing ends after 20 s.
+- **Refused:** `simplify` (hangs), `measure_segments` (adds objects), `bspline` (no parameter has an effect headless).
+- **Giving back** a rect, circle or ellipse is sumi's work: Inkscape leaves a `<path>` without `d` where a rect was.
+- **Definitions** used by several objects are copied before a change and removed once nothing refers to them.
 
 ## 5. Protocols
 
@@ -661,6 +678,8 @@ What a user meets first is in the [README](README.md#limits). Further, by area:
 - Geometry commands reformat the whole file and invalidate element references a script holds.
 - `inkscape.trace` reads PNG and JPEG, traces up to 8 tones and no colours, and ignores EXIF orientation. Only potrace 1.16 was tried.
 - `inkscape.path.simplify` rounds small corners.
+- Path effects: 15 of Inkscape's, computed as Inkscape 1.4.4 does. An object with a clip-path or mask, and effects both on a
+  group and on an object in it, are refused. An edited `d` is lost when its effects are computed again.
 - `shape-inside` text is drawn by Inkscape only; use `text_to_path` for other programs. Text on a path, right-to-left, Indic and
   letter-spaced text looks right in a PDF but is extracted from it in pieces.
 - SVG documents are limited to 256 MiB and 500 levels.

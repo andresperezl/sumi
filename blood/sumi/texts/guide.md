@@ -30,7 +30,7 @@ exact parameters and results; this guide gives the model and the traps.
   `sumi session.watch --all` lets a person or program follow along (one JSON line per change) without disturbing the work.
   A call's change is written to the history just after its answer: read at once, it may not be there yet.
 - Catalogue lookups (`gimp.filter.list/describe`, `gimp.font.list`, `gimp.brush.list`, `gimp.pdb.search/describe`,
-  `inkscape.action.list`, `inkscape.font.list`) work without a document; other backend commands need one
+  `inkscape.action.list`, `inkscape.font.list`, `inkscape.effect.list`) work without a document; other backend commands need one
   (`session.new`/`session.open`). A session that only answered lookups ends by itself after a minute.
 - The daemon starts on the first command. `session.open` / `session.new` start the right host
   (backend from the file extension, or `backend`) and **replace** the document, clearing snapshots and undo.
@@ -202,6 +202,10 @@ EOF
   simplify only curved shapes.
 - Geometry commands make Inkscape rewrite the whole file (formatting, attribute order, added `sodipodi`
   metadata). Do ordinary edits in the DOM and keep geometry commands to the end of a round.
+- Path effects: `inkscape.effect.add {id, op, props}` rounds corners, offsets, roughens, tapers, bends, mirrors, repeats and more,
+  and keeps the original. `list` gives the effects and their parameters, `stack {id}` those on an object, `set` and `delete`
+  take `effect` (its id or position), `flatten {id}` keeps the result as a plain path. The object's `d` is computed: an edit
+  of it is lost at the next `inkscape.effect.*` call on that object, so edit `inkscape:original-d` or flatten first.
 - `inkscape.query {selector}` assigns ids to the elements it matches, so it changes the document (a round that
   only queries by `ids` records no undo step).
 - Elements may nest 500 deep; deeper documents are refused.

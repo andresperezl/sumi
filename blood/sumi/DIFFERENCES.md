@@ -716,6 +716,17 @@ What an agent writes now: nothing different.
 
 Corpus note: none; corpus 22's trace cases and `cli_trace` match.
 
+### Path effects
+
+What changed: six commands are new, `inkscape.effect.list`, `stack`, `add`, `set`, `delete` and `flatten`, for Inkscape's live path
+effects.
+
+Why: rounding, offsetting or repeating a shape meant computing its path by hand, and doing it again for every change.
+
+What an agent writes now: `inkscape.effect.add` where Inkscape has the effect; nothing else changes.
+
+Corpus note: expected records for the help and the guide.
+
 ### Pictures for watchers
 
 The quiet before a watcher's picture counts the agent's rounds by the median of the last nine that changed the document (0.4.1: a running average) and is at most 60 s, and a picture still owed is drawn when a watched session parks or closes.

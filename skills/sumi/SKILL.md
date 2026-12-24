@@ -171,6 +171,8 @@ sumi --session photo snapshot.undo
 - Boolean results keep the bottom operand's paint. `inkscape.path.simplify` turns straight edges into curves and
   rounds small corners: simplify only curved shapes and keep rectilinear parts separate.
 - Geometry commands make Inkscape **rewrite the whole file**; do plain edits first, geometry last.
+- Rounded corners, offsets, tapered strokes, patterns along a path, mirrored or rotated copies: `inkscape.effect.add` keeps
+  them editable (`list`, `stack`, `set`, `delete`, `flatten`). Do not edit the `d` of such an object: `references/svg.md`.
 - `inkscape.query {selector}` assigns ids to what it matches.
 - For a small SVG to ship (icon, logo, web) use `doc.export --clean`: minified, renders the same; do not hand-write a tidier.
 - Image references must stay under the document's directory or the script `root`; in an **unsaved** SVG

@@ -1,0 +1,5 @@
+{
+ "#why": "docs/extensions.md: the ext commands and the guide topic Extensions are new",
+ ".result.out.error.fix_hint": "Topics: Model, Sessions, Scripts, GIMP, Inkscape, Snapshots and undo, Previews, Memory, Extensions, Errors, Containment.",
+ ".result.stderr": "error: NOT_FOUND: no guide topic 'nosuch'\nfix: Topics: Model, Sessions, Scripts, GIMP, Inkscape, Snapshots and undo, Previews, Memory, Extensions, Errors, Containment.\n"
+}

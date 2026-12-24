@@ -2,6 +2,10 @@
 
 ## 0.6.0
 
+- **Path effects.** `inkscape.effect.add` puts one of 15 live Inkscape path effects on an object: rounded corners, offset,
+  roughen, tapered strokes, a pattern along a path, mirrored and rotated copies and more. `list`, `stack`, `set`, `delete` and
+  `flatten` find, show, change and remove them or make them permanent. The original stays in the file, and Inkscape opens it
+  with the effects.
 - **Extensions.** `sumi ext.install PATH` installs a package of JavaScript operations (a directory or `.tar.gz`) after showing what it is and
   asking on the terminal; agents find, read about and run the operations with `ext.list`, `ext.describe` and `ext.run`. An
   operation may do only what it declares, you granted and its caller may do. See [docs/extensions.md](docs/extensions.md).

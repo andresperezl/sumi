@@ -87,6 +87,12 @@ inkscape.path.stroke_to_path
 inkscape.object.to_path
 inkscape.object.align
 inkscape.object.distribute
+inkscape.effect.list
+inkscape.effect.stack
+inkscape.effect.add
+inkscape.effect.set
+inkscape.effect.delete
+inkscape.effect.flatten
 inkscape.trace
 inkscape.action.run
 inkscape.action.list

@@ -6,6 +6,7 @@ texts = [
     ('GUIDE_MD', 'The guide `sumi guide` prints; its `## ` headings are the topics.', read('guide.md')),
     ('ERRORS_TEXT', 'What `sumi describe --errors` prints.', read('errors.txt')),
     ('CARD_HTML', 'The live card view (`ui://sumi/card.html`).', read('card.html')),
+    ('EFFECTS_JSON', 'The path effects `inkscape.effect.list` gives, and those it refuses.', read('effects.json')),
     ('REGISTRATION_ORDER', 'Command names in the order they are registered: session, gimp, inkscape, local.', read('order.txt')),
 ]
 for _, _, t in texts: assert '"###' not in t

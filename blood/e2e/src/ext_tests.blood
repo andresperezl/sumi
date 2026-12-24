@@ -26,6 +26,8 @@ const PROBE_JS: str = r###"const T = {
   read: () => fs.read('ín.txt'), exists: () => fs.exists('ín.txt'), write: () => { fs.write('öut.txt', 'x'); return 1; },
   export: () => sumi.doc.export({path: 'o.png'}).bytes > 0, save: () => { sumi.session.save({}); return 1; }, snap: () => sumi.snapshot.save({name: 'q'}).name,
   stats: () => sumi.image.stats({path: 'pic.png'}).width,
+  effect: () => inkscape.effect.add({id: 'mine', op: 'offset', props: {offset: 1}}).effect, effect_set: () => inkscape.effect.set({id: 'mine', effect: 0}), effect_delete: () => inkscape.effect.delete({id: 'mine', effect: 0}), effect_flatten: () => inkscape.effect.flatten({id: 'mine'}),
+  effects: () => inkscape.effect.list({}).effects.length,
   link: () => { svg.el('image', {href: params.pic, width: 5, height: 5}); return sumi.render.preview({}).path.length > 0; },
   action: () => { inkscape.action.run({actions: ['select-by-id:mine', 'object-set-attribute:style,fill:url(' + params.pic + ')']}); return 1; },
   outside: () => fs.read('/etc/hostname'), up: () => pkg.read('../../lock.json'), nested: () => typeof sumi.ext,
@@ -171,10 +173,10 @@ test "ext_effects_need_declaring_granting_and_the_caller" { provide { std.sys.Ho
     let rooted: str = ",\"root\":${q(root)}"
     let pic: str = ",\"pic\":${q("${root}/pic.png")}"
 
-    for k in ["edit", "edit_seen", "snap", "link", "action"] { ext_refused(ext_op(env, "i", "none", "{\"k\":\"${k}\"${pic}}", rooted)?, "PERMISSION_DENIED", "document", "not_declared", "undeclared ${k}")? }
+    for k in ["edit", "edit_seen", "snap", "link", "action", "effect", "effect_set", "effect_delete", "effect_flatten"] { ext_refused(ext_op(env, "i", "none", "{\"k\":\"${k}\"${pic}}", rooted)?, "PERMISSION_DENIED", "document", "not_declared", "undeclared ${k}")? }
     for k in ["read", "exists", "stats"] { ext_refused(ext_op(env, "i", "none", "{\"k\":\"${k}\"}", rooted)?, "PERMISSION_DENIED", "files_read", "not_declared", "undeclared ${k}")? }
     for k in ["write", "export", "save"] { ext_refused(ext_op(env, "i", "none", "{\"k\":\"${k}\"}", rooted)?, "PERMISSION_DENIED", "files_write", "not_declared", "undeclared ${k}")? }
-    for k in ["detached", "bbox"] { check(ext_op(env, "i", "none", "{\"k\":\"${k}\"}", "")?.ok(), "nothing declared, ${k} is allowed") }
+    for k in ["detached", "bbox", "effects"] { check(ext_op(env, "i", "none", "{\"k\":\"${k}\"}", "")?.ok(), "nothing declared, ${k} is allowed") }
     check(str_at(ext_op(env, "i", "none", "{\"k\":\"nested\"}", "")?.json, "result") == "undefined", "no ext.* inside an operation")
     ext_refused(ext_op(env, "i", "none", "{\"k\":\"up\"}", "")?, "NOT_FOUND", "", "", "a file outside the package")?
     let _raw: Out = ext_op(env, "i", "none", "{\"k\":\"raw\"}", rooted)?

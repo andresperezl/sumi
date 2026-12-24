@@ -1,0 +1,32 @@
+namespace sumi
+
+priv fn refusal(op: str, props: str) -> str {
+    match effect_props(effect_row(op) ?? jempty(), jparse(props) ?? jempty(), [], true) { .Ok(_) => "", .Err(e) => e.message }
+}
+
+test "effects: every default in the table is a value the parameter takes" {
+    let rows: Vec<std.json.Value> = jitems(jat(effect_table(), "effects"))
+    assert rows.len() == 15
+    for r in rows {
+        for p in jitems(jat(r, "params")) {
+            if jget(p, "default") is .Some(v) {
+                let read: std.json.Value = match effect_value(p, v) { .Ok(s) => effect_shown(p, s), .Err(_) => jnull() }
+                assert(jsame(read, v))
+            } else { assert(jis_true(p, "required") || str_list(p, "when").len() == 2) }
+        }
+    }
+    for r in jitems(jat(effect_table(), "refused")) { assert(effect_row(jget_str(r, "op") ?? "") is .None && row_checked(jget_str(r, "op") ?? "") is .Err(_)) }
+}
+
+test "effects: values are checked before Inkscape sees them" {
+    for c in [
+        ("offset", "{\"offset\":\"4\"}", "a number from"), ("offset", "{\"offset\":1e9}", "a number from"), ("offset", "{\"unit\":\"km\"}", "one of px"),
+        ("offset", "{\"ofset\":4}", "no parameter 'ofset'"), ("spiro", "{\"x\":1}", "has no parameters"), ("copy_rotate", "{\"origin\":[1,2],\"num_copies\":2.5}", "a whole number from 1 to 500"),
+        ("copy_rotate", "{\"origin\":[1]}", "a point"), ("copy_rotate", "{}", "origin is required"), ("mirror_symmetry", "{}", "start_point is required"),
+        ("bend_path", "{\"bendpath\":\"M 0,0 L 5\"}", "path data"), ("bend_path", "{\"bendpath\":\"M 0,0\"}", "path data"), ("bend_path", "{\"bendpath\":\"\\\"/><x\"}", "path data"),
+        ("powerstroke", "{\"offset_points\":[]}", "pairs"), ("powerstroke", "{\"offset_points\":[[0,-1]]}", "pairs"), ("roughen", "{\"shift_nodes\":1}", "true or false"),
+    ] { assert(refusal(c.0, c.1).contains(c.2)) }
+    assert(refusal("mirror_symmetry", "{\"mode\":\"vertical\"}") == "")
+    let a: Vec<(str, str)> = match effect_props(effect_row("roughen") ?? jempty(), jparse("{\"displace_x\":2.5}") ?? jempty(), [], true) { .Ok(x) => x, .Err(_) => [] }
+    assert(value_of(a, "displace_x") == .Some("2.5;1") && value_of(a, "segments") == .Some("2"))
+}
