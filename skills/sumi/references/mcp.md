@@ -113,8 +113,8 @@ filters: for those ask `gimp.filter.list {query}`.
 {"name": "sumi_describe", "arguments": {"topic": "GIMP"}}
 ```
 
-Topics: Model, Sessions, Scripts, GIMP, Inkscape, Snapshots and undo, Previews, Memory, Extensions, Errors, Containment. `{"query": "blur"}`
-searches commands; `{"command": "gimp.filter.apply", "full": true}` gives parameters, results and examples.
+Topics: Model, Sessions, Scripts, GIMP, Inkscape, Snapshots and undo, Previews, Memory, Extensions, Errors, Containment. `{"query": "round corners"}`
+finds the command for what you want to do, best first; `{"command": "gimp.filter.apply", "full": true}` gives parameters, results and examples.
 
 ## Errors
 

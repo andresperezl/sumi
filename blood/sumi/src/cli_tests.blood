@@ -47,8 +47,6 @@ test "commands are found by name, tool name, words and near misses" {
     assert reg.get_by_mcp_name("script_run") is .Some(_)
     assert mcp_tool_name(reg.get("gimp.layer.new") ?? jnull()) == "gimp_layer_new"
     assert nearest_names(reg, "gimp.layer.nwe").contains("gimp.layer.new")
-    let hits: Vec<std.json.Value> = search(reg, "layer")
-    assert hits.len() > 0 && spec_name(hits[0]).contains("layer")
     assert help_text(reg).contains("\nsumi <command> --help")
     assert guide_topics().contains("Model")
     assert lookup_session("session.list") is .None || is_catalog_command("session.list")

@@ -1,0 +1,118 @@
+session.new: create a document, blank canvas, empty page, start, artboard, new file, canvas size
+session.open: load, import a file, photo, picture, edit an existing file, read, jpg, psd
+session.info: status, state, unsaved changes, current file, what is open
+session.save: save as, write to disk, keep my work, store, project file, source file
+session.close: quit, exit, end, finish, shut down
+session.cancel: abort, interrupt, stop a running script, kill, stuck, hangs, takes too long
+session.ping: alive, running, health check, responding, connection
+script.run: code, js, program, automate, batch, macro, loop, several steps at once, draw svg shapes, rectangle, circle, line, polygon, edit svg elements, css style, stroke color, clip path, group objects
+ext.run: plugin, add-on, use an extension, tool
+ext.list: plugins, add-ons, available extensions, third party
+ext.describe: plugin help, add-on, documentation, usage, arguments
+snapshot.save: checkpoint, bookmark, backup, version, save point, remember this state
+snapshot.restore: revert, roll back, go back to a version, return, reset, load a checkpoint
+snapshot.list: versions, checkpoints, saved states, backups
+snapshot.delete: remove a checkpoint, forget a version, discard, backup
+snapshot.undo: revert, roll back, go back, step back, take back, mistake, previous state, ctrl z
+render.preview: screenshot, see, view, show the picture, look at the result, thumbnail, zoom in, draft
+doc.export: save as png, jpg, jpeg, pdf, convert the file format, output, print, save for web, compress, smaller file, reduce file size, rasterize, animation, exif metadata
+doc.inspect: list the elements, list the layers, objects, contents, tree, hierarchy, outline, what is in the file, document size, dimensions, ids
+image.stats: dimensions of a file, width and height, image info, average brightness, transparency, is it blank, properties
+image.compare: diff, difference, similarity, same, identical, before and after, regression, match
+gimp.image.resize_canvas: extend the canvas, expand, enlarge, margin, padding, border, make room, artboard size
+gimp.image.scale: resize, shrink, enlarge, smaller, bigger, larger, upscale, downscale, resample, dimensions, thumbnail
+gimp.image.crop: trim, cut off the edges, cut to size, clip, remove borders, frame
+gimp.image.flip: reverse, reflect, upside down, left to right, horizontal, vertical
+gimp.image.rotate: turn, orientation, sideways, portrait, landscape, quarter turn
+gimp.image.flatten: merge all layers, combine all layers, merge visible, single layer, collapse, remove transparency, remove the alpha channel, opaque
+gimp.image.convert: grayscale, black and white, indexed, palette, reduce colors, color space, color profile, icc, rgb
+gimp.layer.new: create, blank layer, empty layer, transparent layer, solid color layer
+gimp.layer.new_group: folder, group layers, organize, nest, create a group
+gimp.layer.from_file: import a picture, insert, place an image, paste, add a photo, overlay an image, watermark, logo, combine images, collage, composite
+gimp.layer.set: rename, hide, show, transparency, translucent, see-through, fade, move to coordinates, place, multiply, lock alpha, add an alpha channel
+gimp.layer.duplicate: clone a layer, double, second copy
+gimp.layer.delete: discard, drop, get rid of a layer
+gimp.layer.move: reorder, order, bring to front, send to back, above, below, raise, lower, arrange, z-order, put into a group
+gimp.layer.merge_down: merge layers, combine two layers, join, collapse, flatten
+gimp.layer.scale: resize, shrink, enlarge, smaller, bigger, larger, stretch, squash
+gimp.layer.resize: layer bounds, expand, extend, padding, trim a layer, crop a layer, layer to image size
+gimp.layer.offset: seamless tile, wrap around, scroll, roll, repeating pattern, texture
+gimp.layer.transform: turn, tilt, angle, skew, shear, distort, perspective, mirror, reflect, upside down, straighten, free transform
+gimp.layer.mask: hide part of a layer, reveal, fade out, non-destructive, stencil, cut out
+gimp.text.new: write, type, caption, title, label, heading, headline, words, lettering, watermark
+gimp.text.set: edit text, wording, change the font, font size, text color, replace text, typo, line height, kerning, center text
+gimp.font.list: typefaces, available fonts, find a font, font names, typography
+gimp.brush.list: available brushes, brush names, brush tips, brush shapes
+gimp.select.rect: marquee, box, square, area, region
+gimp.select.ellipse: circle, oval, round, circular
+gimp.select.polygon: lasso, freehand, irregular shape, triangle, star, points
+gimp.select.by_color: same color, similar color, color range, chroma key, green screen, remove a background, replace a color
+gimp.select.fuzzy: quick selection, tolerance, similar pixels, connected area, remove a background, cut out
+gimp.select.alpha: transparency, outline of a layer, shape of a layer, silhouette, selection from a layer
+gimp.select.set: select all, deselect, unselect, clear the selection, everything, inverse, inside out
+gimp.select.modify: expand, contract, enlarge, soften edges, smooth edges, outline
+gimp.select.from_path: convert a path to a selection, pen tool, bezier, vector
+gimp.select.bounds: what is selected, size of the selection, position, coordinates, bounding box, empty
+gimp.path.new: pen tool, bezier, curve, draw a line, vector shape
+gimp.path.delete: discard, drop, get rid of a path
+gimp.path.stroke: draw a line, curve, arc, outline, contour, draw a path
+gimp.draw.fill: paint bucket, bucket fill, flood, solid color, background color, color in, paint an area
+gimp.draw.clear: delete pixels, cut, wipe, eraser, empty, remove an area, make transparent, hole
+gimp.draw.gradient: fade, blend colors, ramp, color transition, linear, radial, glow, sky
+gimp.draw.stroke_selection: outline, border, frame, contour, edge, draw a circle, draw a rectangle
+gimp.draw.paint: draw, pencil, airbrush, eraser, freehand, line, sketch, spray, dots, scribble
+gimp.draw.clone: stamp, heal, retouch, repair, fix skin, spot, scratch, dust, wrinkles, remove an object, inpaint, patch
+gimp.filter.apply: effect, blur, soften, sharpen, drop shadow, glow, emboss, bevel, noise, grain, pixelate, mosaic, vignette, sepia, edge detection, denoise, oil painting, cartoon, halftone, lens flare, red eye, swirl, ripple, distort, motion blur, neon, exposure, color temperature, white balance, color to alpha
+gimp.filter.add: effect, adjustment layer, layer style, smart filter, non-destructive, blur, soften, sharpen, drop shadow, glow, bevel, noise, grain, pixelate, vignette, sepia, exposure, color temperature
+gimp.filter.stack: applied filters, applied effects, which effects are on a layer, active, show
+gimp.filter.set: tweak, adjust an effect, edit, strength, hide an effect, turn off, toggle
+gimp.filter.move: reorder effects, order, before, after
+gimp.filter.delete: remove an effect, undo a filter, get rid of
+gimp.filter.merge: bake, make permanent, rasterize, flatten effects
+gimp.filter.list: available effects, filter names, find an effect, which filters exist
+gimp.filter.describe: options, parameters, settings, arguments, help on an effect
+gimp.color.adjust: brighten, darken, lighten, brighter, darker, vivid, dull, saturate, tint, shift the hue, color correction, recolor, washed out
+gimp.color.levels: black point, white point, gamma, contrast, exposure, underexposed, too dark, too bright, midtones, tone
+gimp.color.curves: tone curve, contrast, shadows, highlights, midtones, color grading, brighten, darken
+gimp.color.desaturate: black and white, grayscale, monochrome, gray, colorless
+gimp.color.invert: negative, inverse, opposite colors, reverse
+gimp.pixels.read: get pixel data, raw bytes, buffer, array, extract
+gimp.pixels.write: put pixel data, set a pixel, raw bytes, buffer, array
+gimp.pixels.sample: eyedropper, pipette, color picker, pick a color, what color is it, hex value, get the color
+gimp.pixels.histogram: distribution, tones, average, mean, exposure, how bright, measure brightness
+gimp.pdb.search: function, plug-in, look up, find, api
+gimp.pdb.describe: function, plug-in, help, parameters, usage, signature
+gimp.pdb.run: call a function, execute, threshold, posterize, equalize, color balance, colorize, autocrop, auto levels, perspective, guides
+inkscape.query: bbox, position, coordinates, where is it, width and height, dimensions, size of an element, measure an object, bounds, overlap
+inkscape.path.boolean: merge shapes, combine shapes, unite, weld, join, subtract shapes, cut out, punch a hole, minus front, intersect, exclude, divide, pathfinder
+inkscape.text.measure: width of text, height, text size, length, does the text fit, line length
+inkscape.font.list: typefaces, available fonts, find a font, font names, typography, glyphs, which font has a character
+inkscape.path.break_apart: separate, compound path, explode, release, individual pieces
+inkscape.path.simplify: fewer points, smooth, remove nodes, clean up a path
+inkscape.path.stroke_to_path: expand a stroke, outline stroke, convert a line to a shape
+inkscape.object.to_path: outline text, create outlines, convert text to curves, convert a shape, expand, glyphs, vector text
+inkscape.object.align: center, middle, line up, left, right, top, bottom, center on the page
+inkscape.object.distribute: space evenly, equal spacing, spread out, gaps, same distance, arrange in a row
+inkscape.effect.list: available path effects, effect names, options, live path effects, lpe
+inkscape.effect.stack: applied path effects, which effects are on an object, show, lpe
+inkscape.effect.add: rounded corners, corner radius, border radius, chamfer, offset a path, outset, inset, grow, shrink, roughen, taper, variable width stroke, dashed line, pattern along a path, warp, symmetry, rotated copies, radial repeat, smooth a path, fractal, lpe
+inkscape.effect.set: tweak, adjust, edit, corner radius, hide an effect, turn off, toggle, lpe
+inkscape.effect.delete: remove an effect, restore the original shape, get rid of, lpe
+inkscape.effect.flatten: bake, make permanent, expand appearance, convert to a plain path, lpe
+inkscape.trace: vectorize, convert an image to svg, png to svg, bitmap to vector, raster to vector, image trace, outline a picture, silhouette
+inkscape.action.run: menu command, verb, execute, built-in function
+inkscape.action.list: menu commands, verbs, available actions, find an action
+guide: help, manual, documentation, tutorial, getting started, learn, instructions
+describe: help, options, arguments, usage, syntax, manual, how to use a command
+search: look up, which command, discover, help
+session.list: open documents, running sessions, active, recover, crashed
+session.stop_all: quit everything, kill all, shut down, close everything, clean up
+session.history: log, changes, what happened, timeline, past, activity, earlier pictures
+session.watch: follow, live, monitor, stream, observe, events, real time
+doctor: diagnose, troubleshoot, not working, installation, check the setup, problem, requirements, version
+ext.install: add a plugin, add-on, set up, new extension
+ext.grant: permission, allow, access, rights, trust a plugin
+ext.enable: activate a plugin, turn on, allow again, add-on
+ext.disable: deactivate a plugin, turn off, block, stop using, add-on
+ext.remove: uninstall, delete a plugin, add-on
+ext.verify: integrity, tampered, checksum, modified, is a plugin safe

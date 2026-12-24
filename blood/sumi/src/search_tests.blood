@@ -1,0 +1,121 @@
+namespace sumi
+
+// What an agent types, the commands that do it (any of them will do), and how far down one may stand: third, or fifth for
+// a single word that fits many commands. The answers come from what the commands do, not from what search gave.
+priv const SEARCHES: str = """
+layer | gimp.layer.new gimp.layer.set gimp.layer.from_file | 5
+text on a path | script.run | 3
+export png | doc.export | 3
+round corners | inkscape.effect.add | 3
+blur | gimp.filter.add gimp.filter.apply | 3
+align | inkscape.object.align | 3
+undo | snapshot.undo | 3
+crop | gimp.image.crop | 3
+shadow | gimp.filter.add gimp.filter.apply | 3
+gradient | gimp.draw.gradient | 3
+text | gimp.text.new gimp.text.set | 5
+change the text of a layer | gimp.text.set | 3
+resize image | gimp.image.scale | 3
+rotate a layer | gimp.layer.transform | 3
+remove the background | gimp.select.by_color gimp.select.fuzzy | 3
+convert text to outlines | inkscape.object.to_path | 3
+union of two shapes | inkscape.path.boolean | 3
+distribute evenly | inkscape.object.distribute | 3
+save as svg | session.save doc.export | 3
+screenshot | render.preview | 3
+look at the result | render.preview | 3
+fonts | gimp.font.list inkscape.font.list | 3
+measure text width | inkscape.text.measure | 3
+new document | session.new | 3
+brightness | gimp.color.adjust | 3
+levels | gimp.color.levels | 3
+compare two images | image.compare | 3
+vectorize a bitmap | inkscape.trace | 3
+brushes | gimp.brush.list gimp.draw.paint | 3
+mask | gimp.layer.mask | 3
+opacity | gimp.layer.set | 5
+flip horizontally | gimp.image.flip gimp.layer.transform | 3
+pick a color | gimp.pixels.sample | 3
+paste an image as a layer | gimp.layer.from_file | 3
+go back to an earlier version | snapshot.restore snapshot.undo | 3
+simplify paths | inkscape.path.simplify | 3
+erase | gimp.draw.clear | 3
+remove a blemish | gimp.draw.clone | 3
+merge layers | gimp.layer.merge_down gimp.image.flatten | 3
+animated gif | doc.export | 3
+layers | gimp.layer.new gimp.layer.set gimp.layer.from_file | 5
+add a drop shadow to a layer | gimp.filter.add gimp.filter.apply | 3
+magic wand | gimp.select.fuzzy | 3
+subtract shapes | inkscape.path.boolean | 3
+open a photo | session.open | 3
+black and white | gimp.color.desaturate | 3
+bounding box of an element | inkscape.query | 3
+cancel a running script | session.cancel | 3
+selection | gimp.select.set gimp.select.rect gimp.select.modify gimp.select.bounds | 5
+list the elements in the document | doc.inspect | 3
+"""
+
+/// Where the first of `want` stands; 0 when it is not shown.
+priv fn place(f: Found, want: Vec<str>) -> u64 {
+    for i in 0..f.commands.len() { if want.contains(f.commands[i].0) { return i + 1 } }
+    0
+}
+
+test "a search for what one wants to do finds the command near the top" {
+    let reg: Registry = registry_load()
+    let bad: Vec<str> = []
+    let n: u64 = 0
+    for line in SEARCHES.lines() {
+        let p: Vec<str> = std.text.split(line, " | ")
+        if p.len() != 3 { continue }
+        n += 1
+        let want: Vec<str> = std.text.split_whitespace(p[1])
+        for w in want { if reg.get(w) is .None { bad.push("'${p[0]}' expects ${w}, which is no command") } }
+        let at: u64 = place(search(reg, p[0]), want)
+        if at == 0 || at > (parse_u64_opt(p[2]) ?? 0) { bad.push("'${p[0]}': ${std.text.join(want, " or ")} is ${if at == 0 { "not shown" } else { "number ${at}" }}, wanted in the first ${p[2]}") }
+    }
+    assert n == 50
+    assert std.text.join(bad, "\n") == ""
+}
+
+test "filler, endings and spelling do not change a search, and part of a word is enough" {
+    assert query_words("add the shadows to a layer") == query_words("Add shadow, layer")
+    assert query_words("cropping colours") == ["crop", "color"]
+    assert query_words("to the").len() == 2
+    assert query_words("  ").len() == 0
+    let reg: Registry = registry_load()
+    assert search(reg, "bool").commands[0].0 == "inkscape.path.boolean"
+    assert search(reg, "gimp.layer.mask").commands[0].0 == "gimp.layer.mask"
+    assert search(reg, "zzz").commands.len() == 0
+}
+
+test "a search shows few commands, says how many more there are, and why an example fits" {
+    let reg: Registry = registry_load()
+    let f: Found = search(reg, "layer")
+    assert f.commands.len() == 8 && f.more > 0
+    assert search_text(reg, "layer").contains("and ${f.more} more: add a word")
+    assert !search_text(reg, "align").contains(" more: ")
+    assert search_text(reg, "text on a path").contains("has an example: Text on a path")
+}
+
+test "every command has words people use for its job" {
+    let reg: Registry = registry_load()
+    let words: Map<str, Vec<str>> = command_words()
+    let bad: Vec<str> = []
+    for s in ordered_specs(reg) {
+        let n: u64 = (words.get(spec_name(s)) ?? []).len()
+        if n < 3 { bad.push("${spec_name(s)} has ${n} words in texts/words.txt, not at least 3") }
+    }
+    for line in COMMAND_WORDS.lines() {
+        let name: str = std.text.split(line, ": ")[0].clone()
+        if reg.get(name) is .None { bad.push("texts/words.txt names ${name}, which is no command") }
+    }
+    assert std.text.join(bad, "\n") == ""
+}
+
+test "a verb many commands end in does not outweigh what is asked for" {
+    let reg: Registry = registry_load()
+    for q in ["list the objects in the document", "list the layers"] { assert search(reg, q).commands[0].0 == "doc.inspect" }
+    assert search(reg, "delete a layer").commands[0].0 == "gimp.layer.delete"
+    assert search(reg, "list fonts").commands[0].0.ends_with("font.list")
+}

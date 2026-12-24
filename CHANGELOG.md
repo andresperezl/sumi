@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **`sumi search` finds the command for what you want to do, near the top.** "round corners", "resize image", "pick a color",
+  "text on a path" and "screenshot" missed it or buried it. Every command now has the words people use for its job, also those of other
+  programs ("eyedropper", "lasso", "pathfinder"). Words count whole and without their endings, filler such as "on" and "a" not at all,
+  and a command's name most. An answer shows at most 8 commands instead of 20, only those not far behind the best, and says how many
+  more there are. The same goes for `sumi_describe {query}` over MCP; `ext.list {query}` ignores filler and
+  endings too.
+
 ## 0.6.1
 
 Close your 0.6.0 sessions before updating: 0.6.1 does not carry them on, and the installer refuses to switch while one runs or

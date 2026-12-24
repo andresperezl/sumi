@@ -328,9 +328,10 @@ priv fn pad_right(s: str, n: u64) -> str {
 }
 
 pub fn search_text(reg: Registry, q: str) -> str {
-    let hits: Vec<std.json.Value> = search(reg, q)
-    if hits.len() == 0 { return "no commands match '${q}'; `sumi --help` lists them all. ${ELSEWHERE}\n" }
+    let found: Found = search(reg, q)
+    if found.commands.len() == 0 { return "no commands match '${q}'; `sumi --help` lists them all. ${ELSEWHERE}\n" }
     let s: str = ""
-    for h in hits { s.push("${pad_right(spec_name(h), 22)} ${spec_summary(h)}\n") }
+    for h in found.commands { s.push("${pad_right(h.0, 22)} ${h.1}\n") }
+    if found.more > 0 { s.push("${more_text(found.more, "`sumi --help`")}\n") }
     s
 }

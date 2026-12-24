@@ -1,7 +1,8 @@
 # sumi: reference guide
 
 sumi keeps one warm GIMP (raster) or Inkscape (vector) per named session. You edit the live document in
-rounds of JavaScript and look at a preview after each one. `sumi describe <command> [--full]` gives
+rounds of JavaScript and look at a preview after each one. `sumi search <words>` finds the
+command for what you want to do ("round corners"), best first; `sumi describe <command> [--full]` gives
 exact parameters and results; this guide gives the model and the traps.
 
 ## Model

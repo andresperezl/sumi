@@ -298,18 +298,17 @@ priv fn extension_json(e: ExtEntry, manifest: std.json.Value, only: Option<str>,
 
 /// How many of `words` the manifest has, and how prominently.
 priv fn ext_score(id: str, m: std.json.Value, words: Vec<str>) -> (u64, u64) {
-    let fields: Vec<(u64, str)> = [(5, ascii_lower(id)), (3, ascii_lower(jget_str(m, "summary") ?? ""))]
-    for k in jitems(jat(m, "keywords")) { fields.push((4, ascii_lower(k.as_str() ?? ""))) }
+    let fields: Vec<Field> = [search_field(5, id), search_field(3, jget_str(m, "summary") ?? "")]
+    for k in jitems(jat(m, "keywords")) { fields.push(search_field(4, k.as_str() ?? "")) }
     let ops: std.json.Value = jat(m, "operations")
     for n in jkeys(ops) {
-        fields.push((4, n.clone()))
-        fields.push((1, ascii_lower(jget_str(jat(ops, n), "usage") ?? "")))
+        fields.push(search_field(4, n))
+        fields.push(search_field(1, jget_str(jat(ops, n), "usage") ?? ""))
     }
     let matched: u64 = 0
     let score: u64 = 0
     for w in words {
-        let best: u64 = 0
-        for f in fields { if f.0 > best && f.1.contains(w) { best = f.0 } }
+        let best: u64 = field_weight(fields, w, w.len() > 2)
         if best > 0 { matched += 1 }
         score += best
     }
@@ -329,8 +328,7 @@ pub fn ext_lookup(l: Layout, spec: std.json.Value, params: std.json.Value) -> Re
         if op is .Some(n) { if !jhas(ops, n) { return .Err(e_not_found("${id} has no operation '${first_chars(printable(n), 60)}'").detail("operations", jstrs(jkeys(ops))).hint("Leave op out to see them all.")) } }
         return .Ok(jmerge(o.finish(), extension_json(x.entry, x.manifest, op, false)))
     }
-    let words: Vec<str> = []
-    for w in std.text.split_whitespace(jget_str(params, "query") ?? "") { words.push(ascii_lower(w)) }
+    let words: Vec<str> = query_words(jget_str(params, "query") ?? "")
     let rows: Vec<(u64, u64, std.json.Value)> = []
     for e in ext_entries(l)? {
         match ext_load(l, e.id) {

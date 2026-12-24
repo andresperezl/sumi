@@ -159,6 +159,16 @@ object.align, object.distribute, effect: list, stack, add, set, delete, flatten 
 session.stop_all, session.watch (CLI only), session.history, doctor · ext.list, ext.describe (also in scripts), and for the user
 alone, on the command line: ext.install, ext.grant, ext.enable, ext.disable, ext.remove, ext.verify (§6.7).
 
+**Search** (`search` in `blood/sumi/src/texts.blood`) reads the specs and `blood/sumi/texts/words.txt`: whole words without their
+endings, no filler words, the place with the most weight (name, then summary and words.txt, then the rest) times how few commands have the
+word. The end of a name that three or more commands share, such as `list`, weighs like the summary. A query that is in a summary, an example's
+title or words.txt as typed counts like a name. At most 8 commands, none with less than a quarter of the first one's score, and
+one line that counts the others.
+
+**A new command brings its words**: a line in words.txt with what people call its job who know neither sumi nor the program (the everyday
+word, other programs' names for it, the result, the opposite), only for what it really does. Nothing but search reads them, so they cost an agent
+nothing. When a search misses, a word is missing there; do not tune the weights for it. `search_tests.blood` holds searches that must work.
+
 Why this split: GIMP state lives in GIMP, so every raster operation is a command. SVG state lives in
 sumi as text, so the agent edits it with the DOM it already knows, and commands exist only for
 things a DOM cannot do (geometry, text metrics, rendering).

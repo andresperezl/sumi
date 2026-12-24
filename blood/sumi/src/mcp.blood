@@ -439,10 +439,11 @@ priv fn describe_tool(reg: Registry, a: std.json.Value) -> Result<std.json.Value
         }
     }
     if jget_str(a, "query") is .Some(q) {
-        let hits: Vec<std.json.Value> = search(reg, q)
-        if hits.len() == 0 { return .Ok(text_result("No commands match '${q}'. ${ELSEWHERE}")) }
+        let found: Found = search(reg, q)
+        if found.commands.len() == 0 { return .Ok(text_result("No commands match '${q}'. ${ELSEWHERE}")) }
         let lines: Vec<str> = []
-        for h in hits { if lines.len() < 15 { lines.push("${spec_name(h)} - ${spec_summary(h)}") } }
+        for h in found.commands { lines.push("${h.0} - ${h.1}") }
+        if found.more > 0 { lines.push(more_text(found.more, "sumi_describe {}")) }
         return .Ok(text_result(std.text.join(lines, "\n")))
     }
     .Ok(text_result(index_text(reg)))

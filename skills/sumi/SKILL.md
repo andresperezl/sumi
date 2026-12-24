@@ -264,8 +264,8 @@ user and are not sandboxed (like Baku's local Blender); top-level CLI/MCP calls 
 
 ## Look up, don't guess
 
-`sumi describe <command> --full` prints parameters, result and examples; `sumi search <words>` finds a command. Load a
-reference when the task needs it:
+`sumi describe <command> --full` prints parameters, result and examples; `sumi search <words>` finds
+the command for what you want to do ("round corners", "pick a color"), best first. Load a reference when the task needs it:
 
 - `references/javascript.md`: what scripts cannot do or do differently, the engine's limits, script errors.
 - `references/gimp.md`: layers, selections, text, colour, filters, PDB, pixel access, recipes.

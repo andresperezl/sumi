@@ -202,79 +202,198 @@ priv fn synonym(w: str) -> Option<str> {
     .None
 }
 
-priv struct Field {
-    weight: u64
-    text: str
+/// Words that say nothing about what is wanted.
+priv const FILLER: str = " a an and any are as at be by can do for from how i in into is it its my of on onto or some that the their them this to up want what with "
+
+/// Text as the words search compares: lower case, without the common endings, so that "layers" finds "layer".
+pub fn search_words(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in split_words(text) { out.push(word_stem(w)) }
+    out
 }
 
-priv fn search_fields(s: std.json.Value) -> Vec<Field> {
-    let out: Vec<Field> = [
-        Field { weight: 6, text: ascii_lower(spec_name(s)) },
-        Field { weight: 4, text: ascii_lower(spec_summary(s)) },
-        Field { weight: 3, text: ascii_lower(spec_category(s)) },
-        Field { weight: 2, text: ascii_lower(jget_str(s, "description") ?? "") },
-    ]
-    for ex in jitems(jat(s, "examples")) {
-        out.push(Field { weight: 2, text: ascii_lower(jget_str(ex, "note") ?? "") })
-        out.push(Field { weight: 1, text: ascii_lower(jat(ex, "params").encode()) })
+priv fn split_words(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let w: str = ""
+    for c in ascii_lower(text).chars() {
+        if c > '\x7f' || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') { w.push_char(c) } else if w.len() > 0 {
+            out.push(w.clone())
+            w = ""
+        }
     }
-    let props: std.json.Value = jat(jat(s, "params"), "properties")
-    for name in jkeys(props) {
-        out.push(Field { weight: 3, text: ascii_lower(name) })
-        schema_text(jat(props, name), mut out)
+    if w.len() > 0 { out.push(w) }
+    out
+}
+
+priv fn cut_end(w: str, end: str) -> Option<str> { if w.len() >= end.len() + 3 { strip_suffix(w, end) } else { .None } }
+
+priv fn word_stem(word: str) -> str {
+    let w: str = word.replace("colour", "color").replace("grey", "gray")
+    if cut_end(w, "ies") is .Some(x) { w = "${x}y" } else if w.ends_with("sses") || w.ends_with("xes") || w.ends_with("ches") || w.ends_with("shes") {
+        w = strip_suffix(w, "es") ?? w
+    } else if !w.ends_with("ss") && !w.ends_with("us") && !w.ends_with("is") { w = cut_end(w, "s") ?? w }
+    let verb: Option<str> = match cut_end(w, "ing") { .Some(x) => .Some(x), .None => cut_end(w, "ed") }
+    if verb is .Some(x) {
+        w = x
+        for d in ["b", "d", "g", "m", "n", "p", "r", "t"] { if w.len() > 3 && w.ends_with("${d}${d}") { w = strip_suffix(w, d) ?? w } }
+    }
+    if w.len() > 3 { w = strip_suffix(w, "e") ?? w }
+    w
+}
+
+/// What a search asks for: its words without filler and repeats, or all of them when it is nothing but filler.
+pub fn query_words(query: str) -> Vec<str> {
+    let all: Vec<str> = split_words(query)
+    let said: Vec<str> = []
+    for w in all { if !FILLER.contains(" ${w} ") { said.push(w.clone()) } }
+    let out: Vec<str> = []
+    for w in if said.len() > 0 { said } else { all } {
+        let x: str = word_stem(synonym(w) ?? w)
+        if !out.contains(x) { out.push(x) }
     }
     out
 }
 
-priv fn schema_text(schema: std.json.Value, mut out: Vec<Field>) {
-    if jget_str(schema, "description") is .Some(d) { out.push(Field { weight: 1, text: ascii_lower(d) }) }
+pub struct Field {
+    weight: u64
+    words: Vec<str>
+}
+
+pub fn search_field(weight: u64, text: str) -> Field { Field { weight, words: search_words(text) } }
+
+/// The weight of the best field that has the word, or has it inside a longer one if `inside`.
+pub fn field_weight(fields: Vec<Field>, word: str, inside: bool) -> u64 {
+    let best: u64 = 0
+    for f in fields {
+        if f.weight > best { if (f.words.any { x => x == word || (inside && x.contains(word)) }) { best = f.weight } }
+    }
+    best
+}
+
+priv const NAME_WEIGHT: u64 = 8
+priv const SUMMARY_WEIGHT: u64 = 4
+
+/// Each command's words: name, then phrases.
+pub fn command_words() -> Map<str, Vec<str>> {
+    let out: Map<str, Vec<str>> = Map.new()
+    for l in COMMAND_WORDS.lines() {
+        let p: Vec<str> = std.text.split(l, ": ")
+        if p.len() == 2 { out.insert(p[0].clone(), std.text.split(p[1], ", ")) }
+    }
+    out
+}
+
+priv fn last_part(name: str) -> str {
+    let parts: Vec<str> = std.text.split(name, ".")
+    if parts.len() < 2 { return "" }
+    parts[parts.len() - 1].clone()
+}
+
+/// `verb` is the end of the name when it says little, being the end of other names too, such as `list`.
+priv fn search_fields(s: std.json.Value, words: Vec<str>, verb: str) -> Vec<Field> {
+    let name: str = spec_name(s)
+    let out: Vec<Field> = [
+        search_field(NAME_WEIGHT, if verb.len() > 0 { strip_suffix(name, verb) ?? name } else { name }),
+        search_field(SUMMARY_WEIGHT, verb),
+        search_field(SUMMARY_WEIGHT, std.text.join(words, " ")),
+        search_field(SUMMARY_WEIGHT, spec_summary(s)),
+        search_field(2, spec_category(s)),
+        search_field(2, jget_str(s, "description") ?? ""),
+    ]
+    for ex in jitems(jat(s, "examples")) {
+        out.push(search_field(2, jget_str(ex, "note") ?? ""))
+        out.push(search_field(1, jat(ex, "params").encode()))
+    }
+    schema_fields(jat(s, "params"), 2, mut out)
+    out
+}
+
+priv fn schema_fields(schema: std.json.Value, name_weight: u64, mut out: Vec<Field>) {
+    if jget_str(schema, "description") is .Some(d) { out.push(search_field(1, d)) }
     for v in jitems(jat(schema, "enum")) {
-        if v.as_str() is .Some(t) { out.push(Field { weight: 2, text: ascii_lower(t) }) }
+        if v.as_str() is .Some(t) { out.push(search_field(1, t)) }
     }
     let props: std.json.Value = jat(schema, "properties")
     for name in jkeys(props) {
-        out.push(Field { weight: 2, text: ascii_lower(name) })
-        schema_text(jat(props, name), mut out)
+        out.push(search_field(name_weight, name))
+        schema_fields(jat(props, name), 1, mut out)
     }
-    if jget(schema, "items") is .Some(items) { schema_text(items, mut out) }
+    if jget(schema, "items") is .Some(items) { schema_fields(items, 1, mut out) }
+}
+
+priv fn says(text: str, typed: Vec<str>) -> bool {
+    typed.len() > 1 && " ${std.text.join(search_words(text), " ")} ".contains(" ${std.text.join(typed, " ")} ")
 }
 
 priv struct Hit {
-    matched: u64
     score: u64
     name: str
-    spec: std.json.Value
+    about: str
 }
 
-/// Commands ranked by how many query words they contain, weighted by where; at most 20.
-pub fn search(r: Registry, query: str) -> Vec<std.json.Value> {
-    let words: Vec<str> = []
-    for w in std.text.split_whitespace(query) { words.push(ascii_lower(w)) }
-    let out: Vec<std.json.Value> = []
-    if words.len() == 0 { return out }
+priv const MAX_FOUND: u64 = 8
+
+/// Names, each with its line, best first, and how many more there are.
+pub struct Found {
+    commands: Vec<(str, str)>
+    more: u64
+}
+
+/// The commands that fit a query best: a word counts by the best place that has it and by how few commands have it.
+/// Those far behind the first are only counted.
+pub fn search(r: Registry, query: str) -> Found {
+    let typed: Vec<str> = search_words(query)
+    let specs: Vec<std.json.Value> = ordered_specs(r)
+    let fields: Vec<Vec<Field>> = []
     let hits: Vec<Hit> = []
-    for s in ordered_specs(r) {
-        let fields: Vec<Field> = search_fields(s)
-        let matched: u64 = 0
-        let score: u64 = 0
-        for w in words {
-            let alias: Option<str> = synonym(w)
-            let best: u64 = 0
-            for f in fields {
-                let hit: bool = f.text.contains(w) || match alias { .Some(a) => f.text.contains(a), .None => false }
-                if hit && f.weight > best { best = f.weight }
-            }
-            if best > 0 {
-                matched += 1
-                score += best
+    // Commands that have the query as it was typed in the summary, their words or an example's title.
+    let whole: Vec<bool> = []
+    let words: Map<str, Vec<str>> = command_words()
+    let ends: Vec<str> = []
+    for s in specs { ends.push(last_part(spec_name(s))) }
+    for i in 0..specs.len() {
+        let s: std.json.Value = specs[i]
+        let own: Vec<str> = words.get(spec_name(s)) ?? []
+        let sharing: u64 = 0
+        for e in ends { if e == ends[i] { sharing += 1 } }
+        fields.push(search_fields(s, own, if sharing > 2 { ends[i].clone() } else { "" }))
+        let about: str = spec_summary(s)
+        let said: bool = says(about, typed) || own.any { w => says(w, typed) }
+        if !said {
+            for ex in jitems(jat(s, "examples")) {
+                let note: str = jget_str(ex, "note") ?? ""
+                if !said && says(note, typed) {
+                    said = true
+                    about = "${about}; has an example: ${note}"
+                }
             }
         }
-        if matched > 0 { hits.push(Hit { matched, score, name: spec_name(s), spec: s.clone() }) }
+        whole.push(said)
+        hits.push(Hit { score: 0, name: spec_name(s), about })
     }
-    hits.sort_by { a, b => b.matched.cmp(a.matched).then(b.score.cmp(a.score)).then(a.name.cmp(b.name)) }
-    for h in hits { if out.len() < 20 { out.push(h.spec.clone()) } }
-    out
+    for w in query_words(query) {
+        let got: Vec<u64> = []
+        for i in 0..specs.len() { got.push(if whole[i] { NAME_WEIGHT } else { field_weight(fields[i], w, false) }) }
+        if w.len() > 2 && !(got.any { g => g > 0 }) { for i in 0..specs.len() { got[i] = field_weight(fields[i], w, true) } }
+        let having: u64 = 0
+        for g in got { if g > 0 { having += 1 } }
+        let rare: u64 = 1
+        while having > 0 && having * 2 <= specs.len() {
+            rare += 1
+            having *= 2
+        }
+        for i in 0..specs.len() { hits[i].score += got[i] * rare }
+    }
+    let ranked: Vec<Hit> = []
+    for h in hits { if h.score > 0 { ranked.push(h.clone()) } }
+    ranked.sort_by { a, b => b.score.cmp(a.score) }
+    let out: Vec<(str, str)> = []
+    for h in ranked { if out.len() < MAX_FOUND && h.score * 4 >= ranked[0].score { out.push((h.name.clone(), h.about.clone())) } }
+    Found { more: ranked.len() - out.len(), commands: out }
 }
+
+/// The line under a search for what it left out. `all` is how to list every command.
+pub fn more_text(more: u64, all: str) -> str { "and ${more} more: add a word to narrow the search; ${all} lists every command" }
 
 priv struct Near {
     d: u64
