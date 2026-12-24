@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.6.2
+
+Close your 0.6.1 sessions before updating: 0.6.2 does not carry them on, and the installer refuses to switch while one runs or
+is parked. Then replace the copy of the skill your agent uses.
 
 ### Fixed
 
@@ -24,6 +27,9 @@
   and a command's name most. An answer shows at most 8 commands instead of 20, only those not far behind the best, and says how many
   more there are. The same goes for `sumi_describe {query}` over MCP; `ext.list {query}` ignores filler and
   endings too.
+- **Clearer help texts.** `help` and `describe` say what more commands are for, such as `gimp.layer.set` and `gimp.draw.clone`, and
+  `script.run` has an example for text on a path. The guide and the skill now say that replacing a named snapshot
+  (`snapshot.save` with `overwrite`) gives up the old one at once.
 
 ## 0.6.1
 
