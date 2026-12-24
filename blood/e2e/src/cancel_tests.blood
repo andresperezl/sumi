@@ -407,3 +407,48 @@ test "a_close_does_not_deny_what_has_committed" { provide { std.sys.Host, std.os
         h.close_all()
     }
 } }
+
+/// Every file of `dir` with its size and whether it still holds the text put there first.
+fn files_in(dir: str) -> str needs { std.sys.Fs } fails { Stop } {
+    let es: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => fail stop("cannot list ${dir}") }
+    let out: Vec<str> = []
+    for e in es { out.push("${e.name}=${if read_file("${dir}/${e.name}").starts_with("mine") { "mine" } else { "new" }}") }
+    out.sort()
+    std.text.join(out, " ")
+}
+
+/// A command outside a script is cancelled with its files in place, just before it commits.
+@tag("e2e", "trap")
+test "a_cancelled_command_puts_its_files_back" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let s: str = "files"
+    new_session(env, s, "gimp")?
+    let reference: str = env.path("reference.png")
+    let _r = env.ok(s, "doc.export", "{\"path\": ${q(reference)}}")?
+    for old in [false, true] {
+        let dir: str = env.path(if old { "é-old" } else { "é-new" })
+        mkdirs(dir)?
+        let file: str = "${dir}/a.png"
+        if old { for n in ["a.png", "a.diff.png", "a.cmp.png"] { write_file("${dir}/${n}", "mine")? } }
+        let before: str = files_in(dir)?
+        let calls: Vec<(str, str)> = [
+            ("doc.export", "{\"path\": ${q(file)}, \"overwrite\": ${old}}"),
+            ("render.preview", "{\"path\": ${q(file)}, \"overwrite\": ${old}, \"reference\": ${q(reference)}}"),
+            ("image.compare", "{\"a\": ${q(reference)}, \"b\": ${q(reference)}, \"out\": ${q(file)}}"),
+        ]
+        for c in calls {
+            let r: (bool, std.json.Value) = cancel_there(env, s, "commit", c.0, c.1)?
+            check(r.0 && files_in(dir)? == before, "${c.0}, over old files: ${old}: cancelled: ${r.0}, '${before}' became '${files_in(dir)?}'")
+        }
+        // Not cancelled, the files land and nothing is left beside them.
+        let _p = env.ok(s, "render.preview", calls[1].1)?
+        check(files_in(dir)? == "a.cmp.png=new a.diff.png=new a.png=new", "a preview that is not cancelled lands: ${files_in(dir)?}")
+    }
+    // Post steps run after the commit: the cancel says that it comes too late, and the file stays.
+    let posted: str = env.path("é-posted.png")
+    write_file(posted, "mine")?
+    let p: (bool, std.json.Value) = cancel_there(env, s, "committed", "script.run", "{\"code\": \"return 1\", \"post\": {\"export\": {\"path\": ${q(posted)}, \"overwrite\": true}}}")?
+    check(!p.0 && bool_at(p.1, "ok") && !read_file(posted).starts_with("mine"), "post.export: ${got(p.1)}")
+    next_runs(env, s, "after them")?
+} }

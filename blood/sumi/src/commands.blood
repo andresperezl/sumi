@@ -836,7 +836,7 @@ pub fn Session.render_preview(mut s: Session, p: std.json.Value, mut cx: Cx) -> 
             return .Err(name_target(e, part, path))
         },
     }
-    file.finish()?
+    s.place(file)?
     let stats: std.json.Value = image_stats(path, .None)?
     let out = std.json.object()
     out.push("path", jstr(path))
@@ -847,8 +847,7 @@ pub fn Session.render_preview(mut s: Session, p: std.json.Value, mut cx: Cx) -> 
     let v: std.json.Value = out.finish()
     if jget_str(p, "reference") is .Some(reference) {
         s.room_for_images(path, .Some(reference.clone()))?
-        let cmp: std.json.Value = image_compare(path, reference, sibling_png(path, "diff"), sibling_png(path, "cmp"), 8)?
-        v = jset(v, "reference", cmp)
+        v = jset(v, "reference", s.compare_to(path, reference, sibling_png(path, "diff"), sibling_png(path, "cmp"), 8)?)
     }
     cx.previews.push(path.clone())
     let whole: bool = area is .None && page.is_null() && !jhas(p, "background")
@@ -858,6 +857,34 @@ pub fn Session.render_preview(mut s: Session, p: std.json.Value, mut cx: Cx) -> 
         s.history.offer(path, shown.width, shown.height)
     }
     .Ok(v)
+}
+
+/// Put a written file in its place, keeping what was there until the command commits. A script keeps its files itself.
+priv fn Session.place(mut s: Session, o: Output) -> Result<(), SumiError> needs { std.sys.Fs, CSys, std.os.Libc, std.sys.ProcSys } {
+    if o.part != o.target && !(s.running.len() > 0 && is_run(s.running[0])) {
+        if s.files.keep(o.target, .None) is .Err(e) {
+            o.abandon()
+            return .Err(e)
+        }
+    }
+    o.finish()
+}
+
+/// The two pictures of a comparison, each through a part file as any other file.
+priv fn Session.compare_to(mut s: Session, a: str, b: str, diff: str, out: str, threshold: u64) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, CSys, std.os.Libc, std.sys.ProcSys, Tick } {
+    let f1: Output = s.files.output(diff)?
+    let f2: Output = s.files.output(out)?
+    let r: std.json.Value = match image_compare(a, b, f1.part, f2.part, threshold) {
+        .Ok(v) => v,
+        .Err(e) => {
+            f1.abandon()
+            f2.abandon()
+            return .Err(e)
+        },
+    }
+    s.place(f1)?
+    s.place(f2)?
+    .Ok(jset(jset(r, "diff_path", jstr(diff)), "path", jstr(out)))
 }
 
 priv fn Session.doc_export(mut s: Session, p: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
@@ -907,7 +934,7 @@ priv fn Session.doc_export(mut s: Session, p: std.json.Value) -> Result<std.json
             return .Err(disk_explain(name_target(e, part, path), [path.clone()]))
         },
     }
-    file.finish()?
+    s.place(file)?
     let out = std.json.object()
     out.push("path", jstr(path))
     out.push("bytes", jat(r, "bytes"))
@@ -983,8 +1010,8 @@ priv fn Session.image_compare_cmd(mut s: Session, p: std.json.Value) -> Result<s
             return .Err(e)
         },
     }
-    f1.finish()?
-    f2.finish()?
+    s.place(f1)?
+    s.place(f2)?
     .Ok(jset(jset(r, "diff_path", jstr(diff)), "path", jstr(out)))
 }
 

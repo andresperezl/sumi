@@ -25,6 +25,8 @@
   answer said the document was as before, and the loss was not told again. It said so too when the cancel itself had to stop GIMP
   and that cost rounds. Now the answer says which round the document is back at, how many are lost and that the undo history is
   gone, and the next command tells a loss in full.
+- **A cancelled `doc.export`, `render.preview` or `image.compare` puts its files back**, as a script does. The new file stayed, and
+  with `overwrite` the old one was lost. A call that fails after writing puts them back too.
 - **`session.close` no longer denies a `session.save` that is done.** The save could answer that it did not land with the file in
   place.
 
