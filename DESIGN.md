@@ -495,6 +495,11 @@ stops an agent from installing by habit, not one determined to.
   whatever a host does with it: a refusal, a crash or a kill can each come from a lack of memory or disk, and only the words of a message, in any
   language, would tell. Each command tries it again and says what the host answered, until `session.open`, `new` or `close` moves it away and
   names it. A manifest without a checksum (0.6.0's) goes by the length alone.
+- **Named snapshots go by the same rule** (`look_at`; `file_bytes` and `crc` in their manifest entries, which 0.6.1 did not write). One that is
+  damaged, that did not load, or that waits for a document that did not, is `apart`: listed with its `problem`, its file untouched. It is told once,
+  when it is found. A start does not try one again that failed to load, as GIMP may have died of it; `snapshot.restore` does. Deleting or replacing it by
+  name removes the file; a new document or a close renames it to `unrestored-N` and names it (`unrestored_snapshots`). One
+  that cannot be renamed is named where it is, and the manifest keeps it on the list, so that nothing sweeps it.
 - **Faults.** Whoever waited for a daemon that died reads the runtime's last line from its log (`fault.blood`), waits for GIMP's file, puts the
   round's files back and answers `INTERNAL_ERROR` with `reason: fault`, not retryable. Named snapshots a daemon had not yet written
   are gone; when that is all that is lost, this answer is the notice. `scripts/trap-build.sh` builds a sumi that faults on

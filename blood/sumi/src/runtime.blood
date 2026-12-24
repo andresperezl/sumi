@@ -213,7 +213,14 @@ pub struct KeptSnapshot {
     pub bytes: u64
     pub file: Option<str> = .None
     pub state: Option<u64> = .None
+    /// The length and CRC-32 of what was written; 0.6.1 recorded none.
+    pub file_bytes: Option<u64> = .None
+    pub crc: Option<u32> = .None
+    /// Why it is not loaded: `damaged`, `not_loaded` (it was tried) or `waiting` (for the document).
+    pub problem: Option<str> = .None
 }
+
+pub fn KeptSnapshot.look(k: KeptSnapshot) -> Look needs { std.sys.Fs } { look_at(k.file ?? "", k.file_bytes, k.crc) }
 
 pub fn KeptSnapshot.to_json(k: KeptSnapshot) -> std.json.Value {
     let o = std.json.object()
@@ -223,6 +230,9 @@ pub fn KeptSnapshot.to_json(k: KeptSnapshot) -> std.json.Value {
     o.push("bytes", ju(k.bytes))
     o.push("file", jopt_str(k.file))
     if k.state is .Some(s) { o.push("state", ju(s)) }
+    if k.file_bytes is .Some(n) { o.push("file_bytes", ju(n)) }
+    if k.crc is .Some(n) { o.push("crc", ju(n.to_u64())) }
+    if k.problem is .Some(x) { o.push("problem", jstr(x)) }
     o.finish()
 }
 
@@ -234,6 +244,9 @@ pub fn KeptSnapshot.from_json(v: std.json.Value) -> KeptSnapshot {
         bytes: jget_u64(v, "bytes") ?? 0,
         file: jget_str(v, "file"),
         state: jget_u64(v, "state"),
+        file_bytes: jget_u64(v, "file_bytes"),
+        crc: jcrc(v, "crc"),
+        problem: jget_str(v, "problem"),
     }
 }
 
@@ -251,22 +264,24 @@ pub struct Checkpoint {
     pub crc: Option<u32> = .None
 }
 
-/// Whether a checkpoint is still what was written. Only what is certain is called damaged, and `what` says how it is known.
+/// Whether a checkpoint or a snapshot's file is still what was written. Only what is certain is called damaged, and `what` says how it is known.
 pub enum Look {
     Whole
     Damaged { what: str }
     Unreadable
 }
 
-pub fn Checkpoint.look(c: Checkpoint) -> Look needs { std.sys.Fs } {
+pub fn Checkpoint.look(c: Checkpoint) -> Look needs { std.sys.Fs } { look_at(c.path, c.bytes, c.crc) }
+
+pub fn look_at(path: str, bytes: Option<u64>, crc: Option<u32>) -> Look needs { std.sys.Fs } {
     let other: Look = Look.Damaged { what: "is damaged (it no longer holds what sumi wrote) and was not used. It is kept" }
-    let .Some(len) = file_bytes(c.path) else { return Look.Unreadable }
-    if c.bytes is .Some(n) {
+    let .Some(len) = file_bytes(path) else { return Look.Unreadable }
+    if bytes is .Some(n) {
         if len < n { return Look.Damaged { what: "is shorter than it was written, as after a power cut, and was not used. What there is of it is kept" } }
         if len > n { return other }
     }
-    let .Some(now) = file_crc(c.path) else { return Look.Unreadable }
-    match c.crc { .Some(was) if was != now => other, _ => Look.Whole }
+    let .Some(now) = file_crc(path) else { return Look.Unreadable }
+    match crc { .Some(was) if was != now => other, _ => Look.Whole }
 }
 
 /// `manifest.json`, rewritten atomically by the daemon. Field order is 0.4.1's.

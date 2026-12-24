@@ -19,7 +19,25 @@ pub struct NamedSnap {
     pub held: u64 = 0
     pub file: Option<str> = .None
     pub state: Option<u64> = .None
+    pub file_bytes: Option<u64> = .None
+    pub crc: Option<u32> = .None
 }
+
+/// A named snapshot whose file is there but which the host does not hold; `problem` says why. Its `id` is as old as it is.
+pub struct ApartSnap {
+    pub kept: KeptSnapshot
+    pub id: u64
+}
+
+/// What did not come back of the named snapshots: how many have no file, how many are damaged, and what to say of the files.
+pub struct Unloaded {
+    pub gone: u64 = 0
+    pub damaged: u64 = 0
+    pub said: str = ""
+    pub files: Vec<str> = []
+}
+
+pub fn Unloaded.any(u: Unloaded) -> bool { u.gone > 0 || u.files.len() > 0 }
 
 pub struct UndoStep {
     pub id: u64
@@ -137,6 +155,9 @@ pub struct Session {
     pub checkpoint: Option<Checkpoint> = .None
     pub unrestored: bool = false
     pub set_aside: Option<str> = .None
+    pub apart: Vec<ApartSnap> = []
+    /// Files of `apart` moved out of the way of another document, to be named in the answer.
+    pub snapshots_aside: Vec<str> = []
     /// A checkpoint that turned out damaged, set aside and not told yet: what is said, and where it is.
     pub damaged: Option<(str, str)> = .None
     pub ckpt_pending: bool = false
@@ -253,6 +274,7 @@ pub fn Session.adopt_document(mut s: Session, info: std.json.Value) needs { std.
     for n in s.named { ids.push(n.id) }
     s.undo = []
     s.named = []
+    s.set_snapshots_aside()
     if s.has_backend {
         for id in ids { let _r: Result<(), SumiError> = s.bk.snapshot_drop(mut s.guard, id) }
     }
@@ -377,6 +399,7 @@ pub fn Session.name_snapshot(mut s: Session, name: str, in_round: bool) -> Resul
             s.named.sort_by { a, b => a.name.cmp(b.name) }
         },
     }
+    let _old: bool = s.forget_apart(name)
     .Ok(())
 }
 
@@ -705,6 +728,7 @@ pub fn Session.handle_crash(mut s: Session, e0: SumiError) -> SumiError needs { 
     let kept_snaps: Vec<KeptSnapshot> = s.kept_snapshots()
     s.undo = []
     s.named = []
+    s.apart = []
     let reached: u64 = s.rev
     let rounds: u64 = s.round
     let undos: Vec<(u64, u64)> = s.undos.clone()
@@ -718,7 +742,7 @@ pub fn Session.handle_crash(mut s: Session, e0: SumiError) -> SumiError needs { 
     if outcome is .Err(x) { s.log("recovery after crash failed: ${x.message}") }
     let why: str = match outcome { .Err(x) => x.message.clone(), .Ok(_) => "" }
     let back: Option<Source> = match outcome { .Ok(b) => b, .Err(_) => .None }
-    let snapshots: u64 = if back is .Some(_) { s.load_snapshots(kept_snaps) } else { kept_snaps.len() }
+    let snaps: Unloaded = s.load_snapshots(kept_snaps, back is .Some(_))
     s.unrestored = had_doc && back is .None && ckpt is .Some(_) && s.checkpoint is .Some(_)
     let kept: Option<Checkpoint> = if s.unrestored { ckpt.clone() } else { .None }
     let loss: Loss = match back {
@@ -745,21 +769,23 @@ pub fn Session.handle_crash(mut s: Session, e0: SumiError) -> SumiError needs { 
     s.log("host crashed (had_doc=${had_doc}); recovered=${back is .Some(_)}; lost=${lost}")
     let out: SumiError = e.detail("recovered", jbool(back is .Some(_)))
         .detail("recovered_round", match back { .Some(src) => ju(src.at().0), .None => jnull() })
-        .detail("lost_rounds", ju(lost)).detail("lost_snapshots", ju(snapshots))
+        .detail("lost_rounds", ju(lost)).detail("lost_snapshots", ju(snaps.gone + snaps.damaged))
     if kept is .Some(c) { out = out.detail("checkpoint", jstr(c.path)) }
-    let state: str = s.where_things_stand(back, kept, why, loss, snapshots)
+    let state: str = "${s.where_things_stand(back, kept, why, loss, snaps.gone)}${snaps.said}"
     let aside: Option<(str, str)> = std.mem.replace(mut s.damaged, .None)
+    let files: Vec<str> = snaps.files.clone()
     if aside is .Some(a) {
         state = "${state} ${a.0}"
-        out = out.detail("unrestored", jstrs([a.1.clone()]))
+        files.insert(0, a.1.clone()) catch { std.NotFound { .. } => {} }
     }
+    if files.len() > 0 { out = out.detail("unrestored", jstrs(files)) }
     s.weigh()
     let known: bool = jeq(out.details, "reason", "memory") || jeq(out.details, "reason", "disk")
     out = out.hint(match (known, out.fix_hint) {
         (true, .Some(w)) => "${w} ${state}",
         _ => state,
     })
-    if had_doc && (loss.any() || snapshots > 0 || back is .None || aside is .Some(_)) { s.notice = .Some(out.clone()) }
+    if had_doc && (loss.any() || snaps.any() || back is .None || aside is .Some(_)) { s.notice = .Some(out.clone()) }
     let from: u64 = match (back, kept) { (.Some(src), _) => src.at().1, (.None, .Some(c)) => c.rev, _ => 0 }
     s.owe_loss(from, reached, out)
     out
@@ -972,11 +998,14 @@ pub fn Session.settle_unrestored(mut s: Session, cmd: str) -> Result<(), SumiErr
     if std.mem.replace(mut s.damaged, .None) is .Some(a) {
         let back: Option<Source> = match r { .Ok(b) => b, .Err(_) => .None }
         let loss: Loss = match back { .Some(src) => loss_since(undos, now, (src.at().0, src.at().1)), .None => Loss { rounds: now.0 } }
+        let snaps: Unloaded = s.load_waiting(back is .Some(_))
+        let files: Vec<str> = [a.1.clone()]
+        for f in snaps.files { files.push(f.clone()) }
         let out: SumiError = e_host_crashed("${cmd} did not run: the document could not be restored from its checkpoint")
             .detail("executed", jbool(false)).detail("recovered", jbool(back is .Some(_)))
             .detail("recovered_round", match back { .Some(src) => ju(src.at().0), .None => jnull() })
-            .detail("lost_rounds", ju(loss.rounds)).detail("lost_snapshots", ju(0)).detail("unrestored", jstrs([a.1.clone()]))
-            .hint("${s.where_things_stand(back, .None, "", loss, 0)} ${a.0}")
+            .detail("lost_rounds", ju(loss.rounds)).detail("lost_snapshots", ju(snaps.gone + snaps.damaged)).detail("unrestored", jstrs(files))
+            .hint("${s.where_things_stand(back, .None, "", loss, snaps.gone)} ${a.0}${snaps.said}")
         match back {
             .Some(src) => { s.recovery = .Some(recovery_info("crashed", src, loss.rounds)) },
             .None => {
@@ -994,7 +1023,14 @@ pub fn Session.settle_unrestored(mut s: Session, cmd: str) -> Result<(), SumiErr
     match r {
         .Ok(.Some(src)) => {
             s.recovery = .Some(recovery_info("crashed", src, 0))
-            .Ok(())
+            let snaps: Unloaded = s.load_waiting(true)
+            if !snaps.any() { return .Ok(()) }
+            let out: SumiError = e_host_crashed("${cmd} did not run: the document is back, but not all of its named snapshots")
+                .detail("executed", jbool(false)).detail("recovered", jbool(true)).detail("recovered_round", ju(src.at().0))
+                .detail("lost_rounds", ju(0)).detail("lost_snapshots", ju(snaps.gone + snaps.damaged)).detail("unrestored", jstrs(snaps.files))
+                .hint("${s.where_things_stand(.Some(src.clone()), .None, "", Loss { rounds: 0 }, snaps.gone)}${snaps.said}")
+            s.notice = .Some(out.clone())
+            .Err(out)
         },
         r => {
             let why: str = match r { .Err(e) => e.message, _ => "it is empty" }
@@ -1133,8 +1169,10 @@ pub fn Session.sync_manifest(mut s: Session) -> Result<(), SumiError> needs { st
 pub fn Session.kept_snapshots(s: Session) -> Vec<KeptSnapshot> {
     let out: Vec<KeptSnapshot> = []
     for n in s.named {
-        out.push(KeptSnapshot { name: n.name.clone(), round: n.round, created_unix_ms: n.created_unix_ms, bytes: n.full, file: n.file.clone(), state: n.state })
+        out.push(KeptSnapshot { name: n.name.clone(), round: n.round, created_unix_ms: n.created_unix_ms, bytes: n.full, file: n.file.clone(), state: n.state, file_bytes: n.file_bytes, crc: n.crc })
     }
+    for a in s.apart { out.push(a.kept.clone()) }
+    out.sort_by { a, b => a.name.cmp(b.name) }
     out
 }
 
@@ -1144,6 +1182,7 @@ pub fn Session.remove_kept_snapshots(mut s: Session) needs { std.sys.Fs } {
         let p: str = "${s.session_dir}/${e.name}"
         let used: bool = false
         for n in s.named { if n.file == .Some(p.clone()) { used = true } }
+        for a in s.apart { if a.kept.file == .Some(p.clone()) { used = true } }
         if !used && e.name.starts_with("named-") { remove_quiet(p) }
     }
 }
@@ -1162,31 +1201,137 @@ pub fn Session.keep_snapshots(mut s: Session) needs { std.os.Libc, std.sys.Clock
         }
         let id: u64 = s.named[i].id
         match s.bk.snapshot_write(mut s.guard, id, path) {
-            .Ok(()) => { s.named[i].file = .Some(path) },
+            .Ok(()) => {
+                s.named[i].file_bytes = file_bytes(path)
+                s.named[i].crc = file_crc(path)
+                s.named[i].file = .Some(path)
+            },
             .Err(e) => s.log("keeping snapshot '${s.named[i].name}': ${e.message}"),
         }
     }
 }
 
-/// Returns how many could not be brought back.
-pub fn Session.load_snapshots(mut s: Session, kept: Vec<KeptSnapshot>) -> u64 needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
-    let missing: u64 = 0
+/// Load what a host held before. A damaged file, one that does not load and, without the document (`now` is false), all of
+/// them stay `apart`, where nothing sweeps them. Only what was not known yet is reported.
+pub fn Session.load_snapshots(mut s: Session, kept: Vec<KeptSnapshot>, now: bool) -> Unloaded needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    let out: Unloaded = Unloaded {}
     for k in kept {
         let id: u64 = s.next_snap
         s.next_snap += 1
-        let loaded: Result<(), SumiError> = match k.file {
-            .Some(f) => s.bk.snapshot_load(mut s.guard, id, f),
-            .None => .Err(e_not_found("it was never written")),
-        }
-        if loaded is .Err(e) {
-            s.log("snapshot '${k.name}': ${e.message}")
-            missing += 1
+        let f: str = k.file ?? ""
+        if f == "" || !exists(f) {
+            s.log("snapshot '${k.name}': ${if f == "" { "it was never written" } else { "${f} is gone" }}")
+            out.gone += 1
             continue
         }
-        s.named.push(NamedSnap { name: k.name.clone(), id, round: k.round, created_unix_ms: k.created_unix_ms, full: k.bytes, held: k.bytes, file: k.file.clone(), state: k.state })
+        let known: Option<str> = k.problem.clone()
+        let problem: str = known ?? "waiting"
+        // One GIMP died of would kill the next one too, so only snapshot.restore tries it again.
+        if now && (s.bk.ink_kind || s.bk.is_alive()) {
+            match k.look() {
+                .Damaged { what } => {
+                    problem = "damaged"
+                    if k.problem != .Some("damaged") {
+                        out.damaged += 1
+                        out.said = "${out.said} The named snapshot '${k.name}' ${what}: ${f}."
+                        out.files.push(f.clone())
+                    }
+                },
+                _ => {
+                    if problem != "not_loaded" {
+                        match s.bk.snapshot_load(mut s.guard, id, f) {
+                            .Ok(()) => {
+                                s.named.push(loaded_snapshot(k, id))
+                                continue
+                            },
+                            .Err(e) => {
+                                s.log("snapshot '${k.name}': ${e.message}")
+                                out.said = "${out.said} The named snapshot '${k.name}' did not load (${e.message}). Its file is kept, and snapshot.restore tries again: ${f}."
+                                out.files.push(f.clone())
+                            },
+                        }
+                    }
+                    problem = "not_loaded"
+                },
+            }
+        }
+        s.apart.push(ApartSnap { kept: KeptSnapshot { problem: .Some(problem), ..k.clone() }, id })
     }
     s.named.sort_by { a, b => a.name.cmp(b.name) }
-    missing
+    out
+}
+
+/// The document is back (or given up): the snapshots that waited for it.
+pub fn Session.load_waiting(mut s: Session, now: bool) -> Unloaded needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    let kept: Vec<KeptSnapshot> = s.kept_snapshots()
+    s.named = []
+    s.apart = []
+    s.load_snapshots(kept, now)
+}
+
+priv fn loaded_snapshot(k: KeptSnapshot, id: u64) -> NamedSnap {
+    NamedSnap { name: k.name.clone(), id, round: k.round, created_unix_ms: k.created_unix_ms, full: k.bytes, held: k.bytes, file: k.file.clone(), state: k.state, file_bytes: k.file_bytes, crc: k.crc }
+}
+
+pub fn Session.apart_index(s: Session, name: str) -> Option<u64> {
+    for i in 0..s.apart.len() { if s.apart[i].kept.name == name { return .Some(i) } }
+    .None
+}
+
+/// Deleted or replaced by name: its file goes once the manifest no longer refers to it.
+pub fn Session.forget_apart(mut s: Session, name: str) -> bool {
+    let .Some(i) = s.apart_index(name) else { return false }
+    let _old: Option<ApartSnap> = (try s.apart.remove(i)).ok()
+    s.stale = true
+    true
+}
+
+/// Where the host holds the snapshot `name`, loading it first when it is `apart`.
+pub fn Session.held_snapshot(mut s: Session, name: str) -> Result<u64, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    if s.named_index(name) is .Some(i) { return .Ok(i) }
+    let .Some(i) = s.apart_index(name) else { return .Err(s.missing_snapshot(name)) }
+    let a: ApartSnap = s.apart[i].clone()
+    let f: str = a.kept.file ?? ""
+    s.manifest_key = .None
+    if a.kept.look() is Look.Damaged { what } {
+        s.apart[i].kept.problem = .Some("damaged")
+        return .Err(e_state("the named snapshot '${name}' ${what}: ${f}")
+            .detail("snapshot", jstr(name)).detail("reason", jstr("damaged")).detail("file", jstr(f))
+            .hint("This snapshot is damaged and cannot be brought back; the document is as it was. snapshot.delete, or snapshot.save with overwrite, removes it and its file."))
+    }
+    s.apart[i].kept.problem = .Some("not_loaded")
+    match s.bk.snapshot_load(mut s.guard, a.id, f) {
+        .Ok(()) => {
+            let _a: Option<ApartSnap> = (try s.apart.remove(i)).ok()
+            s.named.push(loaded_snapshot(a.kept, a.id))
+            s.named.sort_by { x, y => x.name.cmp(y.name) }
+            match s.named_index(name) { .Some(n) => .Ok(n), .None => .Err(s.missing_snapshot(name)) }
+        },
+        .Err(e) => if e.code == "HOST_CRASHED" { .Err(e) } else {
+            .Err(SumiError { message: "the named snapshot '${name}' did not load: ${e.message}", retryable: true, ..e.clone() }
+                .detail("snapshot", jstr(name)).detail("reason", jstr("not_loaded")).detail("file", jstr(f))
+                .hint("Its file is kept, and the document is as it was. snapshot.restore tries again; more free memory or disk can help."))
+        },
+    }
+}
+
+/// Before another document, or none: the files of snapshots that are not loaded are kept as `unrestored-N`. One that cannot
+/// be renamed stays on the list, as only that keeps its file, and is named where it is.
+pub fn Session.set_snapshots_aside(mut s: Session) needs { std.sys.Fs, std.sys.Clock } {
+    let left: Vec<ApartSnap> = []
+    for a in s.apart {
+        let f: str = a.kept.file ?? ""
+        if !exists(f) { continue }
+        let to: str = s.layout.unrestored_path(s.name, f)
+        std.sys.Fs.rename(f, to) catch { std.sys.IoError { kind, .. } => {
+            s.log("${f}: cannot set it aside: ${io_kind_text(kind)}")
+            left.push(a.clone())
+            s.snapshots_aside.push(f.clone())
+            continue
+        } }
+        s.snapshots_aside.push(to)
+    }
+    s.apart = left
 }
 
 // ---- startup, parking, closing
@@ -1233,6 +1378,7 @@ pub fn Session.init_from_manifest(mut s: Session) needs { std.os.Libc, std.sys.C
     }
     let kind: str = match m.backend { .Some(k) => if m.document || ckpt is .Some(_) { k } else { "" }, .None => "" }
     if kind.len() == 0 {
+        let _none: Unloaded = s.load_snapshots(m.named, false)
         let _w: Result<(), SumiError> = s.write_manifest("running")
         return
     }
@@ -1259,10 +1405,8 @@ pub fn Session.init_from_manifest(mut s: Session) needs { std.os.Libc, std.sys.C
     let why: str = match back0 { .Err(e) => e.message.clone(), .Ok(_) => "" }
     let back: Option<Source> = match back0 { .Ok(b) => b, .Err(_) => .None }
     let parked: bool = m.state == "parked"
-    let snapshots: u64 = if back is .Some(_) {
-        s.weigh()
-        s.load_snapshots(m.named)
-    } else { m.named.len() }
+    if back is .Some(_) { s.weigh() }
+    let snaps: Unloaded = s.load_snapshots(m.named, back is .Some(_))
     let kept: Option<Checkpoint> = if back is .None { s.checkpoint.clone() } else { .None }
     s.unrestored = kept is .Some(_)
     let loss: Loss = match back {
@@ -1285,15 +1429,15 @@ pub fn Session.init_from_manifest(mut s: Session) needs { std.os.Libc, std.sys.C
         },
     }
     let damaged: Option<(str, str)> = std.mem.replace(mut s.damaged, .None)
-    if loss.any() || snapshots > 0 || back is .None || damaged is .Some(_) || stranded is .Some(_) {
-        let state: str = s.where_things_stand(back, kept, why, loss, snapshots)
+    if loss.any() || snaps.any() || back is .None || damaged is .Some(_) || stranded is .Some(_) {
+        let state: str = s.where_things_stand(back, kept, why, loss, snaps.gone)
         let before: Option<SumiError> = std.mem.replace(mut s.notice, .None)
         let earlier_lost: u64 = match before { .Some(b) => jget_u64(b.details, "lost_rounds") ?? 0, .None => 0 }
         let all_lost: u64 = lost + earlier_lost
         let n: SumiError = e_host_crashed(if parked { "the parked session could not be brought back whole" } else { "sumi's daemon for this session was killed after your last command" })
             .detail("reason", jstr("daemon")).detail("recovered", jbool(back is .Some(_)))
             .detail("recovered_round", match back { .Some(src) => ju(src.at().0), .None => jnull() })
-            .detail("lost_rounds", ju(all_lost)).detail("lost_snapshots", ju(snapshots))
+            .detail("lost_rounds", ju(all_lost)).detail("lost_snapshots", ju(snaps.gone + snaps.damaged))
         if kept is .Some(c) { n = n.detail("checkpoint", jstr(c.path)) }
         let earlier: str = match before { .Some(b) => " Before that: ${b.message}", .None => "" }
         let about: str = match damaged { .Some(a) => " ${a.0}", .None => "" }
@@ -1302,6 +1446,8 @@ pub fn Session.init_from_manifest(mut s: Session) needs { std.os.Libc, std.sys.C
             aside.push(x.0.clone())
             about = "${about} GIMP had written the document as of round ${m.round} when the daemon died, but sumi could not take that file over (${x.1}). It is kept: ${x.0}. session.open can read it there."
         }
+        about = "${about}${snaps.said}"
+        for f in snaps.files { aside.push(f.clone()) }
         if aside.len() > 0 { n = n.detail("unrestored", jstrs(aside)) }
         n = n.hint("${state}${about}${earlier}")
         let from: u64 = match (back, kept) { (.Some(src), _) => sat_sub(src.at().1, earlier_lost), (.None, .Some(c)) => sat_sub(c.rev, earlier_lost), _ => 0 }
@@ -1443,7 +1589,7 @@ pub fn Session.notice_told(mut s: Session) needs { std.sys.Fs, std.sys.Clock, st
 pub fn Session.history_note(s: Session) -> Option<str> {
     let .Some(r) = s.recovery else { return .None }
     let what: str = if jeq(r, "from", "parked") { "the session was parked after being idle and woken again" } else { "the session was restored after a crash" }
-    let head: str = if s.named.len() == 0 { "Undo history and named snapshots are" } else { "Undo history is" }
+    let head: str = if s.named.len() + s.apart.len() == 0 { "Undo history and named snapshots are" } else { "Undo history is" }
     .Some("${head} gone because ${what} (at round ${jat(r, "round").encode()}).")
 }
 
@@ -1554,6 +1700,7 @@ pub fn Session.close(mut s: Session) needs { std.os.Libc, std.sys.Clock, std.sys
     s.has_doc = false
     s.unrestored = false
     s.named = []
+    s.set_snapshots_aside()
     s.notice = .None
     s.origin = .None
     if s.write_manifest("stopped") is .Ok(()) {

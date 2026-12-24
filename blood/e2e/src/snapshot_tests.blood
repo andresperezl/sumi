@@ -1,0 +1,232 @@
+namespace e2e
+
+// Named snapshots reach a file only when a session is parked. A damaged one is refused and named, one that merely does not
+// load is kept and tried again, and nothing but the user's own delete or replacement removes either.
+
+fn session_file(env: Env, s: str, name: str) -> str { "${env.rt_path()}/sessions/${s}/${name}" }
+
+/// SIGTERM parks a session as idleness does.
+fn park(env: Env, s: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.test.Asserts } fails { Stop } {
+    let daemon: u64 = pid_of_daemon(env, s)
+    let _k = run("/usr/bin/kill", ["-TERM", "${daemon}"], "/", .None, 10)?
+    check(daemon != 0 && wait_dead(daemon, 30_000), "${s}: the daemon parked")
+    check(str_at(jparse(read_file(session_file(env, s, "manifest.json"))), "state") == "parked", "${s}: parked")
+}
+
+/// Snapshots `one` and `two` hold é-one, `two` é-two as well, the document é-three too; parked, with a file for each.
+fn parked_with_two(env: Env, s: str, b: str) -> (str, str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.test.Asserts } fails { Stop } {
+    small_doc(env, s, b)?
+    round(env, s, b, "é-one")?
+    let _a = env.ok(s, "snapshot.save", "{\"name\": \"one\"}")?
+    round(env, s, b, "é-two")?
+    let _b = env.ok(s, "snapshot.save", "{\"name\": \"two\"}")?
+    round(env, s, b, "é-three")?
+    park(env, s)?
+    let files: Vec<str> = []
+    for n in items_at(jparse(read_file(session_file(env, s, "manifest.json"))), "named") { files.push(str_at(n, "file")) }
+    check(files.len() == 2 && exists(files[0]) && exists(files[1]), "${s}: both snapshots have a file")
+    (files[0].clone(), files[1].clone())
+}
+
+/// As 0.6.1 wrote it, without length and checksum.
+fn forget_checksums(env: Env, s: str, of: Vec<str>) needs { std.sys.Fs, std.test.Asserts } fails { Stop } {
+    let m: str = session_file(env, s, "manifest.json")
+    let text: str = read_file(m)
+    for k in of {
+        check(text.contains("\"${k}\":"), "${s}: the record had ${k}")
+        text = text.replace("\"${k}\":", "\"no_${k}\":")
+    }
+    write_file(m, text)?
+}
+
+fn put(path: str, held: Vec<u8>) needs { std.sys.Fs } fails { Stop } {
+    std.sys.Fs.write(path, held) catch { std.sys.IoError { .. } => fail stop("cannot write ${path}") }
+}
+
+/// `name=problem` of every snapshot in the list, a sound one's without the second half.
+fn listed(env: Env, s: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.test.Asserts } fails { Stop } {
+    let out: Vec<str> = []
+    for x in items_at(env.ok(s, "snapshot.list", "{}")?, "snapshots") {
+        let p: str = str_at(x, "problem")
+        check((p != "") == (str_at(x, "file") != ""), "${s}: a problem comes with the file: ${x.encode()}")
+        out.push(if p == "" { str_at(x, "name") } else { "${str_at(x, "name")}=${p}" })
+    }
+    std.text.join(out, " ")
+}
+
+/// The next command says once that something is wrong with the file, and names it.
+fn told_of(env: Env, s: str, file: str, lost: u64) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.test.Asserts } fails { Stop } {
+    let o: Out = env.cmd(s, "doc.inspect", "{}")?
+    check(o.err_code()? == "HOST_CRASHED", "${s}: told first: ${first_chars(o.stdout, 900)}")
+    let e = o.err()?
+    let kept: Vec<std.json.Value> = items_at(e, "details/unrestored")
+    check(kept.len() == 1 && (kept[0].as_str() ?? "") == file && str_at(e, "fix_hint").contains(file) && str_at(e, "fix_hint").contains("'one'"), "${s}: names snapshot and file: ${first_chars(o.stdout, 1500)}")
+    check(at_path(e, "details/lost_snapshots").as_u64() == .Some(lost) && at_path(e, "details/lost_rounds").as_u64() == .Some(0), "${s}: counts: ${first_chars(o.stdout, 1500)}")
+    nothing_lost(env, s, ["é-one", "é-two", "é-three"], [], "${s}: told once")?
+}
+
+fn snapshot_refused(o: Out, reason: str, file: str, what: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.test.Asserts } fails { Stop } {
+    let e = o.err()?
+    let d: str = if at_path(e, "details/cause") is std.json.Value.Object { .. } { "details/cause/details" } else { "details" }
+    check(str_at(e, "${d}/reason") == reason && str_at(e, "${d}/file") == file && bool_at(e, "details/rolled_back"), "${what}: ${first_chars(o.stdout, 1500)}")
+}
+
+@tag("e2e")
+test "a_damaged_snapshot_is_refused_and_named_and_its_file_kept" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    for b in ["inkscape", "gimp"] { for how in ["middle", "all", "half", "empty"] {
+        let s: str = "${b}-${how}"
+        let (f, _g): (str, str) = parked_with_two(env, s, b)?
+        if how == "half" { cut_to(f, 50)? } else if how == "empty" { cut_to(f, 0)? } else { let _h: Vec<u8> = damage(f, how)? }
+        let held: Vec<u8> = read_bytes(f)
+        told_of(env, s, f, 1)?
+        check(listed(env, s)? == "one=damaged two", "${s}: the list shows it")
+        snapshot_refused(env.cmd(s, "snapshot.restore", "{\"name\": \"one\"}")?, "damaged", f, "${s}: refused")?
+        let js: str = if b == "gimp" { "gimp.layer.new({name: 'é-gone', width: 8, height: 8}); sumi.snapshot.restore({name: 'one'}); return 1" } else { "svg.el('rect', {id: 'é-gone', width: 5, height: 5}); sumi.snapshot.restore({name: 'one'}); return 1" }
+        let sc: Out = env.script(s, js, "")?
+        check(!sc.ok() && sc.stdout.contains("'one'"), "${s}: refused in a script: ${first_chars(sc.stdout, 900)}")
+        nothing_lost(env, s, ["é-one", "é-two", "é-three"], ["é-gone"], "${s}: the document is as it was")?
+        let twice: Out = env.cmd(s, "snapshot.save", "{\"name\": \"one\"}")?
+        check(twice.err_code()? == "ALREADY_EXISTS", "${s}: its name is taken: ${twice.stdout}")
+        // The other one works, a second start says nothing new, and a death of GIMP changes nothing.
+        let _r = env.ok(s, "snapshot.restore", "{\"name\": \"two\"}")?
+        nothing_lost(env, s, ["é-one", "é-two"], ["é-three"], "${s}: the other one came back")?
+        park(env, s)?
+        nothing_lost(env, s, ["é-one", "é-two"], ["é-three"], "${s}: told once, not at every start")?
+        if b == "gimp" {
+            wait_checkpointed(env, s)
+            kill9_wait(u64_at(env.ok(s, "session.info", "{}")?, "host/pid"))?
+            let _o: Out = env.cmd(s, "doc.inspect", "{}")?
+        }
+        check(listed(env, s)? == "one=damaged two", "${s}: still listed")
+        check(read_bytes(f) == held, "${s}: the file is kept as it was")
+        // What the three ways to be rid of it do.
+        if how == "middle" {
+            let _d = env.ok(s, "snapshot.delete", "{\"name\": \"one\"}")?
+            check(listed(env, s)? == "two" && !exists(f), "${s}: deleted with its file")
+        } else if how == "all" {
+            let _o = env.ok(s, "snapshot.save", "{\"name\": \"one\", \"overwrite\": true}")?
+            check(listed(env, s)? == "two one" && !exists(f), "${s}: replaced, and its file is gone")
+            let _r2 = env.ok(s, "snapshot.restore", "{\"name\": \"one\"}")?
+        } else {
+            if how == "empty" { park(env, s)? }
+            let r = if how == "empty" { env.ok(s, "session.close", "{}")? } else { env.ok(s, "session.new", "{\"backend\": ${q(b)}, \"width\": 9, \"height\": 9}")? }
+            let kept: Vec<std.json.Value> = items_at(r, "unrestored_snapshots")
+            check(kept.len() == 1 && !exists(f) && read_bytes(kept[0].as_str() ?? "") == held, "${s}: moved away and named: ${r.encode()}")
+            check(session_files(env, s, "named-").len() == 0, "${s}: the sound one went with its document")
+        }
+        let _c: Out = env.cmd(s, "session.close", "{}")?
+    } }
+} }
+
+/// Without a checksum nothing is called damaged: what does not load is kept through every command that is not about it.
+@tag("e2e")
+test "a_snapshot_that_does_not_load_is_kept_and_tried_again" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    for b in ["inkscape", "gimp"] {
+        let s: str = "again-${b}"
+        let (f, g): (str, str) = parked_with_two(env, s, b)?
+        let good: Vec<u8> = read_bytes(f)
+        forget_checksums(env, s, ["crc", "file_bytes"])?
+        // GIMP would load the first layers of a file that is cut short, and Inkscape text without a tag as an empty drawing.
+        if b == "gimp" { let _h: Vec<u8> = damage(f, "all")? } else { cut_to(f, 50)? }
+        told_of(env, s, f, 0)?
+        check(listed(env, s)? == "one=not_loaded two", "${s}: the list shows it")
+        snapshot_refused(env.cmd(s, "snapshot.restore", "{\"name\": \"one\"}")?, "not_loaded", f, "${s}: does not load")?
+        nothing_lost(env, s, ["é-one", "é-two", "é-three"], [], "${s}: the document is as it was")?
+        let _d = env.ok(s, "snapshot.delete", "{\"name\": \"two\"}")?
+        check(!exists(g) && exists(f), "${s}: deleting another one leaves its file")
+        park(env, s)?
+        nothing_lost(env, s, ["é-one", "é-two", "é-three"], [], "${s}: told once")?
+        put(f, good)?
+        let _r = env.ok(s, "snapshot.restore", "{\"name\": \"one\"}")?
+        nothing_lost(env, s, ["é-one"], ["é-two", "é-three"], "${s}: it loads now")?
+        let _u = env.ok(s, "snapshot.undo", "{}")?
+        nothing_lost(env, s, ["é-one", "é-two", "é-three"], [], "${s}: and that was one round")?
+        check(listed(env, s)? == "one", "${s}: nothing wrong with it any more")
+        let c = env.ok(s, "session.close", "{}")?
+        check(items_at(c, "unrestored_snapshots").len() == 0 && session_files(env, s, "named-").len() == 0, "${s}: a sound one goes with the session: ${c.encode()}")
+    }
+} }
+
+/// A checkpoint that does not load at first is tried again; the snapshots wait for it.
+@tag("e2e")
+test "snapshots_outlast_a_checkpoint_that_does_not_load_at_first" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    for b in ["inkscape", "gimp"] { for back in [true, false] {
+        let s: str = "waits-${b}-${back}"
+        let (f, g): (str, str) = parked_with_two(env, s, b)?
+        let ckpt: str = checkpoint_of(env, s, b)
+        let good: Vec<u8> = read_bytes(ckpt)
+        forget_checksums(env, s, ["checkpoint_crc", "checkpoint_bytes"])?
+        if b == "gimp" { let _h: Vec<u8> = damage(ckpt, "all")? } else { cut_to(ckpt, 50)? }
+        let _a: Out = env.cmd(s, "doc.inspect", "{}")?
+        let o: Out = env.cmd(s, "doc.inspect", "{}")?
+        check(!o.ok() && exists(f) && exists(g), "${s}: no document, both files there: ${first_chars(o.stdout, 600)}")
+        if back {
+            put(ckpt, good)?
+            let _t: Out = env.cmd(s, "doc.inspect", "{}")?
+            nothing_lost(env, s, ["é-one", "é-two", "é-three"], [], s)?
+            check(listed(env, s)? == "one two", "${s}: both are back")
+            let _r = env.ok(s, "snapshot.restore", "{\"name\": \"one\"}")?
+            nothing_lost(env, s, ["é-one"], ["é-two", "é-three"], "${s}: restored")?
+        } else {
+            let r = env.ok(s, "session.new", "{\"backend\": ${q(b)}, \"width\": 9, \"height\": 9}")?
+            check(str_at(r, "unrestored") != "" && items_at(r, "unrestored_snapshots").len() == 2, "${s}: all three are named: ${r.encode()}")
+            for k in items_at(r, "unrestored_snapshots") { check(exists(k.as_str() ?? ""), "${s}: kept") }
+        }
+        let _c = env.ok(s, "session.close", "{}")?
+    } }
+} }
+
+/// `f` under a name that leaves no room for `unrestored-N` with the same ending, so that no rename of it works.
+fn unmovable(env: Env, s: str, f: str) -> str needs { std.sys.Fs, std.sys.Process, std.test.Asserts } fails { Stop } {
+    let long: str = "${f}-"
+    // named-0.xcf and 242 more: 253 of the 255 characters a name may have, and unrestored-1 is 5 longer than named-0.
+    while long.len() < f.len() + 242 { long = "${long}x" }
+    let _m = sh("mv '${f}' '${long}'")?
+    let m: str = session_file(env, s, "manifest.json")
+    check(read_file(m).contains(f), "${s}: the record names ${f}")
+    write_file(m, read_file(m).replace(q(f), q(long)))?
+    long
+}
+
+/// The end of a document goes on when a snapshot's file cannot be moved away; the answer names it where it is.
+@tag("e2e")
+test "a_snapshot_that_cannot_be_moved_stops_no_close_and_is_named" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    for b in ["inkscape", "gimp"] { for how in ["parked", "close", "new"] {
+        let s: str = "stays-${b}-${how}"
+        let new: str = "{\"backend\": ${q(b)}, \"width\": 9, \"height\": 9}"
+        let (f0, _g): (str, str) = parked_with_two(env, s, b)?
+        let f: str = unmovable(env, s, f0)?
+        cut_to(f, 50)?
+        let held: Vec<u8> = read_bytes(f)
+        let ckpt: str = checkpoint_of(env, s, b)
+        let doc: Vec<u8> = read_bytes(ckpt)
+        if how == "parked" {
+            // The document does not load, so that the checkpoint has to be moved away too.
+            forget_checksums(env, s, ["checkpoint_crc", "checkpoint_bytes"])?
+            if b == "gimp" { doc = damage(ckpt, "all")? } else { cut_to(ckpt, 50)?; doc = read_bytes(ckpt) }
+            for _ in 0..2 { let _o: Out = env.cmd(s, "doc.inspect", "{}")? }
+            let daemon: u64 = pid_of_daemon(env, s)
+            let _k = run("/usr/bin/kill", ["-TERM", "${daemon}"], "/", .None, 10)?
+            check(daemon != 0 && wait_dead(daemon, 30_000), "${s}: no daemon")
+        } else { let _o: Out = env.cmd(s, "doc.inspect", "{}")? }
+        let r = if how == "new" { env.ok(s, "session.new", new)? } else { env.ok(s, "session.close", "{}")? }
+        let named: Vec<std.json.Value> = items_at(r, "unrestored_snapshots")
+        check(named.len() == (if how == "parked" { 2 } else { 1 }) && (named[0].as_str() ?? "") == f && read_bytes(f) == held, "${s}: named where it is: ${r.encode()}")
+        for n in named { check(exists(n.as_str() ?? ""), "${s}: every named file is there: ${r.encode()}") }
+        if how == "parked" { check(read_bytes(str_at(r, "unrestored")) == doc, "${s}: and the document's: ${r.encode()}") }
+        if how != "new" { check(env.cmd(s, "doc.inspect", "{}")?.err_code()? == "NOT_FOUND", "${s}: closed, and nothing is said to be lost") }
+        let again = env.ok(s, "session.new", new)?
+        round(env, s, b, "é-new")?
+        let c = env.ok(s, "session.close", "{}")?
+        for x in [again, c] { check(x.encode().contains(f), "${s}: named again: ${x.encode()}") }
+        check(read_bytes(f) == held, "${s}: nothing removes it")
+    } }
+} }

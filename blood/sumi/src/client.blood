@@ -440,6 +440,22 @@ priv fn discard_locked(rt: Layout, session: str, closed: std.json.Value) -> Resu
             out = jset(out, "unrestored", jstr(to))
         }
     }
+    // As the daemon does: what is not loaded was never seen, so it is not thrown away. One that cannot be renamed stays in
+    // the manifest, as only that keeps its file.
+    let snaps: Vec<str> = []
+    for i in 0..named.len() {
+        let k: KeptSnapshot = named[i].clone()
+        let f: str = (k.file ?? "").clone()
+        if (k.problem is .None && !unrestored) || !exists(f) { continue }
+        named[i].file = .None
+        let to: str = rt.unrestored_path(session, f)
+        let moved: bool = try { std.sys.Fs.rename(f, to)?; true } catch { std.sys.IoError { .. } => false }
+        snaps.push(if moved { to } else { f.clone() })
+        if moved { continue }
+        if k.problem is .None { k.problem = .Some("waiting") }
+        m.named.push(k)
+    }
+    if snaps.len() > 0 { out = jset(out, "unrestored_snapshots", jstrs(snaps)) }
     m.state = "stopped"
     m.document = false
     m.next = .None

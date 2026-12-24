@@ -127,7 +127,8 @@ return inkscape.query({ids: ["sun", "box"]}).items;
 - `--rollback` probes without changing anything: run, return what you measured, look at `post.preview`, all is restored.
 - Each committed round is one undo step (20 kept); a top-level mutating command such as `sumi gimp.layer.new` is a
   round too. Undo lives in memory only: idle parking (10 minutes), a crash of the host or of sumi, `session.open` and `session.new` clear
-  it. Named snapshots survive parking, not a crash. `session.save` is the durable copy.
+  it. Named snapshots survive parking, not a crash, and `snapshot.save` with `overwrite` gives up the old one at once:
+  keep what matters in a file of its own (`session.save`, `doc.export`).
 
 ```sh
 sumi --session photo snapshot.save --name graded

@@ -272,7 +272,12 @@ EOF
   `SUMI_UNDO_LIMIT`: undo steps give way first, a warning comes at half the limit, and `snapshot.save` is refused once named
   snapshots alone fill it. Delete those you are done with.
 - Undo history lives in memory only: parking, crashes, `session.open` and `session.new` clear it. Named snapshots survive
-  parking, but not a crash of GIMP or of sumi. `session.save` is what survives everything.
+  parking, but not a crash of GIMP or of sumi. `session.save` is what survives everything. Replacing one (`snapshot.save` with
+  `overwrite`) gives up the old one at once: what you want to keep belongs in a file of its own (`session.save` or `doc.export`).
+- A snapshot that did not come back whole after parking is said once and marked in `snapshot.list`: `problem` is `damaged` (its file is
+  not what sumi wrote; `snapshot.restore` refuses it) or `not_loaded` (`snapshot.restore` tries again), and `file` is where it is.
+  Only `snapshot.delete`, or `snapshot.save` with `overwrite`, removes that file; `session.close`, `new` and `open` move it away and name it
+  (`unrestored_snapshots`).
 
 ```sh
 sumi --session guide-g snapshot.save --name before-text

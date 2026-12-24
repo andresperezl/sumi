@@ -37,6 +37,14 @@ test "a_checkpoint_is_known_by_its_length_and_its_checksum" { provide { std.sys.
     let _x: u8 = data.pop()?
     std.sys.Fs.write(p, data) catch { _ => std.r#test.fail_msg("write") }
     assert was.look() is Look.Damaged { .. }
+    // The same goes for a named snapshot's file.
+    let snap: KeptSnapshot = KeptSnapshot { name: "n", round: 1, created_unix_ms: 5, bytes: 9, file: .Some(p.clone()), file_bytes: file_bytes(p), crc: file_crc(p), problem: .Some("not_loaded") }
+    let read: KeptSnapshot = KeptSnapshot.from_json(snap.to_json())
+    assert read.file_bytes == snap.file_bytes && read.crc == snap.crc && read.problem == snap.problem
+    assert read.look() is Look.Whole
+    assert KeptSnapshot { crc: was.crc, ..snap.clone() }.look() is Look.Damaged { .. }
+    assert KeptSnapshot { file_bytes: was.bytes, crc: .None, ..snap.clone() }.look() is Look.Damaged { .. }
+    assert KeptSnapshot { file_bytes: .None, crc: .None, ..snap.clone() }.look() is Look.Whole
     remove_quiet(p)
     assert was.look() is Look.Unreadable
 } }

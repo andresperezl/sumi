@@ -4,6 +4,14 @@
 
 ### Fixed
 
+- **A damaged named snapshot is refused instead of coming back with parts missing.** After a session had parked, GIMP loaded such a
+  file with layers missing, and nothing was said. Now the next command and `snapshot.restore` say that it is damaged and name the
+  file, the document stays as it is, and `snapshot.list` shows `problem: "damaged"`.
+- **A named snapshot that merely did not load is no longer lost.** It was dropped from the list, and deleting or replacing another one
+  deleted its file. When the document itself did not load at first, all of them were. Now they are kept, and
+  `snapshot.restore` tries again.
+- **`session.close`, `new` and `open` keep the files of snapshots that are damaged or did not load,** and name them in
+  `unrestored_snapshots`. Only `snapshot.delete`, or `snapshot.save` with `overwrite`, removes them.
 - **Closing an Inkscape session no longer takes 2 seconds.** sumi asked Inkscape to end in a way it does not hear, waited 2 s and
   then stopped it. Inkscape now ends by itself within milliseconds, also in `session.stop_all`, on SIGTERM, when an idle session
   parks and when GIMP takes over a session.

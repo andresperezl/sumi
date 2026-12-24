@@ -283,6 +283,10 @@ priv fn Session.attempt(mut s: Session, req: Request) -> Result<std.json.Value, 
         .Some(p) => match r1 { .Ok(v) => .Ok(jset(v, "unrestored", jstr(p))), .Err(e) => .Err(e.detail("unrestored", jstr(p))) },
         .None => r1,
     }
+    let snaps: Vec<str> = std.mem.replace(mut s.snapshots_aside, [])
+    if snaps.len() > 0 {
+        r = match r { .Ok(v) => .Ok(jset(v, "unrestored_snapshots", jstrs(snaps))), .Err(e) => .Err(e.detail("unrestored_snapshots", jstrs(snaps))) }
+    }
     match r {
         .Err(e0) => {
             // The guard killed the session's processes, Inkscape with the helper that grew (potrace).
@@ -337,7 +341,7 @@ priv fn Session.dispatch_top(mut s: Session, req: Request) -> Result<std.json.Va
     if name == "ext.run" { return s.ext_round(params) }
     if name == "snapshot.restore" {
         let n: str = jget_str(params, "name") ?? ""
-        if s.named_index(n) is .None { return .Err(s.missing_snapshot(n)) }
+        if s.named_index(n) is .None && s.apart_index(n) is .None { return .Err(s.missing_snapshot(n)) }
         return s.round_cmd(spec, params)
     }
     if spec_effect(spec) == "mutate" { return s.round_cmd(spec, params) }
@@ -374,8 +378,9 @@ priv fn Session.check_state(s: Session, spec: std.json.Value) -> Result<(), Sumi
 pub fn Session.missing_snapshot(s: Session, name: str) -> SumiError {
     let known: Vec<str> = []
     for n in s.named { known.push(n.name.clone()) }
+    for a in s.apart { known.push(a.kept.name.clone()) }
     let hint: str = match s.history_note() {
-        .Some(h) => if s.named.len() == 0 { h } else { "Run snapshot.list to see the named snapshots." },
+        .Some(h) => if known.len() == 0 { h } else { "Run snapshot.list to see the named snapshots." },
         .None => "Run snapshot.list to see the named snapshots.",
     }
     e_not_found("no snapshot named '${name}'").detail("known", jstrs(known)).hint(hint)
@@ -622,7 +627,7 @@ pub fn Session.info_json(s: Session, doc: std.json.Value) -> std.json.Value need
     o.push("dirty", jbool(s.dirty))
     o.push("reproducible", jbool(s.reproducible))
     o.push("round", ju(s.round))
-    o.push("snapshots", ju(s.named.len()))
+    o.push("snapshots", ju(s.named.len() + s.apart.len()))
     o.push("undo_depth", ju(s.undo.len()))
     o.push("memory", s.memory_info())
     o.push("idle_timeout_secs", ju(s.args.idle_timeout_ms / 1000))
@@ -696,7 +701,7 @@ priv fn Session.save_document(mut s: Session, path: Option<str>, p: std.json.Val
 pub fn Session.snapshot_save(mut s: Session, p: std.json.Value, in_round: bool) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
     let name: str = jget_str(p, "name") ?? ""
     valid_snapshot_name(name)?
-    if s.named_index(name) is .Some(_) && !jflag(p, "overwrite", false) { return .Err(e_exists("snapshot '${name}' already exists")) }
+    if (s.named_index(name) is .Some(_) || s.apart_index(name) is .Some(_)) && !jflag(p, "overwrite", false) { return .Err(e_exists("snapshot '${name}' already exists")) }
     s.name_snapshot(name, in_round)?
     let o = std.json.object()
     o.push("name", jstr(name))
@@ -707,8 +712,8 @@ pub fn Session.snapshot_save(mut s: Session, p: std.json.Value, in_round: bool) 
 
 priv fn Session.snapshot_restore(mut s: Session, p: std.json.Value, mut cx: Cx) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
     let name: str = jget_str(p, "name") ?? ""
-    let .Some(i) = s.named_index(name) else { return .Err(s.missing_snapshot(name)) }
     s.need_backend()?
+    let i: u64 = s.held_snapshot(name)?
     let info: std.json.Value = s.bk.snapshot_restore(mut s.guard, s.named[i].id)?
     s.doc_path = jget_str(info, "path")
     cx.mutated = true
@@ -722,10 +727,8 @@ priv fn Session.snapshot_restore(mut s: Session, p: std.json.Value, mut cx: Cx) 
 
 priv fn Session.snapshot_list(s: Session) -> std.json.Value needs { std.sys.Fs, CSys, std.os.Libc, std.sys.ProcSys } {
     let sizes: Vec<(u64, u64)> = s.sizes_of_named()
-    let snaps: Vec<NamedSnap> = s.named.clone()
-    snaps.sort_by { a, b => a.id.cmp(b.id) }
-    let items: Vec<std.json.Value> = []
-    for n in snaps {
+    let all: Vec<(u64, std.json.Value)> = []
+    for n in s.named {
         let o = std.json.object()
         o.push("name", jstr(n.name))
         o.push("round", ju(n.round))
@@ -733,8 +736,21 @@ priv fn Session.snapshot_list(s: Session) -> std.json.Value needs { std.sys.Fs, 
         let b: u64 = 0
         for x in sizes { if x.0 == n.id { b = x.1 } }
         o.push("bytes", ju(b))
-        items.push(o.finish())
+        all.push((n.id, o.finish()))
     }
+    for a in s.apart {
+        let o = std.json.object()
+        o.push("name", jstr(a.kept.name))
+        o.push("round", ju(a.kept.round))
+        o.push("created_unix_ms", ju(a.kept.created_unix_ms))
+        o.push("bytes", ju(0))
+        o.push("problem", jstr(if a.kept.problem == .Some("damaged") { "damaged" } else { "not_loaded" }))
+        o.push("file", jopt_str(a.kept.file))
+        all.push((a.id, o.finish()))
+    }
+    all.sort_by { a, b => a.0.cmp(b.0) }
+    let items: Vec<std.json.Value> = []
+    for x in all { items.push(x.1.clone()) }
     let out = std.json.object()
     out.push("snapshots", jlist(items))
     out.push("undo_depth", ju(s.undo.len()))
@@ -748,10 +764,12 @@ priv fn Session.snapshot_list(s: Session) -> std.json.Value needs { std.sys.Fs, 
 
 priv fn Session.snapshot_delete(mut s: Session, p: std.json.Value, in_round: bool) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
     let name: str = jget_str(p, "name") ?? ""
-    let .Some(i) = s.named_index(name) else { return .Err(s.missing_snapshot(name)) }
+    if s.named_index(name) is .None && s.apart_index(name) is .None { return .Err(s.missing_snapshot(name)) }
     if !in_round && !s.commits() { return .Err(stopped_error()) }
-    let snap: NamedSnap = s.named.remove(i) ?? return .Err(s.missing_snapshot(name))
-    s.forget_named(snap)
+    if !s.forget_apart(name) {
+        let snap: NamedSnap = s.named.remove(s.named_index(name) ?? 0) ?? return .Err(s.missing_snapshot(name))
+        s.forget_named(snap)
+    }
     let o = std.json.object()
     o.push("deleted", jstr(name))
     .Ok(o.finish())
