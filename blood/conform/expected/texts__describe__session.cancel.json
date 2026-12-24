@@ -1,0 +1,11 @@
+{
+ "#why": "session.cancel gives a reason when it comes too late, and with an id also cancels a request that waits its turn (CHANGELOG.md, 0.6.1)",
+ ".result.out.description": "Answered at once, also while a round runs. The running round answers CANCELLED and is rolled back, files included; the session and its document stay. With nothing running it answers cancelled: false. id cancels only the request of that id, also one that waits its turn: it does not run.",
+ ".result.out.params.properties.id.description": "Cancel only the request of this id, running or waiting",
+ ".result.out.result.properties.cancelled.description": "Whether a round was told to stop or a waiting request taken out; it then answers CANCELLED",
+ ".result.out.result.properties.ms.description": "How long it had run; 0 if it waited",
+ "+.result.out.result.properties.reason": {
+  "type": "string",
+  "description": "Why a running round was not: committed, loading, or stopped by the memory guard"
+ }
+}

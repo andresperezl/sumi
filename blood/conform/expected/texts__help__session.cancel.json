@@ -1,0 +1,4 @@
+{
+ "#why": "session.cancel gives a reason when it comes too late (CHANGELOG.md, 0.6.1)",
+ ".result.text": "session.cancel id?:str -> {cancelled,reason,cmd,ms,id}\nCancel the round that runs, keeping the session\nMore: sumi describe session.cancel --full; sumi guide\n"
+}
