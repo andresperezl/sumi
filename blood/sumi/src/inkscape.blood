@@ -355,9 +355,13 @@ pub fn Inkscape.start(mut b: Inkscape, p: MemoryPolicy, mut _g: GuardState) -> R
     b.spawn_shell()
 }
 
-pub fn Inkscape.shutdown(mut b: Inkscape, mut _g: GuardState) needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Process, CSys } {
+pub fn Inkscape.shutdown(mut b: Inkscape, mut _g: GuardState) needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Process, CSys } {
     let taken: Option<Shell> = std.mem.replace(mut b.shell, .None)
-    if taken is .Some(sh) { sh.quit(2000) }
+    if taken is .Some(sh) {
+        sh.quit(2000)
+        // Inkscape leaves its last 200 commands there.
+        if b.shell_spec is .Some(spec) { remove_quiet("${spec.profile}/shell.history") }
+    }
     b.pid = .None
     b.loaded_gen = .None
     b.opened_once = false

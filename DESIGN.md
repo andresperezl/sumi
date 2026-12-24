@@ -596,8 +596,9 @@ the document's own tags, because GIMP's export adds timestamps and random ids); 
 are dated from `SOURCE_DATE_EPOCH`; PS/EPS lose cairo's wall-clock `%%CreationDate` comment (cairo
 ignores the variable there). Tests export every format twice across a clock second.
 
-Never leave a host running: process groups, dying with the daemon, kill after 5 s on shutdown, and every test
-uses timeouts.
+Never leave a host running: process groups, dying with the daemon, kill after 5 s (GIMP) or 2 s (Inkscape) on shutdown,
+and every test uses timeouts. Inkscape's shell ends on `quit` or the end of its input, not on the action `quit-immediate`; the
+`shell.history` it writes then is deleted.
 
 ### 10.1 potrace (`inkscape.trace`)
 

@@ -388,3 +388,74 @@ test "a_running_host_offers_itself_to_the_kernel_first" { provide { std.sys.Host
         check(got == "900", "${b}: ${got}")
     }
 } }
+
+/// Inkscape behind a script that starts a helper in its process group and writes down how Inkscape ended, which it cannot
+/// when the group is killed. `stuck`: the script itself does not end then.
+fn watched_inkscape(env: Env, name: str, stuck: bool) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
+    let real: str = std.sys.Env.var_non_empty("SUMI_INKSCAPE_BINARY") ?? "/usr/bin/inkscape"
+    let wrap: str = env.path("inkscape-${name}")
+    let end: str = if stuck { "sleep 300" } else { "exit 0" }
+    write_file(wrap, "#!/bin/sh\n[ \"$$1\" = --shell ] || exec '${real}' \"$$@\"\nsleep 300 </dev/null >/dev/null 2>&1 &\necho $$! >'${env.path("helper-${name}")}'\n'${real}' \"$$@\"\necho $$? >'${env.path("ended-${name}")}'\n${end}\n")?
+    let _m = sh("chmod 755 '${wrap}'")?
+    wrap
+}
+
+@tag("e2e")
+test "inkscape_ends_by_itself_when_its_session_does" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    for how in ["close", "stop_all", "term", "stuck"] {
+        let e: Env = env.clone().with_env("SUMI_INKSCAPE_BINARY", watched_inkscape(env, how, how == "stuck")?)
+        e.ok(how, "session.new", "{\"backend\":\"inkscape\",\"width\":32,\"height\":32}")?
+        e.script_ok(how, "svg.el('rect',{id:'kept',x:2,y:2,width:9,height:9}); return 1", "")?
+        // Something for Inkscape itself.
+        e.ok(how, "doc.export", "{\"path\":${q(env.path("${how}.png"))}}")?
+        let daemon: u64 = u64_at(e.ok(how, "session.info", "{}")?, "daemon_pid")
+        let helper: u64 = parse_opt(read_file(env.path("helper-${how}")).trim()) ?? 0
+        check(helper != 0 && pid_alive(helper), "${how}: the helper runs beside Inkscape")
+        if how == "stop_all" {
+            let _o = e.run_raw(["session.stop_all"], 60, [])?
+        } else if how == "term" {
+            let _k = sh("kill -TERM ${daemon}")?
+        } else {
+            e.ok(how, "session.close", "{}")?
+        }
+        check(wait_dead(daemon, 30_000), "${how}: the daemon ends")
+        check(read_file(env.path("ended-${how}")).trim() == "0", "${how}: Inkscape ended by itself, before it would have been killed: '${read_file(env.path("ended-${how}"))}'")
+        check(wait_dead(helper, 15_000), "${how}: nothing of its process group is left")
+        check(!exists("${env.rt_path()}/sessions/${how}/inkscape-profile/shell.history"), "${how}: no list of its commands is left")
+        if how == "term" {
+            let back = e.script_ok(how, "return !!svg.byId('kept')", "")?
+            check(at(back, "result").encode() == "true", "the parked drawing comes back: ${back.encode()}")
+        }
+    }
+} }
+
+@tag("e2e")
+test "an_inkscape_save_just_before_the_close_is_whole" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let many: str = "for (let i = 0; i < 4000; i++) svg.el('path', {id: 'p' + i, d: 'M' + i + ' 0 q 9 9 40 30 l 5 5 z'}); svg.el('rect', {id: 'last', width: 5, height: 5}); return 1"
+    for how in ["saved", "closed"] {
+        env.ok(how, "session.new", "{\"backend\":\"inkscape\",\"width\":64,\"height\":64}")?
+        env.script_ok(how, many, "")?
+        let svg_file: str = env.path("${how}.svg")
+        let pdf: str = env.path("${how}.pdf")
+        env.ok(how, "doc.export", "{\"path\":${q(pdf)}}")?
+        env.ok(how, "session.save", "{\"path\":${q(svg_file)}}")?
+        if how == "closed" {
+            env.script_ok(how, "svg.el('rect', {id: 'after', width: 5, height: 5}); return 1", "")?
+            env.ok(how, "session.close", "{\"save\":true}")?
+        } else {
+            env.ok(how, "session.close", "{}")?
+        }
+        let text: str = read_file(svg_file)
+        check(text.trim().ends_with("</svg>") && text.contains("\"p3999\"") && text.contains("\"last\""), "${how}: the drawing is whole: ${text.len()} bytes")
+        check(text.contains("\"after\"") == (how == "closed"), "${how}: with what was drawn before the close")
+        let page: Vec<u8> = read_bytes(pdf)
+        check(page.len() > 1000 && std.text.from_utf8_lossy(page[page.len() - 16..page.len()]).contains("%%EOF"), "${how}: the PDF is whole")
+        // The file opens again.
+        env.ok(how, "session.open", "{\"path\":${q(svg_file)}}")?
+        env.ok(how, "session.close", "{}")?
+    }
+} }

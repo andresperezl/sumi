@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixed
+
+- **Closing an Inkscape session no longer takes 2 seconds.** sumi asked Inkscape to end in a way it does not hear, waited 2 s and
+  then stopped it. Inkscape now ends by itself within milliseconds, also in `session.stop_all`, on SIGTERM, when an idle session
+  parks and when GIMP takes over a session.
+
 ### Changed
 
 - **`sumi search` finds the command for what you want to do, near the top.** "round corners", "resize image", "pick a color",
