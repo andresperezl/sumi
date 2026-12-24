@@ -410,8 +410,7 @@ Faults, which Psychoscript's other engines do not have:
 - `Buffer.fill(string, encoding)` and `fill(string, offset, encoding)` ignore the encoding: `fill('61', 'hex')` writes
   the text `61`. Pass all four arguments. `fill('')` changes nothing, where Node writes zeros, and a negative `offset`
   or an `end` out of range is clamped, where Node throws `RangeError`.
-- `structuredClone` gives an empty array for an array written far past its end (`a[70000] = 1`), drops an array's named
-  properties, and of an error ignores an own `name` or `message` set later and keeps other own properties.
+- `structuredClone` of an error ignores an own `name` or `message` set later and keeps other own properties.
 
 Known differences, which Psychoscript lists as unsupported or which its other engines do not do as Node either:
 - `Array.prototype` methods read an object given as an index, start, end or count (`at`, `slice`, `splice`,

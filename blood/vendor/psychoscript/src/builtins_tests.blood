@@ -723,6 +723,32 @@ test "builtins: structuredClone reads getters" {
     }
 }
 
+test "builtins: structuredClone of a sparse array" {
+    provide { ps.NoHost, ps.InternalSecrets, ps.NoCodeStore, ps.NoOs, std.sys.Clock.Live } {
+        let rt: Runtime = rt_new()
+        assert tbi_text(mut rt, "(()=>{const a=[1]; a[70000]=2; const c=structuredClone(a); return [c.length,c[0],c[70000],1 in c,Object.keys(c),Array.isArray(c)].join('|')})()") == "70001|1|2|false|0,70000|true"
+        assert tbi_text(mut rt, "(()=>{const c=structuredClone(new Array(70000)); return [c.length,0 in c,69999 in c].join('|')})()") == "70000|false|false"
+        assert tbi_text(mut rt, "(()=>{const a=[]; a[5000]=undefined; a.length=9000; const c=structuredClone(a); return [c.length,0 in c,5000 in c,8999 in c].join('|')})()") == "9000|false|true|false"
+        // The work follows the elements, not the length.
+        assert tbi_text(mut rt, "(()=>{const a=[]; a[4294967294]=1; let n=0; for(let i=0;i<1000;i++)n+=structuredClone(a).length; return n})()") == "4294967295000"
+        // The clone is a sparse array of its own.
+        assert tbi_text(mut rt, "(()=>{const a=[1]; a[70000]=2; const c=structuredClone(Object.freeze(a)); c.push(3); c[0]=9; return [c.length,c[70001],a.length,a[0]].join('|')})()") == "70002|3|70001|1"
+        // Nested, met twice, and in a cycle.
+        assert tbi_text(mut rt, "(()=>{const i=[]; i[2000]={v:1}; const o=[]; o[3000]=i; const c=structuredClone(o); return [c[3000].length,c[3000][2000].v,c[3000][2000]!==i[2000]].join('|')})()") == "2001|1|true"
+        assert tbi_text(mut rt, "(()=>{const s=[]; s[70000]='s'; const c=structuredClone({x:s,y:[s]}); return [c.x===c.y[0],c.x!==s,c.x[70000]].join('|')})()") == "true|true|s"
+        assert tbi_text(mut rt, "(()=>{const m=new Map(),a=[]; a[70000]=m; m.set('a',a); const c=structuredClone(a); return [c[70000].get('a')===c,c!==a].join('|')})()") == "true|true"
+        assert tbi_text(mut rt, "(()=>{let a=[]; for(let i=0;i<1500;i++){const b=[]; b[2000]=a; a=b} let c=structuredClone(a),n=0; while(c[2000]){c=c[2000];n++} return n})()") == "1500"
+        // What a getter does to the source meanwhile: no element after it is lost, none is added.
+        assert tbi_text(mut rt, "(()=>{const a=[{get x(){a[70000]=1;return 1}},2,,3]; const c=structuredClone(a); return [c.length,c[0].x,c[1],2 in c,c[3]].join('|')})()") == "4|1|2|false|3"
+        assert tbi_text(mut rt, "(()=>{const a=[{get x(){a.length=1;return 1}}]; a[70000]=2; const c=structuredClone(a); return [c.length,c[0].x,70000 in c].join('|')})()") == "70001|1|false"
+        assert tbi_text(mut rt, "(()=>{const a=[]; a[70000]={get x(){throw new RangeError('x')}}; try{structuredClone(a)}catch(e){return e.name+e.message}})()") == "RangeErrorx"
+        assert tbi_text(mut rt, "(()=>{const a=[]; a[70000]=()=>1; try{structuredClone(a)}catch(e){return e.message}})()") == "DataCloneError: the value could not be cloned."
+        // Named properties are the array's own as well.
+        assert tbi_text(mut rt, "(()=>{const a=[1,2]; a.name='n'; const c=structuredClone(a); return [c.length,c.name,Object.keys(c)].join('|')})()") == "2|n|0,1,name"
+        assert tbi_text(mut rt, "(()=>{const c=structuredClone('xay'.match(/a(?<g>.)/)); return [c.length,c.index,c.input,c.groups.g].join('|')})()") == "2|1|xay|y"
+    }
+}
+
 /// Runs `src`, an async function's call, and returns the text of what it settles with.
 priv fn tbi_awaited(mut rt: Runtime, src: str) -> str needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
     tbi_text(mut rt, "await ${src}")

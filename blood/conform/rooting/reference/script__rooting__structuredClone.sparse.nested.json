@@ -1,0 +1,1 @@
+{"name": "script/rooting/structuredClone.sparse.nested", "from": "rooting entry: getter, blood/vendor/psychoscript/src/builtin/web.blood:2346", "result": {"exit": "0", "out": {"result": [70002, true, true, true, {"v": "vheap12"}, "heap12"]}}}

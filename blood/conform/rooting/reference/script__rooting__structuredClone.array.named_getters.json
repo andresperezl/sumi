@@ -1,0 +1,1 @@
+{"name": "script/rooting/structuredClone.array.named_getters", "from": "rooting entry: getter, blood/vendor/psychoscript/src/builtin/web.blood:2346", "result": {"exit": "0", "out": {"result": [1, [["0", "eheap12"], ["n", {"v": "vheap12"}], ["o", ["oheap12"]]], "heap12"]}}}

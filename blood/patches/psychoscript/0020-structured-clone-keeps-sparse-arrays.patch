@@ -1,0 +1,121 @@
+--- a/src/builtins_tests.blood
++++ b/src/builtins_tests.blood
+@@ -723,6 +723,32 @@
+     }
+ }
+ 
++test "builtins: structuredClone of a sparse array" {
++    provide { ps.NoHost, ps.InternalSecrets, ps.NoCodeStore, ps.NoOs, std.sys.Clock.Live } {
++        let rt: Runtime = rt_new()
++        assert tbi_text(mut rt, "(()=>{const a=[1]; a[70000]=2; const c=structuredClone(a); return [c.length,c[0],c[70000],1 in c,Object.keys(c),Array.isArray(c)].join('|')})()") == "70001|1|2|false|0,70000|true"
++        assert tbi_text(mut rt, "(()=>{const c=structuredClone(new Array(70000)); return [c.length,0 in c,69999 in c].join('|')})()") == "70000|false|false"
++        assert tbi_text(mut rt, "(()=>{const a=[]; a[5000]=undefined; a.length=9000; const c=structuredClone(a); return [c.length,0 in c,5000 in c,8999 in c].join('|')})()") == "9000|false|true|false"
++        // The work follows the elements, not the length.
++        assert tbi_text(mut rt, "(()=>{const a=[]; a[4294967294]=1; let n=0; for(let i=0;i<1000;i++)n+=structuredClone(a).length; return n})()") == "4294967295000"
++        // The clone is a sparse array of its own.
++        assert tbi_text(mut rt, "(()=>{const a=[1]; a[70000]=2; const c=structuredClone(Object.freeze(a)); c.push(3); c[0]=9; return [c.length,c[70001],a.length,a[0]].join('|')})()") == "70002|3|70001|1"
++        // Nested, met twice, and in a cycle.
++        assert tbi_text(mut rt, "(()=>{const i=[]; i[2000]={v:1}; const o=[]; o[3000]=i; const c=structuredClone(o); return [c[3000].length,c[3000][2000].v,c[3000][2000]!==i[2000]].join('|')})()") == "2001|1|true"
++        assert tbi_text(mut rt, "(()=>{const s=[]; s[70000]='s'; const c=structuredClone({x:s,y:[s]}); return [c.x===c.y[0],c.x!==s,c.x[70000]].join('|')})()") == "true|true|s"
++        assert tbi_text(mut rt, "(()=>{const m=new Map(),a=[]; a[70000]=m; m.set('a',a); const c=structuredClone(a); return [c[70000].get('a')===c,c!==a].join('|')})()") == "true|true"
++        assert tbi_text(mut rt, "(()=>{let a=[]; for(let i=0;i<1500;i++){const b=[]; b[2000]=a; a=b} let c=structuredClone(a),n=0; while(c[2000]){c=c[2000];n++} return n})()") == "1500"
++        // What a getter does to the source meanwhile: no element after it is lost, none is added.
++        assert tbi_text(mut rt, "(()=>{const a=[{get x(){a[70000]=1;return 1}},2,,3]; const c=structuredClone(a); return [c.length,c[0].x,c[1],2 in c,c[3]].join('|')})()") == "4|1|2|false|3"
++        assert tbi_text(mut rt, "(()=>{const a=[{get x(){a.length=1;return 1}}]; a[70000]=2; const c=structuredClone(a); return [c.length,c[0].x,70000 in c].join('|')})()") == "70001|1|false"
++        assert tbi_text(mut rt, "(()=>{const a=[]; a[70000]={get x(){throw new RangeError('x')}}; try{structuredClone(a)}catch(e){return e.name+e.message}})()") == "RangeErrorx"
++        assert tbi_text(mut rt, "(()=>{const a=[]; a[70000]=()=>1; try{structuredClone(a)}catch(e){return e.message}})()") == "DataCloneError: the value could not be cloned."
++        // Named properties are the array's own as well.
++        assert tbi_text(mut rt, "(()=>{const a=[1,2]; a.name='n'; const c=structuredClone(a); return [c.length,c.name,Object.keys(c)].join('|')})()") == "2|n|0,1,name"
++        assert tbi_text(mut rt, "(()=>{const c=structuredClone('xay'.match(/a(?<g>.)/)); return [c.length,c.index,c.input,c.groups.g].join('|')})()") == "2|1|xay|y"
++    }
++}
++
+ /// Runs `src`, an async function's call, and returns the text of what it settles with.
+ priv fn tbi_awaited(mut rt: Runtime, src: str) -> str needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
+     tbi_text(mut rt, "await ${src}")
+--- a/src/builtin/web.blood
++++ b/src/builtin/web.blood
+@@ -2342,7 +2342,17 @@
+     bi_web_clone_leaf(mut vm, oid, mut st)
+ }
+ 
+-// An array, element by element.
++// The clone of `oid`'s own property `key`, `SLOT_UNINIT` when it has none; None after a throw.
++priv fn bi_web_clone_prop(mut vm: Vm, oid: u32, key: u32, mut st: CloneState) -> Option<Slot> needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
++    let own: Option<Prop> = obj_get_own(vm.heap, oid, key, false)
++    if own is .None { return .Some(SLOT_UNINIT) }
++    let read: Option<Slot> = if own is .Some(p) { bi_web_clone_read(mut vm, oid, key, p) } else { .None }
++    if read is .None { return .None }
++    bi_web_clone_value(mut vm, if read is .Some(x) { x } else { SLOT_UNDEF }, mut st)
++}
++
++// An array, element by element, then its own properties, which are also where a sparse array keeps its elements:
++// the work follows what is there, not the length.
+ priv fn bi_web_clone_array(mut vm: Vm, oid: u32, mut st: CloneState) -> Option<Slot> needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
+     let oi: u64 = oid.to_u64()
+     let proto: i32 = vm.protos.array_proto.to_i32()
+@@ -2352,16 +2362,38 @@
+     let src: u64 = vm.heap.objs[oi].payload.to_u64()
+     let dst: u64 = vm.heap.objs[nid.to_u64()].payload.to_u64()
+     let n: u64 = vm.heap.arrays[src].len()
++    let keys: Vec<PropKey> = if vm.heap.objs[oi].kind == KIND_ARRAY { obj_own_keys(vm.heap, oid, false, false) } else { [] }
++    for k: u64 in 0u64..keys.len() { vm.stack.push(val_str(keys[k].key)) }
++    if ops_arr_sparse(vm, oid) {
++        obj_define_prop(mut vm.heap, nid, ATOM_LENGTH, false, val_num(ops_arr_len(vm, oid).to_f64()), PROP_WRIT)
++        vm.heap.objs[nid.to_u64()].flags = vm.heap.objs[nid.to_u64()].flags | OBJ_SPARSE
++    }
+     let i: u64 = 0u64
+     while i < n {
+-        // A getter in an element before this one can have shortened the source.
++        // A getter in an element before this one can have shortened the source, or made it sparse.
+         let item: Slot = if i < vm.heap.arrays[src].len() { vm.heap.arrays[src][i] } else { SLOT_UNINIT }
+-        let cloned: Option<Slot> = bi_web_clone_value(mut vm, item, mut st)
++        let cloned: Option<Slot> = .None
++        if ops_arr_sparse(vm, oid) {
++            let key: Option<u32> = vm_intern_u32_key(mut vm, i.to_u32())
++            if key is .Some(k) { cloned = bi_web_clone_prop(mut vm, oid, k, mut st) }
++        } else {
++            cloned = bi_web_clone_value(mut vm, item, mut st)
++        }
+         if cloned is .None { return .None }
+         let cv: Slot = if cloned is .Some(c) { c } else { item }
+         vm.heap.arrays[dst].push(cv)
+         i = i + 1u64
+     }
++    for at: u64 in 0u64..keys.len() {
++        let cloned: Option<Slot> = bi_web_clone_prop(mut vm, oid, keys[at].key, mut st)
++        if cloned is .None { return .None }
++        if cloned is .Some(c) {
++            if !val_is_uninit(c) {
++                obj_define_prop(mut vm.heap, nid, keys[at].key, false, c, PROP_DEFAULT)
++                if !bi_arr_charge(mut vm, HEAP_PROPERTY_BYTES) { return .None }
++            }
++        }
++    }
+     return .Some(val_obj(nid))
+ }
+ 
+--- a/src/hostile_tests.blood
++++ b/src/hostile_tests.blood
+@@ -133,6 +133,21 @@
+     }
+ }
+ 
++test "hostile: clones of a sparse array count toward the heap limit" {
++    provide { ps.NoHost, ps.InternalSecrets, ps.NoCodeStore, ps.NoOs, std.sys.Clock.Live } {
++        let lim: VmLimits = diag_limits_default()
++        lim.has_max_heap_bytes = true
++        lim.max_heap_bytes = 1_048_576u64
++        let few: OutcomeData = thost_run(lim, "const a=[]; for(let i=0;i<500;i++)a[i*2000]=i; const k=[]; for(let i=0;i<3;i++)k.push(structuredClone(a)); return k[2].length;")
++        assert few.ok && few.value_json == "998001"
++        // A clone nobody keeps is garbage, however many there are.
++        let dropped: OutcomeData = thost_run(lim, "const a=[]; for(let i=0;i<500;i++)a[i*2000]=i; let n=0; for(let i=0;i<100;i++)n+=structuredClone(a)[998000]; return n;")
++        assert dropped.ok && dropped.value_json == "49900"
++        let kept: OutcomeData = thost_run(lim, "const a=[]; for(let i=0;i<500;i++)a[i*2000]=i; const k=[]; for(let i=0;i<100;i++)k.push(structuredClone(a)); return k.length;")
++        assert !kept.ok && kept.error.kind == DIAG_MEMORY_LIMIT_EXCEEDED
++    }
++}
++
+ test "hostile: corrupt and forged snapshots (incl. forged label tables) are cleanly rejected" {
+     provide { ps.NoHost, ps.InternalSecrets, ps.NoCodeStore, ps.NoOs, std.sys.Clock.Live } {
+         let rt: Runtime = rt_new()

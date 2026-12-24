@@ -5361,6 +5361,42 @@
   "where": "blood/vendor/psychoscript/src/builtin/web.blood:2320"
  },
  {
+  "id": "structuredClone.sparse.getters",
+  "form": "(() => { const s = ['h', 'e', 'a', 'p'].join('') + [1, 2].map(String).join(''); const a = []; for (let i = 0; i < 6; i++) a[i * 20000] = {get v() { CHURN(); return {t: i + s, w: [i]}; }}; const c = structuredClone(a); return [c.length, Object.keys(c).map(k => [k, c[k]]), s]; })()",
+  "kind": "getter",
+  "where": "blood/vendor/psychoscript/src/builtin/web.blood:2346"
+ },
+ {
+  "id": "structuredClone.sparse.own_getters",
+  "form": "(() => { const s = ['h', 'e', 'a', 'p'].join('') + [1, 2].map(String).join(''); const a = []; a[70000] = 'z' + s; for (let i = 0; i < 6; i++) Object.defineProperty(a, 'k' + i, {enumerable: true, configurable: true, get() { CHURN(); delete this['k' + (i + 2)]; this['late' + i] = s; return {t: i + s}; }}); const c = structuredClone(a); return [c.length, Object.keys(c).map(k => [k, c[k]]), s]; })()",
+  "kind": "getter",
+  "where": "blood/vendor/psychoscript/src/builtin/web.blood:2346"
+ },
+ {
+  "id": "structuredClone.sparse.nested",
+  "form": "(() => { const s = ['h', 'e', 'a', 'p'].join('') + [1, 2].map(String).join(''); const m = new Map(); const g = {get v() { CHURN(); return 'v' + s; }}; const i = []; i[3000] = g; i[4000] = m; const a = []; a[1] = i; a[70000] = i; a[70001] = g; m.set('a', a); const c = structuredClone(a); return [c.length, c[1] === c[70000], c[1][3000] === c[70001], c[1][4000].get('a') === c, c[70001], s]; })()",
+  "kind": "getter",
+  "where": "blood/vendor/psychoscript/src/builtin/web.blood:2346"
+ },
+ {
+  "id": "structuredClone.sparse.drops_the_source",
+  "form": "(() => { const s = ['h', 'e', 'a', 'p'].join('') + [1, 2].map(String).join(''); const a = []; a[70000] = {get x() { CHURN(); a[70001] = null; a.length = 70001; return {y: 'y' + s}; }}; a[70001] = {q: 'q' + s}; a[70002] = ['r' + s]; const c = structuredClone(a); return [c.length, Object.keys(c).map(k => [k, c[k]]), s]; })()",
+  "kind": "getter",
+  "where": "blood/vendor/psychoscript/src/builtin/web.blood:2346"
+ },
+ {
+  "id": "structuredClone.array.getter_makes_sparse",
+  "form": "(() => { const s = ['h', 'e', 'a', 'p'].join('') + [1, 2].map(String).join(''); const a = [{get x() { a[70000] = 'n' + s; CHURN(); return 'x' + s; }}, {get y() { CHURN(); return 'y' + s; }}, , {z: 'z' + s}]; const c = structuredClone(a); return [c.length, Object.keys(c).map(k => [k, c[k]]), s]; })()",
+  "kind": "getter",
+  "where": "blood/vendor/psychoscript/src/builtin/web.blood:2346"
+ },
+ {
+  "id": "structuredClone.array.named_getters",
+  "form": "(() => { const s = ['h', 'e', 'a', 'p'].join('') + [1, 2].map(String).join(''); const a = ['e' + s]; a.n = {get v() { CHURN(); return 'v' + s; }}; a.o = ['o' + s]; const c = structuredClone(a); return [c.length, Object.keys(c).map(k => [k, c[k]]), s]; })()",
+  "kind": "getter",
+  "where": "blood/vendor/psychoscript/src/builtin/web.blood:2346"
+ },
+ {
   "id": "structuredClone.error.name.getter",
   "form": "(() => { const s = ['h', 'e', 'a', 'p'].join('') + [1, 2].map(String).join(''); const e = new Error('m' + s, {cause: {c: 'c' + s}}); Object.defineProperty(e, 'name', {get() { CHURN(); return 'Type' + 'Error'; }}); const c = structuredClone(e); return [c instanceof TypeError, c.message, c.cause, s]; })()",
   "kind": "getter",

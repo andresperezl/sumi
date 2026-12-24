@@ -1,0 +1,1 @@
+{"name": "script/rooting/structuredClone.array.getter_makes_sparse", "from": "rooting entry: getter, blood/vendor/psychoscript/src/builtin/web.blood:2346", "result": {"exit": "0", "out": {"result": [4, [["0", {"x": "xheap12"}], ["1", {"y": "yheap12"}], ["3", {"z": "zheap12"}]], "heap12"]}}}

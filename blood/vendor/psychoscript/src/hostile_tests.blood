@@ -133,6 +133,21 @@ test "hostile: OOM/heap bombs, step-limit infinite loops, and async microtask lo
     }
 }
 
+test "hostile: clones of a sparse array count toward the heap limit" {
+    provide { ps.NoHost, ps.InternalSecrets, ps.NoCodeStore, ps.NoOs, std.sys.Clock.Live } {
+        let lim: VmLimits = diag_limits_default()
+        lim.has_max_heap_bytes = true
+        lim.max_heap_bytes = 1_048_576u64
+        let few: OutcomeData = thost_run(lim, "const a=[]; for(let i=0;i<500;i++)a[i*2000]=i; const k=[]; for(let i=0;i<3;i++)k.push(structuredClone(a)); return k[2].length;")
+        assert few.ok && few.value_json == "998001"
+        // A clone nobody keeps is garbage, however many there are.
+        let dropped: OutcomeData = thost_run(lim, "const a=[]; for(let i=0;i<500;i++)a[i*2000]=i; let n=0; for(let i=0;i<100;i++)n+=structuredClone(a)[998000]; return n;")
+        assert dropped.ok && dropped.value_json == "49900"
+        let kept: OutcomeData = thost_run(lim, "const a=[]; for(let i=0;i<500;i++)a[i*2000]=i; const k=[]; for(let i=0;i<100;i++)k.push(structuredClone(a)); return k.length;")
+        assert !kept.ok && kept.error.kind == DIAG_MEMORY_LIMIT_EXCEEDED
+    }
+}
+
 test "hostile: corrupt and forged snapshots (incl. forged label tables) are cleanly rejected" {
     provide { ps.NoHost, ps.InternalSecrets, ps.NoCodeStore, ps.NoOs, std.sys.Clock.Live } {
         let rt: Runtime = rt_new()

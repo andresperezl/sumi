@@ -2342,7 +2342,17 @@ priv fn bi_web_clone_held(mut vm: Vm, v: Slot, mut st: CloneState) -> Option<Slo
     bi_web_clone_leaf(mut vm, oid, mut st)
 }
 
-// An array, element by element.
+// The clone of `oid`'s own property `key`, `SLOT_UNINIT` when it has none; None after a throw.
+priv fn bi_web_clone_prop(mut vm: Vm, oid: u32, key: u32, mut st: CloneState) -> Option<Slot> needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
+    let own: Option<Prop> = obj_get_own(vm.heap, oid, key, false)
+    if own is .None { return .Some(SLOT_UNINIT) }
+    let read: Option<Slot> = if own is .Some(p) { bi_web_clone_read(mut vm, oid, key, p) } else { .None }
+    if read is .None { return .None }
+    bi_web_clone_value(mut vm, if read is .Some(x) { x } else { SLOT_UNDEF }, mut st)
+}
+
+// An array, element by element, then its own properties, which are also where a sparse array keeps its elements:
+// the work follows what is there, not the length.
 priv fn bi_web_clone_array(mut vm: Vm, oid: u32, mut st: CloneState) -> Option<Slot> needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
     let oi: u64 = oid.to_u64()
     let proto: i32 = vm.protos.array_proto.to_i32()
@@ -2352,15 +2362,37 @@ priv fn bi_web_clone_array(mut vm: Vm, oid: u32, mut st: CloneState) -> Option<S
     let src: u64 = vm.heap.objs[oi].payload.to_u64()
     let dst: u64 = vm.heap.objs[nid.to_u64()].payload.to_u64()
     let n: u64 = vm.heap.arrays[src].len()
+    let keys: Vec<PropKey> = if vm.heap.objs[oi].kind == KIND_ARRAY { obj_own_keys(vm.heap, oid, false, false) } else { [] }
+    for k: u64 in 0u64..keys.len() { vm.stack.push(val_str(keys[k].key)) }
+    if ops_arr_sparse(vm, oid) {
+        obj_define_prop(mut vm.heap, nid, ATOM_LENGTH, false, val_num(ops_arr_len(vm, oid).to_f64()), PROP_WRIT)
+        vm.heap.objs[nid.to_u64()].flags = vm.heap.objs[nid.to_u64()].flags | OBJ_SPARSE
+    }
     let i: u64 = 0u64
     while i < n {
-        // A getter in an element before this one can have shortened the source.
+        // A getter in an element before this one can have shortened the source, or made it sparse.
         let item: Slot = if i < vm.heap.arrays[src].len() { vm.heap.arrays[src][i] } else { SLOT_UNINIT }
-        let cloned: Option<Slot> = bi_web_clone_value(mut vm, item, mut st)
+        let cloned: Option<Slot> = .None
+        if ops_arr_sparse(vm, oid) {
+            let key: Option<u32> = vm_intern_u32_key(mut vm, i.to_u32())
+            if key is .Some(k) { cloned = bi_web_clone_prop(mut vm, oid, k, mut st) }
+        } else {
+            cloned = bi_web_clone_value(mut vm, item, mut st)
+        }
         if cloned is .None { return .None }
         let cv: Slot = if cloned is .Some(c) { c } else { item }
         vm.heap.arrays[dst].push(cv)
         i = i + 1u64
+    }
+    for at: u64 in 0u64..keys.len() {
+        let cloned: Option<Slot> = bi_web_clone_prop(mut vm, oid, keys[at].key, mut st)
+        if cloned is .None { return .None }
+        if cloned is .Some(c) {
+            if !val_is_uninit(c) {
+                obj_define_prop(mut vm.heap, nid, keys[at].key, false, c, PROP_DEFAULT)
+                if !bi_arr_charge(mut vm, HEAP_PROPERTY_BYTES) { return .None }
+            }
+        }
     }
     return .Some(val_obj(nid))
 }

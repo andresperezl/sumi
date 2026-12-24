@@ -1,0 +1,1 @@
+{"name": "script/rooting/structuredClone.sparse.own_getters", "from": "rooting entry: getter, blood/vendor/psychoscript/src/builtin/web.blood:2346", "result": {"exit": "0", "out": {"result": [70001, [["70000", "zheap12"], ["k0", {"t": "0heap12"}], ["k1", {"t": "1heap12"}], ["k4", {"t": "4heap12"}], ["k5", {"t": "5heap12"}]], "heap12"]}}}

@@ -9,6 +9,12 @@
 - **Exporting a very large PDF can fail** when sumi has to set its page boxes, date or page sizes: a file with a list or dictionary
   of more than 1,048,576 entries answers `HOST_ERROR` ("the PDF Inkscape wrote has an unexpected structure").
 
+### Fixed
+
+- **`structuredClone` copies arrays with large gaps.** An array written far past its end (`a[70000] = 1`) or made with
+  `new Array(n)` for more than 65,536 elements came out empty, without an error; the copy now has its length, gaps and values.
+  Named properties of an array, such as `index` and `groups` of a `match` result, are copied too.
+
 ## 0.6.0
 
 Close your 0.5.0 sessions before updating: 0.6.0 does not carry them on, and the installer refuses to switch while one runs or
