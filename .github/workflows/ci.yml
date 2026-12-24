@@ -13,8 +13,8 @@ permissions:
   contents: read
 
 env:
-  BLOOD_VERSION: 0.0.19
-  BLOOD_INSTALL: https://github.com/anomalyco/blood/raw/2d107f137191b2c89b36998034017627a48fbf34/tools/install/install.sh
+  BLOOD_VERSION: 0.0.22
+  BLOOD_INSTALL: https://github.com/anomalyco/blood/raw/0d07ddcf89721ce27cff19f8a346029fc0f28937/tools/install/install.sh
 
 jobs:
   linux:

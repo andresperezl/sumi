@@ -19,10 +19,10 @@ under its own licence. A release archive carries these notices and every licence
 
 What sumi uses of them is compiled and linked into the binary.
 
-- Source: <https://github.com/anomalyco/blood>, v0.0.19 (commit `2d107f137191b2c89b36998034017627a48fbf34`).
+- Source: <https://github.com/anomalyco/blood>, v0.0.22 (commit `0d07ddcf89721ce27cff19f8a346029fc0f28937`).
 - Copyright (c) 2026 Anomaly. MIT License (the text is the same as Psychoscript's, above).
 - Blood names works its standard library derives from in its
-  [THIRD-PARTY-NOTICES.md](https://github.com/anomalyco/blood/blob/2d107f137191b2c89b36998034017627a48fbf34/THIRD-PARTY-NOTICES.md),
+  [THIRD-PARTY-NOTICES.md](https://github.com/anomalyco/blood/blob/0d07ddcf89721ce27cff19f8a346029fc0f28937/THIRD-PARTY-NOTICES.md),
   where their licence texts are. Those in the parts sumi can link:
   - Unicode character data and property tables (`std/unicode.blood`): Unicode License V3, below.
   - Żmij, shortest round-trip number formatting (`std/text/f32.blood`, `std/text/f64.blood`): Copyright (c) 2025

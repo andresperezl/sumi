@@ -9,8 +9,8 @@
 # a newer glibc symbol. Blood builds for x86-64-v3 (AVX2). On macOS it builds for Apple silicon.
 set -euo pipefail
 glibc=2.36
-blood_version=0.0.19
-blood_install=https://github.com/anomalyco/blood/raw/2d107f137191b2c89b36998034017627a48fbf34/tools/install/install.sh
+blood_version=0.0.22
+blood_install=https://github.com/anomalyco/blood/raw/0d07ddcf89721ce27cff19f8a346029fc0f28937/tools/install/install.sh
 
 out=${1:-dist}
 mkdir -p "$out"

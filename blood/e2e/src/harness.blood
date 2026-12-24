@@ -161,9 +161,9 @@ pub struct Env {
     pub bare: bool = false
 }
 
-/// `TMPDIR`, else /var/tmp: /tmp is memory on some machines, and what a session writes there is
+/// The TMPDIR of `e2e/run`, else /var/tmp: /tmp is memory on some machines, and what a session writes there is
 /// charged to the memory the tests limit.
-priv fn test_tmp() -> str needs { std.sys.Env } { std.sys.Env.var_non_empty("TMPDIR") ?? "/var/tmp" }
+priv fn test_tmp() -> str needs { std.sys.Env } { std.sys.Env.var_non_empty("SUMI_E2E_TMP") ?? "/var/tmp" }
 
 pub fn my_pid() -> u64 needs { std.sys.Fs } {
     let s: str = std.sys.Fs.read_link("/proc/self") catch { std.sys.IoError { .. } => return 0 }

@@ -170,12 +170,12 @@ reaches only the script root; GIMP procedures and Inkscape actions are allowlist
 
 ## Development
 
-sumi is a [Blood](https://github.com/anomalyco/blood) workspace in `blood/`. Building needs Blood 0.0.19 and Clang 16 or
+sumi is a [Blood](https://github.com/anomalyco/blood) workspace in `blood/`. Building needs Blood 0.0.22 and Clang 16 or
 newer:
 
 ```sh
-curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh && sh install.sh
-blood toolchain install 0.0.19
+curl -fsSLO https://github.com/anomalyco/blood/raw/v0.0.22/tools/install/install.sh && sh install.sh --version 0.0.22
+export PATH="$HOME/.blood/bin:$PATH"
 ```
 
 Blood's own packages (`image`, `xml`, `regex` and the others) are fetched at the compiler's version and pinned by

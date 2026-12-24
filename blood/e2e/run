@@ -11,6 +11,8 @@ export SUMI_E2E=1 BLOOD_JOBS=1 BLOOD_NO_VERDICT_CACHE=1
 export XDG_CONFIG_HOME="$home/config" XDG_DATA_HOME="$home/data" XDG_CACHE_HOME="$home/cache" XDG_STATE_HOME="$home/state"
 export BLOOD_TEST_TIMEOUT_MS="${BLOOD_TEST_TIMEOUT_MS:-600000}"
 tmp=${TMPDIR:-/var/tmp}
+# blood test gives tests a TMPDIR of its own, too long for a session's sockets.
+export SUMI_E2E_TMP="$tmp"
 mark=$(mktemp "$tmp/sumi-e2e-mark.XXXXXX")
 cd "$here/.."
 rc=0

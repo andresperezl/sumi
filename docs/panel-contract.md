@@ -10,7 +10,7 @@ The plugin's `command` option, else `sumi` on `PATH`, then `~/.local/bin/sumi`.
 ## `sumi --version`
 
 Prints `sumi X.Y.Z` on stdout and exits 0. The panel takes the first `\d+\.\d+\.\d+\S*` as the version, so nothing
-three-part may come before it; a note after it, such as `(blood 0.0.19)`, is fine. Major 0 with minor below 2 is too
+three-part may come before it; a note after it, such as `(blood 0.0.22)`, is fine. Major 0 with minor below 2 is too
 old. A `--version` that fails or prints no `X.Y.Z` stops the lookup: the next candidate is not tried. The panel
 restarts its watch when the string changes.
 

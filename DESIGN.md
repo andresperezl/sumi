@@ -25,7 +25,7 @@ command registry exposed identically through a CLI (`sumi`), an MCP server (`sum
 
 ## 2. What the code relies on
 
-Behaviour of the hosts and libraries that the code depends on, seen with GIMP 3.2.8, Inkscape 1.4.4, Blood 0.0.19 and Psychoscript
+Behaviour of the hosts and libraries that the code depends on, seen with GIMP 3.2.8, Inkscape 1.4.4, Blood 0.0.22 and Psychoscript
 02a9545 with the patch in `blood/patches/psychoscript/`.
 
 **GIMP**

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.1
+
+### Changed
+
+- **Some damaged PNGs are read instead of refused.** In `image.stats`, `image.compare` and `inkscape.trace`, a pixel whose colour is
+  missing from the file's palette counts as opaque black, and extra data after the picture's own is ignored.
+- **Exporting a very large PDF can fail** when sumi has to set its page boxes, date or page sizes: a file with a list or dictionary
+  of more than 1,048,576 entries answers `HOST_ERROR` ("the PDF Inkscape wrote has an unexpected structure").
+
 ## 0.6.0
 
 Close your 0.5.0 sessions before updating: 0.6.0 does not carry them on, and the installer refuses to switch while one runs or
