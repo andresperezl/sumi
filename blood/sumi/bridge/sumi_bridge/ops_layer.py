@@ -3,8 +3,9 @@ fixed by the registry (blood/sumi/src/spec_data.blood)."""
 
 import os
 
-from .util import (Gegl, Gimp, OpError, all_layers, check_image_file, color, document_bytes, find_layer, find_parent, gfile,
-                   insert_layer, interpolation, layer_mode, layer_out, op, require_image, require_room,
+from . import ops_live
+from .util import (STATE, Gegl, Gimp, OpError, all_layers, check_image_file, color, document_bytes, find_layer, find_parent, gfile,
+                   insert_layer, interpolation, layer_mode, layer_out, note_filtered, op, require_image, require_room,
                    upright)
 
 _NO_PARENT = object()
@@ -96,6 +97,10 @@ def layer_from_file(p):
         require_room(src.get_width(), src.get_height(), os.path.basename(path),
                      total=document_bytes(img) + document_bytes(src))
         warnings += upright(src, path)
+        if path.lower().endswith((".xcf", ".xcf.gz")):
+            src = ops_live.from_file(src)
+        if src.get_id() in STATE.filtered:
+            note_filtered(img, STATE.filtered[src.get_id()])
         srcs = list(src.get_layers())
         dx, dy = int(p.get("x", 0)), int(p.get("y", 0))
         k = 1.0

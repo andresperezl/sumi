@@ -1,5 +1,5 @@
 {
- "#why": "DIFFERENCES.md \"session.cancel\": sumi.session.cancel is a function, refused when called, as session.close is; DIFFERENCES.md \"Path effects\": the new commands; docs/extensions.md: the ext commands and the guide topic Extensions are new",
+ "#why": "DIFFERENCES.md \"session.cancel\": sumi.session.cancel is a function, refused when called, as session.close is; DIFFERENCES.md \"Path effects\": the new commands; docs/extensions.md: the ext commands and the guide topic Extensions are new; DIFFERENCES.md \"Editable filters\": the new commands and what doc.inspect shows of them",
  ".result.out.result": {
   "doc": {
    "export": "function",
@@ -30,9 +30,15 @@
     "stroke_selection": "function"
    },
    "filter": {
+    "add": "function",
     "apply": "function",
+    "delete": "function",
     "describe": "function",
-    "list": "function"
+    "list": "function",
+    "merge": "function",
+    "move": "function",
+    "set": "function",
+    "stack": "function"
    },
    "font": {
     "list": "function"

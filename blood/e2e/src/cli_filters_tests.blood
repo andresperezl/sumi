@@ -1,0 +1,140 @@
+namespace e2e
+
+// Filters that stay on a layer (gimp.filter.add and the commands that change them): what must carry them.
+
+priv fn look(env: Env, s: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    str_at(env.ok(s, "render.preview", "{\"max_size\": 256}")?, "path")
+}
+
+priv fn filters(env: Env, s: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    at_path(env.ok(s, "gimp.filter.stack", "{\"layer\": \"é 层\"}")?, "filters").encode()
+}
+
+/// A layer with a masked filter under a shadow, both with non-ASCII names.
+priv const TWO_FILTERS: str = "gimp.layer.new({name:'é 层', width:80, height:60, x:20, y:20, fill:'#c04020'}); gimp.select.ellipse({x:30, y:30, width:40, height:30, feather:4}); gimp.filter.add({layer:'é 层', op:'gegl:invert-linear', name:'Fleck 影', opacity:70}); gimp.select.set({action:'none'}); return gimp.filter.add({layer:'é 层', op:'gegl:dropshadow', name:'Schatten é', props:{x:9, y:9, color:'#0000ff'}})"
+
+/// A file holds soft edges in 256 steps, so they can come back a step or two off.
+priv const SOFT: f64 = 0.5
+
+@tag("e2e")
+test "editable_filters_survive_rollback_undo_snapshots_files_and_a_crash" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let s: str = "f"
+    env.ok(s, "session.new", "{\"backend\":\"gimp\",\"width\":128,\"height\":96}")?
+    let added = env.script_ok(s, TWO_FILTERS, "")?
+    check(je(added, "result", "{\"layer\":\"é 层\",\"filter\":\"Schatten é\",\"position\":0}"), added.encode())
+    let stack: str = filters(env, s)?
+    let shown: str = look(env, s)?
+    check(stack.contains("Fleck 影") && stack.contains("\"opacity\":70") && stack.contains("#0000ffff"), stack)
+    let tree: str = env.ok(s, "doc.inspect", "{}")?.encode()
+    check(tree.contains("\"filters\":[{\"name\":\"Schatten é\",\"op\":\"gegl:dropshadow\",\"visible\":true}"), tree)
+
+    let change: str = "gimp.filter.move({layer:'é 层', filter:'Fleck 影', position:0}); gimp.filter.set({layer:'é 层', filter:'Schatten é', props:{x:-9}, mode:'multiply'}); gimp.filter.add({layer:'é 层', op:'gegl:gaussian-blur'}); "
+    let failed: Out = env.script(s, "${change}gimp.filter.merge({layer:'é 层'}); throw new Error('no')", "")?
+    check(failed.code == 1 && bool_at(failed.err()?, "details/rolled_back"), failed.stdout)
+    check(filters(env, s)? == stack && compare(shown, look(env, s)?)?.rmse == 0.0, "after the rollback: ${filters(env, s)?}")
+
+    env.ok(s, "snapshot.save", "{\"name\": \"filters\"}")?
+    env.script_ok(s, "${change}return 1", "")?
+    let changed: str = filters(env, s)?
+    let after: str = look(env, s)?
+    check(changed != stack && compare(shown, after)?.rmse > 0.0, changed)
+    env.ok(s, "snapshot.undo", "{}")?
+    check(filters(env, s)? == stack && compare(shown, look(env, s)?)?.rmse == 0.0, "after undo: ${filters(env, s)?}")
+    env.script_ok(s, "gimp.filter.delete({layer:'é 层', filter:1}); return gimp.filter.merge({layer:'é 层'})", "")?
+    check(filters(env, s)? == "[]", "merged and deleted: ${filters(env, s)?}")
+    env.ok(s, "snapshot.restore", "{\"name\": \"filters\"}")?
+    check(filters(env, s)? == stack && compare(shown, look(env, s)?)?.rmse == 0.0, "after the restore: ${filters(env, s)?}")
+
+    let xcf: str = env.path("Filter é 层.xcf")
+    env.ok(s, "session.save", "{\"path\": ${q(xcf)}}")?
+    env.ok("g", "session.open", "{\"path\": ${q(xcf)}}")?
+    check(filters(env, "g")? == stack && compare(shown, look(env, "g")?)?.rmse < SOFT, "reopened: ${filters(env, "g")?}")
+
+    // Once more changed, so what comes back is the checkpoint and not the saved file.
+    env.script_ok("g", "${change}return 1", "")?
+    wait_checkpointed(env, "g")
+    let pid: u64 = host_pid(env, "g")?
+    kill9(pid)?
+    check(wait_dead(pid, 5000), "host ${pid} still alive")
+    let o: Out = env.cmd("g", "doc.inspect", "{}")?
+    check(o.err_code()? == "HOST_CRASHED" && bool_at(o.err()?, "details/recovered"), o.stdout)
+    check(filters(env, "g")? == changed && compare(after, look(env, "g")?)?.rmse < SOFT, "after the crash: ${filters(env, "g")?}")
+} }
+
+/// GIMP writes the round itself, as the large document's checkpoint does not hold it yet.
+@tag("e2e")
+test "a_filter_on_a_soft_selection_looks_the_same_after_the_daemon_is_killed" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let s: str = "k"
+    large_gimp(env, s)?
+    env.script_ok(s, "gimp.layer.new({name:'é 层', width:3000, height:3000, x:300, y:300, fill:'#202020'}); gimp.select.ellipse({x:800, y:800, width:2400, height:2000, feather:600}); return gimp.filter.add({layer:'é 层', op:'gegl:invert-linear', name:'Fleck 影'})", "")?
+    let stack: str = filters(env, s)?
+    let shown: str = look(env, s)?
+    let daemon: u64 = pid_of_daemon(env, s)
+    kill9(daemon)?
+    check(wait_dead(daemon, 5000), "daemon ${daemon} still alive")
+    nothing_lost(env, s, ["Fleck 影"], [], "killed after a filter was added")?
+    let off: f64 = compare(shown, look(env, s)?)?.rmse
+    check(filters(env, s)? == stack && off < SOFT, "after the rescue: ${off} ${filters(env, s)?}")
+} }
+
+@tag("e2e")
+test "selecting_something_else_does_not_change_what_a_filter_shows" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let s: str = "a"
+    env.ok(s, "session.new", "{\"backend\":\"gimp\",\"width\":200,\"height\":200}")?
+    env.script_ok(s, "gimp.select.rect({x:50, y:50, width:100, height:100}); return gimp.filter.add({layer:'Background', op:'gegl:grid', props:{x:40, y:40, 'line-width':4, 'line-height':4, 'line-color':'#000000'}})", "")?
+    let shown: str = look(env, s)?
+    let first: str = env.path("é1.png")
+    env.ok(s, "doc.export", "{\"path\": ${q(first)}}")?
+    let picks: Vec<str> = ["gimp.select.set({action:'none'})", "gimp.select.rect({x:0, y:0, width:60, height:60})", "gimp.select.set({action:'none'}); gimp.filter.merge({layer:'Background'})"]
+    let i: u64 = 0
+    for pick in picks {
+        i += 1
+        env.script_ok(s, "${pick}; return 1", "")?
+        let out: str = env.path("é-${i}.png")
+        env.ok(s, "doc.export", "{\"path\": ${q(out)}}")?
+        check(compare(shown, look(env, s)?)?.rmse == 0.0 && compare(first, out)?.rmse == 0.0, pick)
+    }
+} }
+
+@tag("e2e")
+test "filters_that_cannot_stay_editable_are_refused_and_can_still_be_applied" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    env.ok("r", "session.new", "{\"backend\":\"gimp\",\"width\":64,\"height\":64}")?
+    let o: Out = env.cmd("r", "gimp.filter.add", "{\"layer\": \"Background\", \"op\": \"gegl:oilify\"}")?
+    check(o.err_code()? == "VALIDATION_ERROR" && o.stdout.contains("cannot stay editable") && o.stdout.contains("gimp.filter.apply"), o.stdout)
+    env.ok("r", "gimp.filter.apply", "{\"layer\": \"Background\", \"op\": \"gegl:oilify\"}")?
+    check(!env.ok("r", "doc.inspect", "{}")?.encode().contains("\"filters\""), "a merged filter is not listed")
+} }
+
+/// No locale and next to nothing else set: only where this test's sumi keeps its files.
+@tag("e2e")
+test "editable_filters_work_in_a_stripped_environment" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let c: (Vec<str>, Vec<str>) = env.command([])?
+    let bare: Vec<str> = ["HOME=${env.work}"]
+    for kv in c.1 { if kv.starts_with("XDG_") && kv.contains("_HOME=") || kv.starts_with("SUMI_RUNTIME_DIR=") || kv.starts_with("SUMI_SESSION_BASE=") { bare.push(kv.clone()) } }
+    let calls: Vec<(str, str)> = [
+        ("session.new", "{\"backend\":\"gimp\",\"width\":128,\"height\":96}"),
+        ("script.run", "{\"code\": ${q(TWO_FILTERS)}}"),
+        ("gimp.filter.move", "{\"layer\": \"é 层\", \"filter\": \"Fleck 影\", \"position\": 0}"),
+        ("session.save", "{\"path\": ${q(env.path("ohne é.xcf"))}}"),
+        ("gimp.filter.stack", "{\"layer\": \"é 层\"}"),
+    ]
+    let last: str = ""
+    for x in calls {
+        let o: std.sys.BytesOutput = run(c.0[0], ["--session", "b", x.0.clone(), "--json", x.1.clone()], env.work, .Some(bare.clone()), 60)?
+        last = text(o.stdout)
+        check(exit_code(o.status) == 0, "${x.0}: ${last} ${text(o.stderr)}")
+    }
+    let names: Vec<str> = []
+    for f in items_at(jparse(last), "filters") { names.push(str_at(f, "name")) }
+    check(same_strs(names, ["Fleck 影", "Schatten é"]) && exists(env.path("ohne é.xcf")), last)
+} }

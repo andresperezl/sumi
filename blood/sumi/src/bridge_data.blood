@@ -1,6 +1,6 @@
 namespace sumi
 
-/// The GIMP bridge files, in 0.4.1's order, written from bridge/ by gen_bridge.py.
+/// The GIMP bridge files, written from bridge/ by gen_bridge.py.
 priv const BRIDGE_0: str = r####""""sumi GIMP bridge package. See server.py."""
 "####
 priv const BRIDGE_1: str = r####""""Bridge main loop. Runs inside gimp-console's python-fu-eval.
@@ -21,7 +21,7 @@ from . import rescue, util
 
 OP_MODULES = (
     "ops_doc", "ops_image", "ops_layer", "ops_text", "ops_select", "ops_path",
-    "ops_draw", "ops_filter", "ops_color", "ops_pixels", "ops_pdb",
+    "ops_draw", "ops_filter", "ops_live", "ops_color", "ops_pixels", "ops_pdb",
 )
 
 
@@ -49,7 +49,7 @@ def _reply(f, rid, ok, result=None, error=None):
 # Ops that act "within the selection", which GIMP widens to the whole layer when it is empty.
 SELECTION_SCOPED = frozenset((
     "gimp.draw.fill", "gimp.draw.clear", "gimp.draw.gradient", "gimp.draw.paint", "gimp.draw.clone", "gimp.path.stroke",
-    "gimp.filter.apply", "gimp.color.adjust", "gimp.color.levels", "gimp.color.curves",
+    "gimp.filter.apply", "gimp.filter.add", "gimp.color.adjust", "gimp.color.levels", "gimp.color.curves",
     "gimp.color.desaturate", "gimp.color.invert", "gimp.pixels.histogram",
 ))
 # Ops that set the selection by geometry or content; an empty result arms the guard.
@@ -106,7 +106,12 @@ def _track_selection(op, params):
 
 # Mutating ops that leave existing pixels alone: an older snapshot goes on sharing them.
 _KEEPS_PIXELS = ("gimp.select.", "gimp.path.", "gimp.layer.new", "gimp.layer.from_file", "gimp.layer.set",
-                 "gimp.layer.duplicate", "gimp.layer.move", "gimp.text.new")
+                 "gimp.layer.duplicate", "gimp.layer.move", "gimp.text.new", "gimp.filter.add", "gimp.filter.set",
+                 "gimp.filter.move", "gimp.filter.delete")
+
+
+# Ops that add or copy live filters, see util.copy_image.
+_MAKES_FILTERS = ("gimp.filter.add", "gimp.filter.move", "gimp.layer.duplicate", "gimp.layer.from_file", "gimp.pdb.run")
 
 
 def _track_change(op, params):
@@ -177,6 +182,8 @@ def handle(req):
             # also after a failure, which may have got halfway
             if _mutating and not util.keeps_sizes(op):
                 util.forget_sizes()
+        if op in _MAKES_FILTERS and not (op == "gimp.pdb.run" and util.reads_only(_pdb_name(params))):
+            util.settle_filters(op.startswith("gimp.filter."))
         _track_selection(op, params)
         return True, result
     except util.OpError as e:
@@ -346,8 +353,16 @@ class Rescue:
                     if r == rev:
                         img = unshelved(sid)
                         break
-            if img is not None and util.Gimp.file_save(util.Gimp.RunMode.NONINTERACTIVE, img, util.gfile(part), None):
-                os.rename(part, self.path(f"{rev}.xcf"))
+            if img is None:
+                return
+            from .ops_live import for_file
+            out = for_file(img)
+            try:
+                if util.Gimp.file_save(util.Gimp.RunMode.NONINTERACTIVE, out, util.gfile(part), None):
+                    os.rename(part, self.path(f"{rev}.xcf"))
+            finally:
+                if out is not img:
+                    out.delete()
         except Exception as e:
             print(f"sumi: the last round was not written: {type(e).__name__}: {e}", flush=True)
         finally:
@@ -385,7 +400,8 @@ import gi
 
 gi.require_version("Gimp", "3.0")
 gi.require_version("Gegl", "0.4")
-from gi.repository import Gegl, Gimp, Gio, GLib  # noqa: E402,F401
+gi.require_version("Babl", "0.1")
+from gi.repository import Babl, Gegl, Gimp, Gio, GLib  # noqa: E402,F401
 
 BRIDGE_PROTOCOL_VERSION = 1
 
@@ -426,6 +442,7 @@ class _State:
         self.path = None           # str path the document came from / was saved to
         self.snapshots = {}        # int id -> Gimp.Image (hidden duplicates)
         self.snapshot_canvas = {}  # int id -> (w, h) of snapshots kept on a 1x1 canvas
+        self.snapshot_sizes = {}   # int id -> ops_live.pattern_sizes of those
         self.snapshot_kept = {}    # int id -> bytes of snapshots that kept their canvas
         # The daemon's `rev` the document is at, None once an op changed it; and what each snapshot holds.
         self.rev = None
@@ -436,6 +453,9 @@ class _State:
         # "everything", so selection-scoped ops refuse to run until the script selects something
         # or clears the selection explicitly (gimp.select.set none/all/invert).
         self.empty_by_select = False
+        # Images with live filters: image id -> whether some filter covers only the selection it was made with.
+        # Copying these takes copy_image, and saving those with such an area ops_live.for_file.
+        self.filtered = {}
 
 
 STATE = _State()
@@ -474,6 +494,115 @@ def set_image(img, path=None, keep_path=False):
         STATE.path = path
     if old is not None and old is not img and old.is_valid() and not any(old is s for s in STATE.snapshots.values()):
         old.delete()
+
+
+# GIMP gives the operation of a live filter only what lies inside the selection of the image at the moment the filter is
+# added or copied, and starts its pattern there, whatever the filter's own area is. So filters are copied while
+# nothing is selected: the operation then always sees the whole layer, and the picture does not follow the selection.
+
+def note_filtered(img, areas):
+    STATE.filtered[img.get_id()] = STATE.filtered.get(img.get_id(), False) or areas
+
+
+def copy_image(img):
+    """A duplicate of `img` whose live filters see their whole layer."""
+    copy = img.duplicate()
+    if img.get_id() not in STATE.filtered:
+        return copy
+    STATE.filtered[copy.get_id()] = STATE.filtered[img.get_id()]
+    if Gimp.Selection.is_empty(copy):
+        return copy
+    try:
+        copy.undo_disable()
+        saved = Gimp.Selection.save(copy)
+        at = [c.get_id() for c in copy.get_channels()].index(saved.get_id())
+        Gimp.Selection.none(copy)
+        whole = copy.duplicate()
+        STATE.filtered[whole.get_id()] = STATE.filtered[img.get_id()]
+    finally:
+        STATE.filtered.pop(copy.get_id())
+        copy.delete()
+    saved = whole.get_channels()[at]
+    whole.select_item(Gimp.ChannelOps.REPLACE, saved)
+    whole.remove_channel(saved)
+    for kind, listed in (("channels", lambda i: i.get_channels()), ("layers", all_layers)):
+        chosen = {i.get_id() for i in getattr(img, "get_selected_" + kind)()}
+        if chosen:
+            getattr(whole, "set_selected_" + kind)([b for a, b in zip(listed(img), listed(whole)) if a.get_id() in chosen])
+    return whole
+
+
+# In an 8-bit image the bytes of a selection made here are linear, and those of one GIMP read from an XCF file are sRGB.
+# Every copy makes them linear again and merging filters makes them sRGB, while a file takes them as they are: without
+# giving both back a soft edge would lose some at every save.
+
+def hold_selection(img):
+    """The bytes of the selection of an 8-bit `img` and whether they are sRGB; None where copies are exact."""
+    if img.get_precision() != Gimp.Precision.U8_NON_LINEAR:
+        return None
+    sel = img.get_selection()
+    srgb = sel.get_format() == Babl.format("Y' u8")
+    raw = b""
+    if not Gimp.Selection.is_empty(img):
+        raw = bytes(sel.get_buffer().get(Gegl.Rectangle.new(0, 0, sel.get_width(), sel.get_height()), 1.0,
+                                         "Y' u8" if srgb else "Y u8", Gegl.AbyssPolicy.NONE))
+    return raw, srgb
+
+
+def give_selection(img, held):
+    """`img` with the selection `held`; a copy of it when only that can have linear bytes again."""
+    if held is None or hold_selection(img) == held:
+        return img
+    raw, srgb = held
+    if hold_selection(img)[1] and not srgb:
+        img = copy_image(img)
+        img.undo_disable()
+    selected = img.get_selected_layers()
+    if raw:
+        w, h = img.get_width(), img.get_height()
+        channel = Gimp.Channel.new(img, "held", w, h, 100, Gegl.Color.new("black"))
+        img.insert_channel(channel, None, 0)
+        buf = channel.get_buffer()
+        buf.set(Gegl.Rectangle.new(0, 0, w, h), "Y' u8", raw)   # GIMP moves bytes between channels and the selection
+        buf.flush()
+        channel.update(0, 0, w, h)
+        img.select_item(Gimp.ChannelOps.REPLACE, channel)
+        img.remove_channel(channel)
+    else:
+        Gimp.Selection.none(img)
+    if srgb and not hold_selection(img)[1]:
+        gray = img.get_base_type() == Gimp.ImageBaseType.GRAY
+        spare = Gimp.Layer.new(img, "held", 1, 1, Gimp.ImageType.GRAYA_IMAGE if gray else Gimp.ImageType.RGBA_IMAGE, 100,
+                               Gimp.LayerMode.NORMAL)
+        img.insert_layer(spare, None, 0)
+        spare.merge_filters()   # it has none: all this does is to make the selection's bytes sRGB
+        img.remove_layer(spare)
+    img.set_selected_layers(selected)
+    return img
+
+
+def swap_document(new):
+    """Go on with `new`, a copy of the document, in its place."""
+    old = STATE.image
+    if new is old:
+        return
+    new.undo_disable()
+    ids = {a.get_id(): b.get_id() for a, b in zip(all_layers(old), all_layers(new))}
+    STATE.changed = {ids.get(k, k): v for k, v in STATE.changed.items()}
+    forget_sizes()
+    STATE.image = new
+    old.delete()
+
+
+def settle_filters(always):
+    """Put a copy in place of the document after an op that may have made live filters while something was selected."""
+    img = STATE.image
+    areas = STATE.filtered.get(img.get_id())
+    if areas is None or not (always and areas or not Gimp.Selection.is_empty(img)):
+        return
+    held = hold_selection(img)
+    swap_document(copy_image(img))
+    swap_document(give_selection(STATE.image, held))
 
 
 def all_layers(img=None):
@@ -949,8 +1078,9 @@ priv const BRIDGE_4: str = r####""""Internal document ops: _ping, _doc.* and _sn
 
 import hashlib
 
-from .util import (KEPT_LIMIT, STATE, Gegl, Gimp, OpError, all_layers, canvas_cost, changed_bytes, check_image_file, color,
-                   doc_info, document_bytes, enum_value, gfile, group_bytes, keep_canvas, op, require_image,
+from . import ops_live
+from .util import (KEPT_LIMIT, STATE, Gegl, Gimp, OpError, all_layers, canvas_cost, changed_bytes, check_image_file, color, copy_image,
+                   doc_info, document_bytes, enum_value, gfile, group_bytes, keep_canvas, note_filtered, op, require_image,
                    require_layers, require_room, set_image, upright)
 
 
@@ -996,7 +1126,7 @@ def snapshot_take(p):
     img = require_image()
     sid = int(p["id"])
     snapshot_drop(p)
-    _shelve(sid, img.duplicate(), img)
+    _shelve(sid, copy_image(img), img)
     STATE.snapshot_revs[sid] = STATE.rev
     STATE.changed = {}
     return {}
@@ -1014,6 +1144,7 @@ def _shelve(sid, snap, img):
     elif (Gimp.Selection.is_empty(img) and not img.get_channels() and not img.find_next_guide(0)
             and not img.find_next_sample_point(0)):
         STATE.snapshot_canvas[sid] = (img.get_width(), img.get_height())
+        STATE.snapshot_sizes[sid] = ops_live.pattern_sizes(snap)
         snap.resize(1, 1, 0, 0)
 
 
@@ -1042,20 +1173,25 @@ def unshelved(sid):
     snap = STATE.snapshots.get(sid)
     if snap is None or not snap.is_valid():
         raise OpError("NOT_FOUND", f"snapshot {sid} does not exist")
-    img = snap.duplicate()
+    img = copy_image(snap)
     if sid in STATE.snapshot_canvas:
         img.undo_disable()
         img.resize(*STATE.snapshot_canvas[sid], 0, 0)
+        ops_live.set_pattern_sizes(img, STATE.snapshot_sizes[sid])
     return img
 
 
 @op("_snapshot.write", mutating=False)
 def snapshot_write(p):
     img = unshelved(int(p["id"]))
+    out = img
     try:
-        if not Gimp.file_save(Gimp.RunMode.NONINTERACTIVE, img, gfile(p["path"]), None):
+        out = ops_live.for_file(img)
+        if not Gimp.file_save(Gimp.RunMode.NONINTERACTIVE, out, gfile(p["path"]), None):
             raise OpError("HOST_ERROR", f"GIMP could not write '{p['path']}'")
     finally:
+        if out is not img:
+            out.delete()
         img.delete()
     return {}
 
@@ -1065,6 +1201,7 @@ def snapshot_load(p):
     img = Gimp.file_load(Gimp.RunMode.NONINTERACTIVE, gfile(p["path"]))
     if img is None:
         raise OpError("HOST_ERROR", f"GIMP could not open '{p['path']}'")
+    img = ops_live.from_file(img)
     snapshot_drop(p)
     _shelve(int(p["id"]), img, img)
     return {}
@@ -1075,6 +1212,7 @@ def snapshot_drop(p):
     sid = int(p["id"])
     snap = STATE.snapshots.pop(sid, None)
     STATE.snapshot_canvas.pop(sid, None)
+    STATE.snapshot_sizes.pop(sid, None)
     STATE.snapshot_kept.pop(sid, None)
     STATE.snapshot_revs.pop(sid, None)
     if snap is not None and snap.is_valid():
@@ -1118,7 +1256,7 @@ def debug_state(p):
                        l.get_lock_visibility(), l.is_text_layer(), digest(l),
                        mask and [digest(mask, "Y float"), l.get_apply_mask(), l.get_show_mask(), l.get_edit_mask()],
                        [f.get_name() for f in l.get_filters()]])
-    dup = img.duplicate()
+    dup = copy_image(img)
     try:
         flat = dup.merge_visible_layers(Gimp.MergeType.CLIP_TO_IMAGE)
         composite = digest(flat)
@@ -1135,6 +1273,7 @@ def debug_state(p):
 def debug_decorate(p):
     """What no command makes but an opened file can hold: a saved channel and live filters."""
     img = require_image()
+    note_filtered(img, not Gimp.Selection.is_empty(img))
     Gimp.Selection.save(img)
     for name in p["filtered"]:
         layer = next(l for l in all_layers(img) if l.get_name() == name)
@@ -1173,7 +1312,7 @@ def debug_pixel(p):
         x, y = x - ox, y - oy
         buf = d.get_buffer()
     else:
-        dup = img.duplicate()
+        dup = copy_image(img)
         d = dup.merge_visible_layers(Gimp.MergeType.CLIP_TO_IMAGE)
         ok, ox, oy = d.get_offsets()
         x, y = x - ox, y - oy
@@ -1234,6 +1373,8 @@ def doc_open(p):
     try:
         require_room(img.get_width(), img.get_height(), os.path.basename(path), total=document_bytes(img))
         warnings += upright(img, path)
+        if _ext_format(path) in ("xcf", "xcf.gz"):
+            img = ops_live.from_file(img)
     except OpError:
         img.delete()
         raise
@@ -1250,10 +1391,14 @@ def doc_save(p):
     if fmt not in ("xcf", "xcf.gz"):
         raise OpError("VALIDATION_ERROR",
                       f"session.save writes .xcf or .xcf.gz only, not '.{fmt}'; use doc.export for other formats")
+    out = ops_live.for_file(img)
     try:
-        ok = Gimp.file_save(Gimp.RunMode.NONINTERACTIVE, img, gfile(path), None)
+        ok = Gimp.file_save(Gimp.RunMode.NONINTERACTIVE, out, gfile(path), None)
     except Exception as e:
         raise OpError("HOST_ERROR", f"GIMP could not save '{path}': {e}", {"host_message": str(e)})
+    finally:
+        if out is not img:
+            out.delete()
     if not ok:
         raise OpError("HOST_ERROR", f"GIMP could not save '{path}'")
     img.clean_all()
@@ -1325,7 +1470,7 @@ def _animation_copy(img, gif):
         raise OpError("INVALID_STATE", "there is no visible layer to make a frame of",
                       {"fix": "show the frame layers with gimp.layer.set {visible: true}"})
     require_room(w, h, "doc.export animate", total=document_bytes(img) + frames * w * h * 4)
-    dup = img.duplicate()
+    dup = copy_image(img)
     dup.undo_disable()
     try:
         for layer in list(dup.get_layers()):
@@ -1452,7 +1597,7 @@ def _drop_needless_alpha(img):
 
 def _flat_copy(img, background=None, keep_alpha=True, only=None):
     """Duplicate of img merged to a single layer; with keep_alpha False composited on background."""
-    dup = img.duplicate()
+    dup = copy_image(img)
     dup.undo_disable()
     if only is not None:
         _isolate(dup, only)
@@ -1601,7 +1746,7 @@ def doc_preview(p):
     if not region and not bg and max_size <= 1024 and not (managed and indexed):
         tw, th = _fit(iw, ih, max_size)
         # Once drawn, an image keeps its composite up to date, which slows every later edit.
-        dup = img.duplicate() if p.get("apart") else None
+        dup = copy_image(img) if p.get("apart") else None
         try:
             pb = (dup or img).get_thumbnail(tw, th, Gimp.PixbufTransparency.KEEP_ALPHA)
         finally:
@@ -1610,7 +1755,7 @@ def doc_preview(p):
         if pb is not None:
             _write_pixbuf(pb, path)
             return {"path": path, "width": pb.get_width(), "height": pb.get_height()}
-    dup = img.duplicate()
+    dup = copy_image(img)
     try:
         if region:
             x0 = max(0, int(round(region["x"])))
@@ -1654,6 +1799,9 @@ def _layer_node(layer, depth):
     }
     if n["kind"] == "text":
         n["text"] = layer.get_text()
+    live = layer.get_filters()
+    if live:
+        n["filters"] = [{"name": f.get_name(), "op": f.get_operation_name(), "visible": f.get_visible()} for f in live]
     if is_group:
         kids = layer.get_children()
         if depth > 1:
@@ -1866,8 +2014,9 @@ fixed by the registry (blood/sumi/src/spec_data.blood)."""
 
 import os
 
-from .util import (Gegl, Gimp, OpError, all_layers, check_image_file, color, document_bytes, find_layer, find_parent, gfile,
-                   insert_layer, interpolation, layer_mode, layer_out, op, require_image, require_room,
+from . import ops_live
+from .util import (STATE, Gegl, Gimp, OpError, all_layers, check_image_file, color, document_bytes, find_layer, find_parent, gfile,
+                   insert_layer, interpolation, layer_mode, layer_out, note_filtered, op, require_image, require_room,
                    upright)
 
 _NO_PARENT = object()
@@ -1959,6 +2108,10 @@ def layer_from_file(p):
         require_room(src.get_width(), src.get_height(), os.path.basename(path),
                      total=document_bytes(img) + document_bytes(src))
         warnings += upright(src, path)
+        if path.lower().endswith((".xcf", ".xcf.gz")):
+            src = ops_live.from_file(src)
+        if src.get_id() in STATE.filtered:
+            note_filtered(img, STATE.filtered[src.get_id()])
         srcs = list(src.get_layers())
         dx, dy = int(p.get("x", 0)), int(p.get("y", 0))
         k = 1.0
@@ -3081,6 +3234,7 @@ def _check_op(name):
 
 def _props(name):
     if name not in _PROPS:
+        _init()   # without it the list is empty
         lst = Gegl.Operation.list_properties(name)
         _PROPS[name] = (lst, {ps.name: ps for ps in lst})
     return _PROPS[name][1]
@@ -3176,17 +3330,12 @@ def _convert(name, ps, value, op_name=""):
     raise OpError("VALIDATION_ERROR", f"property '{name}' cannot be set from JSON (type {ps.value_type.name})")
 
 
-@op("gimp.filter.apply", mutating=True)
-def filter_apply(p):
-    name = p["op"]
-    _check_op(name)
-    layer = find_layer(p["layer"])
-    target = target_of(layer, p)
-    _check_not_emptying(name)
-    specs = _props(name)
-    raw = p.get("props") or {}
+def _values(name, raw):
+    """`props` as given in JSON -> property name -> value GEGL takes."""
+    raw = raw or {}
     if not isinstance(raw, dict):
         raise OpError("VALIDATION_ERROR", "props must be an object")
+    specs = _props(name)
     values = {}
     for key, value in raw.items():
         canon = key if key in specs else str(key).replace("_", "-")
@@ -3194,23 +3343,44 @@ def filter_apply(p):
             raise OpError("VALIDATION_ERROR", f"{name} has no property '{key}'",
                           {"properties": {n: _kind(s) for n, s in specs.items() if _kind(s) != "other"}})
         values[canon] = _convert(canon, specs[canon], value, name)
-    before = _bounds(layer)
+    return values
+
+
+def _new_filter(target, name, title):
     try:
-        flt = Gimp.DrawableFilter.new(target, name, name)
+        flt = Gimp.DrawableFilter.new(target, name, title)
     except TypeError:
         flt = None
     if flt is None:
         _APPLICABLE[name] = False
         raise _not_applicable(name)
-    try:
+    return flt
+
+
+def _configure(flt, values, opacity=None, mode=None):
+    if values:
         cfg = flt.get_config()
         for canon, value in values.items():
             cfg.set_property(canon, value)
-        opacity = p.get("opacity")
-        flt.set_opacity((100.0 if opacity is None else float(opacity)) / 100.0)
+    if opacity is not None:
+        flt.set_opacity(float(opacity) / 100.0)
+    if mode is not None:
         # "normal" means the filter's output replaces the layer (colour-to-alpha etc. need that).
-        mode = p.get("mode") or "normal"
         flt.set_blend_mode(Gimp.LayerMode.REPLACE if mode == "normal" else layer_mode(mode))
+
+
+@op("gimp.filter.apply", mutating=True)
+def filter_apply(p):
+    name = p["op"]
+    _check_op(name)
+    layer = find_layer(p["layer"])
+    target = target_of(layer, p)
+    _check_not_emptying(name)
+    values = _values(name, p.get("props"))
+    before = _bounds(layer)
+    flt = _new_filter(target, name, name)
+    try:
+        _configure(flt, values, 100.0 if p.get("opacity") is None else p["opacity"], p.get("mode") or "normal")
         target.merge_filter(flt)
     finally:
         if flt.is_valid():
@@ -3398,7 +3568,7 @@ import base64
 import contextlib
 import math
 
-from .util import Gegl, Gimp, OpError, find_layer, layer_out, op, require_image
+from .util import Gegl, Gimp, OpError, copy_image, find_layer, layer_out, op, require_image
 
 MAX_PIXELS = 65536
 _FMT = "R'G'B'A u8"
@@ -3434,7 +3604,7 @@ def _source(layer_name):
         _ok, ox, oy = d.get_offsets()
         yield d, ox, oy
         return
-    dup = img.duplicate()
+    dup = copy_image(img)
     try:
         if dup.get_base_type() == Gimp.ImageBaseType.INDEXED:
             dup.convert_rgb()
@@ -4086,6 +4256,463 @@ def pdb_run(p):
     return out
 
 "####
+priv const BRIDGE_15: str = r####""""gimp.filter.add, stack, set, move, delete and merge: filters that stay on a layer and can be changed later.
+
+GIMP keeps them in the image, so copies (undo, snapshots) and XCF files (checkpoints) carry them.
+"""
+
+import functools
+import os
+import struct
+
+from .ops_filter import (_bounds, _check_not_emptying, _check_op, _configure, _kind, _new_filter, _props, _values)
+from .util import (STATE, Gegl, Gimp, OpError, all_layers, color_hex, copy_image, find_layer, gfile, give_selection,
+                   hold_selection, note_filtered, op, require_image, swap_document)
+
+_AUX = {}   # op name -> whether it has a second input
+# Drawn differently each time, or in another way when merged: what an editable filter shows has to stay.
+_UNSTEADY = {"gegl:alpha-inpaint", "gegl:c2g", "gegl:fattal02", "gegl:shuffle-search", "gegl:stress"}
+
+
+def _check_editable(name):
+    """GIMP merges filters with a second input but does not keep them on a layer."""
+    if name not in _AUX:
+        _AUX[name] = bool(Gegl.Node().create_child(name).has_pad("aux"))
+    if _AUX[name]:
+        raise OpError("VALIDATION_ERROR",
+                      f"'{name}' cannot stay editable: GIMP keeps no filter that has a second input",
+                      {"op": name, "fix": "gimp.filter.apply merges it into the layer; duplicate the layer first to keep the original"})
+    if name in _UNSTEADY:
+        raise OpError("VALIDATION_ERROR",
+                      f"'{name}' cannot stay editable: GIMP draws it differently from one time to the next, so the picture would change by itself",
+                      {"op": name, "fix": "gimp.filter.apply merges one result into the layer; duplicate the layer first to keep the original"})
+
+
+_KEPT = {}   # op name -> (specs, names) of what a filter's configuration holds; the specs stay referenced, see _PROPS
+
+
+def _config_names(name, cfg):
+    if name not in _KEPT:
+        specs = cfg.list_properties()
+        _KEPT[name] = (specs, [ps.name for ps in specs])
+    return _KEPT[name][1]
+
+
+def _find_filter(layer, ref):
+    """The filter called `ref`, or at position `ref` (0 = top)."""
+    live = layer.get_filters()
+    known = [f.get_name() for f in live]
+    if isinstance(ref, str):
+        found = [f for f in live if f.get_name() == ref]
+        if len(found) > 1:
+            raise OpError("VALIDATION_ERROR", f"layer '{layer.get_name()}' has {len(found)} filters named '{ref}'",
+                          {"positions": [i for i, n in enumerate(known) if n == ref], "fix": "give the position instead of the name"})
+        if found:
+            return found[0]
+    elif 0 <= int(ref) < len(live):
+        return live[int(ref)]
+    raise OpError("NOT_FOUND", f"layer '{layer.get_name()}' has no filter " + (f"'{ref}'" if isinstance(ref, str) else f"at position {int(ref)}"),
+                  {"filters": known})
+
+
+def _free_name(layer, wanted):
+    taken = {f.get_name() for f in layer.get_filters()}
+    name, n = wanted, 0
+    while name in taken:
+        n += 1
+        name = f"{wanted} #{n}"
+    return name
+
+
+def _value_out(ps, value):
+    kind = _kind(ps)
+    if kind == "color":
+        return color_hex(value) if value is not None else None
+    if kind == "enum":
+        return str(value).lower().replace("_", "-")
+    return value
+
+
+def _filter_out(flt):
+    name = flt.get_operation_name()
+    cfg = flt.get_config()
+    has = _config_names(name, cfg)
+    mode = flt.get_blend_mode()
+    return {
+        "name": flt.get_name(), "op": name, "visible": flt.get_visible(), "opacity": round(flt.get_opacity() * 100.0, 4),
+        "mode": "normal" if mode == Gimp.LayerMode.REPLACE else mode.value_nick.replace("-", "_"),
+        "props": {n: _value_out(ps, cfg.get_property(n)) for n, ps in _props(name).items()
+                  if n in has and _kind(ps) not in ("curve", "path", "other")},
+    }
+
+
+def _position(layer, flt):
+    return [f.get_id() for f in layer.get_filters()].index(flt.get_id())
+
+
+def _where(layer, flt):
+    return {"layer": layer.get_name(), "filter": flt.get_name(), "position": _position(layer, flt)}
+
+
+def _keeps_selection(fn):
+    """GIMP reads a selection with sRGB bytes wrongly when it makes a filter: run `fn` with linear ones, then give the bytes back."""
+    @functools.wraps(fn)
+    def run(p):
+        held = hold_selection(require_image())
+        if held and held[1]:
+            swap_document(copy_image(require_image()))
+        try:
+            return fn(p)
+        finally:
+            swap_document(give_selection(require_image(), held))
+    return run
+
+
+def _note_filters():
+    """After some were removed: an image without any is copied and saved as GIMP does it."""
+    img = require_image()
+    if not any(l.get_filters() for l in all_layers(img)):
+        STATE.filtered.pop(img.get_id(), None)
+
+
+@op("gimp.filter.add", mutating=True)
+@_keeps_selection
+def filter_add(p):
+    name = p["op"]
+    _check_op(name)
+    layer = find_layer(p["layer"])
+    _check_editable(name)
+    _check_not_emptying(name)
+    values = _values(name, p.get("props"))
+    flt = _new_filter(layer, name, _free_name(layer, p.get("name") or Gegl.Operation.get_key(name, "title") or name))
+    try:
+        _configure(flt, values, 100.0 if p.get("opacity") is None else p["opacity"], p.get("mode") or "normal")
+        flt.set_visible(p.get("visible") is not False)
+        layer.append_filter(flt)
+        note_filtered(require_image(), not Gimp.Selection.is_empty(require_image()))
+    except Exception:
+        if flt.is_valid():
+            flt.delete()
+        raise
+    if p.get("position"):
+        _reorder(layer, flt, int(p["position"]))
+    return _where(layer, flt)
+
+
+@op("gimp.filter.stack", mutating=False)
+def filter_stack(p):
+    layer = find_layer(p["layer"])
+    return {"layer": layer.get_name(), "filters": [_filter_out(f) for f in layer.get_filters()]}
+
+
+@op("gimp.filter.set", mutating=True)
+def filter_set(p):
+    layer = find_layer(p["layer"])
+    flt = _find_filter(layer, p["filter"])
+    _configure(flt, _values(flt.get_operation_name(), p.get("props")), p.get("opacity"), p.get("mode"))
+    if p.get("visible") is not None:
+        flt.set_visible(bool(p["visible"]))
+    flt.update()
+    return _where(layer, flt)
+
+
+@op("gimp.filter.move", mutating=True)
+@_keeps_selection
+def filter_move(p):
+    layer = find_layer(p["layer"])
+    flt = _reorder(layer, _find_filter(layer, p["filter"]), int(p["position"]))
+    return _where(layer, flt)
+
+
+@op("gimp.filter.delete", mutating=True)
+def filter_delete(p):
+    layer = find_layer(p["layer"])
+    flt = _find_filter(layer, p["filter"])
+    name = flt.get_name()
+    flt.delete()
+    _note_filters()
+    return {"layer": layer.get_name(), "deleted": name}
+
+
+@op("gimp.filter.merge", mutating=True)
+def filter_merge(p):
+    layer = find_layer(p["layer"])
+    if layer.is_group():
+        raise OpError("VALIDATION_ERROR", f"'{layer.get_name()}' is a layer group, which has no pixels to merge its filters into",
+                      {"fix": "merge the group into one layer: gimp.pdb.run {procedure: 'gimp-group-layer-merge', "
+                              "args: {group_layer: <name>}}"})
+    merged = [f.get_name() for f in layer.get_filters() if f.get_visible()]
+    if not merged:
+        raise OpError("INVALID_STATE", f"layer '{layer.get_name()}' has no visible filter to merge",
+                      {"filters": [f.get_name() for f in layer.get_filters()]})
+    before = _bounds(layer)
+    held = hold_selection(require_image())
+    layer.merge_filters()
+    after = _bounds(layer)
+    out = dict(after, layer=layer.get_name(), merged=merged, kept=[f.get_name() for f in layer.get_filters()],
+               resized=after != before)
+    swap_document(give_selection(require_image(), held))
+    _note_filters()
+    return out
+
+
+# ---- order. GIMP can only put a new filter on top, so the ones that belong above are made again.
+
+def _reorder(layer, flt, position):
+    """Move `flt` to `position` (0 = top); returns the filter there, which may be a new one."""
+    now = list(reversed(layer.get_filters()))   # bottom first, as they apply
+    ids = [f.get_id() for f in now]
+    at = ids.index(flt.get_id())
+    wanted = now[:at] + now[at + 1:]
+    wanted.insert(max(0, len(wanted) - max(0, position)), flt)
+    # What already lies in the wanted order from the bottom up stays.
+    keep, seen = 0, -1
+    for f in wanted:
+        i = ids.index(f.get_id())
+        if i < seen:
+            break
+        keep, seen = keep + 1, i
+    again = wanted[keep:]
+    if not again:
+        return flt
+    areas = _areas(layer, "Y float")
+    moved = [f.get_id() for f in again]
+    made = _again(layer, again, [areas[ids.index(f.get_id())] for f in again], "Y float")
+    return made[moved.index(flt.get_id())] if flt.get_id() in moved else flt
+
+
+def _again(layer, filters, areas, fmt):
+    """Make `filters` (bottom first) again on top of the layer, each within its area, in place of the old ones."""
+    img = layer.get_image()
+    selected = img.get_selected_layers()
+    saved = None if Gimp.Selection.is_empty(img) else Gimp.Selection.save(img)
+    made = []
+    try:
+        for old, area in zip(filters, areas):
+            _select(img, area, fmt)
+            name = old.get_operation_name()
+            new = _new_filter(layer, name, old.get_name())
+            source, target = old.get_config(), new.get_config()
+            for prop in _config_names(name, source):
+                target.set_property(prop, source.get_property(prop))
+            new.set_opacity(old.get_opacity())
+            new.set_blend_mode(old.get_blend_mode())
+            new.set_visible(old.get_visible())
+            layer.append_filter(new)
+            made.append(new)
+    finally:
+        Gimp.Selection.none(img)
+        if saved is not None:
+            img.select_item(Gimp.ChannelOps.REPLACE, saved)
+            img.remove_channel(saved)
+        img.set_selected_layers(selected)
+    for old in filters:
+        old.delete()
+    return made
+
+
+def _select(img, area, fmt):
+    Gimp.Selection.none(img)
+    if area is None:
+        return
+    w, h = img.get_width(), img.get_height()
+    channel = Gimp.Channel.new(img, "area", w, h, 100, Gegl.Color.new("black"))
+    img.insert_channel(channel, None, 0)
+    try:
+        buf = channel.get_buffer()
+        buf.set(Gegl.Rectangle.new(0, 0, w, h), fmt, area)
+        buf.flush()
+        channel.update(0, 0, w, h)
+        img.select_item(Gimp.ChannelOps.REPLACE, channel)
+    finally:
+        img.remove_channel(channel)
+
+
+# In an 8-bit image GIMP reads the partly selected edge of a filter's area as linear when the image was made here and as
+# sRGB when it came from an XCF file, so a soft edge would look different after the first save. sumi keeps all of
+# them linear: it converts those of a file on opening it, and writes them so that GIMP, too, shows what was saved.
+
+def from_file(img):
+    """The image to go on with in place of `img`, just loaded from an XCF file."""
+    if not any(l.get_filters() for l in all_layers(img)):
+        return img
+    note_filtered(img, False)
+    held = hold_selection(img)
+    made = _converted(img, "Y float", "Y' float")   # only a copy makes linear areas again
+    img.delete()
+    copy = copy_image(made)
+    made.delete()
+    return give_selection(copy, held)
+
+
+def for_file(img):
+    """`img`, or a copy to delete after saving it: what to write to an XCF file."""
+    if not STATE.filtered.get(img.get_id()):
+        return img
+    return give_selection(_converted(img, "Y' float", "Y float"), hold_selection(img))
+
+
+def _converted(img, read, write):
+    copy = img.duplicate()
+    copy.undo_disable()
+    note_filtered(copy, STATE.filtered[img.get_id()])
+    try:
+        _convert_areas(copy, read, write)
+    except Exception:
+        copy.delete()
+        raise
+    return copy
+
+
+def _convert_areas(img, read, write):
+    for layer in all_layers(img):
+        live = list(reversed(layer.get_filters()))
+        if not live:
+            continue
+        try:
+            areas = _areas(layer, read)
+        except OpError as e:
+            if e.code != "INVALID_STATE":
+                raise
+            continue   # options only GIMP's window sets: left as GIMP has them
+        if any(a is not None for a in areas):
+            note_filtered(img, True)
+            if img.get_precision() == Gimp.Precision.U8_NON_LINEAR:
+                _again(layer, live, areas, write)
+
+
+# When a canvas is resized, GIMP sets the size some patterns are drawn for (plasma, sinus, spiral) to that of their layer.
+
+def _sized_filters(img):
+    for at, layer in enumerate(all_layers(img) if img.get_id() in STATE.filtered else ()):
+        for n, flt in enumerate(layer.get_filters()):
+            names = [k for k in ("width", "height") if k in _props(flt.get_operation_name())]
+            if names:
+                yield at, n, flt, names
+
+
+def pattern_sizes(img):
+    """What set_pattern_sizes puts back after a resize."""
+    return {(at, n): {k: flt.get_config().get_property(k) for k in names} for at, n, flt, names in _sized_filters(img)}
+
+
+def set_pattern_sizes(img, sizes):
+    for at, n, flt, names in _sized_filters(img):
+        cfg = flt.get_config()
+        for k in names:
+            cfg.set_property(k, sizes[at, n][k])
+        flt.update()
+
+
+# XCF properties of a filter that only GIMP's window sets: composite mode, composite space, blend space, clipping.
+_WINDOW_ONLY = (35, 36, 37, 46)
+
+
+def _areas(layer, fmt):
+    """The selection each filter of `layer` was made with, bottom first: bytes (`fmt`) of a canvas-sized mask, or None
+    for all of it. GIMP has no call for that; an XCF file holds it as a channel per filter, which GIMP loads as a
+    channel of the image once the image's channel list points at it."""
+    img = layer.get_image()
+    w, h = img.get_width(), img.get_height()
+    name = layer.get_name()
+    made = [f.get_name() for f in layer.get_filters()]
+    path = Gimp.temp_file("xcf").get_path()
+    images = []
+    try:
+        dup = img.duplicate()
+        images.append(dup)
+        dup.undo_disable()
+        Gimp.Selection.none(dup)
+        for c in dup.get_channels():
+            dup.remove_channel(c)
+        copy = next(l for l in all_layers(dup) if l.get_name() == name)
+        dup.reorder_item(copy, None, 0)
+        for other in list(dup.get_layers())[1:] + (list(copy.get_children()) if copy.is_group() else []):
+            dup.remove_layer(other)
+        if not copy.is_group():   # the pixels only make the file large
+            buf = copy.get_buffer()
+            buf.set_color(Gegl.Rectangle.new(0, 0, copy.get_width(), copy.get_height()), Gegl.Color.new("black"))
+            buf.flush()
+        # A filter as sumi makes them, to compare the others with.
+        copy.append_filter(Gimp.DrawableFilter.new(copy, "gegl:invert-linear", "plain"))
+        for i in range(len(made)):
+            dup.insert_channel(Gimp.Channel.new(dup, f"area {i}", w, h, 100, Gegl.Color.new("black")), None, 0)
+        if not Gimp.file_save(Gimp.RunMode.NONINTERACTIVE, dup, gfile(path), None):
+            raise OpError("HOST_ERROR", "GIMP could not write the filters to move them")
+        with open(path, "r+b") as f:
+            slots, effects = _xcf_filters(f)
+            plain, rest = effects[0], effects[1:]
+            if len(rest) != len(made) or len(slots) != len(made):
+                raise OpError("HOST_ERROR", "GIMP wrote the filters of this layer in a way sumi cannot read")
+            for title, e in zip(made, rest):
+                if e["window"] != plain["window"]:
+                    raise OpError("INVALID_STATE", f"filter '{title}' has blending or clipping options that only GIMP's window can set, "
+                                                   "so sumi cannot move it, or one below it, without losing them",
+                                  {"filter": title, "fix": "reorder the filters in GIMP, or delete this one and add it again"})
+            for at, e in zip(slots, rest):
+                f.seek(at)
+                f.write(e["mask"])
+        loaded = Gimp.file_load(Gimp.RunMode.NONINTERACTIVE, gfile(path))
+        images.append(loaded)
+        out = []
+        for c in loaded.get_channels():
+            _ok, _mean, _std, _median, _pixels, count, _percentile = c.histogram(Gimp.HistogramChannel.VALUE, 0.0, 0.998)
+            out.append(bytes(c.get_buffer().get(Gegl.Rectangle.new(0, 0, w, h), 1.0, fmt, Gegl.AbyssPolicy.NONE))
+                       if count else None)
+        return list(reversed(out))
+    finally:
+        for i in images:
+            i.delete()
+        if os.path.exists(path):
+            os.remove(path)
+
+
+def _xcf_filters(f):
+    """(file offsets of the image's channel pointers, filters of the first layer top first) of an XCF file."""
+    f.seek(9)
+    version = int(f.read(4)[1:])
+    size = 8 if version >= 11 else 4
+
+    def u32():
+        return struct.unpack(">I", f.read(4))[0]
+
+    def pointers():
+        out = []
+        while True:
+            at, raw = f.tell(), f.read(size)
+            if not any(raw):
+                return out
+            out.append((at, raw))
+
+    def text():
+        f.seek(u32(), 1)
+
+    def props():
+        out = {}
+        while True:
+            kind, length = u32(), u32()
+            if kind == 0:
+                return out
+            out[kind] = f.read(length)
+
+    f.seek(26 if version < 4 else 30)
+    props()
+    layers, channels = pointers(), pointers()
+    f.seek(int.from_bytes(layers[0][1], "big") + 12)
+    text()
+    props()
+    f.seek(2 * size, 1)
+    filters = []
+    for _at, raw in pointers():
+        back = f.tell()
+        f.seek(int.from_bytes(raw, "big"))
+        for _ in range(4):   # name, icon, operation, its version
+            text()
+        found = props()
+        filters.append({"window": [found.get(k) for k in _WINDOW_ONLY], "mask": f.read(size)})
+        f.seek(back)
+    return [at for at, _raw in channels], filters
+"####
 
 pub fn bridge_files() -> Vec<(str, str)> {
     [
@@ -4104,5 +4731,6 @@ pub fn bridge_files() -> Vec<(str, str)> {
         ("sumi_bridge/ops_color.py", BRIDGE_12),
         ("sumi_bridge/ops_pixels.py", BRIDGE_13),
         ("sumi_bridge/ops_pdb.py", BRIDGE_14),
+        ("sumi_bridge/ops_live.py", BRIDGE_15),
     ]
 }

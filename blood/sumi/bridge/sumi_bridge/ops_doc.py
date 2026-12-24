@@ -2,8 +2,9 @@
 
 import hashlib
 
-from .util import (KEPT_LIMIT, STATE, Gegl, Gimp, OpError, all_layers, canvas_cost, changed_bytes, check_image_file, color,
-                   doc_info, document_bytes, enum_value, gfile, group_bytes, keep_canvas, op, require_image,
+from . import ops_live
+from .util import (KEPT_LIMIT, STATE, Gegl, Gimp, OpError, all_layers, canvas_cost, changed_bytes, check_image_file, color, copy_image,
+                   doc_info, document_bytes, enum_value, gfile, group_bytes, keep_canvas, note_filtered, op, require_image,
                    require_layers, require_room, set_image, upright)
 
 
@@ -49,7 +50,7 @@ def snapshot_take(p):
     img = require_image()
     sid = int(p["id"])
     snapshot_drop(p)
-    _shelve(sid, img.duplicate(), img)
+    _shelve(sid, copy_image(img), img)
     STATE.snapshot_revs[sid] = STATE.rev
     STATE.changed = {}
     return {}
@@ -67,6 +68,7 @@ def _shelve(sid, snap, img):
     elif (Gimp.Selection.is_empty(img) and not img.get_channels() and not img.find_next_guide(0)
             and not img.find_next_sample_point(0)):
         STATE.snapshot_canvas[sid] = (img.get_width(), img.get_height())
+        STATE.snapshot_sizes[sid] = ops_live.pattern_sizes(snap)
         snap.resize(1, 1, 0, 0)
 
 
@@ -95,20 +97,25 @@ def unshelved(sid):
     snap = STATE.snapshots.get(sid)
     if snap is None or not snap.is_valid():
         raise OpError("NOT_FOUND", f"snapshot {sid} does not exist")
-    img = snap.duplicate()
+    img = copy_image(snap)
     if sid in STATE.snapshot_canvas:
         img.undo_disable()
         img.resize(*STATE.snapshot_canvas[sid], 0, 0)
+        ops_live.set_pattern_sizes(img, STATE.snapshot_sizes[sid])
     return img
 
 
 @op("_snapshot.write", mutating=False)
 def snapshot_write(p):
     img = unshelved(int(p["id"]))
+    out = img
     try:
-        if not Gimp.file_save(Gimp.RunMode.NONINTERACTIVE, img, gfile(p["path"]), None):
+        out = ops_live.for_file(img)
+        if not Gimp.file_save(Gimp.RunMode.NONINTERACTIVE, out, gfile(p["path"]), None):
             raise OpError("HOST_ERROR", f"GIMP could not write '{p['path']}'")
     finally:
+        if out is not img:
+            out.delete()
         img.delete()
     return {}
 
@@ -118,6 +125,7 @@ def snapshot_load(p):
     img = Gimp.file_load(Gimp.RunMode.NONINTERACTIVE, gfile(p["path"]))
     if img is None:
         raise OpError("HOST_ERROR", f"GIMP could not open '{p['path']}'")
+    img = ops_live.from_file(img)
     snapshot_drop(p)
     _shelve(int(p["id"]), img, img)
     return {}
@@ -128,6 +136,7 @@ def snapshot_drop(p):
     sid = int(p["id"])
     snap = STATE.snapshots.pop(sid, None)
     STATE.snapshot_canvas.pop(sid, None)
+    STATE.snapshot_sizes.pop(sid, None)
     STATE.snapshot_kept.pop(sid, None)
     STATE.snapshot_revs.pop(sid, None)
     if snap is not None and snap.is_valid():
@@ -171,7 +180,7 @@ def debug_state(p):
                        l.get_lock_visibility(), l.is_text_layer(), digest(l),
                        mask and [digest(mask, "Y float"), l.get_apply_mask(), l.get_show_mask(), l.get_edit_mask()],
                        [f.get_name() for f in l.get_filters()]])
-    dup = img.duplicate()
+    dup = copy_image(img)
     try:
         flat = dup.merge_visible_layers(Gimp.MergeType.CLIP_TO_IMAGE)
         composite = digest(flat)
@@ -188,6 +197,7 @@ def debug_state(p):
 def debug_decorate(p):
     """What no command makes but an opened file can hold: a saved channel and live filters."""
     img = require_image()
+    note_filtered(img, not Gimp.Selection.is_empty(img))
     Gimp.Selection.save(img)
     for name in p["filtered"]:
         layer = next(l for l in all_layers(img) if l.get_name() == name)
@@ -226,7 +236,7 @@ def debug_pixel(p):
         x, y = x - ox, y - oy
         buf = d.get_buffer()
     else:
-        dup = img.duplicate()
+        dup = copy_image(img)
         d = dup.merge_visible_layers(Gimp.MergeType.CLIP_TO_IMAGE)
         ok, ox, oy = d.get_offsets()
         x, y = x - ox, y - oy
@@ -287,6 +297,8 @@ def doc_open(p):
     try:
         require_room(img.get_width(), img.get_height(), os.path.basename(path), total=document_bytes(img))
         warnings += upright(img, path)
+        if _ext_format(path) in ("xcf", "xcf.gz"):
+            img = ops_live.from_file(img)
     except OpError:
         img.delete()
         raise
@@ -303,10 +315,14 @@ def doc_save(p):
     if fmt not in ("xcf", "xcf.gz"):
         raise OpError("VALIDATION_ERROR",
                       f"session.save writes .xcf or .xcf.gz only, not '.{fmt}'; use doc.export for other formats")
+    out = ops_live.for_file(img)
     try:
-        ok = Gimp.file_save(Gimp.RunMode.NONINTERACTIVE, img, gfile(path), None)
+        ok = Gimp.file_save(Gimp.RunMode.NONINTERACTIVE, out, gfile(path), None)
     except Exception as e:
         raise OpError("HOST_ERROR", f"GIMP could not save '{path}': {e}", {"host_message": str(e)})
+    finally:
+        if out is not img:
+            out.delete()
     if not ok:
         raise OpError("HOST_ERROR", f"GIMP could not save '{path}'")
     img.clean_all()
@@ -378,7 +394,7 @@ def _animation_copy(img, gif):
         raise OpError("INVALID_STATE", "there is no visible layer to make a frame of",
                       {"fix": "show the frame layers with gimp.layer.set {visible: true}"})
     require_room(w, h, "doc.export animate", total=document_bytes(img) + frames * w * h * 4)
-    dup = img.duplicate()
+    dup = copy_image(img)
     dup.undo_disable()
     try:
         for layer in list(dup.get_layers()):
@@ -505,7 +521,7 @@ def _drop_needless_alpha(img):
 
 def _flat_copy(img, background=None, keep_alpha=True, only=None):
     """Duplicate of img merged to a single layer; with keep_alpha False composited on background."""
-    dup = img.duplicate()
+    dup = copy_image(img)
     dup.undo_disable()
     if only is not None:
         _isolate(dup, only)
@@ -654,7 +670,7 @@ def doc_preview(p):
     if not region and not bg and max_size <= 1024 and not (managed and indexed):
         tw, th = _fit(iw, ih, max_size)
         # Once drawn, an image keeps its composite up to date, which slows every later edit.
-        dup = img.duplicate() if p.get("apart") else None
+        dup = copy_image(img) if p.get("apart") else None
         try:
             pb = (dup or img).get_thumbnail(tw, th, Gimp.PixbufTransparency.KEEP_ALPHA)
         finally:
@@ -663,7 +679,7 @@ def doc_preview(p):
         if pb is not None:
             _write_pixbuf(pb, path)
             return {"path": path, "width": pb.get_width(), "height": pb.get_height()}
-    dup = img.duplicate()
+    dup = copy_image(img)
     try:
         if region:
             x0 = max(0, int(round(region["x"])))
@@ -707,6 +723,9 @@ def _layer_node(layer, depth):
     }
     if n["kind"] == "text":
         n["text"] = layer.get_text()
+    live = layer.get_filters()
+    if live:
+        n["filters"] = [{"name": f.get_name(), "op": f.get_operation_name(), "visible": f.get_visible()} for f in live]
     if is_group:
         kids = layer.get_children()
         if depth > 1:

@@ -63,6 +63,12 @@ gimp.draw.stroke_selection
 gimp.draw.paint
 gimp.draw.clone
 gimp.filter.apply
+gimp.filter.add
+gimp.filter.stack
+gimp.filter.set
+gimp.filter.move
+gimp.filter.delete
+gimp.filter.merge
 gimp.filter.list
 gimp.filter.describe
 gimp.color.adjust

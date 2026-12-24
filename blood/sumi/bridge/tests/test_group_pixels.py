@@ -47,7 +47,8 @@ class GroupPixelsTest(unittest.TestCase):
         source = open(os.path.join(os.path.dirname(__file__), "..", "sumi_bridge", "server.py")).read()
         start = source.index("SELECTION_SCOPED = frozenset((") + len("SELECTION_SCOPED = frozenset((")
         scoped = ast.literal_eval("(" + source[start:source.index("))", start)] + ")")
-        self.assertLessEqual(set(scoped) - {"gimp.pixels.histogram"}, set(WRITERS))
+        # An editable filter leaves pixels alone, and a group can carry one.
+        self.assertLessEqual(set(scoped) - {"gimp.pixels.histogram", "gimp.filter.add"}, set(WRITERS))
 
     def test_a_group_is_refused_and_left_alone(self):
         before = self.c("_debug.state")

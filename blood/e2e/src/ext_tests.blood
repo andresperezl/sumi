@@ -34,6 +34,10 @@ const PROBE_JS: str = r###"const T = {
   raw: () => { __sumi_call('session.save', '{}'); __sumi_fs('write', 'raw.txt', 'x'); return 1; },
   loop: () => { for (;;) {} }, heap: () => { const a = []; for (;;) a.push({a: 1}); },
   layer: () => gimp.layer.new({name: 'Lé'}).layer,
+  filters: () => gimp.filter.stack({layer: 'Lé'}).filters.length,
+  filter_add: () => gimp.filter.add({layer: 'Lé', op: 'gegl:invert-linear', name: 'é'}).filter,
+  filter_set: () => gimp.filter.set({layer: 'Lé', filter: 'é', opacity: 50}), filter_move: () => gimp.filter.move({layer: 'Lé', filter: 'é', position: 0}),
+  filter_delete: () => gimp.filter.delete({layer: 'Lé', filter: 'é'}), filter_merge: () => gimp.filter.merge({layer: 'Lé'}),
 };
 export function probe(i) { return T[i.k](); }
 "###
@@ -206,6 +210,19 @@ test "ext_effects_need_declaring_granting_and_the_caller" { provide { std.sys.Ho
     let _w: str = sh("chmod u+w ${file} && echo '//' >> ${file}")?
     check(env.cmd("i", "ext.verify", "{}")?.code == 5, "verify sees the change")
     ext_refused(ext_op(env, "i", "all", "{\"k\":\"edit\"}", "")?, "INVALID_STATE", "", "", "changed on disk")?
+} }
+
+@tag("e2e")
+test "ext_editable_filters_count_as_changing_the_document" { provide { std.sys.Host } {
+    let env: Env = no_locale()?
+    defer env.cleanup()
+    badges_installed(env, "document")?
+    env.ok("g", "session.new", "{\"backend\":\"gimp\",\"width\":32,\"height\":32}")?
+    env.script_ok("g", "gimp.layer.new({name:'Lé'}); return gimp.filter.add({layer:'Lé', op:'gegl:invert-linear', name:'é'})", "")?
+    for k in ["filter_add", "filter_set", "filter_move", "filter_delete", "filter_merge"] { ext_refused(ext_op(env, "g", "none", "{\"k\":\"${k}\"}", "")?, "PERMISSION_DENIED", "document", "not_declared", "undeclared ${k}")? }
+    check(u64_at(ext_op(env, "g", "none", "{\"k\":\"filters\"}", "")?.json, "result") == 1, "listing needs nothing declared")
+    check(ext_op(env, "g", "all", "{\"k\":\"filter_merge\"}", "")?.ok(), "declared and granted")
+    check(u64_at(ext_op(env, "g", "none", "{\"k\":\"filters\"}", "")?.json, "result") == 0, "merged")
 } }
 
 @tag("e2e")

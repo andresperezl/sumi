@@ -138,6 +138,7 @@ def _check_op(name):
 
 def _props(name):
     if name not in _PROPS:
+        _init()   # without it the list is empty
         lst = Gegl.Operation.list_properties(name)
         _PROPS[name] = (lst, {ps.name: ps for ps in lst})
     return _PROPS[name][1]
@@ -233,17 +234,12 @@ def _convert(name, ps, value, op_name=""):
     raise OpError("VALIDATION_ERROR", f"property '{name}' cannot be set from JSON (type {ps.value_type.name})")
 
 
-@op("gimp.filter.apply", mutating=True)
-def filter_apply(p):
-    name = p["op"]
-    _check_op(name)
-    layer = find_layer(p["layer"])
-    target = target_of(layer, p)
-    _check_not_emptying(name)
-    specs = _props(name)
-    raw = p.get("props") or {}
+def _values(name, raw):
+    """`props` as given in JSON -> property name -> value GEGL takes."""
+    raw = raw or {}
     if not isinstance(raw, dict):
         raise OpError("VALIDATION_ERROR", "props must be an object")
+    specs = _props(name)
     values = {}
     for key, value in raw.items():
         canon = key if key in specs else str(key).replace("_", "-")
@@ -251,23 +247,44 @@ def filter_apply(p):
             raise OpError("VALIDATION_ERROR", f"{name} has no property '{key}'",
                           {"properties": {n: _kind(s) for n, s in specs.items() if _kind(s) != "other"}})
         values[canon] = _convert(canon, specs[canon], value, name)
-    before = _bounds(layer)
+    return values
+
+
+def _new_filter(target, name, title):
     try:
-        flt = Gimp.DrawableFilter.new(target, name, name)
+        flt = Gimp.DrawableFilter.new(target, name, title)
     except TypeError:
         flt = None
     if flt is None:
         _APPLICABLE[name] = False
         raise _not_applicable(name)
-    try:
+    return flt
+
+
+def _configure(flt, values, opacity=None, mode=None):
+    if values:
         cfg = flt.get_config()
         for canon, value in values.items():
             cfg.set_property(canon, value)
-        opacity = p.get("opacity")
-        flt.set_opacity((100.0 if opacity is None else float(opacity)) / 100.0)
+    if opacity is not None:
+        flt.set_opacity(float(opacity) / 100.0)
+    if mode is not None:
         # "normal" means the filter's output replaces the layer (colour-to-alpha etc. need that).
-        mode = p.get("mode") or "normal"
         flt.set_blend_mode(Gimp.LayerMode.REPLACE if mode == "normal" else layer_mode(mode))
+
+
+@op("gimp.filter.apply", mutating=True)
+def filter_apply(p):
+    name = p["op"]
+    _check_op(name)
+    layer = find_layer(p["layer"])
+    target = target_of(layer, p)
+    _check_not_emptying(name)
+    values = _values(name, p.get("props"))
+    before = _bounds(layer)
+    flt = _new_filter(target, name, name)
+    try:
+        _configure(flt, values, 100.0 if p.get("opacity") is None else p["opacity"], p.get("mode") or "normal")
         target.merge_filter(flt)
     finally:
         if flt.is_valid():

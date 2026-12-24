@@ -23,6 +23,10 @@
 - `session.save` returns only once the file is on disk, so a power cut right after it no longer costs the file. If that
   fails, the call fails and the session stays unsaved.
 - A GIMP checkpoint that a power cut left cut short no longer comes back with layers missing and nothing said.
+- **Editable GIMP filters.** `gimp.filter.add` puts a GEGL filter on a layer or group without touching its pixels;
+  `gimp.filter.stack`, `set`, `move`, `delete` and `merge` list, change, reorder, remove and merge filters later. Undo,
+  snapshots, `.xcf` files and recovery keep them, and `doc.inspect` shows them. Seven ops with a second input and five
+  that GIMP draws differently each time can only be merged, with `gimp.filter.apply`, which works as before.
 
 ## 0.5.0
 

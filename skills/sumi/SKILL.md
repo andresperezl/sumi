@@ -156,7 +156,9 @@ sumi --session photo snapshot.undo
   transparency, e.g. before colour-to-alpha.
 - **Levels, curves and brightness/contrast work in linear light even on 8-bit images**: mid-grey with `gamma: 1.5`
   goes 128 → ~162. Take small steps and measure (`gimp.pixels.sample`, `gimp.pixels.histogram`).
-- `gimp.filter.list` / `describe` / `apply` give any GEGL operation; `gimp.pdb.search` / `describe` / `run` reach
+- `gimp.filter.list` / `describe` / `apply` give any GEGL operation. If you may adjust it later, use `gimp.filter.add`
+  instead of `apply`: the filter stays on the layer for `gimp.filter.stack`, `set`, `move`, `delete` and `merge`.
+- `gimp.pdb.search` / `describe` / `run` reach
   an allowlisted set of GIMP procedures (file I/O, interpreters, GUI, quit are `PERMISSION_DENIED`).
 - `gimp.layer.from_file` keeps the file's own layer names (`Background #1` on a clash) and recreates its groups:
   use the returned `layers`. GIMP previews never upscale past the image. Details: `references/gimp.md`.

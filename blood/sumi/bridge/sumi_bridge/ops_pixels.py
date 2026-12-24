@@ -4,7 +4,7 @@ import base64
 import contextlib
 import math
 
-from .util import Gegl, Gimp, OpError, find_layer, layer_out, op, require_image
+from .util import Gegl, Gimp, OpError, copy_image, find_layer, layer_out, op, require_image
 
 MAX_PIXELS = 65536
 _FMT = "R'G'B'A u8"
@@ -40,7 +40,7 @@ def _source(layer_name):
         _ok, ox, oy = d.get_offsets()
         yield d, ox, oy
         return
-    dup = img.duplicate()
+    dup = copy_image(img)
     try:
         if dup.get_base_type() == Gimp.ImageBaseType.INDEXED:
             dup.convert_rgb()

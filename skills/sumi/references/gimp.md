@@ -143,6 +143,34 @@ EOF
   `gimp.filter.apply` returns `x, y, width, height` afterwards and `resized`; `gimp.filter.describe` says
   `resizes_with_defaults`. Read the result before positioning or flipping the layer.
 
+### Filters that stay editable
+
+`gimp.filter.apply` merges its result into the pixels. `gimp.filter.add` takes the same `op`, `props`, `opacity` and `mode`
+but leaves the filter on the layer, so you can still change it rounds later:
+
+- `add {layer, op, props, name, position}` returns the filter's name (`soft #1` if `soft` was taken). `position` 0 is the
+  top, applied last; one out of range goes to the nearest end. `stack {layer}` lists them with all their values; `doc.inspect`
+  shows which layers have any.
+- `set {layer, filter, props, opacity, mode, visible}` changes only what you give. `move {layer, filter, position}`,
+  `delete {layer, filter}`. `filter` is the name or the position.
+- `merge {layer}` makes the visible ones permanent and gives the layer's bounds afterwards; hidden ones stay. The picture stays
+  as it was, but `gegl:mosaic`, `gegl:noise-reduction`, `gegl:box-blur`, `gegl:panorama-projection` and
+  `gegl:stereographic-projection` can change a few pixels, also without a selection.
+- Undo, snapshots, `.xcf` files and recovery keep them. Other export formats show the result.
+- If someone will open the `.xcf` in GIMP itself, `merge` patterns (`gegl:grid`, `checkerboard`, `waves`, `pixelize`, noise)
+  added under a selection first: GIMP starts them at the selection's corner instead. Blurs look the same there.
+- **A filter covers the selection there was when you added it**, and that area stays where it is on the canvas if the layer
+  moves. Selecting something else later changes nothing. The operation sees the whole layer: a blur takes in what lies
+  around the area, and a grid starts at the layer's corner, not at the area's as with `apply`. To change the area, delete the
+  filter and add it again.
+- The layer's own pixels do not change: `gimp.pixels.*` with `layer` reads them without the filters, without `layer` as
+  shown. Painting, `gimp.color.*` and `gimp.filter.apply` work on the pixels under the filters.
+- A group can have filters over all it holds, but nothing to merge them into; a layer mask can have none.
+- Seven ops with a second input cannot stay editable (`gegl:bump-map`, `displace`, `gaussian-blur-selective`, `lens-blur`,
+  `negative-darkroom`, `oilify`, `voronoi-diagram`), nor can five that GIMP draws differently from one time to the next
+  (`gegl:alpha-inpaint`, `c2g`, `fattal02`, `shuffle-search`, `stress`): apply them to a duplicate of the layer to keep the
+  original.
+
 ```sh
 sumi --session ref-g script - <<'EOF'
 const before = gimp.pixels.sample({x: 10, y: 10, layer: "Background"}).rgba;
@@ -151,6 +179,15 @@ gimp.color.adjust({layer: "Background", saturation: 10});
 gimp.filter.apply({layer: "Background", op: "gegl:unsharp-mask", props: {"std-dev": 1.2, "scale": 0.6}});
 const after = gimp.pixels.sample({x: 10, y: 10, layer: "Background"}).rgba;
 return {before, after, ops: gimp.filter.list({query: "shadow"}).ops};
+EOF
+sumi --session ref-g script - <<'EOF'
+gimp.filter.add({layer: "Background", op: "gegl:gaussian-blur", props: {"std-dev-x": 6, "std-dev-y": 6}, name: "soft"});
+gimp.filter.add({layer: "Background", op: "gegl:vignette", name: "edge"});
+gimp.filter.set({layer: "Background", filter: "soft", props: {"std-dev-x": 2, "std-dev-y": 2}, opacity: 60});
+gimp.filter.move({layer: "Background", filter: "soft", position: 0});
+gimp.filter.delete({layer: "Background", filter: "edge"});
+const {filters} = gimp.filter.stack({layer: "Background"});
+return {filters, merged: gimp.filter.merge({layer: "Background"}).merged};
 EOF
 ```
 

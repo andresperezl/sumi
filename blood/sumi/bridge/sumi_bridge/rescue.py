@@ -68,8 +68,16 @@ class Rescue:
                     if r == rev:
                         img = unshelved(sid)
                         break
-            if img is not None and util.Gimp.file_save(util.Gimp.RunMode.NONINTERACTIVE, img, util.gfile(part), None):
-                os.rename(part, self.path(f"{rev}.xcf"))
+            if img is None:
+                return
+            from .ops_live import for_file
+            out = for_file(img)
+            try:
+                if util.Gimp.file_save(util.Gimp.RunMode.NONINTERACTIVE, out, util.gfile(part), None):
+                    os.rename(part, self.path(f"{rev}.xcf"))
+            finally:
+                if out is not img:
+                    out.delete()
         except Exception as e:
             print(f"sumi: the last round was not written: {type(e).__name__}: {e}", flush=True)
         finally:

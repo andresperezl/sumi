@@ -18,7 +18,8 @@ import gi
 
 gi.require_version("Gimp", "3.0")
 gi.require_version("Gegl", "0.4")
-from gi.repository import Gegl, Gimp, Gio, GLib  # noqa: E402,F401
+gi.require_version("Babl", "0.1")
+from gi.repository import Babl, Gegl, Gimp, Gio, GLib  # noqa: E402,F401
 
 BRIDGE_PROTOCOL_VERSION = 1
 
@@ -59,6 +60,7 @@ class _State:
         self.path = None           # str path the document came from / was saved to
         self.snapshots = {}        # int id -> Gimp.Image (hidden duplicates)
         self.snapshot_canvas = {}  # int id -> (w, h) of snapshots kept on a 1x1 canvas
+        self.snapshot_sizes = {}   # int id -> ops_live.pattern_sizes of those
         self.snapshot_kept = {}    # int id -> bytes of snapshots that kept their canvas
         # The daemon's `rev` the document is at, None once an op changed it; and what each snapshot holds.
         self.rev = None
@@ -69,6 +71,9 @@ class _State:
         # "everything", so selection-scoped ops refuse to run until the script selects something
         # or clears the selection explicitly (gimp.select.set none/all/invert).
         self.empty_by_select = False
+        # Images with live filters: image id -> whether some filter covers only the selection it was made with.
+        # Copying these takes copy_image, and saving those with such an area ops_live.for_file.
+        self.filtered = {}
 
 
 STATE = _State()
@@ -107,6 +112,115 @@ def set_image(img, path=None, keep_path=False):
         STATE.path = path
     if old is not None and old is not img and old.is_valid() and not any(old is s for s in STATE.snapshots.values()):
         old.delete()
+
+
+# GIMP gives the operation of a live filter only what lies inside the selection of the image at the moment the filter is
+# added or copied, and starts its pattern there, whatever the filter's own area is. So filters are copied while
+# nothing is selected: the operation then always sees the whole layer, and the picture does not follow the selection.
+
+def note_filtered(img, areas):
+    STATE.filtered[img.get_id()] = STATE.filtered.get(img.get_id(), False) or areas
+
+
+def copy_image(img):
+    """A duplicate of `img` whose live filters see their whole layer."""
+    copy = img.duplicate()
+    if img.get_id() not in STATE.filtered:
+        return copy
+    STATE.filtered[copy.get_id()] = STATE.filtered[img.get_id()]
+    if Gimp.Selection.is_empty(copy):
+        return copy
+    try:
+        copy.undo_disable()
+        saved = Gimp.Selection.save(copy)
+        at = [c.get_id() for c in copy.get_channels()].index(saved.get_id())
+        Gimp.Selection.none(copy)
+        whole = copy.duplicate()
+        STATE.filtered[whole.get_id()] = STATE.filtered[img.get_id()]
+    finally:
+        STATE.filtered.pop(copy.get_id())
+        copy.delete()
+    saved = whole.get_channels()[at]
+    whole.select_item(Gimp.ChannelOps.REPLACE, saved)
+    whole.remove_channel(saved)
+    for kind, listed in (("channels", lambda i: i.get_channels()), ("layers", all_layers)):
+        chosen = {i.get_id() for i in getattr(img, "get_selected_" + kind)()}
+        if chosen:
+            getattr(whole, "set_selected_" + kind)([b for a, b in zip(listed(img), listed(whole)) if a.get_id() in chosen])
+    return whole
+
+
+# In an 8-bit image the bytes of a selection made here are linear, and those of one GIMP read from an XCF file are sRGB.
+# Every copy makes them linear again and merging filters makes them sRGB, while a file takes them as they are: without
+# giving both back a soft edge would lose some at every save.
+
+def hold_selection(img):
+    """The bytes of the selection of an 8-bit `img` and whether they are sRGB; None where copies are exact."""
+    if img.get_precision() != Gimp.Precision.U8_NON_LINEAR:
+        return None
+    sel = img.get_selection()
+    srgb = sel.get_format() == Babl.format("Y' u8")
+    raw = b""
+    if not Gimp.Selection.is_empty(img):
+        raw = bytes(sel.get_buffer().get(Gegl.Rectangle.new(0, 0, sel.get_width(), sel.get_height()), 1.0,
+                                         "Y' u8" if srgb else "Y u8", Gegl.AbyssPolicy.NONE))
+    return raw, srgb
+
+
+def give_selection(img, held):
+    """`img` with the selection `held`; a copy of it when only that can have linear bytes again."""
+    if held is None or hold_selection(img) == held:
+        return img
+    raw, srgb = held
+    if hold_selection(img)[1] and not srgb:
+        img = copy_image(img)
+        img.undo_disable()
+    selected = img.get_selected_layers()
+    if raw:
+        w, h = img.get_width(), img.get_height()
+        channel = Gimp.Channel.new(img, "held", w, h, 100, Gegl.Color.new("black"))
+        img.insert_channel(channel, None, 0)
+        buf = channel.get_buffer()
+        buf.set(Gegl.Rectangle.new(0, 0, w, h), "Y' u8", raw)   # GIMP moves bytes between channels and the selection
+        buf.flush()
+        channel.update(0, 0, w, h)
+        img.select_item(Gimp.ChannelOps.REPLACE, channel)
+        img.remove_channel(channel)
+    else:
+        Gimp.Selection.none(img)
+    if srgb and not hold_selection(img)[1]:
+        gray = img.get_base_type() == Gimp.ImageBaseType.GRAY
+        spare = Gimp.Layer.new(img, "held", 1, 1, Gimp.ImageType.GRAYA_IMAGE if gray else Gimp.ImageType.RGBA_IMAGE, 100,
+                               Gimp.LayerMode.NORMAL)
+        img.insert_layer(spare, None, 0)
+        spare.merge_filters()   # it has none: all this does is to make the selection's bytes sRGB
+        img.remove_layer(spare)
+    img.set_selected_layers(selected)
+    return img
+
+
+def swap_document(new):
+    """Go on with `new`, a copy of the document, in its place."""
+    old = STATE.image
+    if new is old:
+        return
+    new.undo_disable()
+    ids = {a.get_id(): b.get_id() for a, b in zip(all_layers(old), all_layers(new))}
+    STATE.changed = {ids.get(k, k): v for k, v in STATE.changed.items()}
+    forget_sizes()
+    STATE.image = new
+    old.delete()
+
+
+def settle_filters(always):
+    """Put a copy in place of the document after an op that may have made live filters while something was selected."""
+    img = STATE.image
+    areas = STATE.filtered.get(img.get_id())
+    if areas is None or not (always and areas or not Gimp.Selection.is_empty(img)):
+        return
+    held = hold_selection(img)
+    swap_document(copy_image(img))
+    swap_document(give_selection(STATE.image, held))
 
 
 def all_layers(img=None):

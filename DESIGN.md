@@ -41,6 +41,8 @@ Behaviour of the hosts and libraries that the code depends on, seen with GIMP 3.
 - PyGObject's cyclic GC crashes the bridge when enum classes or `Gegl.Operation.list_properties()` lists are created and freed
   repeatedly: the bridge caches enum classes per GType and keeps the lists alive.
 - Gradient endpoints are relative to the layer, paint strokes to the image.
+- `gimp-drawable-merge-filters` merges the visible filters and leaves the hidden ones. A filter keeps the area it was made with
+  when the selection changes, and the area stays in place when the layer moves.
 - A GEGL filter in `normal` mode composites over the original, so the bridge maps it to `replace` (colour-to-alpha needs it).
 - `Gegl.Color.new` returns a sentinel for text it cannot read: `util.color` checks CSS colours itself.
 - A TIFF thumbnail comes back as an extra layer when the file is opened, so the export leaves it out.
@@ -142,7 +144,8 @@ selection; an empty one left by a select call is refused) — image: resize_canv
 new_group, from_file, set, duplicate, delete, move, offset, merge_down, scale, resize, transform, mask ·
 text: text.new, text.set, font.list · select: rect, ellipse, polygon, by_color, fuzzy, alpha, set,
 modify, from_path, bounds · path: new (from SVG `d`), delete, stroke · draw: fill, clear,
-gradient, stroke_selection, paint, clone, brush.list · filter: apply (GEGL ops GIMP accepts as layer filters), list, describe · color:
+gradient, stroke_selection, paint, clone, brush.list · filter: apply (GEGL ops GIMP accepts as layer filters, merged), add, stack,
+set, move, delete, merge (the same as editable filters that stay on the layer, §4.1), list, describe · color:
 adjust, levels, curves, desaturate, invert · pixels: read, write (≤65536 px, base64 RGBA8),
 sample, histogram · pdb: search, describe, run (allowlisted escape hatch).
 
@@ -158,6 +161,34 @@ alone, on the command line: ext.install, ext.grant, ext.enable, ext.disable, ext
 Why this split: GIMP state lives in GIMP, so every raster operation is a command. SVG state lives in
 sumi as text, so the agent edits it with the DOM it already knows, and commands exist only for
 things a DOM cannot do (geometry, text metrics, rendering).
+
+### 4.1 Editable filters
+
+`gimp.filter.add` appends a `Gimp.DrawableFilter` to a layer or group; `stack` lists them top first, and `set`, `move`, `delete`
+and `merge` address one by name or position. GIMP holds them in the image, so nothing of sumi's own describes them:
+undo, snapshots and rollback carry them because they are copies of the image (`duplicate()`), saves, checkpoints and
+recovery because an XCF file holds them. `doc.inspect` names those of each layer that has any.
+
+- **Order.** GIMP can only append. A move makes the filters that belong above again, in the wanted order.
+- **Area.** A filter covers the selection it was made with, and GIMP has no call to read that. It is taken from an XCF file of
+  the layer, its pixels blanked: a filter's area is stored there as a channel, and GIMP loads it as one of the image's once the file's channel
+  list points at it (`ops_live._areas`).
+- **Soft edges.** In 8-bit images GIMP reads areas from a file as sRGB and those made in a new image as linear. sumi keeps
+  them linear: it converts them when it opens an XCF file and when it writes one, and GIMP shows them so too. The file
+  holds a soft edge in 256 steps, so after a save and reopening the picture can differ there by up to 12 of 255 levels, most in dark areas; further saves change nothing.
+  The selection has the same two forms in an 8-bit image, and a file takes its bytes as they are. sumi gives it its bytes and
+  form back after each copy and merge it makes for filters (`util.give_selection`), so it does not shrink from save to save.
+- **Selection.** GIMP crops what an operation reads to the selection of the image at the moment a filter is added or copied,
+  and starts its pattern there, whatever the filter's own area is. sumi copies filters only while nothing is selected
+  (`util.copy_image`), and puts such a copy in place of the document after a command that added or copied some
+  (`settle_filters`). So the operation always sees the whole layer, and neither a later selection nor a merge changes the
+  picture. GIMP itself, opening the file, starts patterns at the area again (§12).
+- **Snapshots.** A canvas shrunk for a snapshot makes GIMP set the `width` and `height` some patterns are drawn for to those of
+  the layer; the snapshot keeps the values and gets them back.
+- **Refused:** ops with a second input (`aux` pad: `gegl:bump-map`, `displace`, `gaussian-blur-selective`, `lens-blur`,
+  `negative-darkroom`, `oilify`, `voronoi-diagram`), which GIMP does not keep on a layer; ops GIMP draws
+  differently from one time to the next (`gegl:alpha-inpaint`, `c2g`, `fattal02`, `shuffle-search`, `stress`); layer masks; merging on a group; and
+  a move that would remake a filter whose blending space or clipping was set in GIMP's window, which no call can set again.
 
 ### 4.2 Path effects
 
@@ -695,6 +726,10 @@ What a user meets first is in the [README](README.md#limits). Further, by area:
 **GIMP**
 - Heal and clone need pixels on the target layer (no sample-merged). There is no object, luminance or foreground selection.
 - Levels, curves and brightness/contrast work in linear light. Curve, path, format and object properties of GEGL filters cannot be set.
+- The area of an editable filter cannot be changed, and does not follow the layer: delete the filter and add it again.
+- GIMP itself draws an editable filter made under a selection differently if its pattern depends on the position (`gegl:grid`,
+  `checkerboard`, `waves`, `pixelize`, `noise-rgb`): it starts at the selection's corner, not the layer's. Blurs look the same.
+  `gimp.filter.merge` before handing the `.xcf` over avoids it.
 - `gimp.pdb.run` refuses procedures with file, parasite, display or callback arguments.
 - Each round costs about 0.3 s at 1,000 layers and 0.7 s at 2,000. A very large animated WebP can hit the 300 s limit.
 - Rebuilding a document can differ by a few levels in some pixels unless the session is `reproducible` (about 4 times slower);

@@ -139,7 +139,7 @@ test "effects_survive_rollback_undo_snapshots_files_and_a_crash" { provide { std
     check(compare(shown, seen(env, "y")?)?.rmse == 0.0, "reopened")
     env.script_ok("y", "${FX}${change}return 1", "")?
     check(compare(after, seen(env, "y")?)?.rmse == 0.0, "changed after reopening")
-    sleep_ms(3000)
+    wait_checkpointed(env, "y")
     kill9(host_pid(env, "y")?)?
     let _o: Out = env.cmd("y", "render.preview", "{\"max_size\": 200}")?
     check(compare(after, seen(env, "y")?)?.rmse == 0.0, "after the crash")

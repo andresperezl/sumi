@@ -16,7 +16,7 @@ from . import rescue, util
 
 OP_MODULES = (
     "ops_doc", "ops_image", "ops_layer", "ops_text", "ops_select", "ops_path",
-    "ops_draw", "ops_filter", "ops_color", "ops_pixels", "ops_pdb",
+    "ops_draw", "ops_filter", "ops_live", "ops_color", "ops_pixels", "ops_pdb",
 )
 
 
@@ -44,7 +44,7 @@ def _reply(f, rid, ok, result=None, error=None):
 # Ops that act "within the selection", which GIMP widens to the whole layer when it is empty.
 SELECTION_SCOPED = frozenset((
     "gimp.draw.fill", "gimp.draw.clear", "gimp.draw.gradient", "gimp.draw.paint", "gimp.draw.clone", "gimp.path.stroke",
-    "gimp.filter.apply", "gimp.color.adjust", "gimp.color.levels", "gimp.color.curves",
+    "gimp.filter.apply", "gimp.filter.add", "gimp.color.adjust", "gimp.color.levels", "gimp.color.curves",
     "gimp.color.desaturate", "gimp.color.invert", "gimp.pixels.histogram",
 ))
 # Ops that set the selection by geometry or content; an empty result arms the guard.
@@ -101,7 +101,12 @@ def _track_selection(op, params):
 
 # Mutating ops that leave existing pixels alone: an older snapshot goes on sharing them.
 _KEEPS_PIXELS = ("gimp.select.", "gimp.path.", "gimp.layer.new", "gimp.layer.from_file", "gimp.layer.set",
-                 "gimp.layer.duplicate", "gimp.layer.move", "gimp.text.new")
+                 "gimp.layer.duplicate", "gimp.layer.move", "gimp.text.new", "gimp.filter.add", "gimp.filter.set",
+                 "gimp.filter.move", "gimp.filter.delete")
+
+
+# Ops that add or copy live filters, see util.copy_image.
+_MAKES_FILTERS = ("gimp.filter.add", "gimp.filter.move", "gimp.layer.duplicate", "gimp.layer.from_file", "gimp.pdb.run")
 
 
 def _track_change(op, params):
@@ -172,6 +177,8 @@ def handle(req):
             # also after a failure, which may have got halfway
             if _mutating and not util.keeps_sizes(op):
                 util.forget_sizes()
+        if op in _MAKES_FILTERS and not (op == "gimp.pdb.run" and util.reads_only(_pdb_name(params))):
+            util.settle_filters(op.startswith("gimp.filter."))
         _track_selection(op, params)
         return True, result
     except util.OpError as e:

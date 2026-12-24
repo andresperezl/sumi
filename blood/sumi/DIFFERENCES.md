@@ -716,6 +716,18 @@ What an agent writes now: nothing different.
 
 Corpus note: none; corpus 22's trace cases and `cli_trace` match.
 
+### Editable filters
+
+What changed: six commands are new, `gimp.filter.add`, `stack`, `set`, `move`, `delete` and `merge`, for filters that stay on
+a layer. `doc.inspect` gives a layer that has any a `filters` list; other layers look as before. An 8-bit `.xcf` file
+whose filters cover a soft-edged selection looks the same after sumi saves it and opens it again.
+
+Why: `gimp.filter.apply` merges, so changing a filter later meant undoing everything after it.
+
+What an agent writes now: `gimp.filter.add` in place of `apply` for a filter it may want to change.
+
+Corpus note: expected records for the help, the guide and the texts of `doc.inspect`.
+
 ### Path effects
 
 What changed: six commands are new, `inkscape.effect.list`, `stack`, `add`, `set`, `delete` and `flatten`, for Inkscape's live path
