@@ -33,15 +33,36 @@ priv fn answer_line(r: Result<std.json.Value, (i64, str)>) -> str {
     }
 }
 
+/// `sumi mcp-call` asks its server whether the request may still go out. A server that is gone did not cancel it.
+pub fn may_send() -> bool needs { std.sys.Stdio } {
+    put("?\n")
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    let _n: u64 = std.sys.Stdio.read_in(mut b) catch { std.sys.IoError { .. } => 0 }
+    b.len() == 0 || b.view_of()[0] != 'n'
+}
+
+pub fn e_not_sent(cmd: str) -> SumiError {
+    err("CANCELLED", "${cmd} was cancelled before it was sent; it changed nothing").detail("executed", jbool(false))
+}
+
+/// The call's own line on stdin; the server's answers to `may_send` follow it.
+priv fn read_call() -> str needs { std.sys.Stdio } {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    while b.len() == 0 || b.view_of()[b.len() - 1] != '\n' {
+        let n: u64 = std.sys.Stdio.read_in(mut b) catch { std.sys.IoError { .. } => 0 }
+        if n == 0 { break }
+    }
+    std.text.from_utf8_lossy(b.view_of())
+}
+
 /// `sumi mcp-call`: one tool call, read from stdin.
 pub fn mcp_call_main(reg: Registry) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys } {
     no_core_dump()
-    let .Ok(text) = read_stdin_all() else { return 1 }
-    let .Some(v) = jparse(text) else { return 1 }
+    let .Some(v) = jparse(read_call()) else { return 1 }
     let client: str = jget_str(v, "client") ?? ""
     let f = McpFixed {
         args: McpArgs { runtime: Layout { root: jget_str(v, "runtime") ?? "" }, default_session: jget_str(v, "session") },
-        reg: reg.clone(), client: client, ce: ClientEnv.read_with_starter(),
+        reg: reg.clone(), client: client, ce: ClientEnv { asks: true, ..ClientEnv.read_with_starter() },
     }
     let r: Result<std.json.Value, (i64, str)> = call_tool(f, jget_str(v, "name") ?? "", jat(v, "args"), jget(v, "origin"), jget_str(v, "request") ?? "")
     put(answer_line(r))
@@ -49,7 +70,7 @@ pub fn mcp_call_main(reg: Registry) -> u8 needs { std.sys.Env, std.sys.Fs, std.s
 }
 
 /// Runs `call` in a process of its own; its result as JSON text.
-pub fn call_apart(f: McpFixed, call: ToolCall, session: Option<str>) -> Result<str, (i64, str)> needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys } {
+pub fn call_apart(f: McpFixed, sh: McpShared, call: ToolCall, session: Option<str>) -> Result<str, (i64, str)> needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys } {
     let cmd = std.sys.Command { program: "/proc/self/exe", args: ["mcp-call"], cwd: "", env: .None, stdout: std.sys.Stream.Capture, stderr: std.sys.Stream.Capture, timeout_ns: 0 }
     let opts = std.sys.SpawnOptions { stdin: std.sys.StdinMode.Pipe, stdout: std.sys.Stream.Capture, stderr: std.sys.Stream.Capture, own_group: false, reset_sigpipe: true }
     let c: std.sys.IoChild = std.sys.spawn_io(cmd, opts) catch {
@@ -60,9 +81,14 @@ pub fn call_apart(f: McpFixed, call: ToolCall, session: Option<str>) -> Result<s
     }
     let said: std.bytes.Bytes = std.bytes.Bytes.new()
     let whole: bool = try {
-        c.write_all(std.bytes.of_str(call.to_json(f.args.runtime.root).encode()).view_of())?
+        c.write_all(std.bytes.of_str("${call.to_json(f.args.runtime.root).encode()}\n").view_of())?
+        loop {
+            while said.len() == 0 || said.view_of()[said.len() - 1] != '\n' { if c.read_stdout_some(mut said)? == 0 { break } }
+            if said.len() == 0 || said.view_of()[0] != '?' { break }
+            said.clear()
+            c.write_all(std.bytes.of_str(if sh.let_go(call.request) { "y\n" } else { "n\n" }).view_of())?
+        }
         c.close_stdin()
-        while said.len() == 0 || said.view_of()[said.len() - 1] != '\n' { if c.read_stdout_some(mut said)? == 0 { break } }
         said.len() > 0 && said.view_of()[said.len() - 1] == '\n'
     } catch { std.sys.IoError { .. } => false }
     let left: Option<std.sys.Output> = (try std.sys.IoChild.close(move c)).ok()

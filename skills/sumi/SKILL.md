@@ -201,7 +201,8 @@ session, run `sumi --session NAME session.cancel` from another shell; another ag
 cannot be cancelled (the answer is `cancelled: false`, reason `loading`); `session.close` stops it. Reason `committed` means the cancel
 came too late: the round lands. A client that goes away (a killed `sumi`) does not
 cancel: its round finishes and lands, and the next command waits for it. Only a cancel cancels. Over MCP an interrupted
-or timed-out call is cancelled: its round is rolled back and never lands. During a round `session.ping` answers at once, with
+or timed-out call is cancelled, also while it waits its turn: its round does not run or is rolled back, unless it had already
+committed or was loading a document. During a round `session.ping` answers at once, with
 `busy: {cmd, ms}`; other commands wait for the round and see its result. A session parks after 10 idle minutes and wakes on the next
 command with its document and named snapshots intact (undo is gone; `session.info` shows `recovery`). After a host
 crash the daemon restores the last checkpoint and returns `HOST_CRASHED`; its `fix:` says which rounds to redo. A fault inside sumi (`INTERNAL_ERROR`,
@@ -211,7 +212,7 @@ even when it is `session.new`, `session.open` or `session.close`: send it again 
 each set their own `SUMI_CLIENT`, so each is told of the rounds it lost. When
 nothing was lost, recovery is silent: the document is what you last saw. A round is real only once its call has
 answered. Resuming after an interrupt, do not assume the interrupted round happened: an MCP call that was cancelled
-did not, and a call whose answer never came may still have committed. Compare `session.info` `round` before sending
+did not unless it had already committed, and a call whose answer never came may still have committed. Compare `session.info` `round` before sending
 it again (`references/mcp.md`, "After a disconnect").
 
 ## Traps

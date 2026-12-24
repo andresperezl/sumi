@@ -103,8 +103,9 @@ Corpus note: none (the corpus sends one call at a time, which gets the same answ
 ### notifications/cancelled cancels the round
 
 What changed: 0.4.1 ignored `notifications/cancelled`: the round ran on, committed, and showed up seconds after the
-call was given up. Now, for a tool call still running, the server asks the session's daemon to cancel that call's round
-(`session.cancel`) and sends no answer to the call, as MCP asks. The round is rolled back and never lands. Clients send
+call was given up. Now the server asks the session's daemon to cancel that call's round
+(`session.cancel`) and sends no answer to the call, as MCP asks. The round is rolled back; a call that still waits its turn or
+whose daemon is still starting does not run. One that has already committed is kept. Clients send
 the notification when their user interrupts a turn (OpenCode's interrupt does) and when they time out a long call, so
 both now roll the round back.
 
@@ -564,7 +565,7 @@ alive through a long native step (`e2e.conc_pings_answer_with_busy_during_a_long
 
 What changed: new command `session.cancel {id?}` (CLI, MCP tool `session_cancel`, and the daemon request `sumi mcp`
 sends for `notifications/cancelled`). It is answered at once, also while a round runs. The running round (or, with
-`id`, only the request of that id) ends: a script round fails `CANCELLED` and is rolled back as any failed round is (the
+`id`, only the request of that id, which does not run if it still waits its turn) ends: a script round fails `CANCELLED` and is rolled back as any failed round is (the
 document and the files it wrote as before it); a host step that does not end within 300 ms has its host processes
 stopped, and the session recovers as after a crash, again answered `CANCELLED` (`details.was` is the code it ended
 with). The session stays open. The answer is `{cancelled: true, cmd, ms, id}`, and that round then answers `CANCELLED`; with nothing

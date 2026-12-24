@@ -219,7 +219,7 @@ its effects, and undo, snapshots, checkpoints and saves carry them because they 
   request is queued or running, and may write `{"progress":{...}}`. Clients give up after 30 s of
   silence. One request per connection at a time; a connection may send many sequentially.
 - The I/O task answers `session.ping` at once, with `busy: {cmd, ms}` during a round, and `session.cancel {id?}`, which tells
-  the running round to stop (§9). Every other request waits for the round.
+  the running round to stop (§9) or, with the `id` of a waiting request, takes that one out of the queue and answers it `CANCELLED`. Every other request waits for the round.
 - A request with another `protocol` → `PROTOCOL_MISMATCH` before anything runs.
 - SumiError `{code, message, fix_hint?, retryable, details?}`. Codes and exit statuses:
   `blood/sumi/src/error.blood` (`sumi describe --errors` prints them).
@@ -510,7 +510,10 @@ images]. For `returns_image` results the PNG at `path` (or the last of `previews
 "full"` also attaches the side-by-side comparison; `"none"` attaches nothing. Errors: `isError:
 true`, text `CODE: message\nfix: hint`, `structuredContent: {error}`. Relative paths resolve
 against the server's cwd. Daemons are spawned on demand. One tool call per core (at least 8, at most 64) runs at once; calls to one session run in the
-order sent, and answers are matched by id. `notifications/cancelled` sends `session.cancel` for its call's round.
+order sent, and answers are matched by id. `notifications/cancelled` cancels its call wherever it is.
+A call's process asks the server before its request goes out (`may_send`, after connecting, so also after a daemon it had to start);
+a call cancelled by then does not run. Later the server sends `session.cancel` with the request's id and `coming: true`: the
+daemon stops the round, takes the request out of its queue, or remembers the id and refuses the request when it arrives.
 Each `tools/call` runs in a process of its own (`sumi mcp-call`, `mcp_apart.blood`; about 3 ms), so a fault costs that call only; the
 server keeps the connection, the order of calls, the cards and the request ids that cancelling needs.
 

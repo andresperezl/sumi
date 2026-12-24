@@ -33,13 +33,15 @@ pub struct McpServer {
     tools_cache: Option<std.json.Value> = .None
 }
 
-/// A tools/call on its way to the daemon, so that notifications/cancelled can reach it.
+/// A tools/call from when it is read until it is answered, so that notifications/cancelled can reach it.
 pub struct InFlight {
     /// The JSON-RPC id, encoded.
     pub rpc: str
     pub session: str
     /// The daemon request's id.
     pub request: str
+    /// Let go to the daemon (`McpShared.let_go`): from then on the daemon is told of a cancel; before, the call does not run.
+    pub sent: bool = false
     /// Cancelled by the client: its answer is not sent.
     pub cancelled: bool = false
 }
@@ -66,6 +68,8 @@ priv struct McpJob {
     card: bool
     /// The session the call runs in, whose calls keep their order; .None for calls that need none.
     session: Option<str> = .None
+    /// The daemon request's id.
+    request: str
 }
 
 /// The answer to request `id`, as one line of JSON-RPC.
@@ -276,7 +280,7 @@ priv fn McpServer.dispatch(mut s: McpServer, f: McpFixed, sh: McpShared, method:
             o.push("tools", s.tools(f))
             .Ok(o.finish())
         },
-        "tools/call" => match tools_call(f, sh, s.card, params, rid) {
+        "tools/call" => match tools_call(f, sh, s.card, params, new_request_id()) {
             .Ok(raw) => match jparse(raw) { .Some(v) => .Ok(v), .None => .Err((-32603, "the result is not JSON")) },
             .Err(e) => .Err(e),
         },
@@ -300,7 +304,20 @@ priv fn McpServer.dispatch(mut s: McpServer, f: McpFixed, sh: McpShared, method:
     }
 }
 
-/// The session's daemon is told to cancel the round of the call `rpc` names; that call's answer is not sent.
+/// Whether the call of `request` may go to its daemon: not once it was cancelled.
+pub fn McpShared.let_go(sh: McpShared, request: str) -> bool {
+    sh.inflight.with { mut l =>
+        for i in 0..l.len() {
+            if l[i].request == request {
+                if !l[i].cancelled { l[i].sent = true }
+                return !l[i].cancelled
+            }
+        }
+        true
+    }
+}
+
+/// The call `rpc` names does not run or, once it was let go, its daemon is told to cancel it; its answer is not sent.
 priv fn cancel_in_flight(f: McpFixed, sh: McpShared, rpc: std.json.Value) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys } {
     let key: str = rpc.encode()
     let found: Option<(str, str)> = sh.inflight.with { mut l =>
@@ -308,7 +325,7 @@ priv fn cancel_in_flight(f: McpFixed, sh: McpShared, rpc: std.json.Value) needs 
         for i in 0..l.len() {
             if l[i].rpc == key && !l[i].cancelled {
                 l[i].cancelled = true
-                hit = .Some((l[i].session.clone(), l[i].request.clone()))
+                if l[i].sent { hit = .Some((l[i].session.clone(), l[i].request.clone())) }
             }
         }
         hit
@@ -317,7 +334,7 @@ priv fn cancel_in_flight(f: McpFixed, sh: McpShared, rpc: std.json.Value) needs 
 }
 
 /// The result as JSON text.
-priv fn tools_call(f: McpFixed, sh: McpShared, card: bool, params: std.json.Value, rid: std.json.Value) -> Result<str, (i64, str)> needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys } {
+priv fn tools_call(f: McpFixed, sh: McpShared, card: bool, params: std.json.Value, request: str) -> Result<str, (i64, str)> needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys } {
     let .Some(name) = jget_str(params, "name") else { return .Err((-32602, "tools/call needs a string `name`")) }
     let args: std.json.Value = match jget(params, "arguments") {
         .None => jempty(),
@@ -337,12 +354,8 @@ priv fn tools_call(f: McpFixed, sh: McpShared, card: bool, params: std.json.Valu
         let rt: Layout = f.args.runtime
         return .Ok(result_text(sh.cards.with { mut c => match card_answer(mut c, rt, args) { .Ok(v) => v, .Err(e) => error_result(e) } }))
     }
-    let call = ToolCall { name: name.clone(), args, origin, request: new_request_id(), default_session: f.args.default_session.clone(), client: f.client.clone() }
-    if call_session(f, params) is .Some(sn) {
-        // The worker takes the entry off once it knows whether to answer.
-        sh.inflight.with { mut l => l.push(InFlight { rpc: rid.encode(), session: sn.clone(), request: call.request.clone() }) }
-    }
-    let raw: str = call_apart(f, call, call_session(f, params))?
+    let call = ToolCall { name: name.clone(), args, origin, request: request.clone(), default_session: f.args.default_session.clone(), client: f.client.clone() }
+    let raw: str = call_apart(f, sh, call, call_session(f, params))?
     if card && (name == "session_new" || name == "session_open") && jparse(raw) is .Some(r) {
         if jget_bool(r, "isError") != .Some(true) {
             if session is .Some(sn) { return .Ok(result_text(jset(r, "_meta", sh.cards.with { mut c => card_identity(mut c, sn) }))) }
@@ -719,14 +732,17 @@ priv fn send_answer(sh: McpShared, line: str) needs { std.sys.Stdio } {
 priv fn mcp_work(f: McpFixed, sh: McpShared, jobs: std.sync.Channel<McpJob>) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys } {
     loop {
         let job: McpJob = jobs.recv() catch { std.sync.ChannelClosed { .. } => break }
-        let rid: std.json.Value = id_value(job.id)
-        let reply: str = rpc_answer_raw(job.id, tools_call(f, sh, job.card, job.params, rid))
-        let key: str = rid.encode()
+        let dropped: bool = sh.inflight.with { l =>
+            let c: bool = false
+            for x in l { if x.request == job.request { c = x.cancelled } }
+            c
+        }
+        let reply: str = if dropped { "" } else { rpc_answer_raw(job.id, tools_call(f, sh, job.card, job.params, job.request)) }
         // MCP: a cancelled request gets no answer.
         let cancelled: bool = sh.inflight.with { mut l =>
             let c: bool = false
             let kept: Vec<InFlight> = []
-            for x in l { if x.rpc == key { c = c || x.cancelled } else { kept.push(x.clone()) } }
+            for x in l { if x.request == job.request { c = x.cancelled } else { kept.push(x.clone()) } }
             l = kept
             c
         }
@@ -824,7 +840,11 @@ priv fn read_requests(f: McpFixed, sh: McpShared, calls: std.sync.Channel<McpJob
                         jsonrpc.IncomingItem.Request { request } if request.method == "tools/call" => {
                             let params: std.json.Value = match request.params { .Some(raw) => jparse(raw) ?? jempty(), .None => jempty() }
                             let to_card: bool = server.card && jget_str(params, "name") == .Some(CARD_TOOL)
-                            let job = McpJob { id: request.id, params: params.clone(), card: server.card, session: if to_card { .None } else { call_session(f, params) } }
+                            let job = McpJob { id: request.id, params: params.clone(), card: server.card, session: if to_card { .None } else { call_session(f, params) }, request: new_request_id() }
+                            if job.session is .Some(name) {
+                                // The worker takes the entry off once it knows whether to answer.
+                                sh.inflight.with { mut l => l.push(InFlight { rpc: id_value(job.id).encode(), session: name.clone(), request: job.request.clone() }) }
+                            }
                             if to_card {
                                 if card_calls.send(move job) is .Err(_) { return .Err(e_internal("the MCP workers stopped")) }
                             } else if may_start(sh, job) is .Some(j) {

@@ -18,6 +18,9 @@
   began or ended could say so while the round landed, or cancel the next round or stop its host. A cancel that comes too late
   now says why in `reason`. A cancelled `session.save`, `session.close`, `snapshot.save` or `snapshot.delete` no longer leaves the
   session marked as saved, closed or its snapshots changed, and `snapshot.undo` can no longer be cancelled once it has begun.
+- **A cancelled MCP call no longer lands because it had not begun.** One cancelled right after it was sent, while its session was
+  starting or while it waited behind another round ran all the same, usually without an answer. It now does not run, and
+  `session.cancel` with the `id` of a waiting request takes it out of the queue.
 
 ## 0.6.0
 

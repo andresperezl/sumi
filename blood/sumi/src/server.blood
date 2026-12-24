@@ -20,6 +20,9 @@ priv const CANCEL_GRACE_NS: u64 = 300_000_000
 /// itself, so that a stop the round does not hear still ends it; the session then recovers.
 priv const STOP_BOUND_NS: u64 = 5_000_000_000
 
+/// How many requests cancelled before they came are remembered.
+priv const REFUSED_KEEP: u64 = 64
+
 pub struct Conn {
     pub id: u64
     pub fd: i32
@@ -75,6 +78,8 @@ pub struct Hub {
     /// A close or SIGTERM stopped the running round's host (STOP_CANCEL, STOP_SHUTDOWN), also past its commit.
     stopped_by: u8 = STOP_NONE
     jobs_came: bool = false
+    /// Requests cancelled before they came (`session.cancel` with `coming`), the newest last.
+    refused: Vec<str> = []
 }
 
 priv fn stopping_error() -> SumiError { e_session_stopping() }
@@ -83,6 +88,11 @@ pub fn e_session_stopping() -> SumiError { err("SESSION_STOPPING", "the session 
 
 pub fn e_cancelled(why: str) -> SumiError {
     err("CANCELLED", "the round was cancelled (${why}); the document is as it was before it").hint("Run it again if it is still wanted.")
+}
+
+/// A request cancelled before its turn came.
+priv fn e_cancelled_waiting(cmd: str) -> SumiError {
+    err("CANCELLED", "${cmd} was cancelled before it began; it changed nothing").hint("Run it again if it is still wanted.").detail("executed", jbool(false))
 }
 
 /// A round that session.close or session.stop_all ended: the session closed with it.
@@ -175,6 +185,19 @@ priv fn pong(busy: Option<Running>) -> std.json.Value needs { std.sys.Clock } {
     o.finish()
 }
 
+/// Takes the waiting request `id` out of the queue and answers it CANCELLED; its command. A close stays: the round it
+/// ended has already been told that the session closes.
+priv fn Hub.take_waiting(mut h: Hub, id: str) -> Option<str> {
+    for k in 0..h.jobs.len() {
+        if h.jobs[k].req.id != .Some(id.clone()) || h.jobs[k].req.cmd == "session.close" { continue }
+        let j: Job = h.jobs.remove(k) ?? return .None
+        if h.find(j.conn) is .Some(c) { h.conns[c].waiting = false }
+        h.out.push((j.conn, response_err(j.req.id, e_cancelled_waiting(j.req.cmd), 0.0)))
+        return .Some(j.req.cmd.clone())
+    }
+    .None
+}
+
 /// What a request that needs no session is answered at once; .None queues it for the executor.
 priv fn Hub.at_once(mut h: Hub, i: u64, req: Request) -> Option<Result<std.json.Value, SumiError>> needs { std.sys.Fs, std.sys.Clock, std.os.Libc, Tick } {
     match req.cmd {
@@ -190,6 +213,20 @@ priv fn Hub.at_once(mut h: Hub, i: u64, req: Request) -> Option<Result<std.json.
             let told: bool = hit && Tick.cancel(STOP_CANCEL)
             if told { h.cancel = true }
             let o = std.json.object()
+            if !hit && want is .Some(w) {
+                if h.take_waiting(w) is .Some(cmd) {
+                    o.push("cancelled", jbool(true))
+                    o.push("cmd", jstr(cmd))
+                    o.push("ms", ju(0))
+                    o.push("id", jstr(w))
+                    return .Some(.Ok(o.finish()))
+                }
+                // From `sumi mcp`, whose ids are never used again: the request is on its way.
+                if jget_bool(req.params, "coming") == .Some(true) {
+                    h.refused.push(w.clone())
+                    if h.refused.len() > REFUSED_KEEP { h.refused = h.refused.slice(1, h.refused.len()) }
+                }
+            }
             o.push("cancelled", jbool(told))
             if hit && !told && h.running is .Some(r) {
                 if Tick.stopped() == STOP_GUARD {
@@ -281,6 +318,10 @@ priv fn Hub.read_conn(mut h: Hub, i: u64) -> bool needs { std.os.Libc, std.sys.C
                         }
                         if req.cmd == "session.watch" {
                             if !h.start_watch(i, req) { return false }
+                            continue
+                        }
+                        if req.id is .Some(x) && h.refused.contains(x) {
+                            if !h.answer(i, response_err(req.id, e_cancelled_waiting(req.cmd), 0.0)) { return false }
                             continue
                         }
                         match h.at_once(i, req) {

@@ -17,6 +17,8 @@ pub struct ClientEnv {
     pub scratch: Option<str> = .None
     /// What starting a daemon takes; the command line reads it only when one has to start (it probes systemd-run).
     pub starter: Option<Starter> = .None
+    /// This is `sumi mcp-call`: the MCP server is asked before a request goes out (`may_send`).
+    pub asks: bool = false
 }
 
 /// The environment's settings, without a starter.
@@ -193,7 +195,10 @@ pub fn connect_or_spawn(rt: Layout, ce: ClientEnv, session: str) -> Result<Clien
 pub fn client_run(reg: Registry, rt: Layout, ce: ClientEnv, session: str, no_spawn: bool, cmd: str, params: std.json.Value, origin: Option<std.json.Value>, client: Option<str>, progress: bool, id: Option<str>) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Stdio, std.os.Libc, CSys } {
     validate_session_name(session)?
     let .Some(spec) = reg.get(cmd) else { return .Err(e_unknown_command(cmd)) }
-    if cmd == "session.close" { return close_session(rt, ce, session, params) }
+    if cmd == "session.close" {
+        if ce.asks && !may_send() { return .Err(e_not_sent(cmd)) }
+        return close_session(rt, ce, session, params)
+    }
     if cmd == "session.cancel" { return cancel_session(rt, ce, session, params, spec) }
     let give_up: u64 = std.sys.Clock.now() + SPAWN_TIMEOUT_MS * 1000000
     loop {
@@ -211,8 +216,18 @@ pub fn client_run(reg: Registry, rt: Layout, ce: ClientEnv, session: str, no_spa
                 check_params(spec, params)?
                 if no_spawn { return .Err(not_running(session, why)) }
                 if !may_create(cmd) && !recoverable(rt, session) { return .Err(no_such_session(rt, ce, session)) }
+                if PAUSE_SWITCH && ce.asks { pause_if_asked(rt.session_dir(session), "spawn") }
                 spawn_and_connect(rt, ce, session)?
             },
+        }
+        // Asked once connected: a cancel that comes after the yes finds the daemon listening.
+        if ce.asks {
+            if PAUSE_SWITCH { pause_if_asked(rt.session_dir(session), "ask") }
+            if !may_send() {
+                c.close()
+                return .Err(e_not_sent(cmd))
+            }
+            if PAUSE_SWITCH { pause_if_asked(rt.session_dir(session), "send") }
         }
         let req: Request = with_id(Request { cmd: cmd.clone(), params: params.clone(), origin: origin.clone(), id: id.clone() }, match ce.client { .Some(c) => .Some(c.clone()), .None => client.clone() })
         let answered: Result<std.json.Value, SumiError> = c.request(req.to_json(), progress)
@@ -540,12 +555,13 @@ priv fn cancel_session(rt: Layout, ce: ClientEnv, session: str, params: std.json
     answered
 }
 
-/// Ask `session`'s daemon to cancel the round of request `request` (session.cancel): a script round
-/// rolls back, a host step has its host stopped. Whatever it answers, nothing more is done.
+/// Ask `session`'s daemon to cancel request `request` (session.cancel): a script round rolls back, a host step has
+/// its host stopped, a request that waits or is still on its way does not run. Whatever it answers, nothing more is done.
 pub fn cancel_request(rt: Layout, ce: ClientEnv, session: str, request: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.os.Libc, CSys, std.sys.ProcSys } {
     let .Ok(c) = connect_socket(rt, ce, session) else { return }
     let p = std.json.object()
     p.push("id", jstr(request))
+    p.push("coming", jbool(true))
     let _answer: Result<std.json.Value, SumiError> = c.call("session.cancel", p.finish())
     c.close()
 }

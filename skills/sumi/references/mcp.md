@@ -78,7 +78,7 @@ Result: `structuredContent` is the `script.run` result (`result`, `logs`, `round
 ## After a disconnect, or retrying a call
 
 A round is real only once its call has answered. A call that was interrupted or timed out by the client was cancelled:
-its round was rolled back. A call whose answer never came because the server or the connection died may still have run:
+its round did not run or was rolled back, unless it had already committed. A call whose answer never came because the server or the connection died may still have run:
 without a cancel the round commits in the daemon whether or not anyone is left to hear the reply. Do not send it again blind; ask `session_info` first and compare `round` with the
 `round` of the last answer you did get:
 
@@ -128,6 +128,7 @@ Use a unique session name per task (`session_list` shows what exists); close onl
 `sumi_exec {command: "session.stop_all"}` when you own the runtime. One request runs at a time per session; use another session for
 parallel work. One `sumi mcp` runs calls to different sessions at once (one per core, 8 to 64) and answers each when it finishes, so answers can
 come in another order; calls to one session run in the order sent. Cancelling a call (`notifications/cancelled`, sent when the user interrupts a turn or the client times the call out)
-stops its round in the daemon and rolls it back, and the call gets no answer. A client that goes away without cancelling
+keeps it from running while it waits its turn or its session starts, and rolls its round back once it runs; the call gets no answer.
+A round that has already committed, a document that is loading and a `session_close` already sent are not stopped. A client that goes away without cancelling
 does not stop the round: it finishes and lands. A session parks after 10 idle minutes and wakes on its next call with its document and named snapshots; undo is
 cleared. Client timeouts: rounds that run long (large filters) can take seconds; set `timeout_ms` in `script_run` for them.

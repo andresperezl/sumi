@@ -73,7 +73,8 @@ exact parameters and results; this guide gives the model and the traps.
   once, with `busy: {cmd, ms}` while a round runs, and `session.close` cancels a
   running round first (`CANCELLED`, the document and files as before it). `sumi --session NAME session.cancel`
   stops the running round and keeps the session: the round answers `CANCELLED` and is rolled back, files included;
-  with nothing running it answers `{cancelled: false}`, and with a `reason` when it comes too late: `committed` (the round
+  with the `id` of a request that waits its turn, that one does not run and answers `CANCELLED`;
+  with nothing to cancel it answers `{cancelled: false}`, and with a `reason` when it comes too late: `committed` (the round
   lands and answers as usual; `snapshot.undo` commits before it begins), `loading` or `stopped` (the memory guard was first). Run it from another shell; scripts cannot call it. A client
   that goes away (a killed `sumi`) does not cancel: the round finishes and lands, and the next command waits for it.
   Only a cancel cancels. For a batch of files, reuse one session and `session.open` each: that is faster than a

@@ -152,3 +152,114 @@ test "cancel_heard_late_does_not_reach_the_next_round" { provide { std.sys.Host,
         h.close_all()
     }
 } }
+
+/// The layers of `s` whose names are among `names`.
+fn layers_of(env: Env, s: str, names: Vec<str>) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    let all: str = env.ok(s, "doc.inspect", "{}")?.encode()
+    let out: Vec<str> = []
+    for n in names { if all.contains("\"${n}\"") { out.push(n.clone()) } }
+    std.text.join(out, " ")
+}
+
+@tag("e2e", "trap")
+test "cancel_by_id_takes_a_waiting_request_out_of_the_queue" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let s: str = "queued"
+    new_session(env, s, "gimp")?
+    let h: Hub = Hub.new()
+    let conns: Vec<u64> = []
+    for _ in 0..4 { conns.push(h.open(env, s)?) }
+    arm(env, s, "start")?
+    let sent: Vec<str> = []
+    for k in 0..3 {
+        sent.push(h.send(conns[k], "script.run", round_params("${layer("gimp", "q${k}")} return ${k}", env.work))?.0.clone())
+        // Answered by the loop that queues requests, so this one waits by now.
+        let p: std.json.Value = h.call(conns[k], "session.ping", "{}", 5000)?.1
+        check(bool_at(p, "ok"), got(p))
+    }
+    wait_paused(env, s, "start")
+    let c: std.json.Value = h.call(conns[3], "session.cancel", cancel_params(sent[1]), 5000)?.1
+    check(bool_at(c, "result/cancelled") && str_at(c, "result/id") == sent[1] && str_at(c, "result/cmd") == "script.run", "the cancel names the waiting round: ${c.encode()}")
+    let f: Frame = h.answer(conns[1], sent[1], 5000)
+    check(str_at(f.v, "error/code") == "CANCELLED", "its caller is answered while the first round still runs: ${got(f.v)}")
+    let again: std.json.Value = h.call(conns[3], "session.cancel", cancel_params(sent[1]), 5000)?.1
+    check(!bool_at(again, "result/cancelled"), "it is cancelled once: ${again.encode()}")
+    go_on(env, s, "start")?
+    for k in [0u64, 2] {
+        let a: Frame = h.answer(conns[k], sent[k], 60000)
+        check(bool_at(a.v, "ok"), "round ${k} is not touched: ${got(a.v)}")
+    }
+    // A client may use an id again.
+    let id: (str, u64) = h.send(conns[1], "script.run", round_params("return 1", env.work))?
+    check(bool_at(h.answer(conns[1], id.0, 60000).v, "ok"), "the connection goes on")
+    h.close_all()
+    let left: str = layers_of(env, s, ["q0", "q1", "q2"])?
+    check(left == "q0 q2", "only the cancelled round is missing: ${left}")
+} }
+
+/// `notifications/cancelled` at each stage of a call before its round: while its daemon has to be started, before it is
+/// let go, on its way to the daemon, behind another call in the server, and behind another client's round.
+@tag("e2e", "trap")
+test "cancel_over_mcp_reaches_a_call_that_has_not_begun" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let s: str = "early"
+    new_session(env, s, "gimp")?
+    let m: Mcp = Mcp.spawn(env, env.work)?
+    let _i = m.initialize()
+    let done: Result<(), Stop> = try cancelled_early(env, s, mut m)
+    check(done is .Ok(_), "each stage was reached")
+    check(Mcp.close(move m) == 0, "sumi mcp ends as usual")
+} }
+
+fn mcp_round(s: str, name: str) -> std.json.Value { jparse("{\"session\": ${q(s)}, \"code\": ${q("${layer("gimp", name)} return 1")}}") }
+
+fn cancelled_early(env: Env, s: str, mut m: Mcp) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.os.Libc, std.test.Asserts } fails { Stop } {
+    for place in ["ask", "send", "server", "daemon", "spawn"] {
+        let first: Option<u64> = .None
+        let h: Hub = Hub.new()
+        let other: Option<(u64, str)> = .None
+        let pause: str = match place { "server" | "daemon" => "start", p => p }
+        if place == "spawn" {
+            let pid: str = read_file("${env.rt_path()}/sessions/${s}/daemon.pid").trim()
+            let _k = sh("kill -TERM ${pid}")?
+            check(wait_exists("/proc/${pid}", false, PAUSE_MS), "the daemon parks the session")
+        }
+        arm(env, s, pause)?
+        if place == "server" { first = .Some(m.start_call("script_run", mcp_round(s, "before-${place}"))) }
+        if place == "daemon" {
+            let k: u64 = h.open(env, s)?
+            other = .Some((k, h.send(k, "script.run", round_params("${layer("gimp", "before-${place}")} return 1", env.work))?.0))
+        }
+        if pause == "start" { wait_paused(env, s, pause) }
+        if place == "daemon" { arm(env, s, "send")? }
+        let gone: u64 = m.start_call("script_run", mcp_round(s, "gone-${place}"))
+        if pause != "start" { wait_paused(env, s, pause) }
+        if place == "daemon" {
+            wait_paused(env, s, "send")
+            go_on(env, s, "send")?
+            // Long enough to be in the queue; if it is not, it is refused all the same.
+            sleep_ms(200)
+        }
+        m.notify_cancelled(gone)
+        // Read after the cancel, on the same task.
+        let _p = m.rpc("ping", jparse("{}"))
+        go_on(env, s, pause)?
+        if first is .Some(id) {
+            let a = m.wait_for(id, 60000, "the call before it")
+            check(has(a, "result") && !bool_at(a, "result/isError"), "'${place}': the call before it lands: ${first_chars(a.encode(), 300)}")
+        }
+        if other is .Some(o) {
+            let a: Frame = h.answer(o.0, o.1, 60000)
+            check(bool_at(a.v, "ok"), "'${place}': the other client's round lands: ${got(a.v)}")
+        }
+        let next = m.call("script_run", mcp_round(s, "after-${place}"))
+        check(!bool_at(next, "isError"), "'${place}': the next call lands: ${first_chars(next.encode(), 300)}")
+        check(!m.answered(gone), "'${place}': a cancelled call gets no answer")
+        h.close_all()
+        let left: str = layers_of(env, s, ["before-${place}", "gone-${place}", "after-${place}"])?
+        let want: str = if pause == "start" { "before-${place} after-${place}" } else { "after-${place}" }
+        check(left == want, "'${place}': the cancelled call never lands: ${left}")
+    }
+}
