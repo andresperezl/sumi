@@ -148,7 +148,7 @@ test "ext_run_is_a_round_of_its_own_or_part_of_the_script_s" { provide { std.sys
     check(slow.err_code()? == "TIMEOUT" && slow.ms < 20000, slow.stdout)
 
     let going: Running = env.start("i", "ext.run", "{\"id\":\"example.badges\",\"op\":\"none\",\"input\":{\"k\":\"loop\"}}")?
-    sleep_ms(1500)
+    wait_busy(env, "i", "ext.run", 100)
     let cancel: Result<Out, Stop> = try env.cmd("i", "session.cancel", "{}")
     let stopped: Out = going.finish()
     let _c: Out = cancel?

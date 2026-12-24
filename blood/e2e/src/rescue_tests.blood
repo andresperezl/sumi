@@ -76,7 +76,8 @@ test "a_gimp_that_is_gone_or_busy_or_dies_writing_costs_counted_rounds" { provid
             // One step that takes GIMP longer than anybody waits for it to begin.
             let k: u64 = h.open(env, s)?
             let _r = h.send(k, "gimp.filter.apply", "{\"layer\": \"kept-busy\", \"op\": \"gegl:bilateral-filter\", \"props\": {\"blur-radius\": 60}}")?
-            sleep_ms(1500)
+            // Long enough for GIMP to have begun: nothing says when it does.
+            wait_busy(env, s, "gimp.filter.apply", 1500)
         }
         if how == "gone" { kill9(gimp)? }
         kill9(daemon)?

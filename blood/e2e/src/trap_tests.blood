@@ -144,7 +144,7 @@ test "trap_in_one_mcp_call_leaves_the_others_and_the_connection" { provide { std
     let m: Mcp = Mcp.spawn(env, env.work)?
     let _i = m.initialize()
     let slow: u64 = m.start_call("script_run", run_args("slow", "${layer("inkscape", "é-slow")} ${busy(3000)}", ""))
-    sleep_ms(500)
+    wait_busy(env, "slow", "script.run", 100)
     let server: u64 = m.start_call("script_run", run_args("server", "return 1", "é trap-mcp-bounds"))
     let daemon: u64 = m.start_call("script_run", run_args("daemon", "let t = 'é'; return t + params.ask", "trap-script-bounds"))
     for c in [(server, "the server's fault"), (daemon, "the daemon's fault")] {

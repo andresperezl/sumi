@@ -221,7 +221,7 @@ test "mcp_calls_keep_their_client_origin_cancelling_and_card" { provide { std.sy
     check(contains_str(from, "{\"thread\":\"fäden-a\"}") && contains_str(from, "{\"thread\":\"fäden-b\"}"), "each round has its caller's labels: ${std.text.join(from, " ")}")
     // Cancelled: no answer, and the round is put back at once.
     let long: u64 = m.start_call("script_run", jparse("{\"session\":\"eigen\",\"code\":\"svg.el('rect',{id:'gone',width:5,height:5}); for(;;){}\",\"timeout_ms\":60000}"))
-    sleep_ms(800)
+    wait_busy(env, "eigen", "script.run", 100)
     let t0: u64 = now_ms()
     let card = m.call("session_card", jparse("{\"session\":\"eigen\"}"))
     check(now_ms() - t0 < 500 && !bool_at(card, "isError") && card.encode().contains("eigen"), "the card answers beside a running round: ${first_chars(card.encode(), 400)}")

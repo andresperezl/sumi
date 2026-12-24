@@ -528,6 +528,21 @@ pub fn wait_checkpointed(env: Env, s: str) needs { std.sys.Fs, std.sys.Clock, st
     check(false, "${s}: no checkpoint of the last round within 60 s: ${first_chars(last, 700)}")
 }
 
+/// Until `session.ping` says that `cmd` has been running for `ms`.
+pub fn wait_busy(env: Env, s: str, cmd: str, ms: u64) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.test.Asserts } {
+    let until: u64 = now_ms() + 60_000
+    let last: str = ""
+    while now_ms() < until {
+        let ping: Result<Out, Stop> = try env.cmd(s, "session.ping", "{}")
+        if ping is .Ok(o) {
+            last = o.stdout.clone()
+            if o.ok() && str_at(o.json, "busy/cmd") == cmd && u64_at(o.json, "busy/ms") >= ms { return }
+        }
+        sleep_ms(50)
+    }
+    check(false, "${s}: ${cmd} did not run for ${ms} ms within 60 s: ${first_chars(last, 300)}")
+}
+
 /// `kill -9` returns before the process is gone, and a command sent meanwhile is told that its daemon died under it.
 pub fn kill9_wait(pid: u64) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
     kill9(pid)?
