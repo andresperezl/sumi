@@ -1,0 +1,138 @@
+namespace sumi
+
+// The bounds worked out for machines of several sizes, with and without a cgroup limit, from the
+// figures the guard reads; nothing here reads this machine.
+
+priv fn fake_policy(cap: Option<u64>, session_limit: Option<u64>) -> MemoryPolicy {
+    let caps: Vec<Cap> = []
+    if cap is .Some(l) { caps.push(Cap { dir: "/fake.slice", limit: l, private: true }) }
+    MemoryPolicy { caps, session_limit }
+}
+
+/// A machine of `gib` GiB with 1 GiB in use elsewhere (an eighth on the smallest); under a cgroup of half
+/// of it, with 100 MiB in use there.
+priv fn fake_rooms(p: MemoryPolicy, gib: u64, used: u64) -> Vec<Room> {
+    let total: u64 = gib * GIB
+    let busy: u64 = if gib <= 2 { total / 8 } else { GIB }
+    let avail: Vec<u64> = []
+    for c in p.caps { avail.push(sat_sub(c.limit, 100 * MIB + used)) }
+    p.rooms_in((total, sat_sub(total, busy + used)), avail)
+}
+
+/// What memory can grow by before a stop takes hold: one look of the guard at its quickest while memory
+/// fills at `rate` bytes a second, plus the engine's largest single copy (a string at its length limit,
+/// old and new, two bytes per unit).
+priv fn stop_window(rate: u64) -> u64 { LOOK_MIN_MS * (rate / 1000) + 2 * 2 * PS_MAX_STRING }
+
+test "the reserve covers the guard's window from about 1.21 GiB up" {
+    let planned: u64 = stop_window(FILL_RATE)
+    let measured: u64 = stop_window(GIB / 2 * 7)
+    assert planned / MIB == 248 && measured / MIB == 117
+    assert default_reserve(GIB / 100 * 122) >= planned && default_reserve(GIB / 100 * 120) < planned
+    assert default_reserve(GIB / 100 * 60) >= measured && default_reserve(GIB / 100 * 55) < measured
+    for gib in [2u64, 16, 64, 256] { assert default_reserve(gib * GIB) > planned }
+}
+
+test "the reserve is 0.4.1's on every size, with and without a cgroup limit" {
+    for gib in [2u64, 16, 64, 256] {
+        for capped in [false, true] {
+            let p: MemoryPolicy = fake_policy(if capped { .Some(gib * GIB / 2) } else { .None }, .None)
+            let rooms: Vec<Room> = fake_rooms(p, gib, 0)
+            for r in rooms {
+                assert r.reserve == std.num.min(r.limit / 16 + 256 * MIB, r.limit / 5)
+            }
+            assert rooms[0].limit == gib * GIB && !rooms[0].capped
+            assert rooms.len() == if capped { 2 } else { 1 }
+            assert tightest_of(rooms).capped == capped
+        }
+    }
+    let p: MemoryPolicy = fake_policy(.None, .None)
+    assert fake_rooms(p, 2, 0)[0].reserve == 384 * MIB
+    assert fake_rooms(p, 256, 0)[0].reserve == 16 * GIB + 256 * MIB
+    assert default_reserve(300 * MIB) == 60 * MIB && default_reserve(GIB) == GIB / 5
+}
+
+test "require grants what the guard would not stop, and refuses the rest" {
+    for gib in [2u64, 16, 64, 256] {
+        for capped in [false, true] {
+            let limits: Vec<Option<u64>> = [.None, .Some(gib * GIB / 4)]
+            for limit in limits {
+                let p: MemoryPolicy = fake_policy(if capped { .Some(gib * GIB / 2) } else { .None }, limit)
+                let used: u64 = 200 * MIB
+                let left: u64 = p.grant_in(fake_rooms(p, gib, used), used)
+                assert left > 0
+                assert left == std.num.min(tightest_of(fake_rooms(p, gib, used)).headroom(), match limit { .Some(l) => l - used, .None => U64_MAX })
+                // Taking a byte less than all of it leaves the guard nothing to stop on; all of it does not.
+                assert p.stop_cause(fake_rooms(p, gib, used + left - 1), used + left - 1) is .None
+                assert p.stop_cause(fake_rooms(p, gib, used + left + 1), used + left + 1) is .Some(_)
+            }
+        }
+    }
+}
+
+test "max_heap_mb 8192 on 64 GB is granted and the guard lets the script use it" {
+    for capped in [false, true] {
+        let p: MemoryPolicy = fake_policy(if capped { .Some(32 * GIB) } else { .None }, .None)
+        let base: u64 = 300 * MIB
+        let g: HeapGrant = script_heap(p, tightest_of(fake_rooms(p, 64, base)), .Some(8192))
+        assert g.bytes == 8 * GIB && g.from == "asked"
+        // The daemon with a full heap and a 64 MiB result being written beside it.
+        let full: u64 = base + 8 * GIB + 64 * MIB
+        assert p.stop_cause(fake_rooms(p, 64, full), full) is .None
+        assert p.daemon_max() is .None
+    }
+}
+
+test "the default heap follows the room, with 0.4.1's 512 MiB as its floor" {
+    let p: MemoryPolicy = fake_policy(.None, .None)
+    let small: HeapGrant = script_heap(p, tightest_of(fake_rooms(p, 2, 0)), .None)
+    assert small.bytes == SCRIPT_HEAP_FLOOR && small.from == "floor"
+    for gib in [16u64, 64, 256] {
+        let t: Room = tightest_of(fake_rooms(p, gib, 0))
+        let d: HeapGrant = script_heap(p, t, .None)
+        assert d.from == "default" && d.bytes == t.headroom() / 8
+    }
+    let big: HeapGrant = script_heap(p, tightest_of(fake_rooms(p, 256, 0)), .None)
+    assert big.bytes > 25 * GIB
+    // Under a cgroup the share is of the cgroup's room.
+    let c: MemoryPolicy = fake_policy(.Some(4 * GIB), .None)
+    let under: HeapGrant = script_heap(c, tightest_of(fake_rooms(c, 64, 0)), .None)
+    assert under.from == "floor" && under.bytes == SCRIPT_HEAP_FLOOR
+    // More than there is room for is cut to three quarters of the headroom, never below 16 MiB.
+    let tiny: MemoryPolicy = fake_policy(.Some(600 * MIB), .None)
+    let t: Room = tightest_of(fake_rooms(tiny, 2, 0))
+    let cut: HeapGrant = script_heap(tiny, t, .Some(4096))
+    assert cut.from == "room" && cut.bytes == std.num.max(t.headroom() / 4 * 3, SCRIPT_HEAP_MIN)
+    let off: MemoryPolicy = MemoryPolicy { reserve: .Some(.None) }
+    assert script_heap(off, t, .Some(4096)).bytes == 4096 * MIB
+}
+
+test "arrays grow with the heap up to the engine's ceiling" {
+    assert array_items(16 * MIB) == ARRAY_ITEMS_FLOOR
+    assert array_items(SCRIPT_HEAP_FLOOR) == 33_554_432
+    assert array_items(8 * GIB) == 536_870_912
+    assert array_items(64 * GIB) == ENGINE_MAX_ARRAY_ITEMS && ENGINE_MAX_ARRAY_ITEMS == 1 << 30
+}
+
+test "cores are the affinity under the tightest quota" {
+    assert usable_cores(1, []) == 1 && usable_cores(4, []) == 4 && usable_cores(32, []) == 32
+    assert usable_cores(0, []) == 1
+    assert usable_cores(32, [(200_000, 100_000)]) == 2
+    assert usable_cores(4, [(150_000, 100_000)]) == 2
+    assert usable_cores(1, [(50_000, 100_000)]) == 1
+    assert usable_cores(32, [(800_000, 100_000), (300_000, 100_000)]) == 3
+    assert usable_cores(4, [(3_200_000, 100_000)]) == 4
+    assert mcp_workers(1) == 8 && mcp_workers(4) == 8 && mcp_workers(32) == 32 && mcp_workers(128) == 64
+}
+
+test "the disk reserve follows the disk written to" {
+    assert disk_reserve_for(200 * MIB) == 200 * MIB / 16
+    assert disk_reserve_for(16 * GIB) == GIB && disk_reserve_for(4096 * GIB) == GIB
+    assert disk_need(DISK_AUTO, 300 * MIB) == 300 * MIB / 16
+    assert disk_need(300 * MIB, 20 * GIB) == 300 * MIB && disk_need(0, 20 * GIB) == 0
+}
+
+test "the daemon's scope is bounded only by SUMI_MEMORY" {
+    assert fake_policy(.None, .None).daemon_max() is .None
+    assert fake_policy(.None, .Some(4 * GIB)).daemon_max() == .Some(5 * GIB)
+}

@@ -1,0 +1,9 @@
+{
+ "#why": "DIFFERENCES.md \"The default heap follows the memory there is\"",
+ ".result.out.params.properties.max_heap_mb": {
+  "type": "integer",
+  "description": "JS heap limit (default: an eighth of what is free when the round starts, at least 512)",
+  "minimum": 16,
+  "maximum": 1048576
+ }
+}

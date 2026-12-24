@@ -11,6 +11,8 @@ t=$(mktemp -d)
 export HOME="$t/home" SUMI_RUNTIME_DIR="$t/run" SUMI_RELEASE_URL="$release"
 unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME SUMI_PREFIX SUMI_INSTALL SUMI_INSTALL_VERSION
 mkdir "$HOME"
+# These sessions and the user's do not count each other's memory.
+mkdir -m 700 -p "$t/session-base" && export SUMI_SESSION_BASE="$t/session-base"
 sumi="$HOME/.local/bin/sumi"
 prefix="$HOME/.local/share/sumi"
 trap '[ ! -x "$sumi" ] || "$sumi" session.stop_all >/dev/null 2>&1 || true; rm -rf "$t"' EXIT

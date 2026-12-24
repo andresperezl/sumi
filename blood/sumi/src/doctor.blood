@@ -37,10 +37,10 @@ priv fn version_of(bin: str) -> Result<str, str> needs { std.sys.Env, std.sys.Fs
 
 priv fn version_in(bin: str, scratch: str) -> Result<str, str> needs { std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Clock } {
     let env: Vec<str> = env_plus(["INKSCAPE_PROFILE_DIR=${scratch}/profile", "XDG_DATA_HOME=${scratch}/data", "DBUS_SESSION_BUS_ADDRESS=disabled:"])
-    let end: HelperEnd = provide { Tick = Tick.Quiet } { run_helper_in("", bin, ["--version"], .Some(env), 1000, 65536) }
+    let end: HelperEnd = provide { Tick = Tick.Quiet } { run_helper_in("", bin, ["--version"], .Some(env), 20000, 65536) }
     let out: str = match end {
         .Done { stdout, .. } => stdout,
-        .TimedOut => return .Err("${bin} --version did not answer within 1 s"),
+        .TimedOut => return .Err("${bin} --version did not answer within 20 s"),
         .NotRun { why } => return .Err("${bin}: ${why}"),
         .Stopped { .. } => return .Err("${bin} --version was stopped"),
     }
@@ -98,11 +98,13 @@ priv fn memory_check(rt: Layout) -> std.json.Value needs { std.sys.Env, std.sys.
         detail.push("; sumi stops a step of its own before less than ${human_size(room.reserve)} is left (kernel backstop: ${m.backstop()})")
     }
     if m.session_limit is .Some(l) { detail.push("; a session may use ${human_size(l)}") }
+    let heap: HeapGrant = script_heap(m, room, .None)
+    detail.push("; a script's heap is ${human_size(heap.bytes)} unless max_heap_mb says otherwise (${heap_origin(heap, room)})")
     let up: str = parent_dir(swap)
     let disk: Option<Volume> = volume_of(if up.len() > 0 { up } else { swap.clone() })
     if disk is .Some(v) {
         detail.push("; GIMP swap files go to ${v.dir}, ${human_size(v.free)} of ${human_size(v.total)} free there")
-        detail.push(" (at least ${human_size(m.disk_headroom())} needed)")
+        detail.push(" (at least ${human_size(disk_need(m.disk_headroom(), v.total))} needed)")
     }
     let o = std.json.object()
     o.push("name", jstr("memory"))
@@ -113,6 +115,7 @@ priv fn memory_check(rt: Layout) -> std.json.Value needs { std.sys.Env, std.sys.
     o.push("limit_bytes", ju(room.limit))
     o.push("reserve_bytes", ju(room.reserve))
     o.push("limit_is", jstr(if room.capped { "cgroup" } else { "machine" }))
+    o.push("script_heap_bytes", ju(heap.bytes))
     o.push("disk", match disk { .Some(v) => v.info(), .None => jnull() })
     o.push("open_sessions", ju(open_sessions()))
     o.push("warnings", jstrs(memory_warnings(m, rt, swap)))

@@ -1294,7 +1294,7 @@ priv fn lbl_hydrate_from_host_slot(mut vm: Vm, s: Slot, origin_label: str, depth
 
 /// Parses a JSON value from the host (or a `Derived::Give` response) into a VM Slot, hydrating any
 /// `__ps_labeled` objects and refusing labeled ingress when labels are disabled.
-priv fn lbl_host_json_to_slot(mut vm: Vm, json_text: str, origin_label: str) -> Option<Slot> {
+priv fn lbl_host_json_to_slot(mut vm: Vm, json_text: str, origin_label: str) -> Option<Slot> needs { std.sys.Clock } {
     let parsed_opt: Option<Slot> = bi_json_parse_str(mut vm, json_text)
     if vm.has_exception || vm.has_fatal { return .None }
     match parsed_opt {
@@ -1403,7 +1403,7 @@ priv fn lbl_read_cstr_from_bytes(buf: std.bytes.Bytes, max_len: u64) -> str {
     std.text.from_utf8_lossy(tmp.view_of())
 }
 
-priv fn lbl_parse_failure_text(mut vm: Vm, raw: str, default_kind: str) -> LabelFailure {
+priv fn lbl_parse_failure_text(mut vm: Vm, raw: str, default_kind: str) -> LabelFailure needs { std.sys.Clock } {
     if raw.len() == 0u64 {
         return LabelFailure { kind: default_kind.clone(), message: "refused by label hook", suggestions: [] }
     }
@@ -1635,7 +1635,7 @@ priv fn lbl_eval_builtin_verdict(cfg: LabelConfig, kind_name: str, labels: Vec<s
     LabelVerdict { tag: VERDICT_ALLOW, failure: lbl_failure_empty() }
 }
 
-priv fn lbl_decide_on(mut vm: Vm, kind: u8, set: u32, detail: str, has_val: bool, val: Slot) -> Option<bool> needs { ps.Host, ps.OsAbi } {
+priv fn lbl_decide_on(mut vm: Vm, kind: u8, set: u32, detail: str, has_val: bool, val: Slot) -> Option<bool> needs { ps.Host, ps.OsAbi, std.sys.Clock } {
     if !vm.labels.cfg.enabled || set == 0u32 { return .None }
     let labels: Vec<str> = lbl_labels_of(vm, set)
     if labels.len() == 0u64 { return .None }
@@ -1793,11 +1793,11 @@ priv fn lbl_decide_on(mut vm: Vm, kind: u8, set: u32, detail: str, has_val: bool
     .None
 }
 
-priv fn lbl_decide(mut vm: Vm, kind: u8, set: u32, detail: str) -> Option<bool> needs { ps.Host, ps.OsAbi } {
+priv fn lbl_decide(mut vm: Vm, kind: u8, set: u32, detail: str) -> Option<bool> needs { ps.Host, ps.OsAbi, std.sys.Clock } {
     lbl_decide_on(mut vm, kind, set, detail, false, SLOT_UNDEF)
 }
 
-priv fn lbl_branch(mut vm: Vm, s: Slot, kind: u8, detail: str) -> bool needs { ps.Host, ps.OsAbi } {
+priv fn lbl_branch(mut vm: Vm, s: Slot, kind: u8, detail: str) -> bool needs { ps.Host, ps.OsAbi, std.sys.Clock } {
     if !val_is_lbl(s) { return ops_truthy(vm, s) }
     let pair: (Slot, u32) = lbl_unlabel(vm, s)
     let ans: Option<bool> = lbl_decide_on(mut vm, kind, pair.1, detail, true, s)
@@ -1808,7 +1808,7 @@ priv fn lbl_branch(mut vm: Vm, s: Slot, kind: u8, detail: str) -> bool needs { p
     }
 }
 
-priv fn lbl_nullish(mut vm: Vm, s: Slot, undef_only: bool) -> bool needs { ps.Host, ps.OsAbi } {
+priv fn lbl_nullish(mut vm: Vm, s: Slot, undef_only: bool) -> bool needs { ps.Host, ps.OsAbi, std.sys.Clock } {
     if !val_is_lbl(s) {
         return if undef_only { val_is_undef(s) } else { val_is_nullish(s) }
     }
@@ -1891,7 +1891,7 @@ priv fn lbl_eval_builtin_derived(cfg: LabelConfig, op: str, labels: Vec<str>) ->
     LabelDerived { tag: DERIVED_ALLOW, give_json: "", failure: lbl_failure_empty() }
 }
 
-priv fn lbl_ask_derivation(mut vm: Vm, op: str, inputs: Vec<Slot>, res: Slot, set: u32, move parts: Vec<TextPart>) -> Slot needs { ps.Host, ps.OsAbi } {
+priv fn lbl_ask_derivation(mut vm: Vm, op: str, inputs: Vec<Slot>, res: Slot, set: u32, move parts: Vec<TextPart>) -> Slot needs { ps.Host, ps.OsAbi, std.sys.Clock } {
     let labels: Vec<str> = lbl_labels_of(vm, set)
     let native_fast: bool = vm.use_blood_host && !vm.labels.cfg.record_events
     let site: ReadSite = lbl_read_site_fast(mut vm, !native_fast)
@@ -2063,7 +2063,7 @@ priv fn lbl_ask_derivation(mut vm: Vm, op: str, inputs: Vec<Slot>, res: Slot, se
     lbl_make_from(mut vm, plain_res, set, op, inputs)
 }
 
-priv fn lbl_derived(mut vm: Vm, op: str, inputs: Vec<Slot>, res: Slot, set: u32) -> Slot needs { ps.Host, ps.OsAbi } {
+priv fn lbl_derived(mut vm: Vm, op: str, inputs: Vec<Slot>, res: Slot, set: u32) -> Slot needs { ps.Host, ps.OsAbi, std.sys.Clock } {
     if set == 0u32 || !vm.labels.cfg.enabled { return res }
     if !lbl_derives(vm, set) {
         return lbl_relabel(mut vm, res, set)
@@ -2071,7 +2071,7 @@ priv fn lbl_derived(mut vm: Vm, op: str, inputs: Vec<Slot>, res: Slot, set: u32)
     lbl_ask_derivation(mut vm, op, inputs, res, set, [])
 }
 
-priv fn lbl_derived_text(mut vm: Vm, op: str, inputs: Vec<Slot>, res: Slot, set: u32, move parts: Vec<TextPart>) -> Slot needs { ps.Host, ps.OsAbi } {
+priv fn lbl_derived_text(mut vm: Vm, op: str, inputs: Vec<Slot>, res: Slot, set: u32, move parts: Vec<TextPart>) -> Slot needs { ps.Host, ps.OsAbi, std.sys.Clock } {
     if set == 0u32 || !vm.labels.cfg.enabled { return res }
     if !lbl_derives(vm, set) {
         return lbl_make_text(mut vm, res, set, move parts)
@@ -2092,7 +2092,7 @@ priv fn rt_show_err_msg(vm: Vm, err: Slot) -> str {
     "labeled value not allowed"
 }
 
-priv fn lbl_result_crossing(mut vm: Vm, detail: str) -> bool needs { ps.Host, ps.OsAbi } {
+priv fn lbl_result_crossing(mut vm: Vm, detail: str) -> bool needs { ps.Host, ps.OsAbi, std.sys.Clock } {
     let set: u32 = vm.labels.crossed
     vm.labels.crossed = 0u32
     if set == 0u32 || !vm.labels.cfg.enabled { return true }

@@ -71,8 +71,13 @@ Behaviour of the hosts and libraries that the code depends on, seen with GIMP 3.
 **Processes and clients**
 - Hosts die with the daemon: they run in a systemd scope under `sumi.slice` when the user manager can make one, else through
   `setpriv --pdeathsig KILL`.
-- Unix socket paths over 100 bytes go through `socket_address` (`blood/sumi/src/host.blood`): a private directory (`$XDG_RUNTIME_DIR/sumi-sock`
-  or `/tmp/sumi-sock-<uid>`, mode 0700) with a symlink to the session's, named by a hash. The daemon removes it on exit.
+- Unix socket paths over 100 bytes go through `socket_address` (`blood/sumi/src/host.blood`): a private directory (`<base>/sumi-sock`
+  or `/tmp/sumi-sock-<uid>`, mode 0700) with a symlink to the session's, named by a hash. Only the side that listens makes
+  the link, and removes it with its socket; clients only follow an existing one. Making a link also sweeps links whose
+  directory is gone.
+- The session base, `SUMI_SESSION_BASE` else `$XDG_RUNTIME_DIR` (`session_base_setting`, `blood/sumi/src/sys.blood`), is where
+  sumi sessions on one machine register to share memory and keep their short socket links; sessions with different bases
+  do not see each other. It is not `XDG_RUNTIME_DIR` itself because `systemd-run --user` needs the real one.
 - A client waits for a stopping daemon to release `daemon.lock` before it starts a new one.
 - `session.ping` does not count as activity, so `session.list` never postpones parking.
 - Catalogue commands (`gimp.filter.list`, `gimp.filter.describe`, `gimp.font.list`, `gimp.brush.list`, `gimp.pdb.search`, `gimp.pdb.describe`,
@@ -398,7 +403,7 @@ images]. For `returns_image` results the PNG at `path` (or the last of `previews
 ≤ 768 px (`attach: "full"`: 2000 px, or less if the PNG would exceed 3.7 MB) and attached as `{"type":"image","mimeType":"image/png","data":<base64>}`; `attach:
 "full"` also attaches the side-by-side comparison; `"none"` attaches nothing. Errors: `isError:
 true`, text `CODE: message\nfix: hint`, `structuredContent: {error}`. Relative paths resolve
-against the server's cwd. Daemons are spawned on demand. Up to 8 tool calls run at once; calls to one session run in the
+against the server's cwd. Daemons are spawned on demand. One tool call per core (at least 8, at most 64) runs at once; calls to one session run in the
 order sent, and answers are matched by id. `notifications/cancelled` sends `session.cancel` for its call's round.
 
 ## 9. Session lifecycle
@@ -464,7 +469,7 @@ uses timeouts.
 The only external program sumi runs besides the two hosts, and the only one that parses a file whose
 content an agent chose, so it is treated as a security boundary. Binary: `SUMI_POTRACE_BINARY` or
 `/usr/bin/potrace` (read once when the daemon builds the backend); it must be an
-absolute path to an executable file answering `potrace 1.x` to `--version` within 1 s, else `HOST_UNAVAILABLE` with the
+absolute path to an executable file answering `potrace 1.x` to `--version` within 10 s, else `HOST_UNAVAILABLE` with the
 install hint. `sumi doctor` reports it as an optional check (its absence does not fail `doctor`). Nothing else
 in sumi touches it.
 
@@ -521,7 +526,7 @@ Two separate things: not wasting memory, and not taking the machine down when a 
 
 **The guard** (`blood/sumi/src/memory.blood`): the daemon's I/O task samples the machine's `MemAvailable` and every cgroup limit
 above it, every 400 ms down to 15 ms as headroom shrinks, also while a round runs. Below the reserve, the daemons agree through locked files in
-`$XDG_RUNTIME_DIR/sumi-sessions` on one victim: the running command that grew most, else the largest session. A script that holds the
+`<base>/sumi-sessions` (the session base above, else `/tmp/sumi-<uid>`) on one victim: the running command that grew most, else the largest session. A script that holds the
 memory is stopped before its host. The victim is killed with its cause recorded, and nothing else is decided until the memory is back.
 
 A cgroup's `memory.stat` can lag behind `memory.current` by hundreds of MiB while files are written, which makes new file cache
@@ -529,13 +534,18 @@ look like use. Below a quarter of the limit the guard therefore also counts what
 larger estimate of what is left.
 
 - Reserve: `min(RAM/16 + 256 MiB, RAM/5)`: 0.8 GiB of 8, 1.3 of 16, 8.3 of 128. It covers what a host can allocate between two samples.
+  What the daemon's own script can add before a stop takes hold (one look at the quickest pace, 15 ms, plus the engine's
+  largest single copy, 64 MiB) is about 248 MiB at the planning rate of 12 GiB/s, covered from a limit of about 1.21 GiB up, and
+  about 118 MiB at a measured 3.5 GiB/s, covered from about 0.6 GiB up. A smaller limit keeps a fifth, which may not cover it.
   `SUMI_MEMORY_RESERVE` changes it or turns the guard off.
 - There is no budget per session (`SUMI_MEMORY` sets one if wanted): one session may use all that is above the reserve.
 - Undo: `SUMI_UNDO_DEPTH` steps (20) and `SUMI_UNDO_LIMIT` bytes: half of the memory for GIMP, which swaps them out, an eighth for
   Inkscape or when swap is RAM-backed. When older steps
   are dropped for it, `session.info` says how many and why, and one undo always works.
 - A new or opened document is refused only if it could not exist in half of the RAM plus the free disk; a script's heap is
-  `max_heap_mb`, or three quarters of the headroom if that is less.
+  `max_heap_mb` (default: an eighth of the headroom, at least 512 MiB), or three quarters of the headroom if that is less.
+- The daemon has no ceiling of its own: like a host it is bounded by the guard, and its scope gets a `MemoryMax` only
+  from `SUMI_MEMORY` (5/4 of it, as a host's).
 - sumi's own daemon cannot be stopped halfway, it holds the session: an SVG or image is refused by what reading it will take
   (measured per byte, element and pixel) before it is read.
 - If the guard is too slow or its daemon is gone, the kernel still picks a host and not the desktop: hosts run in scopes under `sumi.slice`
@@ -545,7 +555,8 @@ larger estimate of what is left.
 **Disk**: a bounded tile cache in memory and the rest in a swap file is how GIMP works, so sumi sets the cache
 size and the swap directory (above) and leaves it at that.
 
-- Before a round, an export or an `fs.write`, the volume has to have 1 GiB free (`SUMI_DISK_RESERVE`), else RESOURCE_LIMIT with
+- Before a round, an export or an `fs.write`, the volume has to have a sixteenth of its size free, at most 1 GiB
+  (`SUMI_DISK_RESERVE`), else RESOURCE_LIMIT with
   `details.reason: "disk"`. Nothing is sampled after that. `session.save`, previews and undo are exempt: they are the way out.
 - GEGL does not fail when its swap file cannot grow: it loses the tiles and prints a warning. The GIMP backend reads the new part of the
   host's log after each request; on such a warning the host is dropped as if it had died, and the document comes back from its checkpoint.
@@ -553,6 +564,18 @@ size and the swap directory (above) and leaves it at that.
 
 Failures are provoked in `blood/e2e/src/memory_tests.blood`, inside small capped slices, and in `disk_tests.blood` on small, full
 volumes.
+
+### 10.3 Bounds follow the machine
+
+sumi adapts to the resources it has. `blood/sumi/src/resources.blood` works out what it may use (memory from the machine or
+its cgroup, cores from its affinity and any `cpu.max` quota, disk from the volume written to) and every bound that depends on
+size asks it, and still works on a small machine: the guard's reserve, the default script heap, the array length
+cap (a sixteenth of the heap, up to the engine's 2^30), the MCP calls served at once (one per core, 8 to 64) and the disk
+reserve. `session.info` and `doctor` say the default heap and where it came from. The rest is fixed, for reasons unrelated
+to machine size: protocol and format limits (32 MiB frames, 64 MiB results, the engine's 16 Mi-unit strings, PNG sides),
+times a person waits (`timeout_ms` 60 s, the 60 s quiet cap of watchers, helper timeouts), and counts that are not resources
+(8 watchers per session, 20 undo steps). Also fixed: the `image.compare` pixel limit (a third of the raster limit) and
+the buffer and piece sizes (host lines 256 MiB, Inkscape history pieces 128 KiB), which bound one item rather than the total.
 
 ## 11. Out of scope
 

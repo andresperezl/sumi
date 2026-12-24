@@ -177,6 +177,20 @@ test "session_list_polling_must_not_postpone_parking" { provide { std.sys.Host }
     check(parked, "session.list kept the session alive")
 } }
 
+/// A base no socket address fits under, or none at all, is said, not replaced by another place.
+@tag("e2e")
+test "a_session_base_that_cannot_be_used_is_an_error_that_names_it" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let deep: str = "${env.rt_path()}/a-session-base-that-is-far-too-deep-for-the-address-of-a-socket"
+    std.sys.Fs.make_dir_all(deep) catch { std.sys.IoError { .. } => fail stop("mkdir ${deep}") }
+    for b in [(deep.clone(), "too long"), ("${env.rt_path()}/none", "not a directory")] {
+        let o: Out = env.clone().with_env("SUMI_SESSION_BASE", b.0).cmd("s", "session.new", "{\"backend\":\"inkscape\",\"width\":16,\"height\":16}")?
+        check(o.err_code()? == "VALIDATION_ERROR" && o.stdout.contains("SUMI_SESSION_BASE") && o.stdout.contains(b.1), "${b.1}: exit ${o.code} ${o.stdout}${o.stderr}")
+    }
+    check(!exists("${env.rt_path()}/sessions/s/daemon.pid") && list_names(deep).len() == 0, "nothing was started or registered")
+} }
+
 /// Agents often get deep scratch directories: sockets over the 108-byte Unix limit (the daemon's
 /// and GIMP's bridge socket) must still work.
 @tag("e2e")
@@ -189,12 +203,23 @@ test "deep_runtime_dirs_work_for_both_backends" { provide { std.sys.Host } {
     defer env.cleanup()
     let name: str = "a-rather-long-session-name"
     check("${deep}/sessions/${name}/daemon.sock".len() > 108, "socket path is not over the limit")
+    // Asking a session that is not running makes no alias link; a running one has its own.
+    let links: str = "${env.session_base()}/sumi-sock"
+    let _c = env.cmd(name, "session.close", "{}")?
+    check(list_names(links).len() == 0, "a close of a session that is not running left links: ${list_names(links)}")
     env.ok(name, "session.new", "{\"backend\":\"gimp\",\"width\":16,\"height\":16}")?
     env.ok(name, "gimp.layer.new", "{\"name\":\"deep\"}")?
     env.ok("ink-too", "session.new", "{\"backend\":\"inkscape\",\"width\":16,\"height\":16}")?
     let l = env.ok("x", "session.list", "{}")?
     check(items_at(l, "sessions").len() == 2, l.encode())
+    check(list_names(links).len() > 0, "the running sessions' links are in ${links}")
     env.ok("x", "session.stop_all", "{}")?
+    let left: u64 = loop (n: u64 = 0) {
+        if list_names(links).len() == 0 || n == 50 { break list_names(links).len() }
+        std.sys.Clock.sleep(std.time.millis(100))
+        continue(n + 1)
+    }
+    check(left == 0, "links outlived their sockets by 5 s: ${list_names(links)}")
     // The extra SUMI_RUNTIME_DIR wins over the env's own, so its cleanup misses the deep one.
     kill_matching(deep)
 } }
@@ -319,5 +344,54 @@ test "a_failed_open_in_the_other_program_leaves_the_session_as_it_was" { provide
         let held = env.script_ok("o", c.3, "")?
         check(at(held, "result").encode().contains("kept"), "${backend}: ${held.encode()}")
         check(str_at(env.ok("o", "session.info", "{}")?, "backend") == backend, "${backend}: backend changed")
+    }
+} }
+
+fn mode_of(p: str) -> str needs { std.sys.Process } fails { Stop } { sh("stat -c %a '${p}'")?.trim() }
+
+/// `sumi --session m COMMAND` under umask 027.
+fn under_027(env: Env, command: str, params: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Stop } {
+    let c: (Vec<str>, Vec<str>) = env.command([])?
+    let args: Vec<str> = ["-c", "umask 027; exec \"$@\"", "sh"]
+    for a in c.0 { args.push(a.clone()) }
+    for a in ["--session", "m", command.clone(), "--json", params.clone()] { args.push(a.clone()) }
+    let o: std.sys.BytesOutput = run("/bin/sh", args, env.work, .Some(c.1), 120)?
+    if exit_code(o.status) != 0 { fail stop("${command}: ${text(o.stdout)}\n${text(o.stderr)}") }
+}
+
+@tag("e2e")
+test "new_files_follow_the_umask_and_replaced_ones_keep_their_mode" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    under_027(env, "session.new", "{\"backend\": \"inkscape\", \"width\": 20, \"height\": 20}")?
+    let (svg, saved, note) = (env.path("out.svg"), env.path("saved.svg"), env.path("note.txt"))
+    for _round in 0..2 {
+        let _e = env.ok("m", "doc.export", "{\"path\": ${q(svg)}, \"overwrite\": true}")?
+        let _s = env.ok("m", "session.save", "{\"path\": ${q(saved)}, \"overwrite\": true}")?
+        let _w = env.script_ok("m", "fs.write('note.txt', 'x')", "")?
+        let want: str = if _round == 0 { "640" } else { "604" }
+        for f in [svg.clone(), saved.clone(), note.clone()] {
+            check(mode_of(f)? == want, "${f}: ${mode_of(f)?}, not ${want}")
+            let _c: str = sh("chmod 604 '${f}'")?
+        }
+    }
+} }
+
+@tag("e2e")
+test "a_running_host_offers_itself_to_the_kernel_first" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    for b in ["inkscape", "gimp"] {
+        let _n = env.ok(b, "session.new", "{\"backend\": ${q(b)}, \"width\": 20, \"height\": 20}")?
+        let _p = env.ok(b, "render.preview", "{}")?
+        let pid: u64 = u64_at(env.ok(b, "session.info", "{}")?, "host/pid")
+        check(pid > 0, "no ${b} host")
+        let got: str = ""
+        for _i in 0..50 {
+            got = read_file("/proc/${pid}/oom_score_adj").trim()
+            if got == "900" { break }
+            sleep_ms(100)
+        }
+        check(got == "900", "${b}: ${got}")
     }
 } }

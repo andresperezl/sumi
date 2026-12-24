@@ -66,6 +66,8 @@ priv struct Paths {
     work: str
     rt: str
     home: str
+    /// SUMI_SESSION_BASE, outside `work` to keep it short: socket addresses go under it.
+    base: str
     /// The case's own `env` entries (`NAME=VALUE`).
     env: Vec<str>
     /// The case's `bare`: argv is passed as written, without `--session`.
@@ -84,6 +86,8 @@ priv fn case_env(p: Paths, root: str) -> Vec<str> {
     let out: Vec<str> = [
         "SUMI_RUNTIME_DIR=${p.rt}", "HOME=${p.home}", "XDG_CONFIG_HOME=${p.home}/.config",
         "XDG_CACHE_HOME=${p.home}/.cache", "XDG_DATA_HOME=${p.home}/.local/share", "XDG_STATE_HOME=${p.home}/.local/state",
+        // The cases' sessions and the user's do not count each other's memory.
+        "SUMI_SESSION_BASE=${p.base}",
     ]
     // A case's own entry replaces the default of the same name.
     let own: Vec<str> = []
@@ -275,7 +279,7 @@ priv fn argument_from(done: std.json.Value, item: std.json.Value) -> str {
 }
 
 /// `p` for a step, which always names the case's session.
-priv fn stepping(p: Paths) -> Paths { Paths { sumi: p.sumi.clone(), work: p.work.clone(), rt: p.rt.clone(), home: p.home.clone(), env: p.env.clone(), bare: false } }
+priv fn stepping(p: Paths) -> Paths { Paths { sumi: p.sumi.clone(), work: p.work.clone(), rt: p.rt.clone(), home: p.home.clone(), base: p.base.clone(), env: p.env.clone(), bare: false } }
 
 /// Runs a case's steps. A step that does not end as marked (a marked one that succeeds, an unmarked one that
 /// fails) goes into `notes`, and so into the record as `unexpected`.
@@ -370,7 +374,7 @@ priv fn record(run: Paths, corpus: str, out_dir: str) -> u8 needs { std.os.Libc,
             if get_str(c, "skip") is .Some(_) { skipped += 1u64; continue }
             n += 1u64
             let session: str = get_str(c, "session") ?? "c"
-            let p = Paths { sumi: run.sumi.clone(), work: run.work.clone(), rt: run.rt.clone(), home: run.home.clone(), env: strings(get(c, "env")), bare: get(c, "bare") is .Some(std.json.Value.Bool { value: true }) }
+            let p = Paths { sumi: run.sumi.clone(), work: run.work.clone(), rt: run.rt.clone(), home: run.home.clone(), base: run.base.clone(), env: strings(get(c, "env")), bare: get(c, "bare") is .Some(std.json.Value.Bool { value: true }) }
             let known: bool = false
             for s in sessions { if s == session { known = true } }
             if !known { sessions.push(session.clone()) }
@@ -649,13 +653,17 @@ pub fn main() -> u8 needs { std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Proces
             work: std.sys.Env.arg(4u64) ?? "",
             rt: "${std.sys.Env.arg(4u64) ?? ""}/rt",
             home: "${std.sys.Env.arg(4u64) ?? ""}/home",
+            base: "${std.sys.Env.var("TMPDIR") ?? "/var/tmp"}/sb-${std.sys.Process.pid()}",
             env: [],
             bare: false,
         }
         if p.sumi.len() == 0u64 || p.work.len() == 0u64 { say(USAGE); return 2 }
         std.sys.Fs.make_dir_all(p.rt) catch { std.sys.IoError { .. } => return 1 }
         std.sys.Fs.make_dir_all(p.home) catch { std.sys.IoError { .. } => return 1 }
-        return record(p, std.sys.Env.arg(2u64) ?? "", std.sys.Env.arg(3u64) ?? "")
+        std.sys.Fs.create_dir_mode(p.base, 0o700u32) catch { std.sys.IoError { .. } => { say("cannot create ${p.base}\n"); return 1 } }
+        let rc: u8 = record(p, std.sys.Env.arg(2u64) ?? "", std.sys.Env.arg(3u64) ?? "")
+        std.sys.Fs.remove_tree(p.base) catch { std.sys.IoError { .. } => {} }
+        return rc
     }
     if mode == "fold" {
         let i: u64 = 1u64

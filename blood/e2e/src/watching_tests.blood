@@ -283,7 +283,7 @@ fn costs() needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.
             let ready: f64 = r.ready
 
             let most: f64 = if ready * 2.0 > 3000.0 { ready * 2.0 } else { 3000.0 }
-            let rp: Pacing = Pacing { ink, large, rounds: if large { 20 } else { 300 }, pace: Pace.Random { most } }
+            let rp: Pacing = Pacing { ink, large, rounds: if large { 40 } else { 300 }, pace: Pace.Random { most } }
             let plain: Run = series(rp, false)?
             let rw: Run = series(rp, true)?
             let hit: f64 = 0.0

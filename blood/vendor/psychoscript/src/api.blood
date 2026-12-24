@@ -731,11 +731,11 @@ priv fn api_origin_from_slot(vm: Vm, s: Slot) -> Option<ps.Origin> {
 
 /// Converts a host `ps.Value` into a VM `Slot`. Refuses `ps.Value.Labeled` with a `TypeError`
 /// when labels are disabled on `vm`.
-priv fn api_value_to_slot(mut vm: Vm, v: ps.Value, origin_label: str) -> Slot {
+priv fn api_value_to_slot(mut vm: Vm, v: ps.Value, origin_label: str) -> Slot needs { std.sys.Clock } {
     api_value_to_slot_rec(mut vm, v, origin_label, 0u32)
 }
 
-priv fn api_value_to_slot_rec(mut vm: Vm, v: ps.Value, origin_label: str, depth: u32) -> Slot {
+priv fn api_value_to_slot_rec(mut vm: Vm, v: ps.Value, origin_label: str, depth: u32) -> Slot needs { std.sys.Clock } {
     if depth > vm.limits.max_value_depth {
         vm_throw_range(mut vm, "${origin_label} exceeded maximum value depth.")
         return SLOT_UNDEF
@@ -908,7 +908,7 @@ priv fn api_run_error_from_diag(d: Diagnostic) -> ps.RunError {
     }
 }
 
-priv fn api_install_global_item(mut vm: Vm, g: ps.Global) {
+priv fn api_install_global_item(mut vm: Vm, g: ps.Global) needs { std.sys.Clock } {
     match g {
         ps.Global.HostFn { name } => {
             let idx: u32 = host_register_fn(mut vm, name, 0u32, HOST_FLAG_SYNC | HOST_FLAG_BLOOD, 0u64, 0u64)

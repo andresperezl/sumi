@@ -3,10 +3,11 @@ namespace sumi
 pub const MIB: u64 = 1_048_576
 pub const GIB: u64 = 1_073_741_824
 pub const U64_MAX: u64 = 18446744073709551615
-pub const DISK_HEADROOM: u64 = 1_073_741_824
+/// What SUMI_DISK_RESERVE leaves unset: worked out from the disk written to (`disk_reserve_for`).
+pub const DISK_AUTO: u64 = 18446744073709551615
 priv const CGROUP_ROOT: str = "/sys/fs/cgroup"
-priv const FILL_RATE: u64 = 12_884_901_888
-priv const LOOK_MIN_MS: u64 = 15
+pub const FILL_RATE: u64 = 12_884_901_888
+pub const LOOK_MIN_MS: u64 = 15
 priv const LOOK_MAX_MS: u64 = 400
 
 /// A cgroup above us with a memory limit; `private` when below the user manager.
@@ -36,7 +37,6 @@ pub struct Sample {
     pub others: Vec<(str, u64)> = []
     pub elsewhere_n: u64 = 0
     pub elsewhere_b: u64 = 0
-    pub daemon_limit: u64 = DAEMON_MEMORY_MAX
 }
 
 pub struct MemoryKill {
@@ -54,9 +54,6 @@ pub struct Entry {
     pub base: Option<u64> = .None
 }
 
-/// How far below its scope's MemoryMax the daemon's own size stops a running script.
-pub const DAEMON_OWN_MARGIN: u64 = 384 * 1048576
-
 pub struct GuardState {
     pub last: Sample = Sample {}
     pub stop: Option<MemoryKill> = .None
@@ -67,6 +64,8 @@ pub struct GuardState {
     pub next_look_ns: u64 = 0
     pub idle_until_ns: u64 = 0
     pub known: Vec<u64> = []
+    /// The last write of the slice's limit failed; said once.
+    pub slice_failed: bool = false
     pub on: bool = false
     /// Where the guards of every session register (needs the environment, so found once).
     pub registry: str = ""
@@ -85,8 +84,7 @@ pub struct MemoryPolicy {
     pub caps: Vec<Cap> = []
     pub problem: Option<str> = .None
     pub scopes_ok: bool = false
-    /// The daemon's own scope: its MemoryMax, and whether to start it in one.
-    pub daemon_max: u64 = DAEMON_MEMORY_MAX
+    /// Whether to start the daemon in a scope of its own.
     pub daemon_scope: bool = false
 }
 
@@ -131,7 +129,7 @@ pub fn human_size(bytes: u64) -> str {
     "${(bytes + MIB - 1) / MIB} MiB"
 }
 
-priv fn default_reserve(limit: u64) -> u64 { std.num.min(limit / 16 + 256 * MIB, limit / 5) }
+pub fn default_reserve(limit: u64) -> u64 { std.num.min(limit / 16 + 256 * MIB, limit / 5) }
 
 pub fn policy_from_env() -> MemoryPolicy needs { std.sys.Env, std.sys.Fs, std.sys.Process, CSys, std.os.Libc, std.sys.ProcSys, std.sys.Clock } {
     let problem: Option<str> = .None
@@ -160,13 +158,6 @@ pub fn policy_from_env() -> MemoryPolicy needs { std.sys.Env, std.sys.Fs, std.sy
     }
     p.scopes_ok = p.guarded() && p.cap_id().len() == 0 && scopes_work()
     p.daemon_scope = p.scopes_ok
-    // Tests only, not for users: a smaller daemon scope, used even under a cgroup cap.
-    if std.sys.Env.var("SUMI_TEST_DAEMON_MEMORY_MAX") is .Some(t) {
-        if parse_size(t) is .Ok(.Some(x)) {
-            p.daemon_max = x
-            p.daemon_scope = scopes_work()
-        }
-    }
     p
 }
 
@@ -189,7 +180,12 @@ pub fn MemoryPolicy.guarded(p: MemoryPolicy) -> bool {
 }
 
 pub fn MemoryPolicy.disk_headroom(p: MemoryPolicy) -> u64 {
-    match p.disk_reserve { .None => DISK_HEADROOM, .Some(.None) => 0, .Some(.Some(r)) => r }
+    match p.disk_reserve { .None => DISK_AUTO, .Some(.None) => 0, .Some(.Some(r)) => r }
+}
+
+/// The daemon scope's MemoryMax: like a host's, only what SUMI_MEMORY sets; otherwise the guard bounds it.
+pub fn MemoryPolicy.daemon_max(p: MemoryPolicy) -> Option<u64> {
+    match p.session_limit { .Some(l) => .Some(l / 4 * 5), .None => .None }
 }
 
 priv fn MemoryPolicy.room(p: MemoryPolicy, limit: u64, available: u64, capped: bool) -> Room {
@@ -203,28 +199,49 @@ priv fn MemoryPolicy.room(p: MemoryPolicy, limit: u64, available: u64, capped: b
 
 /// The machine first, then every limit above us.
 pub fn MemoryPolicy.rooms(p: MemoryPolicy) -> Vec<Room> needs { std.sys.Fs } {
-    let m: (u64, u64) = machine_memory()
-    let out: Vec<Room> = [p.room(m.0, m.1, false)]
-    for c in p.caps { out.push(p.room(c.limit, cap_available(c), true)) }
+    let avail: Vec<u64> = []
+    for c in p.caps { avail.push(cap_available(c)) }
+    p.rooms_in(machine_memory(), avail)
+}
+
+/// `rooms` from figures already read: the machine's (total, available), and what is left under each cap.
+pub fn MemoryPolicy.rooms_in(p: MemoryPolicy, machine: (u64, u64), cap_avail: Vec<u64>) -> Vec<Room> {
+    let out: Vec<Room> = [p.room(machine.0, machine.1, false)]
+    for i in 0..p.caps.len() { out.push(p.room(p.caps[i].limit, cap_avail[i], true)) }
     out
 }
 
 /// Where memory will run out first.
-pub fn MemoryPolicy.tightest(p: MemoryPolicy) -> Room needs { std.sys.Fs } {
+pub fn MemoryPolicy.tightest(p: MemoryPolicy) -> Room needs { std.sys.Fs } { tightest_of(p.rooms()) }
+
+pub fn tightest_of(rooms: Vec<Room>) -> Room {
     let best: Option<Room> = .None
-    for r in p.rooms() {
+    for r in rooms {
         best = match best { .Some(b) => if r.headroom() < b.headroom() { .Some(r) } else { .Some(b) }, .None => .Some(r) }
     }
     best ?? Room {}
 }
 
+/// What sumi may still take when the session uses `used`: the same figures the guard stops on.
+pub fn MemoryPolicy.grant_in(p: MemoryPolicy, rooms: Vec<Room>, used: u64) -> u64 {
+    if !p.guarded() { return U64_MAX }
+    let by_limit: u64 = match p.session_limit { .Some(l) => if l > used { l - used } else { 0 }, .None => U64_MAX }
+    std.num.min(tightest_of(rooms).headroom(), by_limit)
+}
+
+/// Why the guard would stop the session now, if it would: over SUMI_MEMORY, or a room with no headroom left.
+pub fn MemoryPolicy.stop_cause(p: MemoryPolicy, rooms: Vec<Room>, used: u64) -> Option<str> {
+    if p.session_limit is .Some(l) { if used > l { return .Some("session_limit") } }
+    for r in rooms { if r.headroom() == 0 { return .Some("pressure") } }
+    .None
+}
+
 /// Refuse work of sumi itself that would not fit.
 pub fn MemoryPolicy.require(p: MemoryPolicy, bytes: u64, what: str) -> Result<(), SumiError> needs { std.sys.Fs, std.os.Libc } {
     if !p.guarded() { return .Ok(()) }
-    let used: u64 = tree_use(current_pid())
-    let by_limit: u64 = match p.session_limit { .Some(l) => if l > used { l - used } else { 0 }, .None => U64_MAX }
-    let left: u64 = std.num.min(p.tightest().headroom(), by_limit)
-    if bytes <= left { return .Ok(()) }
+    let left: u64 = p.grant_in(p.rooms(), tree_use(current_pid()))
+    // Strictly less: taking all of it leaves no headroom, which the guard stops on.
+    if bytes < left { return .Ok(()) }
     .Err(e_resource("${what} needs about ${human_size(bytes)} of memory and sumi may take ${human_size(left)} more before the rest of the machine goes short")
         .detail("reason", jstr("memory"))
         .detail("needed_bytes", ju(bytes))
@@ -352,7 +369,6 @@ pub fn describe_kill(s: Sample, cause: str) -> MemoryKill {
     let figures: str = "the session used ${human_size(s.used)} and ${human_size(r.available)} of ${whose} (${human_size(r.limit)}) was left"
     let allowed: str = match s.session_limit { .Some(l) => " (SUMI_MEMORY allows it ${human_size(l)})", .None => "" }
     let message: str = match cause {
-        "daemon_limit" => "sumi stopped it because the session daemon itself used ${human_size(s.used)}, close to the ${human_size(s.daemon_limit)} it may use",
         "session_limit" => "sumi stopped it because the session used ${human_size(s.used)}, more than SUMI_MEMORY allows (${human_size(s.session_limit ?? 0)})",
         "kernel" => "it ran into a memory limit faster than sumi could react; just before, ${figures}${allowed}",
         "allocation" => "it asked for more memory than there is; just before, ${figures}",
@@ -507,12 +523,14 @@ pub fn slice_dir() -> str needs { std.sys.Fs, CSys, std.os.Libc, std.sys.ProcSys
 }
 
 /// Let the kernel stop the hosts' slice should memory vanish faster than the guard looks.
-pub fn set_slice_limit(headroom: u64) needs { std.sys.Fs, CSys, std.os.Libc, std.sys.ProcSys } {
-    let dir: str = slice_dir()
+/// Says why it could not.
+pub fn set_slice_limit(dir: str, headroom: u64) -> Option<str> needs { std.sys.Fs } {
     let used: u64 = stat_sum(dir, ["anon", "shmem"])
     if used > 0 {
-        std.sys.Fs.write("${CGROUP_ROOT}${dir}/memory.max", std.bytes.of_str("${used + headroom}")) catch { std.sys.IoError { .. } => {} }
+        let path: str = "${CGROUP_ROOT}${dir}/memory.max"
+        write_plain(path, std.bytes.of_str("${used + headroom}")) catch { std.sys.IoError { kind, .. } => return .Some("${path}: ${io_kind_text(kind)}") }
     }
+    .None
 }
 
 /// How often the kernel has killed something in our cgroup.
@@ -574,8 +592,9 @@ pub fn Volume.info(v: Volume) -> std.json.Value {
 }
 
 /// Refuse to start writing to `dir` when its disk is nearly full.
-pub fn disk_require(need: u64, dir: str) -> Result<(), SumiError> needs { std.sys.Fs, CSys, std.os.Libc, std.sys.ProcSys } {
+pub fn disk_require(setting: u64, dir: str) -> Result<(), SumiError> needs { std.sys.Fs, CSys, std.os.Libc, std.sys.ProcSys } {
     let .Some(v) = volume_of(dir) else { return .Ok(()) }
+    let need: u64 = disk_need(setting, v.total)
     if v.free >= need { return .Ok(()) }
     .Err(e_resource("the disk is nearly full: ${human_size(v.free)} are free where ${dir} is, and sumi starts nothing that writes there with less than ${human_size(need)}")
         .detail("reason", jstr("disk"))
@@ -761,22 +780,13 @@ pub fn guard_look(p: MemoryPolicy, mut g: GuardState) needs { std.sys.Fs, std.sy
     if base is .Some(b) && g.log.len() > 0 {
         append_text(g.log, "[${now_ms()}] guard look: used ${used >> 20} MiB (own ${own >> 20}, base ${b >> 20}, ${kids.len()} kids), room ${tight.available >> 20} of ${tight.limit >> 20} MiB, reserve ${tight.reserve >> 20} MiB${if tight.capped { " (cgroup)" } else { "" }}\n")
     }
-    // Well before its scope's MemoryMax: once reclaim stalls the daemon, nothing runs to stop the script.
-    if base is .Some(_) && own > sat_sub(p.daemon_max, DAEMON_OWN_MARGIN) {
-        g.stop = .Some(describe_kill(Sample { used: own, daemon_limit: p.daemon_max, ..sample.clone() }, "daemon_limit"))
-        g.script_stop = true
-        g.next_look_ns = std.sys.Clock.now() + LOOK_MIN_MS * 1000000
-        return
-    }
-    let over: bool = match p.session_limit { .Some(l) => used > l, .None => false }
-    if over {
+    let cause: Option<str> = p.stop_cause(rooms, used)
+    if cause == .Some("session_limit") {
         guard_stop(p, mut g, sample, kids, own, "session_limit")
         g.next_look_ns = std.sys.Clock.now() + LOOK_MIN_MS * 1000000
         return
     }
-    let low: Option<Room> = .None
-    for r in rooms { if low is .None && r.headroom() == 0 { low = .Some(r) } }
-    if low is .Some(_) && now >= g.idle_until_ns {
+    if cause == .Some("pressure") && now >= g.idle_until_ns {
         let all: Vec<Peer> = peers(g.registry)
         let low2: Option<Room> = .None
         for r in p.rooms() { if low2 is .None && r.headroom() == 0 { low2 = .Some(r) } }
@@ -799,7 +809,9 @@ pub fn guard_look(p: MemoryPolicy, mut g: GuardState) needs { std.sys.Fs, std.sy
     for k in kids {
         let seen: bool = false
         for q in g.known { if q == k { seen = true } }
-        if !seen { volunteer(k) }
+        if !seen {
+            if volunteer(k) is .Some(why) { if pid_alive(k) { log_line(g.log, "the kernel's OOM preference for a host was not set: ${why}") } }
+        }
     }
     g.known = kids.clone()
     if p.scoped() {
@@ -808,7 +820,9 @@ pub fn guard_look(p: MemoryPolicy, mut g: GuardState) needs { std.sys.Fs, std.sy
             let a: u64 = if r.available > r.reserve / 2 { r.available - r.reserve / 2 } else { 0 }
             more = std.num.min(more, std.num.max(a, r.reserve / 2))
         }
-        set_slice_limit(more)
+        let failed: Option<str> = set_slice_limit(slice_dir(), more)
+        if failed is .Some(why) { if !g.slice_failed { log_line(g.log, "the hosts' slice has no limit: ${why}") } }
+        g.slice_failed = failed is .Some(_)
     }
     let nap_ms: u64 = std.num.max(LOOK_MIN_MS, std.num.min(LOOK_MAX_MS, headroom / (FILL_RATE / 1000)))
     g.next_look_ns = std.sys.Clock.now() + nap_ms * 1000000

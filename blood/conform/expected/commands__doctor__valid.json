@@ -1,0 +1,4 @@
+{
+ "#why": "DIFFERENCES.md \"The default heap follows the memory there is\"",
+ "+.result.out.checks[4].script_heap_bytes": 536870912
+}

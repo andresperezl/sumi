@@ -81,6 +81,8 @@ for f in "${files[@]}"; do
   ln -s "$bin" "$tmp/bin/sumi"
   cp -r "$repo"/docs/samples/. "$tmp/work/"
   export SUMI_RUNTIME_DIR="$tmp/rt" PATH="$tmp/bin:$PATH"
+  # These sessions and the user's do not count each other's memory.
+  mkdir -m 700 -p "$tmp/session-base" && export SUMI_SESSION_BASE="$tmp/session-base"
   fp=0
   ff=0
   extract "$f" "$tmp/blocks" >"$tmp/list"

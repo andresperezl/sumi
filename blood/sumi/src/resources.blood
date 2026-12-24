@@ -1,0 +1,103 @@
+namespace sumi
+
+// What sumi may use here, and the bounds that follow from it. sumi adapts to the resources it has:
+// memory from the machine or the cgroup it runs under (MemoryPolicy.rooms), cores from its affinity
+// and any cgroup cpu.max quota, disk from the volume it writes to. Each bound has a floor so that it
+// works on a small machine and grows on a large one; DESIGN.md lists the bounds that stay fixed.
+
+/// The default script heap is never less than this (0.4.1's default for every machine).
+pub const SCRIPT_HEAP_FLOOR: u64 = 536_870_912
+/// The default script heap takes this share of the memory the guard sees free.
+pub const SCRIPT_HEAP_SHARE: u64 = 8
+/// A heap granted below what was asked is never less than this.
+pub const SCRIPT_HEAP_MIN: u64 = 16_777_216
+/// Arrays and typed arrays may always hold this many items: a 32 MiB byte buffer fits.
+pub const ARRAY_ITEMS_FLOOR: u64 = 33_554_432
+/// Psychoscript refuses a larger `max_array_length` (diagnostic.blood DIAG_MAX_ALLOWED_ARRAY_LENGTH).
+pub const ENGINE_MAX_ARRAY_ITEMS: u64 = 1_073_741_824
+/// Agent tool calls `sumi mcp` serves at once, at least.
+pub const MCP_WORKERS_FLOOR: u64 = 8
+/// ... and at most: `scope` takes its width as a literal (mcp.blood holds one more, for the card).
+pub const MCP_WORKERS_MOST: u64 = 64
+/// The disk reserve is at most this, and at most a sixteenth of the disk.
+pub const DISK_RESERVE_MOST: u64 = 1_073_741_824
+
+/// The heap a round gets, and where the figure came from.
+pub struct HeapGrant {
+    pub bytes: u64
+    /// `asked`, `default` (the share of free memory), `floor`, or `room` (less than asked: what there was).
+    pub from: str
+}
+
+/// `max_heap_mb` (None: not given) against the guard's tightest room.
+pub fn script_heap(p: MemoryPolicy, tight: Room, asked_mb: Option<u64>) -> HeapGrant {
+    let share: u64 = tight.headroom() / SCRIPT_HEAP_SHARE
+    let wanted: HeapGrant = match asked_mb {
+        .Some(mb) => HeapGrant { bytes: if mb > U64_MAX / MIB { U64_MAX } else { mb * MIB }, from: "asked" },
+        .None => if share > SCRIPT_HEAP_FLOOR { HeapGrant { bytes: share, from: "default" } } else { HeapGrant { bytes: SCRIPT_HEAP_FLOOR, from: "floor" } },
+    }
+    if !p.guarded() { return wanted }
+    let room: u64 = std.num.max(tight.headroom() / 4 * 3, SCRIPT_HEAP_MIN)
+    if wanted.bytes > room { return HeapGrant { bytes: room, from: "room" } }
+    wanted
+}
+
+/// What a script may put in one array or typed array (items; bytes for typed arrays): a sixteenth of
+/// its heap, at least the floor, at most the engine's ceiling.
+pub fn array_items(heap: u64) -> u64 {
+    std.num.min(std.num.max(heap / 16, ARRAY_ITEMS_FLOOR), ENGINE_MAX_ARRAY_ITEMS)
+}
+
+/// The cores this process may run on: its affinity, and below that the tightest cgroup quota
+/// (cpu.max `quota period`, rounded up). At least 1.
+pub fn usable_cores(affinity: u64, quotas: Vec<(u64, u64)>) -> u64 {
+    let n: u64 = std.num.max(affinity, 1)
+    for q in quotas {
+        if q.1 > 0 {
+            let c: u64 = std.num.max((q.0 + q.1 - 1) / q.1, 1)
+            n = std.num.min(n, c)
+        }
+    }
+    n
+}
+
+/// Every cpu.max quota from our cgroup up to the root; `max` is no quota.
+pub fn cpu_quotas() -> Vec<(u64, u64)> needs { std.sys.Fs } {
+    let out: Vec<(u64, u64)> = []
+    let p: str = own_cgroup() ?? ""
+    while p.ends_with("/") { p = std.text.strip_suffix(p, "/") ?? "" }
+    while p.len() > 0 {
+        if read_text("/sys/fs/cgroup${p}/cpu.max") is .Some(t) {
+            let w: Vec<str> = std.text.split_whitespace(t)
+            if w.len() == 2 && w[0] != "max" {
+                if parse_u64_opt(w[0]) is .Some(q) { if parse_u64_opt(w[1]) is .Some(per) { out.push((q, per)) } }
+            }
+        }
+        let at: u64 = std.text.rfind(p, "/") ?? 0
+        p = std.text.from_utf8_lossy(std.bytes.of_str(p).view_of()[0..at])
+    }
+    out
+}
+
+pub fn cores() -> u64 needs { std.sys.Fs, std.os.Libc } { usable_cores(std.os.cpu_count(), cpu_quotas()) }
+
+/// MCP tool calls at once: the floor, or one per core where there are more.
+pub fn mcp_workers(cores: u64) -> u64 { std.num.min(std.num.max(MCP_WORKERS_FLOOR, cores), MCP_WORKERS_MOST) }
+
+/// Free space sumi keeps on a disk it writes to, unless SUMI_DISK_RESERVE says: a sixteenth of the
+/// disk, at most 1 GiB.
+pub fn disk_reserve_for(total: u64) -> u64 { std.num.min(DISK_RESERVE_MOST, total / 16) }
+
+/// The free space a write needs: the setting, or for DISK_AUTO the reserve of that disk.
+pub fn disk_need(setting: u64, total: u64) -> u64 { if setting == DISK_AUTO { disk_reserve_for(total) } else { setting } }
+
+/// Where a heap figure came from, in words for answers and doctor.
+pub fn heap_origin(g: HeapGrant, tight: Room) -> str {
+    let whose: str = if tight.capped { "the memory limit sumi runs under" } else { "this machine's memory" }
+    match g.from {
+        "asked" => "max_heap_mb",
+        "default" => "the default: an eighth of the ${human_size(tight.headroom())} of ${whose} free when the round started",
+        "floor" => "the default: ${human_size(SCRIPT_HEAP_FLOOR)}, since an eighth of the ${human_size(tight.headroom())} of ${whose} free is less",
+        _ => "what there was room for in ${whose} when the round started",
+    }
+}

@@ -19,6 +19,9 @@ pub struct Shell {
     pub unit: Option<str> = .None
     pub oom_before: Option<u64> = .None
     pub dead: bool = false
+    /// `action-list` runs: in a locale that cannot spell a help text Inkscape breaks off there and
+    /// prompts on the same line.
+    listing: bool = false
 }
 
 pub enum ShellFail {
@@ -93,6 +96,9 @@ pub fn shell_env(spec: ShellSpec) -> Vec<str> needs { std.sys.Env } {
     // date, noon so that no time zone shows another day, unless the user chose one.
     let extra: Vec<str> = ["DBUS_SESSION_BUS_ADDRESS=disabled:", "INKSCAPE_PROFILE_DIR=${spec.profile}", "XDG_DATA_HOME=${spec.data_home}"]
     if std.sys.Env.var("SOURCE_DATE_EPOCH") is .None { extra.push("SOURCE_DATE_EPOCH=1767268800") }
+    // What Inkscape prints is read as UTF-8; the C locale cannot print all of it.
+    let locale: str = std.sys.Env.var_non_empty("LC_ALL") ?? std.sys.Env.var_non_empty("LC_CTYPE") ?? std.sys.Env.var_non_empty("LANG") ?? "C"
+    if locale == "C" || locale == "POSIX" { extra.push(if std.sys.Env.var_non_empty("LC_ALL") is .Some(_) { "LC_ALL=C.UTF-8" } else { "LC_CTYPE=C.UTF-8" }) }
     env_with(extra, [])
 }
 
@@ -159,7 +165,7 @@ pub fn Shell.read_until_prompt(mut sh: Shell, deadline: u64) -> Result<ShellOutp
         // A zero read before the slice ended: the other side closed.
         if n == 0 && std.sys.Clock.now() < now + slice { eof = true }
         sh.drain_err()
-        if prompt_ready(sh.out) {
+        if prompt_ready(sh.out) || (sh.listing && std.text.from_utf8_lossy(sh.out.view_of()).ends_with(":  > ")) {
             sh.drain_err()
             return .Ok(sh.take_output())
         }
@@ -191,6 +197,20 @@ priv fn Shell.take_output(mut sh: Shell) -> ShellOutput {
     sh.out.clear()
     sh.err.clear()
     ShellOutput { out: lines, err: errs }
+}
+
+/// Inkscape's action list, and whether it is whole.
+pub fn Shell.list_actions(mut sh: Shell, timeout_ms: u64) -> Result<(Vec<str>, bool), ShellFail> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, Tick } {
+    sh.listing = true
+    let r: Result<ShellOutput, ShellFail> = sh.run("action-list", timeout_ms)
+    sh.listing = false
+    match r {
+        .Ok(o) => {
+            let whole: bool = o.out.len() == 0 || !o.out[o.out.len() - 1].ends_with(":  ")
+            .Ok((o.out, whole))
+        },
+        .Err(e) => .Err(e),
+    }
 }
 
 pub fn Shell.run(mut sh: Shell, line: str, timeout_ms: u64) -> Result<ShellOutput, ShellFail> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, Tick } {

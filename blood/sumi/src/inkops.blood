@@ -737,12 +737,12 @@ priv fn Inkscape.write_svg(b: Inkscape, path: str, o: std.json.Value, text: str)
         }
         let cleaned: Vec<u8> = svg_bytes(path, clean_svg(t, opts)?)
         let n: u64 = cleaned.len()
-        write_atomic(path, cleaned)?
+        write_export(path, cleaned)?
         return .Ok(jset(export_result(path, n, .None, .None, []), "bytes_before", ju(before)))
     }
     let data: Vec<u8> = svg_bytes(path, t)
     let n: u64 = data.len()
-    write_atomic(path, data)?
+    write_export(path, data)?
     .Ok(export_result(path, n, .None, .None, []))
 }
 

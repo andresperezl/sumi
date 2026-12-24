@@ -9,7 +9,7 @@ pub const NEEDS_STARTER: str = "SUMI_NEEDS_STARTER"
 
 /// What the client takes from the environment, read before any task runs: tasks cannot read it.
 pub struct ClientEnv {
-    /// XDG_RUNTIME_DIR, for socket aliases.
+    /// `session_base_setting`, for socket aliases.
     pub xdg: str = ""
     /// SUMI_CLIENT, when set.
     pub client: Option<str> = .None
@@ -22,7 +22,7 @@ pub struct ClientEnv {
 /// The environment's settings, without a starter.
 pub fn ClientEnv.read() -> ClientEnv needs { std.sys.Env } {
     ClientEnv {
-        xdg: std.sys.Env.var("XDG_RUNTIME_DIR") ?? "",
+        xdg: session_base_setting(),
         client: match std.sys.Env.var("SUMI_CLIENT") { .Some(c) if c.len() > 0 => .Some(c), _ => .None },
         scratch: std.sys.Env.var("SUMI_SCRATCH_DIR"),
     }
@@ -63,10 +63,7 @@ pub fn errno_text(code: i32) -> str {
 
 /// A connection to `session`'s socket, or why there is none.
 pub fn connect_socket(rt: Layout, ce: ClientEnv, session: str) -> Result<Client, str> needs { std.sys.Fs, std.os.Libc, CSys, std.sys.Clock, std.sys.ProcSys } {
-    let addr: str = match socket_address_in(rt.socket_path(session), ce.xdg) {
-        .Ok(a) => a,
-        .Err(e) => return .Err(e.message),
-    }
+    let .Some(addr) = socket_address_seen_in(rt.socket_path(session), ce.xdg) else { return .Err(errno_text(2)) }
     let fd: std.os.Fd = std.os.unix_connect(addr) catch { std.os.Errno { code } => return .Err(errno_text(code)) }
     .Ok(Client { fd: std.os.into_raw(move fd), pending: std.bytes.Bytes.new(), session: session.clone() })
 }

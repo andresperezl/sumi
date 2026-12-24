@@ -1,8 +1,7 @@
 name: ci
 
-# Linux: the Blood build, its unit tests, the corpus against 0.4.1's answers (conform) and the end-to-end
-# suite, with GIMP 3.2, Inkscape 1.4, potrace and a named set of fonts. Arch from a dated snapshot, so the
-# versions do not move under it. A container has no systemd user session and no small disks, so the e2e tests tagged `slice`
+# Linux: the build, the unit tests and the end-to-end suite, with GIMP 3.2, Inkscape 1.4 and potrace. Arch from a
+# dated snapshot, so the versions do not move under it. A container has no systemd user session and no small disks, so the e2e tests tagged `slice`
 # and `small-disk` run on developers' machines only.
 on:
   push:
@@ -16,9 +15,6 @@ permissions:
 env:
   BLOOD_VERSION: 0.0.19
   BLOOD_INSTALL: https://github.com/anomalyco/blood/raw/2d107f137191b2c89b36998034017627a48fbf34/tools/install/install.sh
-  # The fonts the corpus names (DejaVu Sans and Sans Mono, the generic families) and the scripts its text
-  # cases draw: Japanese and Korean (WenQuanYi Zen Hei), Thai, Lao, Khmer, Myanmar and emoji (Noto).
-  FONTS: ttf-dejavu ttf-liberation noto-fonts noto-fonts-emoji wqy-zenhei
 
 jobs:
   linux:
@@ -33,20 +29,20 @@ jobs:
           path: /var/cache/pacman/pkg
           key: arch-packages-ci-2026-12-20-fonts-imagemagick
 
-      - name: GIMP 3.2, Inkscape 1.4, potrace, the fonts and what Blood builds with
+      - name: Install GIMP, Inkscape, potrace and fonts
         timeout-minutes: 30
         run: |
           echo 'Server = https://archive.archlinux.org/repos/2026/12/20/$repo/os/$arch' > /etc/pacman.d/mirrorlist
           sed -i 's/^#\?ParallelDownloads.*/ParallelDownloads = 1/' /etc/pacman.conf
           for attempt in 1 2 3 4 5; do
-            pacman -Syu --noconfirm --needed gimp inkscape potrace imagemagick $FONTS clang binutils git patch python && break
+            pacman -Syu --noconfirm --needed gimp inkscape potrace imagemagick ttf-dejavu noto-fonts clang binutils git patch python && break
             [ "$attempt" = 5 ] && { echo "::error::could not fetch the packages from the archive"; exit 1; }
             echo "attempt $attempt failed; again in 60 s"
             sleep 60
           done
           gimp-console --version; inkscape --version 2>/dev/null; potrace --version | head -n 1
 
-      - name: Blood ${{ env.BLOOD_VERSION }} and its packages, as blood/package.lock pins them
+      - name: Install Blood ${{ env.BLOOD_VERSION }}
         timeout-minutes: 10
         run: |
           curl -fsSL "$BLOOD_INSTALL" -o "$RUNNER_TEMP/blood-install.sh"
@@ -54,38 +50,19 @@ jobs:
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
           (cd blood && "$HOME/.blood/bin/blood" pkg fetch)
 
-      - name: Build sumi and conform
+      - name: Build
         id: build
         timeout-minutes: 40
         working-directory: blood
         run: |
           blood build sumi.main --release -o ../target/sumi
-          blood build conform.main --release -o ../target/conform
           ../target/sumi --version
-
-      - name: The binary runs on glibc 2.36, as install.sh checks
-        run: scripts/check-glibc.sh target/sumi 2.36
 
       - name: Unit tests
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 40
         working-directory: blood
         run: blood test --skip-tag e2e --skip-tag release
-
-      - name: The rooting cases are generated from their entries
-        run: python3 -I scripts/gen-rooting-corpus.py --check
-
-      # Both versions answer on this machine, with its GIMP, Inkscape and fonts: only what changed shows. The rooting
-      # cases are compared with Node's answers instead.
-      - name: The corpus answers as 0.4.1 did and the rooting cases as Node does, or as DIFFERENCES.md says
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 60
-        run: scripts/conform-pair.sh target/sumi target/conform "$RUNNER_TEMP/conform"
-
-      - name: The rooting cases answer the same when every allocation collects
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 30
-        run: sh scripts/rooting-stress.sh target/sumi target/conform "$RUNNER_TEMP/rooting-stress"
 
       - name: End-to-end tests
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}

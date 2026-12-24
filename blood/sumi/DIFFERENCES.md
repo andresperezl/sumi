@@ -83,7 +83,7 @@ Corpus note: conform compares image blocks as pictures (mimeType, width and heig
 ### MCP tool calls run at once
 
 What changed: 0.4.1 ran an MCP client's messages one at a time, in order (only `session_card` polls had threads of
-their own). `sumi mcp` now runs up to 8 tool calls at once, plus `session_card` polls on a worker of their own, and
+their own). `sumi mcp` now runs one tool call per core at once (at least 8, at most 64), plus `session_card` polls on a worker of their own, and
 answers each when it finishes, so answers can come in another order than the calls; their JSON-RPC ids say which is
 which. Calls stay in order within a session: a call naming a session (or the server's default) starts only when the
 session's previous call has been answered. Calls to different sessions overlap; calls that need no session
@@ -235,17 +235,17 @@ the cases whose one difference is a `details.line` 0.4.1 did not give, in `expec
 
 ### Most work is faster; building large arrays is slower; a tiny GIMP round costs about 8 ms more
 
-What changed: release builds, default limits (`timeout_ms` 60 s, `max_heap_mb` 512), on one machine:
+What changed: release builds, with 0.4.1's default limits (`timeout_ms` 60 s, `max_heap_mb` 512), on one machine:
 
 - Ordinary rounds: on a large Inkscape document a round takes 88.9 ms (median) where 0.4.1 took 381.6 ms, 4.3 times
   faster. On a small GIMP document it takes 37.0 ms where 0.4.1 took 29.3 ms, about 8 ms more (not the heap
   accounting).
 - Building in the document: 20,000 `svg.el` paths take 636 ms where 0.4.1 took 1,242 ms.
-- Small script objects (`a.push({i})`): 800,000 take 315 ms where 0.4.1 took 205 ms, about 1.5 times slower. At the
-  default limits a script reaches 5.6 million of them in 2.1 s before the heap limit stops it; 0.4.1 stopped at 3.7
+- Small script objects (`a.push({i})`): 800,000 take 315 ms where 0.4.1 took 205 ms, about 1.5 times slower. In a
+  512 MiB heap a script reaches 5.6 million of them in 2.1 s before the heap limit stops it; 0.4.1 stopped at 3.7
   million in 0.78 s, also on the heap limit.
 - Numbers (`a.push(i * 1.5)`): an array reaches 33.5 million in 4.2 s and stops on the engine's array length limit
-  (33,554,432), not the heap limit; 0.4.1 stopped at 26.9 million in 1.4 s on the heap limit. More fit, but they are
+  (33,554,432, a sixteenth of the 512 MiB heap), not the heap limit; 0.4.1 stopped at 26.9 million in 1.4 s on the heap limit. More fit, but they are
   built about 2.5 times more slowly.
 - Garbage is collected during a run, under the heap limit. Making and dropping 5 million objects takes 0.83 s and
   peaks at 129 MB; 200 temporary 1 MB strings take 0.55 s and 172 MB; `JSON.stringify` of a 1 KB object 100,000 times
@@ -255,33 +255,13 @@ Why: Psychoscript, and the daemon around it, are written in Blood. They are fast
 allocating many small objects.
 
 What an agent writes now: nothing for typical rounds. For bulk work, build in the document with the `svg.*` helpers,
-or text with an array of strings and `join`, rather than millions of script objects.
+or as text, rather than millions of script objects.
 
 Corpus note: none (timings). The figures are the team's measurements of release builds of both on one machine.
 
-### += onto text beyond ASCII costs time with the square of its length
-
-What changed: appending with `+=` (or `+`) to a string that holds any character outside ASCII copies it each time, so
-building such text piece by piece takes time with the square of its length. Release builds, 4 KB pieces:
-
-| Text built | 2 MB | 4 MB | 8 MB |
-|---|---|---|---|
-| `+=`, text with a character outside ASCII | 1.8 s | 6.8 s | 26.9 s |
-| `+=`, ASCII text | 9–37 ms | 9–37 ms | 9–37 ms |
-| `join` of an array of the pieces, outside ASCII | 9 ms | 15 ms | 29 ms |
-| 0.4.1, `+=` | 5 ms | 10 ms | 21 ms |
-
-Below that it hardly shows: 200 KB costs about 18 ms. `join` is linear whatever the text.
-
-Why: Psychoscript keeps text outside ASCII in a form that `+=` cannot extend in place.
-
-What an agent writes now: build long text in an array and `join` it, as the skill and guide say.
-
-Corpus note: `script/limits/plus_equals_beyond_ascii_to_2mb` answers as in 0.4.1 (its time is not compared).
-
 ### The engine's limits answer first
 
-What changed: a 65 MiB string, an array of more than 33554432 items, 10000 pending promises or a regex past the
+What changed: a 65 MiB string, an array of more items than a sixteenth of the heap (33554432 at 512 MiB, never fewer), 10000 pending promises or a regex past the
 engine's match limit end the run with `SCRIPT_ERROR` (`RangeError`) where 0.4.1 answered `RESOURCE_LIMIT` or `TIMEOUT`.
 So does a string past about 16 million characters, by `+`, `+=`, `concat` or `join`, where 0.4.1 ran into its heap limit,
 and `JSON.stringify` of a value whose text would pass that length (a structure that shares its parts can stand for far
@@ -291,7 +271,7 @@ the run with `RESOURCE_LIMIT` ("the script's result is too large to send"), with
 
 Why: Psychoscript refuses such values when they are made, before sumi's heap limit or deadline is reached.
 
-What an agent writes now: build long text with an array and `join`; process big data in pieces; treat these
+What an agent writes now: write text past the string limit in parts; process big data in pieces; treat these
 `RangeError`s as "too big", not as a bug in the logic.
 
 Corpus note: `allocation_bomb_is_resource_limit_and_engine_reusable` 3, 6, 7; `built_ins_that_never_come_up_for_air_end_in_time_too`
@@ -302,28 +282,44 @@ Corpus note: `allocation_bomb_is_resource_limit_and_engine_reusable` 3, 6, 7; `b
 ### The heap limit counts live data
 
 What changed: `max_heap_mb` bounds what the script holds; what it drops is collected during the run when the heap
-nears the limit, so a run that 0.4.1 stopped at 16 MiB for building and dropping arrays may finish. The daemon's own
-scope and the guard's `daemon_limit` stop bound what is not collected yet. What the script holds is sized differently: at 16 MiB
+nears the limit, so a run that 0.4.1 stopped at 16 MiB for building and dropping arrays may finish. The memory
+guard bounds what is not collected yet. What the script holds is sized differently: at 16 MiB
 `new Array(n).fill(1.5)` stops past about 1,016,000 elements where 0.4.1 went to 688,000, and `fill(0).map(...)` past
 about 508,000 (0.4.1: 295,000).
 
-One exception: garbage that string built-ins and template literals make is not collected in time. A loop that keeps
-making and dropping large strings (`s = s.concat(big)`, `'é'.padEnd(2e6, 'y')` 2,000 times, a template-literal builder
-to 4 MB beyond ASCII) grows to 1.6 to 1.8 GB and the memory guard ends the daemon: `HOST_CRASHED`, or
-`RESOURCE_LIMIT`, and the round's work is lost.
+Why: how Psychoscript accounts its heap (patches 0003, 0006 and 0011).
 
-Known fault: a script heap above about 2 GiB is stopped whatever `max_heap_mb` says; fixed in 0.5.1.
-
-Why: how Psychoscript accounts its heap (patches 0003 and 0006); the string built-ins measure the heap without
-letting the collector run.
-
-What an agent writes now: nothing different for ordinary data. For large text, push the pieces to an array and `join`
-once, rather than `concat`, `padEnd` or a template literal in a loop.
+What an agent writes now: nothing different.
 
 Corpus note: `heap_limit_is_per_run` 1 and 2 stop at 16 MiB as in 0.4.1. Temporary data under the default limit
 (`script/limits/five_million_temporary_objects`, `two_hundred_temporary_1mb_strings`,
 `json_stringify_of_a_1kb_object_100k_times`, `join_200_byte_chunks_to_8mb` and the others of corpus 13) answers as in
 0.4.1.
+
+### The default heap follows the memory there is
+
+What changed: without `max_heap_mb` a script's heap is an eighth of the memory the guard sees free when the round
+starts, at least 512 MiB (0.4.1: 512 MiB on every machine), so `describe script.run` and the MCP schema give no fixed
+default. `session.info` and `sumi doctor` say the figure (`memory.script_heap_bytes`, and in `session.info`
+`memory.script_heap_is`, where it came from); a heap-limit error under a heap sumi chose says it in
+`details.heap_bytes` and `details.heap_from`.
+
+Why: sumi adapts to the resources it has (DESIGN.md "Bounds follow the machine"); 512 MiB is 3% of a 16 GB machine and
+0.2% of a 256 GB one.
+
+What an agent writes now: nothing different; pass `max_heap_mb` for a heap that is the same everywhere.
+
+Corpus note: `session.info` and `doctor` cases differ by the two fields; `describe script.run`, `tools/list` and
+`help script.run` by the default.
+
+### The disk reserve follows the disk
+
+What changed: a round, an export or an `fs.write` needs a sixteenth of the volume free, at most 1 GiB, where 0.4.1 needed
+1 GiB on every disk.
+
+Why: on a volume under 16 GiB a fixed 1 GiB is a large share, and on one under 1 GiB sumi could start nothing.
+
+What an agent writes now: nothing different; `SUMI_DISK_RESERVE` still sets it.
 
 ### Built-ins are fixed, dynamic code is not available
 
@@ -436,7 +432,7 @@ Rare:
 - `URLSearchParams.prototype.forEach` and `Headers.prototype.forEach` walk a copy taken when they start: a pair the
   callback deletes is still visited, one it appends is not. Change the list after the walk.
 
-Why: faults in Psychoscript, listed in `blood/patches/psychoscript/README.md` when one is scheduled.
+Why: faults in Psychoscript, listed in `blood/patches/psychoscript/README.md`.
 
 What an agent writes now: what each line says; for the rare ones, `Number(x)` before an array index and
 `String(x)` before a string function, and no changes to a collection while a built-in walks it. Strip accents with a
@@ -500,8 +496,8 @@ Why: Psychoscript has no time zone database or collation tables; its locale func
 What an agent writes now: format dates from `getUTC*` with the offset added when the zone matters; compare with
 `toLowerCase()` first when case must not count.
 
-Corpus note: `script/locale/*` run with `TZ=UTC`, since 0.4.1's dates follow the host zone and CI's runner is UTC.
-The Tokyo time row is the same on both there; the other five have their 0.5.0 records in `blood/conform/expected/`.
+Corpus note: `script/locale/*` run with `TZ=UTC`, since 0.4.1's dates follow the host zone.
+The Tokyo time row is the same on both in UTC; the other five have their 0.5.0 records in `blood/conform/expected/`.
 
 ### A sort without a comparator is numeric for numbers
 
@@ -542,7 +538,7 @@ What changed: a static import of a file that does not exist is `NOT_FOUND` namin
 followed by another import) work; a module that does not parse is an error naming the file; a named import that the
 module does not export is `undefined`, not a `SyntaxError` (a gap, listed as a fault).
 
-Why: sumi lowers ES modules itself and checks paths before the engine sees them; the export check is not done yet.
+Why: sumi lowers ES modules itself and checks paths before the engine sees them; it does not check exports.
 
 What an agent writes now: check that the names you import exist in the module.
 
@@ -638,6 +634,36 @@ back on the next command (`e2e.a_session_sumi_stopped_is_closed_in_the_watch_eve
 own test (`blood/sumi/tests/card_view.mjs`) checks that its page stops on `closed` only without `recoverable`; the corpus's
 `mcp/tools/session_card` and `mcp/resources` carry the new field and page (expected records).
 
+### sumi mcp ends quietly when nobody reads its answers
+
+What changed: when the reader of its stdout is gone, `sumi mcp` exits with status 0 and prints nothing. 0.4.1 exited
+with 1 and `IO_ERROR: writing the answer: Broken pipe` on stderr. Calls that run then finish in their sessions.
+
+Why: a client that leaves is the ordinary end of an MCP server, as when it closes stdin, not a failure.
+
+What an agent writes now: nothing different.
+
+Corpus note: none (`e2e.pipe_every_front_end_ends_quietly_when_nobody_reads_its_output`).
+
+### SUMI_SESSION_BASE
+
+What changed: `SUMI_SESSION_BASE` names the directory where sumi sessions on one machine register to share memory
+(`sumi-sessions`) and keep their short socket links (`sumi-sock`). Sessions with different bases do not see each other.
+The default is unchanged: `$XDG_RUNTIME_DIR`, else `/tmp/sumi-<uid>`. A socket link is made only by the program that
+listens on the socket and goes with it; 0.4.1 also made one whenever a client connected, and never removed it.
+
+Why: sessions under the same base share one memory room: each one's GIMP tile cache is a share of it, and under
+pressure one victim is chosen among all of them. Sessions that should not affect each other, such as a test run's and
+the user's own, need separate bases, and `XDG_RUNTIME_DIR` cannot be moved for that: `systemd-run --user` finds the
+user's manager there.
+
+What an agent writes now: nothing different. Set `SUMI_SESSION_BASE` to a private directory (mode 0700) to keep a set
+of sessions apart from the others on the machine. It must exist and its absolute path take at most 65 bytes, so that
+socket addresses fit under it; otherwise a session does not start and `VALIDATION_ERROR` says so.
+
+Corpus note: none. The corpus and end-to-end tests run with their own base; `e2e.deep_runtime_dirs_work_for_both_backends`
+checks that asking a session that is not running makes no link and that the links go with their sessions.
+
 ### image.compare resizes b with Blood's bilinear filter
 
 What changed: when `b` is not `a`'s size, `image.compare` (and `render.preview` with a reference) resizes it with
@@ -667,22 +693,22 @@ What an agent writes now: nothing different; run the round again if it is still 
 
 Corpus note: none (the conform corpus has no round that ignores a stop).
 
-### Helper programs have a few seconds, and a stop ends them
+### A stop ends helper programs
 
-What changed: fontconfig's `fc-list` and `fc-match` have 3 s to answer (0.4.1: 20 s and 5 s), and the `--version`
-checks of Inkscape, potrace and `sumi doctor` have 1 s (0.4.1: no limit, and 20 s for `sumi doctor`). A stop (session.cancel, a
-close, `session.stop_all`, SIGTERM, the memory guard) ends `fc-list`, `fc-match` and potrace at once, without
-stopping Inkscape, and the round fails as any stopped round does. When `fc-list` does not answer in time, the command
-that needed it fails with `HOST_UNAVAILABLE` ("fontconfig's fc-list is not usable: it did not answer within 3 s");
-when `fc-match` does not, the `missing_font` warning still says the substitute "could not be found out", as before.
+What changed: a stop (session.cancel, a close, `session.stop_all`, SIGTERM, the memory guard) ends `fc-list`,
+`fc-match` and potrace at once, without stopping Inkscape, and the round fails as any stopped round does. Their time
+limits are 0.4.1's: `fc-list` 20 s, `fc-match` 5 s, `sumi doctor`'s `--version` checks 20 s; the `--version` checks of
+Inkscape and potrace when a session starts, which had none, have 10 s. When `fc-list` does not answer in time, the
+command that needed it fails with `HOST_UNAVAILABLE` ("fontconfig's fc-list is not usable: it did not answer within
+20 s"); when `fc-match` does not, the `missing_font` warning still says the substitute "could not be found out", as
+before.
 
-Why: no helper may hold a round. A full font-cache rebuild of 1000 fonts takes about 1 s, and a `--version` well
-under that.
+Why: no helper may hold a round past a stop.
 
 What an agent writes now: nothing different; `sumi doctor` reports a helper that does not answer.
 
 Corpus note: none (the corpus has no slow helper). End-to-end tests check that a stand-in `fc-match` that sleeps 60 s
-ends within 500 ms of a cancel without stopping Inkscape, and after 3 s otherwise; that a cancel or SIGTERM 1 s into a
+ends within 500 ms of a cancel without stopping Inkscape, and after 5 s otherwise; that a cancel or SIGTERM 1 s into a
 heavy trace ends it within 500 ms as `CANCELLED`, files restored and no potrace left; and that a trace past
 `SUMI_MEMORY` answers as a guard-stopped Inkscape step
 (`e2e.conc_a_hung_fc_match_during_a_font_check_ends_on_cancel_within_500_ms_or_by_its_timeout`,

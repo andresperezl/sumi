@@ -11,7 +11,7 @@ priv const MAX_READ_BYTES: u64 = 268_435_456
 priv const MAX_MODULE_BYTES: u64 = 16_777_216
 priv const MAX_SCRIPT_SOURCE: u64 = 67_108_864
 /// The longest string a VM holds, in UTF-16 units; Psychoscript cuts longer ones short silently.
-priv const PS_MAX_STRING: u64 = 16_777_216
+pub const PS_MAX_STRING: u64 = 16_777_216
 priv const CORE_NAME: str = "<sumi-core>"
 priv const SVGDOM_NAME: str = "<sumi-svgdom>"
 /// What the user's code and its modules get from the core, in this order (gimp only with a GIMP document).
@@ -674,7 +674,7 @@ priv fn first_line(s: str) -> str {
 }
 
 /// What the script threw, as the error of the round.
-priv fn script_failure(info: std.json.Value, filename: str, module_error: Option<SumiError>) -> SumiError {
+priv fn script_failure(info: std.json.Value, filename: str, module_error: Option<SumiError>, heap: u64) -> SumiError {
     if jget_bool(info, "error") != .Some(true) {
         let shown: str = jget_str(info, "shown") ?? "undefined"
         return e_script("Uncaught ${shown}")
@@ -684,7 +684,7 @@ priv fn script_failure(info: std.json.Value, filename: str, module_error: Option
     let stack: str = jget_str(info, "stack") ?? ""
     for m in ["out of memory", "string too long", "allocation failed"] {
         if std.text.contains(message, m) {
-            return e_resource("the script ran out of room: ${name}: ${message}").hint("Allocate less or process data in pieces (arrays and typed arrays hold at most 33554432 items), or raise max_heap_mb.")
+            return e_resource("the script ran out of room: ${name}: ${message}").hint("Allocate less or process data in pieces (with this heap, arrays and typed arrays hold at most ${array_items(heap)} items), or raise max_heap_mb.")
         }
     }
     if jget_bool(info, "result") == .Some(true) && name == "RangeError" && message == "Invalid string length" {
@@ -768,8 +768,7 @@ priv fn spec_for(code: str, filename: str, params: std.json.Value, backend: Opti
     spec.globals = globals
     spec.limits.timeout_ms = .Some(timeout_ms)
     spec.limits.max_heap_bytes = .Some(heap)
-    // Above this, an array or typed array is refused at creation; 32 MiB of bytes fits.
-    spec.limits.max_array_length = .Some(33_554_432)
+    spec.limits.max_array_length = .Some(array_items(heap))
     spec.limits.max_value_depth = .Some(256)
     spec.limits.max_source_bytes = .Some(MAX_SCRIPT_SOURCE)
     let body: str = code.clone()
@@ -837,7 +836,7 @@ priv fn Session.run_script(mut s: Session, code: str, filename: str, params: std
             .Some(o) => match o.result {
                 ps.RunResult.Failed { error } => .Some(vm_failure(error, filename, timeout_ms, heap)),
                 ps.RunResult.Done { .. } => match back.failure {
-                    .Some(info) => .Some(script_failure(info, filename, back.module_error.clone())),
+                    .Some(info) => .Some(script_failure(info, filename, back.module_error.clone(), heap)),
                     .None => if !back.finished { .Some(never_settles()) } else if elapsed_ns > timeout_ms * 1000000 {
                         // Noticed its deadline only after the last check (a slow call right before returning).
                         .Some(e_timeout("script exceeded its ${timeout_ms} ms timeout"))
@@ -952,10 +951,10 @@ pub fn Session.script_round(mut s: Session, params: std.json.Value) -> Result<st
     for x in jitems(jat(params, "module_paths")) { if x is std.json.Value.Str { value } { module_paths.push(value.clone()) } }
     let confine: Confine = match root { .Some(r) => confine_rooted(r, module_paths)?, .None => confine_denied() }
     let timeout_ms: u64 = jget_u64(params, "timeout_ms") ?? 60000
-    let heap_mb: u64 = jget_u64(params, "max_heap_mb") ?? 512
-    let wanted: u64 = if heap_mb > U64_MAX / MIB { U64_MAX } else { heap_mb * MIB }
-    let room: u64 = s.policy.tightest().headroom() / 4 * 3
-    let heap: u64 = if s.policy.guarded() { std.num.min(wanted, std.num.max(room, 16 * MIB)) } else { wanted }
+    let tight: Room = s.policy.tightest()
+    let asked: Option<u64> = jget_u64(params, "max_heap_mb")
+    let grant: HeapGrant = script_heap(s.policy, tight, asked)
+    let heap: u64 = grant.bytes
     s.script_warnings = []
     let pre: Pre = s.begin_round()?
     let started: u64 = std.sys.Clock.now()
@@ -974,8 +973,14 @@ pub fn Session.script_round(mut s: Session, params: std.json.Value) -> Result<st
     let out: RunOutcome = match outcome {
         .Ok(o) => o,
         .Err(e) => {
-            let e2: SumiError = if e.code == "RESOURCE_LIMIT" && heap < wanted && std.text.contains(e.message, "heap limit") {
-                e.hint("That is what there was room for in memory when the script started, less than max_heap_mb allows (${heap_mb} MiB): process data in pieces, or close other sessions.")
+            let e2: SumiError = if e.code == "RESOURCE_LIMIT" && std.text.contains(e.message, "heap limit") {
+                let told: SumiError = if grant.from == "asked" { e } else { e.detail("heap_bytes", ju(heap)).detail("heap_from", jstr(grant.from)) }
+                if grant.from == "room" {
+                    let wanted: str = match asked { .Some(mb) => "max_heap_mb allows (${mb} MiB)", .None => "the default" }
+                    told.hint("That is what there was room for in memory when the script started, less than ${wanted}: process data in pieces, or close other sessions.")
+                } else if grant.from == "asked" { told } else {
+                    told.hint("The limit is ${heap_origin(grant, tight)}. Allocate less, process data in pieces, or set max_heap_mb.")
+                }
             } else { e }
             return .Err(s.abort_round(pre, e2))
         },

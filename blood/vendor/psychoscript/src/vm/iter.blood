@@ -1138,7 +1138,7 @@ priv fn iter_step_array(mut vm: Vm, p: u64) -> Option<(Slot, bool)> needs { ps.H
 }
 
 /// A string cursor yields whole Unicode code points, never half of a surrogate pair.
-priv fn iter_step_string(mut vm: Vm, p: u64) -> Option<(Slot, bool)> {
+priv fn iter_step_string(mut vm: Vm, p: u64) -> Option<(Slot, bool)> needs { std.sys.Clock } {
     let target: Slot = vm.heap.iters[p].target
     if !val_is_str(target) {
         vm.heap.iters[p].done = true

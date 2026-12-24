@@ -18,3 +18,12 @@ test "an expected path the record does not have is reported" {
     assert with_expected(base, parse("{\"result\":1}")) is .Err(_)
     assert with_expected(base, parse("[1]")) is .Err(_)
 }
+
+test "a member the record does not have is added only when asked for, and only where it is missing" {
+    let base: std.json.Value = parse("{\"result\":{\"list\":[{\"a\":1}]}}")
+    let got: std.json.Value = match with_expected(base, parse("{\"+.result.list[0].b\":2}")) { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+    assert got.encode() == "{\"result\":{\"list\":[{\"a\":1,\"b\":2}]}}"
+    assert with_expected(base, parse("{\"+.result.list[0].a\":2}")) is .Err(_)
+    assert with_expected(base, parse("{\"+.result.missing.b\":2}")) is .Err(_)
+    assert with_expected(base, parse("{\"+.result.list[1]\":2}")) is .Err(_)
+}

@@ -24,15 +24,18 @@ Commands, parameters, results and the `doc` DOM are the same as in 0.4.1 except 
 
 - **Scripts.** Engine messages are worded differently and stacks differ: read `error.code`, `details.line` and
   `details.cause.code`, never the stack text. A failed script exits 1 whatever failed inside it (0.4.1 used the cause's status). The engine's own limits
-  (arrays of more than 33554432 items, strings past about 16 million characters, 10000 pending promises) are a
-  `SCRIPT_ERROR` with a `RangeError`, not `RESOURCE_LIMIT`: build long text with an array and `join`. `max_heap_mb`
+  (arrays of more items than a sixteenth of the heap, 33554432 at 512 MiB, strings past about 16 million characters, 10000 pending promises) are a
+  `SCRIPT_ERROR` with a `RangeError`, not `RESOURCE_LIMIT`: write longer output in parts. `max_heap_mb`
   counts what the script holds; what it drops is collected during the run. `eval` and `Function` of strings are not
   available, built-in globals cannot be reassigned, and a named import a module does not export is `undefined`.
 - **Speed.** Most work is faster: a round on a large Inkscape document takes 89 ms (0.4.1: 382 ms), and 20,000
   `svg.el` paths 636 ms (0.4.1: 1,242 ms). Building many small script objects is about 1.5 times slower, though more
-  of them fit before the heap limit (5.6 million, 0.4.1 3.7 million). A tiny GIMP round costs about 8 ms more. `+=` onto
-  text with any character outside ASCII costs time with the square of its length (2 MB in 4 KB pieces: 1.8 s, 0.4.1
-  5 ms); `join` is linear. Build bulk content with the `svg.*` helpers or strings and `join`.
+  of them fit in a 512 MiB heap (5.6 million, 0.4.1 3.7 million). A tiny GIMP round costs about 8 ms more. Build bulk
+  content with the `svg.*` helpers or as text.
+- **Limits follow the machine.** Without `max_heap_mb` a script's heap is an eighth of the free memory, at least 512 MiB
+  (0.4.1: 512 MiB everywhere), and the longest array follows the heap. A round, an export or an `fs.write` needs a
+  sixteenth of the disk free, at most 1 GiB (0.4.1: 1 GiB everywhere). `session.info` and `sumi doctor` say the default
+  heap and where it comes from.
 - **Rounds can be cancelled.** `sumi --session NAME session.cancel` (MCP tool `session_cancel`) cancels the running
   round from another shell or agent and keeps the session; idle, it answers `{cancelled: false}`. `session.close`,
   `session.stop_all` and SIGTERM cancel a running round instead of waiting for it, and MCP `notifications/cancelled`
@@ -48,12 +51,16 @@ Commands, parameters, results and the `doc` DOM are the same as in 0.4.1 except 
   (0.4.1 said `died`). `recoverable` says whether the document comes back.
 - **A session answers during a round.** `session.ping` answers at once, with `busy: {cmd, ms}` while a round runs;
   other commands wait for the round. MCP tool calls to different sessions run at the same time.
-- **Helpers.** `fc-list` and `fc-match` have 3 s to answer and the `--version` checks 1 s; a stop ends them and potrace
-  without stopping Inkscape. A trace the memory guard stops answers as any guard-stopped Inkscape step does.
+- **Helpers.** A stop ends `fc-list`, `fc-match` and potrace without stopping Inkscape, and the version checks of
+  Inkscape and potrace when a session starts have 10 s to answer (0.4.1: no limit). A trace the memory guard stops answers as any guard-stopped Inkscape step does.
 - **Inkscape documents.** An edit that would leave unreadable XML (a prefix without its namespace) is refused: declare the
   namespace on the root first. A DOCTYPE may declare only plain entities. A file reference that cannot be decoded exactly
   is refused: write `%25` for a literal `%`. Every CSS colour name works as an export background. Clean SVG export may
   write numbers with an exponent.
+- **Sets of sessions can be kept apart.** `SUMI_SESSION_BASE` names the directory where sessions register to share memory
+  and keep their short socket links; sessions with different bases do not see each other. The default is unchanged. It
+  has to be an existing private directory with an absolute path of at most 65 bytes. A command on a session that is not
+  running no longer leaves a link behind in `sumi-sock`.
 - **Numbers.** A whole number prints as `16`, never `16.0`. `image.compare` resizes with another filter, so figures for
   pictures of different sizes differ slightly.
 - **Command line.** A value that starts with `-` can be passed as it is; `--` ends the options.

@@ -8,6 +8,8 @@ t=$(mktemp -d "${RUNNER_TEMP:-/var/tmp}/user-font.XXXXXX")
 trap '"$sumi" session.stop_all >/dev/null 2>&1 || true; rm -rf "$t"; rm -f "$HOME/Library/Fonts/SumiUserFont.ttf"' EXIT
 export SUMI_RUNTIME_DIR="$t/rt" XDG_CONFIG_HOME="$t/xdg/config" XDG_DATA_HOME="$t/xdg/data" XDG_CACHE_HOME="$t/xdg/cache" XDG_STATE_HOME="$t/xdg/state"
 python3 scripts/privhome.py
+# These sessions and the user's do not count each other's memory.
+mkdir -m 700 -p "$t/session-base" && export SUMI_SESSION_BASE="$t/session-base"
 
 base=""
 for f in "Andale Mono" "Courier New" "Arial"; do

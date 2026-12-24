@@ -147,6 +147,8 @@ pub struct Session {
     pub next_preview: u64 = 1
     pub next_result: u64 = 1
     pub done: bool = false
+    /// `session_base_setting` as the daemon started, where its socket's alias link lives.
+    pub xdg: str = ""
     pub running: Vec<str> = []
     pub weight: Weight = Weight {}
     pub manifest_key: Option<str> = .None
@@ -169,6 +171,7 @@ pub fn session_new(args: DaemonArgs, policy: MemoryPolicy) -> Session needs { st
         ckpt_written_ns: now, last_activity_ns: now, created_ms: now_ms(),
         next_preview: highest_preview_number(l.previews_dir(name)) + 1,
         history: history_open(l.history_dir(name), l.log_path(name)),
+        xdg: session_base_setting(),
     }
 }
 
@@ -537,6 +540,9 @@ pub fn Session.memory_info(s: Session) -> std.json.Value needs { std.sys.Fs, std
     o.push("limit_is", jstr(if room.capped { "cgroup" } else { "machine" }))
     o.push("reserve_bytes", ju(room.reserve))
     o.push("session_limit_bytes", jopt_u(p.session_limit))
+    let heap: HeapGrant = script_heap(p, room, .None)
+    o.push("script_heap_bytes", ju(heap.bytes))
+    o.push("script_heap_is", jstr(heap_origin(heap, room)))
     o.push("backstop", jstr(p.backstop()))
     o.push("document_bytes", ju(s.weight.document_bytes))
     o.push("undo_bytes", ju(s.undo_bytes()))
@@ -607,9 +613,7 @@ pub fn explain_memory_in(c: MemoryCtx, e: SumiError) -> SumiError {
     doc.push("undo_steps", ju(c.undo_steps))
     doc.push("undo_bytes", ju(c.undo_bytes))
     let hint: Vec<str> = []
-    if jeq(d, "cause", "daemon_limit") {
-        hint.push("The script itself held ${human_size(grown)}: keep less alive at once (process data in pieces, or over several script.run rounds) and build big strings with an array and join.")
-    } else if command.len() > 0 && grown > used / 2 {
+    if command.len() > 0 && grown > used / 2 {
         hint.push("This step alone took ${human_size(grown)}: do it on a smaller area or layer, with a smaller radius, or in parts.")
     } else {
         hint.push("Crop layers to their content, merge finished ones, or work at a smaller size.")
@@ -1383,6 +1387,7 @@ pub fn Session.shutdown_backend(mut s: Session) needs { std.os.Libc, std.sys.Clo
 
 pub fn Session.remove_runtime_files(s: Session) needs { std.sys.Fs } {
     remove_quiet(s.layout.socket_path(s.name))
+    release_socket_alias_in(s.layout.socket_path(s.name), s.xdg)
     remove_quiet(s.layout.pid_path(s.name))
 }
 

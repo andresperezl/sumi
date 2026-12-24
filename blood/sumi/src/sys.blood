@@ -169,8 +169,11 @@ pub fn tree_use(root: u64) -> u64 needs { std.sys.Fs } {
 }
 
 /// Should the kernel ever have to choose, it takes sumi's hosts and not the user's programs.
-pub fn volunteer(pid: u64) needs { std.sys.Fs } {
-    std.sys.Fs.write("/proc/${pid}/oom_score_adj", std.bytes.of_str("900")) catch { std.sys.IoError { .. } => {} }
+/// Says why it could not.
+pub fn volunteer(pid: u64) -> Option<str> needs { std.sys.Fs } {
+    let path: str = "/proc/${pid}/oom_score_adj"
+    write_plain(path, std.bytes.of_str("900")) catch { std.sys.IoError { kind, .. } => return .Some("${path}: ${io_kind_text(kind)}") }
+    .None
 }
 
 /// Create `dir` for us alone, or accept one that already is.
@@ -202,12 +205,38 @@ priv fn can_chmod(dir: str) -> bool needs { std.sys.Fs, std.os.Libc } {
     set_mode(dir, st.mode.to_u32())
 }
 
+/// Where sumi sessions on this machine register to share memory and keep their short socket links:
+/// SUMI_SESSION_BASE, else XDG_RUNTIME_DIR. Sessions with different bases do not see each other.
+pub fn session_base_setting() -> str needs { std.sys.Env } {
+    match std.sys.Env.var("SUMI_SESSION_BASE") {
+        .Some(b) if b.len() > 0 => b,
+        _ => std.sys.Env.var("XDG_RUNTIME_DIR") ?? "",
+    }
+}
+
+/// The longest SUMI_SESSION_BASE: "/sumi-sock/", a link's 16 digits and "/gimp-seed.sock" after it still
+/// fit a socket address (107 bytes).
+pub const MAX_SESSION_BASE: u64 = 65
+
+/// What is wrong with SUMI_SESSION_BASE as set. No daemon starts with a base it cannot use: registering
+/// somewhere else instead would mix its sessions with those it was to be kept apart from.
+pub fn session_base_problem() -> Option<SumiError> needs { std.sys.Env, std.sys.Fs } {
+    let b: str = std.sys.Env.var("SUMI_SESSION_BASE") ?? ""
+    if b.len() == 0 { return .None }
+    if !b.starts_with("/") || !is_dir(b) {
+        return .Some(e_validation("SUMI_SESSION_BASE ${b} is not a directory's absolute path").hint("Create it (mode 0700), or unset SUMI_SESSION_BASE."))
+    }
+    if b.len() > MAX_SESSION_BASE {
+        return .Some(e_validation("SUMI_SESSION_BASE ${b} is too long: ${b.len()} bytes, and socket addresses under it leave room for ${MAX_SESSION_BASE}")
+            .hint("Set SUMI_SESSION_BASE to a shorter path."))
+    }
+    .None
+}
+
 /// Where every session of this user can be found, whatever its runtime directory.
 pub fn session_base() -> str needs { std.sys.Env, std.sys.Fs, CSys, std.os.Libc, std.sys.ProcSys } {
-    match std.sys.Env.var("XDG_RUNTIME_DIR") {
-        .Some(d) if d.len() > 0 => if is_dir(d) { d } else { "/tmp/sumi-${uid()}" },
-        _ => "/tmp/sumi-${uid()}",
-    }
+    let d: str = session_base_setting()
+    if d.len() > 0 && is_dir(d) { d } else { "/tmp/sumi-${uid()}" }
 }
 
 /// Our own cgroup (v2) path, e.g. `/user.slice/.../foo.scope`.

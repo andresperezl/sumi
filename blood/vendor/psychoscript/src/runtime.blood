@@ -747,7 +747,7 @@ priv fn rt_promise_value(vm: Vm, s: Slot) -> Slot {
 
 /// Parses the JSON array a session call receives. `.None` means it was not a JSON array, which is
 /// the one argument shape the session API accepts.
-priv fn rt_args_from_json(mut vm: Vm, json: str) -> Option<Vec<Slot>> {
+priv fn rt_args_from_json(mut vm: Vm, json: str) -> Option<Vec<Slot>> needs { std.sys.Clock } {
     let empty: Vec<Slot> = []
     if json.len() == 0u64 {
         return .Some(empty)

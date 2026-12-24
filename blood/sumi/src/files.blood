@@ -155,7 +155,7 @@ pub fn Journal.output(mut j: Journal, target0: str) -> Result<Output, SumiError>
 
 pub fn Journal.write(mut j: Journal, target: str, data: Vec<u8>) -> Result<(), SumiError> needs { std.sys.Fs, std.os.Libc, CSys, std.sys.ProcSys } {
     let out: Output = j.output(target)?
-    std.sys.Fs.write(out.part, data) catch { std.sys.IoError { kind, path } => {
+    write_plain(out.part, data) catch { std.sys.IoError { kind, path } => {
         out.abandon()
         return .Err(io_error(kind, path))
     } }

@@ -102,6 +102,14 @@ priv fn write_atomic(path: str, data: Vec<u8>) -> Result<(), SumiError> needs { 
     .Ok(())
 }
 
+/// `write_atomic` for a file of the user's.
+priv fn write_export(path: str, data: Vec<u8>) -> Result<(), SumiError> needs { std.sys.Fs } {
+    let tmp: str = "${parent_dir(path)}/.${file_name(path)}.sumi-tmp"
+    write_plain(tmp, data) catch { std.sys.IoError { kind, .. } => { remove_quiet(tmp); return .Err(io_error(kind, path)) } }
+    std.sys.Fs.rename(tmp, path) catch { std.sys.IoError { kind, .. } => { remove_quiet(tmp); return .Err(io_error(kind, path)) } }
+    .Ok(())
+}
+
 priv fn Inkscape.set_doc(mut b: Inkscape, text: str, path: Option<str>) {
     b.text = text.clone()
     b.gen += 1
@@ -192,8 +200,7 @@ pub fn inkscape_killed(k: MemoryKill) -> SumiError {
     e_host_crashed("Inkscape was killed: ${k.message}").detail("reason", jstr("memory")).detail("memory", k.details)
 }
 
-/// Inkscape's first `--version` after boot takes about 200 ms.
-priv const VERSION_TIMEOUT_MS: u64 = 1000
+priv const VERSION_TIMEOUT_MS: u64 = 10000
 
 priv fn inkscape_version(bin: str, env: Vec<str>) -> Option<str> needs { std.sys.Process, std.sys.ProcSys, std.sys.Clock, Tick } {
     match run_helper(bin, ["--version"], env, VERSION_TIMEOUT_MS, 4096) {
@@ -223,9 +230,20 @@ priv fn Inkscape.spawn_shell(mut b: Inkscape) -> Result<(), SumiError> needs { s
     let .Some(spec) = b.shell_spec.clone() else { return .Err(e_host_unavailable("Inkscape has not been started for this session")) }
     let sh: Shell = shell_spawn(spec, b.shell_env)?
     if b.actions.len() == 0 {
-        let r: Result<ShellOutput, ShellFail> = sh.run("action-list", b.env.startup_timeout_ms)
-        if r is .Ok(o) {
-            for l in o.out {
+        let r: Result<(Vec<str>, bool), ShellFail> = sh.list_actions(b.env.startup_timeout_ms)
+        if r is .Ok(cut) && !cut.1 {
+            // The locale the environment names is not UTF-8 or not installed.
+            sh.kill()
+            let env: Vec<str> = []
+            for kv in b.shell_env { if !kv.starts_with("LC_ALL=") { env.push(kv.clone()) } }
+            env.push("LC_ALL=C.UTF-8")
+            b.shell_env = env
+            sh = shell_spawn(spec, b.shell_env)?
+            r = sh.list_actions(b.env.startup_timeout_ms)
+        }
+        // A list still cut short would refuse the actions after the cut; none is known then.
+        if r is .Ok(o) && o.1 {
+            for l in o.0 {
                 let parts: Vec<str> = std.text.split(l, ":")
                 let name: str = parts[0].trim().clone()
                 if parts.len() > 1 && name.len() > 0 && !name.contains(" ") {
@@ -412,7 +430,7 @@ pub fn Inkscape.save(mut b: Inkscape, mut _g: GuardState, path: str) -> Result<u
     }
     let data: Vec<u8> = if ascii_lower(path).ends_with(".svgz") { std.compress.gzip.compress(std.bytes.of_str(text).view_of()) } else { std.bytes.of_str(text) }
     let n: u64 = data.len()
-    write_atomic(path, data)?
+    write_export(path, data)?
     b.doc_path = .Some(path.clone())
     .Ok(n)
 }

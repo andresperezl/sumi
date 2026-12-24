@@ -1440,7 +1440,7 @@ priv fn ops_add(mut vm: Vm, a: Slot, b: Slot) -> Option<Slot> needs { ps.Host, p
         }
         if !vm_check_str_limit(mut vm) { return .None }
         let joined: u32 = str_concat(mut vm.strs, ia, ib)
-        if units > LARGE_JOIN_UNITS && !vm_check_limits(mut vm, 0u64) { return .None }
+        if !vm_alloc_tick(mut vm, units * 2u64) { return .None }
         return .Some(val_str(joined))
     }
     // A string plus an integer in the i32 range appends its digits where the string already lives,
@@ -1507,7 +1507,7 @@ priv fn ops_add(mut vm: Vm, a: Slot, b: Slot) -> Option<Slot> needs { ps.Host, p
         }
         if !vm_check_str_limit(mut vm) { return .None }
         let joined: u32 = str_concat(mut vm.strs, ia, ib)
-        if units > LARGE_JOIN_UNITS && !vm_check_limits(mut vm, 0u64) { return .None }
+        if !vm_alloc_tick(mut vm, units * 2u64) { return .None }
         return .Some(val_str(joined))
     }
     let na: Option<Slot> = ops_to_numeric(mut vm, x)
@@ -2646,7 +2646,7 @@ priv fn ops_own_keys_full(mut vm: Vm, obj_id: u32, include_non_enum: bool, inclu
 /// Separate from `ops_own_keys_full` because listing host names needs `PsHostAbi`: the ordinary key
 /// walk declares no capability, so a caller that already holds the host (for example the Object.keys
 /// built-in) asks for these keys here when the value is a namespace.
-priv fn ops_ns_keys(mut vm: Vm, obj_id: u32) -> Option<Vec<PropKey>> needs { ps.OsAbi } {
+priv fn ops_ns_keys(mut vm: Vm, obj_id: u32) -> Option<Vec<PropKey>> needs { ps.OsAbi, std.sys.Clock } {
     let out: Vec<PropKey> = Vec.new<PropKey>()
     let names: Option<Vec<str>> = host_ns_keys(mut vm, obj_id)
     if names is .Some(list) {

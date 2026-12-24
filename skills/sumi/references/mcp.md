@@ -122,7 +122,7 @@ A failing call returns `isError: true` with two text blocks: `CODE: message` plu
 
 Use a unique session name per task (`session_list` shows what exists); close only your own with `session_close`, or call
 `sumi_exec {command: "session.stop_all"}` when you own the runtime. One request runs at a time per session; use another session for
-parallel work. One `sumi mcp` runs calls to different sessions at once (up to 8) and answers each when it finishes, so answers can
+parallel work. One `sumi mcp` runs calls to different sessions at once (one per core, 8 to 64) and answers each when it finishes, so answers can
 come in another order; calls to one session run in the order sent. Cancelling a call (`notifications/cancelled`, sent when the user interrupts a turn or the client times the call out)
 stops its round in the daemon and rolls it back, and the call gets no answer. A client that goes away without cancelling
 does not stop the round: it finishes and lands. A session parks after 10 idle minutes and wakes on its next call with its document and named snapshots; undo is

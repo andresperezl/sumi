@@ -17,7 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: The tag matches sumi's version
+      - name: Check tag matches version
         if: github.ref_type == 'tag'
         run: |
           version=$(sed -n 's/^pub fn build_id() -> str { "sumi \(.*\)" }$/\1/p' blood/sumi/src/protocol.blood)
@@ -28,14 +28,14 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
 
-      - name: The OpenCode panel's tests
+      - name: Panel tests
         working-directory: opencode-panel
         run: bun test
 
       - name: Build
         run: scripts/build-release.sh dist
 
-      - name: Install, run and uninstall it
+      - name: Smoke test the installer
         run: scripts/test-install.sh dist
 
       - uses: actions/upload-artifact@v7
@@ -46,8 +46,7 @@ jobs:
 
   with-hosts:
     # The same install test with GIMP and Inkscape present: a round in each, and nothing left in the
-    # home but library caches. Arch from a dated snapshot, so the versions do not move under it, and the
-    # fonts ci.yml installs.
+    # home but library caches. Arch from a dated snapshot, so the versions do not move under it.
     needs: release
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -68,7 +67,7 @@ jobs:
           path: /var/cache/pacman/pkg
           key: arch-packages-2026-12-20-fonts
 
-      - name: GIMP 3.2, Inkscape 1.4 and the fonts
+      - name: Install GIMP, Inkscape and fonts
         timeout-minutes: 30
         run: |
           echo 'Server = https://archive.archlinux.org/repos/2026/12/20/$repo/os/$arch' > /etc/pacman.d/mirrorlist
@@ -85,7 +84,7 @@ jobs:
           case "$gimp" in *" 3.2."*) ;; *) echo "::error::not GIMP 3.2.x"; exit 1 ;; esac
           case "$inkscape" in "Inkscape 1.4."*) ;; *) echo "::error::not Inkscape 1.4.x"; exit 1 ;; esac
 
-      - name: Install, draw in each program, uninstall
+      - name: Smoke test with GIMP and Inkscape
         timeout-minutes: 15
         env:
           SUMI_TEST_HOSTS: "1"
@@ -105,7 +104,7 @@ jobs:
           name: release-linux
           path: dist/
 
-      - name: Every archive has its line in SHA256SUMS and every line its archive
+      - name: Verify checksums
         working-directory: dist
         run: |
           tr -d '\r' < SHA256SUMS > SHA256SUMS.new && mv SHA256SUMS.new SHA256SUMS

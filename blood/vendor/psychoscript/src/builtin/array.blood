@@ -254,7 +254,8 @@ priv fn bi_arr_bytes(n: u64) -> u64 { n * 8u64 }
 /// `meter.spent` (never reset by `vm_check_heap_limit`, which is what normally drains it after a
 /// collection) until `vm_gc_if_needed` sees it over the threshold and runs a full collection on
 /// every element of a `filter` walk. So the meter is only touched for a VM that opted in.
-priv fn bi_arr_charge(mut vm: Vm, bytes: u64) -> bool {
+priv fn bi_arr_charge(mut vm: Vm, bytes: u64) -> bool needs { std.sys.Clock } {
+    if !vm_alloc_tick(mut vm, bytes) { return false }
     if !vm.limits.has_max_heap_bytes { return true }
     if !gc_meter_charge(mut vm.meter, bytes) { return true }
     vm_check_heap_limit(mut vm)
@@ -510,7 +511,7 @@ priv fn bi_arr_new(mut vm: Vm) -> u32 {
 /// `max_array_length` (up to 2^30) stays O(1) memory until elements are actually materialized.
 /// A fresh dense array of `n` holes, whatever `n`: for a result whose every index will be written,
 /// such as `map` over a dense array. It is measured at once, as it is already as large as it will be.
-priv fn bi_arr_new_dense_len(mut vm: Vm, n: u64) -> Option<u32> {
+priv fn bi_arr_new_dense_len(mut vm: Vm, n: u64) -> Option<u32> needs { std.sys.Clock } {
     if n > vm.limits.max_array_length {
         vm_throw_range(mut vm, "Invalid array length")
         return .None
@@ -524,7 +525,7 @@ priv fn bi_arr_new_dense_len(mut vm: Vm, n: u64) -> Option<u32> {
     .Some(id)
 }
 
-priv fn bi_arr_new_len(mut vm: Vm, n: u64) -> Option<u32> {
+priv fn bi_arr_new_len(mut vm: Vm, n: u64) -> Option<u32> needs { std.sys.Clock } {
     if n > vm.limits.max_array_length {
         vm_throw_range(mut vm, "Invalid array length")
         return .None
@@ -722,7 +723,7 @@ priv fn bi_arr_plain_length_only(vm: Vm, s: Slot) -> bool {
 
 /// `Array(n)` is `n` holes, `Array(a, b, ...)` a dense list, and `Array(x)` for a non-number a
 /// one-element list.
-priv fn bi_arr_construct(mut vm: Vm, args: Vec<Slot>) -> Slot {
+priv fn bi_arr_construct(mut vm: Vm, args: Vec<Slot>) -> Slot needs { std.sys.Clock } {
     let n: u64 = args.len()
     if n == 0u64 { return val_obj(bi_arr_new(mut vm)) }
     if n == 1u64 {
@@ -756,7 +757,7 @@ priv fn bi_arr_static_is_array(mut vm: Vm, args: Vec<Slot>) -> Slot {
 }
 
 /// `Array.of(...items)`.
-priv fn bi_arr_static_of(mut vm: Vm, args: Vec<Slot>) -> Slot {
+priv fn bi_arr_static_of(mut vm: Vm, args: Vec<Slot>) -> Slot needs { std.sys.Clock } {
     let n: u64 = args.len()
     let out: u32 = bi_arr_new(mut vm)
     let p: u64 = bi_arr_payload(vm, val_obj(out))
@@ -1155,7 +1156,7 @@ priv fn bi_arr_reject_unsettled(mut vm: Vm, pid: u32) {
 ///
 /// A failed charge answers `.Some(undefined)` rather than `.None`: `vm.has_fatal` is already set,
 /// so the general `push` must not run and retry the same allocation.
-priv fn bi_arr_push_one_direct(mut vm: Vm, this_val: Slot, v: Slot) -> Option<Slot> {
+priv fn bi_arr_push_one_direct(mut vm: Vm, this_val: Slot, v: Slot) -> Option<Slot> needs { std.sys.Clock } {
     if val_is_obj(v) || !val_is_obj(this_val) { return Option.None }
     let at: u64 = val_as_id(this_val).to_u64()
     if at >= vm.heap.objs.len() || !vm.heap.objs[at].alive { return Option.None }
@@ -2415,6 +2416,7 @@ priv fn bi_arr_join(mut vm: Vm, this_val: Slot, args: Vec<Slot>) -> Slot needs {
             let fast_joined: Option<u32> = str_join_dense_ascii(mut vm.strs, vm.heap.arrays[ap], sep, has_sep)
             if fast_joined is .Some(adopted) {
                 bi_arr_drop(mut vm, this_val, keep_recv)
+                if !vm_alloc_tick(mut vm, str_len_utf16(vm.strs, adopted)) { return SLOT_UNDEF }
                 return val_str(adopted)
             }
         }
@@ -2481,7 +2483,7 @@ priv fn bi_arr_join(mut vm: Vm, this_val: Slot, args: Vec<Slot>) -> Slot needs {
                 bi_arr_drop(mut vm, this_val, keep_recv)
                 return SLOT_UNDEF
             }
-            if !vm_check_str_limit(mut vm) {
+            if !vm_check_str_limit(mut vm) || !vm_alloc_tick(mut vm, bytes.len()) {
                 bi_arr_drop(mut vm, this_val, keep_recv)
                 return SLOT_UNDEF
             }

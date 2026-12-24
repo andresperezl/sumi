@@ -4,8 +4,7 @@ namespace sumi
 // agent or the document reaches it, filtering happens here.
 
 priv const FC_FORMAT: str = "%{family}\t%{familylang}\t%{weight}\t%{slant}\t%{width}\t%{color}\t%{outline}\t%{charset}\n"
-/// About three times a full font-cache rebuild of 1000 fonts.
-priv const FC_TIMEOUT_MS: u64 = 3000
+priv const FC_TIMEOUT_MS: u64 = 20000
 priv const FC_MAX_OUT: u64 = 67108864
 /// Without these fontconfig would not see the fonts Inkscape sees.
 priv const FC_ENV: [str; 8] = ["HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_DATA_DIRS", "XDG_CACHE_HOME", "FONTCONFIG_FILE", "FONTCONFIG_PATH", "FONTCONFIG_SYSROOT"]

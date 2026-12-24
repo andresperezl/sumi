@@ -213,6 +213,7 @@ priv fn gc_measure_bytes(heap: Heap, strs: StrTable, cells: Vec<Slot>, roots: Ve
     // charge 4 MB. The entry pays only its header here and `buf_counted` records the buffer, which
     // is charged once at its real length below, so 100 slices of one 4 KB arena block cost 4 KB.
     let buf_counted: std.bytes.Bytes = std.bytes.Bytes.zeroed(strs.grow_bufs.len())
+    let wide_counted: std.bytes.Bytes = std.bytes.Bytes.zeroed(strs.wide_bufs.len())
     for i in strs.base_count.to_u64()..strs.entries.len() {
         if !strs.entries[i].alive { continue }
         if marks.str_marked[i] != GC_BLACK { continue }
@@ -220,6 +221,9 @@ priv fn gc_measure_bytes(heap: Heap, strs: StrTable, cells: Vec<Slot>, roots: Ve
         if b != STR_NO_GROW {
             total = gc_add_saturating(total, HEAP_STRING_BYTES)
             if b.to_u64() < strs.grow_bufs.len() { buf_counted.set(b.to_u64(), 1u8) }
+        } else if str_wide_buf(strs, i.to_u32()) != STR_NO_GROW {
+            total = gc_add_saturating(total, HEAP_STRING_BYTES)
+            wide_counted.set(str_wide_buf(strs, i.to_u32()).to_u64(), 1u8)
         } else {
             let text_bytes: u64 = str_measured_text_bytes(strs, i.to_u32())
             total = gc_add_saturating(total, HEAP_STRING_BYTES + text_bytes)
@@ -229,6 +233,9 @@ priv fn gc_measure_bytes(heap: Heap, strs: StrTable, cells: Vec<Slot>, roots: Ve
         if buf_counted.byte(g) != 0u8 {
             total = gc_add_saturating(total, strs.grow_bufs[g].len())
         }
+    }
+    for g in 0..strs.wide_bufs.len() {
+        if wide_counted.byte(g) != 0u8 { total = gc_add_saturating(total, strs.wide_bufs[g].len() * 2u64) }
     }
     for i in 0..big_count {
         let bytes: u64 = heap_bigint_bytes(heap.bigints[i])
@@ -1054,6 +1061,7 @@ priv fn gc_sweep_strs(mut gc: GcState, mut strs: StrTable) {
         if str_gc_sweep_release(mut strs, i.to_u32()) { freed_grow = true }
     }
     if freed_grow { str_gc_after_sweep(mut strs) }
+    str_wide_reclaim(mut strs)
 }
 
 /// Mark every `StrId` the intern map still hands out, so its text outlives the collection.

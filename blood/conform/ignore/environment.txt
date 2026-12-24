@@ -3,6 +3,8 @@
 ~ .result.out.memory.limit_bytes
 ~ .result.out.memory.limit_is
 ~ .result.out.memory.reserve_bytes
+~ .result.out.memory.script_heap_bytes
+~ .result.out.memory.script_heap_is
 ~ .result.out.memory.undo_limit_bytes
 ~ .result.out.memory.undo_limit_is
 ~ .result.out.memory.session_limit_bytes
@@ -20,6 +22,7 @@
 ~ .result.out.checks[].limit_bytes
 ~ .result.out.checks[].limit_is
 ~ .result.out.checks[].reserve_bytes
+~ .result.out.checks[].script_heap_bytes
 ~ .result.out.checks[].available_bytes
 ~ .result.out.checks[].disk.free_bytes
 ~ .result.out.checks[].disk.total_bytes

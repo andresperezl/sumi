@@ -260,27 +260,71 @@ priv fn launch_fail(mut h: Host, spec: LaunchSpec, reason: str, msg: str) -> Sum
 
 /// The address to bind for a socket meant to live at `path`: long paths go through an alias link.
 pub fn socket_address(path: str) -> Result<str, SumiError> needs { std.sys.Fs, std.sys.Env, CSys, std.os.Libc, std.sys.ProcSys } {
-    socket_address_in(path, std.sys.Env.var("XDG_RUNTIME_DIR") ?? "")
+    socket_address_in(path, session_base_setting())
 }
 
-/// `socket_address` with XDG_RUNTIME_DIR read beforehand (`xdg`), for tasks that cannot read the environment.
+/// `socket_address` with `session_base_setting` read beforehand (`xdg`), for tasks that cannot read the environment.
+/// For the side that binds the socket: it makes the alias link, which `release_socket_alias_in` removes
+/// with the socket; links left by programs that ended without removing theirs are swept here.
 pub fn socket_address_in(path: str, xdg: str) -> Result<str, SumiError> needs { std.sys.Fs, CSys, std.os.Libc, std.sys.ProcSys } {
     if path.len() <= MAX_SOCKET_PATH { return .Ok(path.clone()) }
+    let .Some(a) = socket_alias(path, xdg) else { return .Err(e_validation("bad socket path ${path}")) }
+    if !private_dir(a.base) { return .Err(e_io("socket alias directory ${a.base} is not private")) }
+    sweep_socket_aliases(a.base)
+    let current: str = std.sys.Fs.read_link(a.link) ?? ""
+    if current != a.real {
+        let tmp: str = "${a.base}/.${file_name(a.link)}.${current_pid()}"
+        remove_quiet(tmp)
+        let ok: bool = try { std.sys.Fs.symlink(a.real, tmp)?; std.sys.Fs.rename(tmp, a.link)?; true } catch { std.sys.IoError { .. } => false }
+        if !ok { return .Err(e_io("socket alias ${a.link}: cannot create")) }
+    }
+    .Ok("${a.link}/${a.file}")
+}
+
+/// The address to connect to for a socket at `path`, without making anything: .None when a long
+/// path has no alias, so that nothing is listening there.
+pub fn socket_address_seen_in(path: str, xdg: str) -> Option<str> needs { std.sys.Fs } {
+    if path.len() <= MAX_SOCKET_PATH { return .Some(path.clone()) }
+    let .Some(a) = socket_alias(path, xdg) else { return .None }
+    if (std.sys.Fs.read_link(a.link) ?? "") != a.real { return .None }
+    .Some("${a.link}/${a.file}")
+}
+
+/// Remove the alias link of the socket at `path`, once nothing listens in its directory any more.
+pub fn release_socket_alias_in(path: str, xdg: str) needs { std.sys.Fs } {
+    if path.len() <= MAX_SOCKET_PATH { return }
+    let .Some(a) = socket_alias(path, xdg) else { return }
+    if (std.sys.Fs.read_link(a.link) ?? "") == a.real { remove_quiet(a.link) }
+}
+
+pub fn release_socket_alias(path: str) needs { std.sys.Fs, std.sys.Env } { release_socket_alias_in(path, session_base_setting()) }
+
+priv struct SocketAlias {
+    base: str
+    link: str
+    real: str
+    file: str
+}
+
+priv fn socket_alias(path: str, xdg: str) -> Option<SocketAlias> needs { std.sys.Fs } {
     let dir: str = parent_dir(path)
     let file: str = file_name(path)
-    if dir.len() == 0 || file.len() == 0 { return .Err(e_validation("bad socket path ${path}")) }
+    if dir.len() == 0 || file.len() == 0 { return .None }
     let real: str = std.path.resolve(dir) ?? dir
+    let name: str = hex16(std.hash.fnv1a(std.bytes.of_str(real)))
     let base: str = if xdg.len() > 0 && is_dir(xdg) { "${xdg}/sumi-sock" } else { "/tmp/sumi-sock-${uid()}" }
-    if !private_dir(base) { return .Err(e_io("socket alias directory ${base} is not private")) }
-    let link: str = "${base}/${hex16(std.hash.fnv1a(std.bytes.of_str(real)))}"
-    let current: str = std.sys.Fs.read_link(link) ?? ""
-    if current != real {
-        let tmp: str = "${base}/.${hex16(std.hash.fnv1a(std.bytes.of_str(real)))}.${current_pid()}"
-        remove_quiet(tmp)
-        let ok: bool = try { std.sys.Fs.symlink(real, tmp)?; std.sys.Fs.rename(tmp, link)?; true } catch { std.sys.IoError { .. } => false }
-        if !ok { return .Err(e_io("socket alias ${link}: cannot create")) }
+    .Some(SocketAlias { base, link: "${base}/${name}", real, file })
+}
+
+/// Links whose directory is gone: their sockets went with it.
+priv fn sweep_socket_aliases(base: str) needs { std.sys.Fs } {
+    let es: Vec<std.sys.DirEntry> = std.sys.Fs.list(base) catch { std.sys.IoError { .. } => return }
+    for e in es {
+        if e.name.starts_with(".") { continue }
+        let p: str = "${base}/${e.name}"
+        let t: str = std.sys.Fs.read_link(p) ?? ""
+        if t.len() > 0 && !is_dir(t) { remove_quiet(p) }
     }
-    .Ok("${link}/${file}")
 }
 
 /// How a host program is started: in a memory-capped scope of its own, or tied to the daemon's life.

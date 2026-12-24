@@ -2,7 +2,8 @@ namespace conform
 
 // `expected/CASE.json` holds 0.5.0's answer for fields whose content was chosen to differ from 0.4.1's:
 // `{"#why": "DIFFERENCES.md section", "<path>": value, ...}`, a path as compare prints it (`.result.out[1].text`).
-// Compare puts these values into 0.4.1's record, so the fields are still compared.
+// Compare puts these values into 0.4.1's record, so the fields are still compared. `+<path>` adds a member
+// 0.4.1's record does not have to an object it has.
 
 /// One step of a path: a member name or a list index.
 priv enum Step {
@@ -35,7 +36,7 @@ priv fn steps_of(path: str) -> Option<Vec<Step>> {
     .Some(out)
 }
 
-priv fn set_steps(v: std.json.Value, steps: Vec<Step>, k: u64, new: std.json.Value) -> Option<std.json.Value> {
+priv fn set_steps(v: std.json.Value, steps: Vec<Step>, k: u64, new: std.json.Value, add: bool) -> Option<std.json.Value> {
     if k == steps.len() { return .Some(new.clone()) }
     match steps[k] {
         Step.Key { name } => {
@@ -44,13 +45,17 @@ priv fn set_steps(v: std.json.Value, steps: Vec<Step>, k: u64, new: std.json.Val
             let found: bool = false
             for i in 0..std.buf.len(keys) {
                 if keys[i] == name {
+                    if add && k + 1u64 == steps.len() { return .None }
                     found = true
-                    o.push(keys[i].clone(), set_steps(values[i].clone(), steps, k + 1u64, new)?)
+                    o.push(keys[i].clone(), set_steps(values[i].clone(), steps, k + 1u64, new, add)?)
                 } else {
                     o.push(keys[i].clone(), values[i].clone())
                 }
             }
-            if !found { return .None }
+            if !found {
+                if !add || k + 1u64 != steps.len() { return .None }
+                o.push(name.clone(), new.clone())
+            }
             .Some(o.finish())
         },
         Step.Index { at } => {
@@ -58,7 +63,7 @@ priv fn set_steps(v: std.json.Value, steps: Vec<Step>, k: u64, new: std.json.Val
             if at >= std.buf.len(items) { return .None }
             let out: buf<std.json.Value> = std.buf.new<std.json.Value>()
             for i in 0..std.buf.len(items) {
-                if i == at { std.buf.push(mut out, set_steps(items[i].clone(), steps, k + 1u64, new)?) } else { std.buf.push(mut out, items[i].clone()) }
+                if i == at { std.buf.push(mut out, set_steps(items[i].clone(), steps, k + 1u64, new, add)?) } else { std.buf.push(mut out, items[i].clone()) }
             }
             .Some(std.json.Value.List { items: out })
         },
@@ -67,7 +72,12 @@ priv fn set_steps(v: std.json.Value, steps: Vec<Step>, k: u64, new: std.json.Val
 
 /// `record` with `path` set to `new`; .None when the path is malformed or not in the record.
 pub fn set_path(record: std.json.Value, path: str, new: std.json.Value) -> Option<std.json.Value> {
-    set_steps(record, steps_of(path)?, 0u64, new)
+    set_steps(record, steps_of(path)?, 0u64, new, false)
+}
+
+/// `record` with a new last member at `path`; .None when it is there already or its parent object is not.
+pub fn add_path(record: std.json.Value, path: str, new: std.json.Value) -> Option<std.json.Value> {
+    set_steps(record, steps_of(path)?, 0u64, new, true)
 }
 
 /// 0.4.1's record with the expected fields put in, or what is wrong with the expected file.
@@ -76,9 +86,17 @@ pub fn with_expected(record: std.json.Value, expected: std.json.Value) -> Result
     let out: std.json.Value = record.clone()
     for i in 0..std.buf.len(keys) {
         if keys[i].starts_with("#") { continue }
-        out = match set_path(out, keys[i], values[i].clone()) {
+        let k: str = keys[i].clone()
+        if k.starts_with("+") {
+            out = match add_path(out, "${k[1..k.len()]}", values[i].clone()) {
+                .Some(v) => v,
+                .None => return .Err("${k}: the record has it already, or has no object to add it to"),
+            }
+            continue
+        }
+        out = match set_path(out, k, values[i].clone()) {
             .Some(v) => v,
-            .None => return .Err("${keys[i]} is not in the record"),
+            .None => return .Err("${k} is not in the record"),
         }
     }
     .Ok(out)

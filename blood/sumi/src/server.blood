@@ -679,6 +679,7 @@ priv const ENCODE_SLICE_NS: u64 = 20_000_000
 /// Serve one session until session.close, idle parking, or a fatal error.
 pub fn run_daemon(args: DaemonArgs) -> Result<(), SumiError> needs { std.sys.Signals, std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.tasks.Tasks, CSys } {
     validate_session_name(args.session)?
+    if session_base_problem() is .Some(e) { return .Err(e) }
     let l: Layout = args.layout.clone()
     let name: str = args.session.clone()
     mkdirs(l.session_dir(name))?

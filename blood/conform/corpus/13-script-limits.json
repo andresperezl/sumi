@@ -883,7 +883,7 @@
   "params": {
    "code": "let t = [1]; for (let i = 0; i < 40; i++) t = [t, t]; return JSON.stringify(t).length",
    "timeout_ms": 1000,
-   "max_heap_mb": 512
+   "max_heap_mb": 4096
   }
  },
  {
@@ -934,7 +934,7 @@
   "params": {
    "code": "let t = [1]; for (let i = 0; i < 40; i++) t = [t, t]; return t",
    "timeout_ms": 1000,
-   "max_heap_mb": 512
+   "max_heap_mb": 4096
   }
  },
  {
@@ -985,7 +985,7 @@
   "params": {
    "code": "let t = [1]; for (let i = 0; i < 40; i++) t = [t, t]; return t.flat(Infinity).length",
    "timeout_ms": 1000,
-   "max_heap_mb": 512
+   "max_heap_mb": 4096
   }
  },
  {
@@ -1036,7 +1036,7 @@
   "params": {
    "code": "let t = [1]; for (let i = 0; i < 40; i++) t = [t, t]; return String(t)",
    "timeout_ms": 1000,
-   "max_heap_mb": 512
+   "max_heap_mb": 4096
   }
  },
  {
@@ -1087,7 +1087,7 @@
   "params": {
    "code": "let t = [1]; for (let i = 0; i < 40; i++) t = [t, t]; try { JSON.stringify(t) } catch {} return 'went on'",
    "timeout_ms": 1000,
-   "max_heap_mb": 512
+   "max_heap_mb": 4096
   }
  },
  {
@@ -1138,7 +1138,7 @@
   "params": {
    "code": "let t = [1]; for (let i = 0; i < 40; i++) t = [t, t]; for (;;) try { JSON.stringify(t) } catch {}",
    "timeout_ms": 1000,
-   "max_heap_mb": 512
+   "max_heap_mb": 4096
   }
  },
  {
@@ -1189,7 +1189,7 @@
   "params": {
    "code": "let t = [1]; for (let i = 0; i < 40; i++) t = [t, t]; return 'x'.repeat(1e8).split('').map(String).sort().reverse().join(',').length",
    "timeout_ms": 1000,
-   "max_heap_mb": 512
+   "max_heap_mb": 4096
   }
  },
  {
@@ -1240,7 +1240,7 @@
   "params": {
    "code": "let t = [1]; for (let i = 0; i < 40; i++) t = [t, t]; return new Array(4294967295).indexOf(1)",
    "timeout_ms": 1000,
-   "max_heap_mb": 512
+   "max_heap_mb": 4096
   }
  },
  {
@@ -1291,7 +1291,7 @@
   "params": {
    "code": "let t = [1]; for (let i = 0; i < 40; i++) t = [t, t]; return JSON.parse('[' + '[1],'.repeat(5e7) + '1]').length",
    "timeout_ms": 1000,
-   "max_heap_mb": 512
+   "max_heap_mb": 4096
   }
  },
  {

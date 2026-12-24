@@ -61,7 +61,7 @@ export const run = async f => {
   return show(v);
 };"""
 
-# Date forms read local time, which 0.4.1 takes from the host's zone; CI's runner is UTC, so every case is.
+# Date forms read local time, which 0.4.1 takes from the host's zone, so every case is UTC.
 ENV = ["TZ=UTC"]
 
 # The first case writes the encoder once; every other case imports it from that case's directory beside its own.

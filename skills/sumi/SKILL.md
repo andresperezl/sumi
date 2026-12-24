@@ -75,9 +75,7 @@ Inside `script.run` every command is a synchronous function that returns its res
 `sumi.doc.inspect({})`, `inkscape.query({ids: ["title"]})`. `params` is the `--params` JSON. `return` a small value
 (names, counts, boxes); it becomes `result`.
 
-Build long strings in an array and `join` them, not with `+=`: text with any character outside ASCII appended by
-`+=` costs time with the square of its length (2 MB in 4 KB pieces: 1.8 s; 8 MB: 27 s), while `join` stays linear
-(8 MB: 29 ms). No string holds more than about 16 million characters: a large SVG or base64 text
+Build long strings with `+=` or with an array and `join`; `s = s.concat(piece)` copies all of `s` each time. No string holds more than about 16 million characters: a large SVG or base64 text
 built past that throws `RangeError: Invalid string length`, by `+=` and `join` alike, so write output that big in parts.
 For bulk work, build in the document with the `svg.*` helpers, or with strings and `join`, not millions of script
 objects: building small objects is about 1.5 times slower than in 0.4.1.
@@ -226,7 +224,7 @@ it again (`references/mcp.md`, "After a disconnect").
 | `HOST_CRASHED` … `stopped it because memory was running out` | Do what `fix:` says: a smaller area, layer or radius, or smaller steps; see `sumi guide Memory` |
 | `memory_warning` in a result | `session.save`, close sessions you are done with, use fewer full-size layers |
 | `HOST_CRASHED … did not run, because you need to know first` | Rounds were lost earlier: look at the document, redo `details.lost_rounds`, then send the command again |
-| `the disk is nearly full` | Free space or write to another disk; `session.save` still works. `SUMI_DISK_RESERVE` changes the 1 GiB limit |
+| `the disk is nearly full` | Free space or write to another disk; `session.save` still works. `SUMI_DISK_RESERVE` changes the limit (a sixteenth of the disk, at most 1 GiB) |
 | Blend modes inside a layer group do nothing | The group is isolated by default (GIMP): `gimp.layer.set {layer: group, mode: "pass_through"}`; see the `mode_in_isolated_group` warning |
 | Undo history disappeared | `session.open`/`new`, parking and crashes clear it; use `session.save` for what matters |
 | PDF text extracts wrong: `D AY O N E`, ⽇ for 日, broken Arabic | Inkscape writes the text layer from glyphs: leave out `letter-spacing` where text must be searchable; see "Text" under PDF in `references/svg.md` |

@@ -87,7 +87,7 @@ test "record: expected setup failures, symlinks and a background child" { provid
         stdout: std.sys.Stream.Null, stderr: std.sys.Stream.Null, timeout_ns: 10000000000u64,
     })?
     std.sys.write_text("${dir}/corpus/x.json", CORPUS)?
-    let p = Paths { sumi: "${dir}/sumi", work: "${dir}/w", rt: "${dir}/w/rt", home: "${dir}/w/home", env: [], bare: false }
+    let p = Paths { sumi: "${dir}/sumi", work: "${dir}/w", rt: "${dir}/w/rt", home: "${dir}/w/home", base: "${dir}/sb", env: [], bare: false }
     assert record(p, "${dir}/corpus", "${dir}/out") == 1u8
     let e: std.json.Value = read("${dir}/out/x__expected.json")
     assert e.get_view("unexpected") is .None
@@ -114,7 +114,7 @@ test "record: a setup failure that its expected record names exits 0" { provide 
     })?
     std.sys.write_text("${dir}/corpus/x.json", r#"[{"name": "x/unmarked", "setup": [["fail", {}]], "cmd": "ok", "params": {}}]"#)?
     std.sys.write_text("${dir}/expected/x__unmarked.json", r##"{"#why": "chosen", ".unexpected": ["setup step 0 (fail) failed with exit 1"]}"##)?
-    let p = Paths { sumi: "${dir}/sumi", work: "${dir}/w", rt: "${dir}/w/rt", home: "${dir}/w/home", env: [], bare: false }
+    let p = Paths { sumi: "${dir}/sumi", work: "${dir}/w", rt: "${dir}/w/rt", home: "${dir}/w/home", base: "${dir}/sb", env: [], bare: false }
     assert record(p, "${dir}/corpus", "${dir}/out") == 0u8
     std.sys.write_text("${dir}/expected/x__unmarked.json", r##"{"#why": "chosen", ".unexpected": ["something else"]}"##)?
     assert record(p, "${dir}/corpus", "${dir}/out2") == 1u8

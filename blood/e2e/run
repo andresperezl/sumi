@@ -14,7 +14,7 @@ tmp=${TMPDIR:-/var/tmp}
 mark=$(mktemp "$tmp/sumi-e2e-mark.XXXXXX")
 cd "$here/.."
 rc=0
-blood test e2e --tag "${E2E_TAG:-e2e}" --show-output "$@" || rc=$?
+blood test e2e sumi --tag "${E2E_TAG:-e2e}" --show-output "$@" || rc=$?
 
 "$here/sweep" "$mark" || true
 rm -f "$mark"

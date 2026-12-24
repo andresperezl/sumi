@@ -223,7 +223,7 @@ priv fn bi_json_parse_number(mut p: BiJsonParseState) -> Option<Slot> {
 }
 
 /// A JSON value: object, array, string, number, true, false or null.
-priv fn bi_json_parse_value(mut vm: Vm, mut p: BiJsonParseState) -> Option<Slot> {
+priv fn bi_json_parse_value(mut vm: Vm, mut p: BiJsonParseState) -> Option<Slot> needs { std.sys.Clock } {
     if !p.ok { return .None }
     bi_json_skip_ws(mut p)
     if p.pos >= p.units.len() {
@@ -271,7 +271,7 @@ priv fn bi_json_parse_value(mut vm: Vm, mut p: BiJsonParseState) -> Option<Slot>
 }
 
 /// A JSON object, defined straight into a heap object.
-priv fn bi_json_parse_object(mut vm: Vm, mut p: BiJsonParseState) -> Option<Slot> {
+priv fn bi_json_parse_object(mut vm: Vm, mut p: BiJsonParseState) -> Option<Slot> needs { std.sys.Clock } {
     if p.depth >= MAX_JSON_DEPTH {
         p.ok = false
         return .None
@@ -349,7 +349,7 @@ priv fn bi_json_parse_object(mut vm: Vm, mut p: BiJsonParseState) -> Option<Slot
 }
 
 /// A JSON array, appended straight into a heap array.
-priv fn bi_json_parse_array(mut vm: Vm, mut p: BiJsonParseState) -> Option<Slot> {
+priv fn bi_json_parse_array(mut vm: Vm, mut p: BiJsonParseState) -> Option<Slot> needs { std.sys.Clock } {
     if p.depth >= MAX_JSON_DEPTH {
         p.ok = false
         return .None
@@ -638,7 +638,7 @@ priv fn bi_json_ref_error(text: str) -> str {
 }
 
 /// Parses a whole document; raise selects whether an invalid document throws a SyntaxError.
-priv fn bi_json_parse_units_value(mut vm: Vm, move units: Vec<u16>, raise: bool) -> Option<Slot> {
+priv fn bi_json_parse_units_value(mut vm: Vm, move units: Vec<u16>, raise: bool) -> Option<Slot> needs { std.sys.Clock } {
     let st: BiJsonParseState = BiJsonParseState {
         units: units,
         pos: 0u64,
@@ -852,7 +852,7 @@ priv fn bi_json_a_escape_units(mut p: BiJsonAsciiState, move units: Vec<u16>) ->
 /// scan plus one range copy. A hit that is anything but a quote or a backslash (a malformed
 /// document, or a scan that answered past the text) falls back to the byte-at-a-time loop, so
 /// every error position and every escape decode stays exactly what the plain loop produces.
-priv fn bi_json_a_scan_string(mut vm: Vm, mut p: BiJsonAsciiState) -> Option<u32> {
+priv fn bi_json_a_scan_string(mut vm: Vm, mut p: BiJsonAsciiState) -> Option<u32> needs { std.sys.Clock } {
     p.pos = p.pos + 1u64
     let start: u64 = p.pos
     let len: u64 = p.bytes.len()
@@ -975,7 +975,7 @@ priv fn bi_json_a_scan_string(mut vm: Vm, mut p: BiJsonAsciiState) -> Option<u32
 /// word answers its id immediately — no hash, no byte compare and no interning. Keys longer than
 /// eight bytes, and keys with an escape, fall through to the passes described above.
 @overflow(wrap)
-priv fn bi_json_a_scan_key(mut vm: Vm, mut p: BiJsonAsciiState) -> Option<u32> {
+priv fn bi_json_a_scan_key(mut vm: Vm, mut p: BiJsonAsciiState) -> Option<u32> needs { std.sys.Clock } {
     p.pos = p.pos + 1u64
     let start: u64 = p.pos
     let blen: u64 = p.bytes.len()
@@ -1224,7 +1224,7 @@ priv fn bi_json_a_parse_number(mut p: BiJsonAsciiState) -> Option<Slot> {
 }
 
 /// A JSON value on the byte document.
-priv fn bi_json_a_parse_value(mut vm: Vm, mut p: BiJsonAsciiState) -> Option<Slot> {
+priv fn bi_json_a_parse_value(mut vm: Vm, mut p: BiJsonAsciiState) -> Option<Slot> needs { std.sys.Clock } {
     if !p.ok { return .None }
     if p.pos < p.bytes.len() && p.bytes.byte(p.pos) <= 0x20u8 { p.pos = perf_json_skip_ws(p.bytes.view_of(), p.pos, p.bytes.len()) }
     if p.pos >= p.bytes.len() {
@@ -1285,7 +1285,7 @@ priv fn bi_json_a_parse_value(mut vm: Vm, mut p: BiJsonAsciiState) -> Option<Slo
 }
 
 /// A JSON object on the byte document, defined straight into a heap object.
-priv fn bi_json_a_parse_object(mut vm: Vm, mut p: BiJsonAsciiState) -> Option<Slot> {
+priv fn bi_json_a_parse_object(mut vm: Vm, mut p: BiJsonAsciiState) -> Option<Slot> needs { std.sys.Clock } {
     if p.depth >= MAX_JSON_DEPTH {
         p.ok = false
         return .None
@@ -1375,7 +1375,7 @@ priv fn bi_json_a_parse_object(mut vm: Vm, mut p: BiJsonAsciiState) -> Option<Sl
 }
 
 /// A JSON array on the byte document, appended straight into a heap array.
-priv fn bi_json_a_parse_array(mut vm: Vm, mut p: BiJsonAsciiState) -> Option<Slot> {
+priv fn bi_json_a_parse_array(mut vm: Vm, mut p: BiJsonAsciiState) -> Option<Slot> needs { std.sys.Clock } {
     if p.depth >= MAX_JSON_DEPTH {
         p.ok = false
         return .None
@@ -1418,7 +1418,7 @@ priv fn bi_json_a_parse_array(mut vm: Vm, mut p: BiJsonAsciiState) -> Option<Slo
 }
 
 /// Parses a whole ASCII document; raise selects whether an invalid document throws a SyntaxError.
-priv fn bi_json_a_parse_document(mut vm: Vm, move bytes: std.bytes.Bytes, raise: bool) -> Option<Slot> {
+priv fn bi_json_a_parse_document(mut vm: Vm, move bytes: std.bytes.Bytes, raise: bool) -> Option<Slot> needs { std.sys.Clock } {
     let st: BiJsonAsciiState = BiJsonAsciiState {
         bytes: bytes,
         pos: 0u64,
@@ -1450,7 +1450,7 @@ priv fn bi_json_a_parse_document(mut vm: Vm, move bytes: std.bytes.Bytes, raise:
 ///
 /// ASCII text is parsed straight from its bytes: one copy out of the string table replaces the
 /// per-code-unit widening, and no code unit has to be inspected twice.
-priv fn bi_json_parse_id(mut vm: Vm, id: u32, raise: bool) -> Option<Slot> {
+priv fn bi_json_parse_id(mut vm: Vm, id: u32, raise: bool) -> Option<Slot> needs { std.sys.Clock } {
     if !vm.limits.has_max_objects && !vm.limits.has_max_strings && !vm.limits.has_max_heap_bytes && !vm.limits.has_timeout_ms && !vm.limits.has_slice_ms && str_is_ascii_fast(vm.strs, id) {
         let src: std.bytes.Bytes = std.bytes.Bytes.with_capacity(str_len_utf16(vm.strs, id))
         str_push_to_bytes(vm.strs, id, mut src)
@@ -1461,7 +1461,7 @@ priv fn bi_json_parse_id(mut vm: Vm, id: u32, raise: bool) -> Option<Slot> {
 }
 
 /// JSON.parse(text, reviver): the public parser, silent on invalid JSON.
-priv fn bi_json_parse_str(mut vm: Vm, text: str) -> Option<Slot> {
+priv fn bi_json_parse_str(mut vm: Vm, text: str) -> Option<Slot> needs { std.sys.Clock } {
     let d: [u8] = text
     if !vm.limits.has_max_objects && !vm.limits.has_max_strings && !vm.limits.has_max_heap_bytes && !vm.limits.has_timeout_ms && !vm.limits.has_slice_ms && std.bytes.is_ascii(d) {
         let src: std.bytes.Bytes = std.bytes.Bytes.with_capacity(text.len())

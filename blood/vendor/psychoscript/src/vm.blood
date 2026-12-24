@@ -223,6 +223,8 @@ priv struct Vm {
     /// its own compares its exit against this, so a global step, clock or heap limit still catches
     /// up instead of being reset by every short loop entered from a native.
     last_limit_steps: u64
+    /// Bytes copied since the limits were last looked at (`vm_alloc_tick`).
+    alloc_unchecked: u64
     start_ns: u64
     slice_start_ns: u64
     rng_state: u64
@@ -522,6 +524,7 @@ priv fn vm_new(limits: VmLimits, translate: TranslateCfg) -> Vm needs { std.sys.
         batch_calls: false
         steps: 0u64
         last_limit_steps: 0u64
+        alloc_unchecked: 0u64
         start_ns: 0u64
         slice_start_ns: 0u64
         rng_state: seed
@@ -1015,7 +1018,7 @@ priv fn vm_take_args(mut vm: Vm, argc: u64) -> Vec<Slot> {
 }
 
 /// Pops one array-or-arguments slot and copies its elements out as call arguments.
-priv fn vm_take_args_array(mut vm: Vm) -> Vec<Slot> needs { ps.Host, ps.OsAbi } {
+priv fn vm_take_args_array(mut vm: Vm) -> Vec<Slot> needs { ps.Host, ps.OsAbi, std.sys.Clock } {
     let out: Vec<Slot> = []
     let raw_arr: Slot = vm_pop(mut vm)
     let arr_set: u32 = lbl_set_of(vm, raw_arr)
@@ -3849,9 +3852,10 @@ priv fn vm_intern_key(mut vm: Vm, text: str) -> Option<u32> {
 }
 
 /// Allocates UTF-8 string `text` with `max_strings` and `max_heap_bytes` checks.
-priv fn vm_str_alloc_checked(mut vm: Vm, text: str) -> Option<u32> {
+priv fn vm_str_alloc_checked(mut vm: Vm, text: str) -> Option<u32> needs { std.sys.Clock } {
     if text.len() == 0u64 { return .Some(ATOM_EMPTY) }
     if !vm_check_str_limit(mut vm) { return .None }
+    if !vm_alloc_tick(mut vm, text.len()) { return .None }
     if vm.limits.has_max_heap_bytes {
         gc_meter_charge(mut vm.meter, STRING_BYTES + text.len())
     }
@@ -3859,10 +3863,11 @@ priv fn vm_str_alloc_checked(mut vm: Vm, text: str) -> Option<u32> {
 }
 
 /// Allocates UTF-16 string `units` with `max_strings` and `max_heap_bytes` checks.
-priv fn vm_str_utf16_checked(mut vm: Vm, move units: Vec<u16>) -> Option<u32> {
+priv fn vm_str_utf16_checked(mut vm: Vm, move units: Vec<u16>) -> Option<u32> needs { std.sys.Clock } {
     let n: u64 = units.len()
     if n == 0u64 { return .Some(ATOM_EMPTY) }
     if !vm_check_str_limit(mut vm) { return .None }
+    if !vm_alloc_tick(mut vm, n * 2u64) { return .None }
     if vm.limits.has_max_heap_bytes {
         gc_meter_charge(mut vm.meter, STRING_BYTES + n * 2u64)
     }
@@ -3871,7 +3876,7 @@ priv fn vm_str_utf16_checked(mut vm: Vm, move units: Vec<u16>) -> Option<u32> {
 
 /// Allocates single UTF-16 code unit `unit` with `max_strings` and `max_heap_bytes` checks.
 /// ASCII characters are interned once so repeated single-ASCII slices reuse one live atom.
-priv fn vm_char_str_checked(mut vm: Vm, unit: u16) -> Option<u32> {
+priv fn vm_char_str_checked(mut vm: Vm, unit: u16) -> Option<u32> needs { std.sys.Clock } {
     if unit < 128u16 {
         let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(1u64)
         b.push_byte(unit.to_u8())
@@ -3888,7 +3893,7 @@ priv fn vm_intern_u32_key(mut vm: Vm, idx: u32) -> Option<u32> {
 }
 
 /// Slices UTF-16 code units `[lo, hi)` of string `id` with `max_strings` and `max_heap_bytes` checks.
-priv fn vm_str_slice_checked(mut vm: Vm, id: u32, lo: u64, hi: u64) -> Option<u32> {
+priv fn vm_str_slice_checked(mut vm: Vm, id: u32, lo: u64, hi: u64) -> Option<u32> needs { std.sys.Clock } {
     let n: u64 = str_len_utf16(vm.strs, id)
     if lo >= hi || lo >= n { return .Some(ATOM_EMPTY) }
     let end: u64 = if hi > n { n } else { hi }
@@ -3899,15 +3904,26 @@ priv fn vm_str_slice_checked(mut vm: Vm, id: u32, lo: u64, hi: u64) -> Option<u3
         }
     }
     if !vm_check_str_limit(mut vm) { return .None }
+    if !vm_alloc_tick(mut vm, (end - lo) * 2u64) { return .None }
     if vm.limits.has_max_heap_bytes {
         gc_meter_charge(mut vm.meter, STRING_BYTES + (end - lo) * 2u64)
     }
     .Some(str_slice_utf16(mut vm.strs, id, lo, end))
 }
 
-/// A join this long has the limits looked at right after it (sumi fix: a run of 85 ms joins
-/// otherwise waited 4096 instructions, minutes, for its deadline or stop).
-priv const LARGE_JOIN_UNITS: u64 = 1_048_576u64
+/// Bytes built-ins may copy between two looks at the limits (sumi fix): a stop, the clock or the
+/// memory guard otherwise waited for the next batch of 4096 instructions, which with megabytes an
+/// instruction let gigabytes be copied past a stop.
+priv const ALLOC_CHECK_BYTES: u64 = 8_388_608u64
+
+/// Counts `bytes` a built-in or operator copies, and looks at the limits once
+/// `ALLOC_CHECK_BYTES` have been copied since the last look; `.false` once the run is stopped.
+@inline
+priv fn vm_alloc_tick(mut vm: Vm, bytes: u64) -> bool needs { std.sys.Clock } {
+    vm.alloc_unchecked += bytes
+    if vm.alloc_unchecked < ALLOC_CHECK_BYTES { return !vm.has_fatal }
+    vm_check_limits(mut vm, 0u64)
+}
 
 /// Whether `a` with an integer's digits appended fits `MAX_STRING_LEN`.
 priv fn vm_join_int_fits(vm: Vm, a: u32) -> bool { str_len_utf16(vm.strs, a) + 12u64 <= MAX_STRING_LEN }
@@ -3922,6 +3938,8 @@ priv fn vm_join_fuel(vm: Vm, fuel: u32, a: u32, joined: u32) -> u32 {
     let oi: u64 = joined.to_u64()
     let copied: u64 = if ai < vm.strs.grow_refs.len() && oi < vm.strs.grow_refs.len() && vm.strs.grow_refs[ai].buf_id != STR_NO_GROW
         && vm.strs.grow_refs[ai].buf_id != vm.strs.arena_id && vm.strs.grow_refs[ai].buf_id == vm.strs.grow_refs[oi].buf_id {
+        lj - str_len_utf16(vm.strs, a)
+    } else if str_wide_buf(vm.strs, joined) != STR_NO_GROW && str_wide_buf(vm.strs, a) == str_wide_buf(vm.strs, joined) {
         lj - str_len_utf16(vm.strs, a)
     } else { lj }
     let c: u64 = copied >> 12
@@ -3939,11 +3957,14 @@ priv fn vm_str_concat_checked(mut vm: Vm, a: u32, b: u32) -> Option<u32> needs {
     if la == 0u64 { return .Some(b) }
     if lb == 0u64 { return .Some(a) }
     if !vm_check_str_limit(mut vm) { return .None }
-    if vm.limits.has_max_heap_bytes {
-        gc_meter_charge(mut vm.meter, STRING_BYTES + la + lb)
+    // The meter's answer is acted on (sumi fix): left to the run loop, a template builder's garbage
+    // waited for the next 4,096 steps, far too late for megabytes a step.
+    if vm.limits.has_max_heap_bytes && gc_meter_charge(mut vm.meter, STRING_BYTES + la + lb) {
+        vm_gc_if_needed_holding(mut vm, val_str(a), val_str(b))
+        if vm.has_fatal { return .None }
     }
     let joined: u32 = str_concat(mut vm.strs, a, b)
-    if la + lb > LARGE_JOIN_UNITS && !vm_check_limits(mut vm, 0u64) { return .None }
+    if !vm_alloc_tick(mut vm, (la + lb) * 2u64) { return .None }
     .Some(joined)
 }
 
@@ -4078,6 +4099,7 @@ priv fn vm_check_limits(mut vm: Vm, step_cost: u64) -> bool needs { std.sys.Cloc
     // The watermark a nested loop's exit compares against: every check that sees the counter also
     // records how far the limits have been enforced, so a catch-up never re-checks the same steps.
     vm.last_limit_steps = vm.steps
+    vm.alloc_unchecked = 0u64
     if vm.limits.has_max_steps {
         if vm.steps > vm.limits.max_steps {
             vm.has_fatal = true

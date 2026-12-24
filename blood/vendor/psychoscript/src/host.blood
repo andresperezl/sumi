@@ -366,7 +366,7 @@ priv fn host_ns_call(mut vm: Vm, ns_obj_id: u32, args: Vec<Slot>) -> Option<Slot
 
 /// The member names of host namespace `ns_obj_id`, asked of the host's `ns_keys` callback (or the
 /// native bench tool tree). `.None` means the object is no host namespace, or the host refused.
-priv fn host_ns_keys(mut vm: Vm, ns_obj_id: u32) -> Option<Vec<str>> needs { ps.OsAbi } {
+priv fn host_ns_keys(mut vm: Vm, ns_obj_id: u32) -> Option<Vec<str>> needs { ps.OsAbi, std.sys.Clock } {
     let payload_opt: Option<u64> = host_ns_payload(vm, ns_obj_id)
     if payload_opt is .None { return .None }
     let payload: u64 = if payload_opt is .Some(x) { x } else { return .None }
@@ -640,7 +640,7 @@ priv fn host_defer_promise(mut vm: Vm, value: Slot, is_reject: bool) -> Slot {
 }
 
 /// A successful answer: the JSON value, wrapped in a Promise when the function is async.
-priv fn host_finish_value(mut vm: Vm, text: str, code: i64, is_async: bool) -> Slot {
+priv fn host_finish_value(mut vm: Vm, text: str, code: i64, is_async: bool) -> Slot needs { std.sys.Clock } {
     let parsed: Option<Slot> = if code == 0i64 { .Some(SLOT_UNDEF) } else { bi_json_parse_str(mut vm, text) }
     if parsed is .None {
         let bad: Slot = vm_make_error(mut vm, "TypeError", "Host function returned invalid JSON.")
@@ -738,7 +738,7 @@ priv fn host_bytes_has_lbl_marker(b: [u8]) -> bool {
     false
 }
 
-priv fn host_finish_out(mut vm: Vm, nbytes: u64, is_async: bool) -> Slot {
+priv fn host_finish_out(mut vm: Vm, nbytes: u64, is_async: bool) -> Slot needs { std.sys.Clock } {
     let slice: [u8] = vm.host_out.view_of()[0u64..nbytes]
     let maybe_lbl: bool = host_bytes_has_lbl_marker(slice)
     if !maybe_lbl {
@@ -1487,7 +1487,7 @@ priv fn host_make_failure(mut vm: Vm, kind: str, msg: str) -> Slot {
 }
 
 /// The message a resumed rejection carries: a JSON string's text, else the text as given.
-priv fn host_err_message(mut vm: Vm, val_json: str) -> str {
+priv fn host_err_message(mut vm: Vm, val_json: str) -> str needs { std.sys.Clock } {
     if val_json.len() == 0u64 { return "" }
     let parsed: Option<Slot> = bi_json_parse_str(mut vm, val_json)
     if parsed is .Some(v) {
@@ -1566,7 +1566,7 @@ priv fn host_ns_is_blood_obj(vm: Vm, oid: u32) -> bool {
 }
 
 /// Calls a native Blood-host function registered via `ps.Global.HostFn` through `ps.Host.call`.
-priv fn host_invoke_blood(mut vm: Vm, at: u64, args: Vec<Slot>) -> Slot needs { ps.Host } {
+priv fn host_invoke_blood(mut vm: Vm, at: u64, args: Vec<Slot>) -> Slot needs { ps.Host, std.sys.Clock } {
     let name: str = vm.host_fns[at].name.clone()
     let val_args: Vec<ps.Value> = []
     for i in 0..args.len() {
@@ -1736,7 +1736,7 @@ priv fn host_native_ns_keys(mut vm: Vm, full: str) -> Option<Vec<str>> {
 }
 
 /// The JSON array of strings a `ns_keys` callback answers with.
-priv fn host_parse_str_array(mut vm: Vm, text: str) -> Option<Vec<str>> {
+priv fn host_parse_str_array(mut vm: Vm, text: str) -> Option<Vec<str>> needs { std.sys.Clock } {
     let out: Vec<str> = Vec.new<str>()
     let parsed: Option<Slot> = bi_json_parse_str(mut vm, text)
     if parsed is .None { return .Some(out) }

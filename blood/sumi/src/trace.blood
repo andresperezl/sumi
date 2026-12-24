@@ -342,9 +342,9 @@ priv fn potrace_locate(binary: str) -> Result<Potrace, SumiError> needs { std.sy
     if !binary.starts_with("/") { return .Err(potrace_missing(binary, "${binary} is not an absolute path")) }
     let st: std.sys.Stat = std.sys.Fs.stat(binary) catch { std.sys.IoError { kind, .. } => return .Err(potrace_missing(binary, "${binary}: ${io_kind_text(kind)}")) }
     if !(st.kind is std.sys.FileKind.File) || (st.mode & 0o111u16) == 0u16 { return .Err(potrace_missing(binary, "${binary} is not an executable file")) }
-    let out: str = match run_helper(binary, ["--version"], ["LC_ALL=C"], 1000, 4096) {
+    let out: str = match run_helper(binary, ["--version"], ["LC_ALL=C"], 10000, 4096) {
         .Done { stdout, .. } => stdout,
-        .TimedOut => return .Err(potrace_missing(binary, "${binary} --version did not answer within 1 s")),
+        .TimedOut => return .Err(potrace_missing(binary, "${binary} --version did not answer within 10 s")),
         .Stopped { reason } => return .Err(e_stopped(reason)),
         .NotRun { why } => return .Err(potrace_missing(binary, "${binary}: ${why}")),
     }

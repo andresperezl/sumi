@@ -135,6 +135,8 @@ priv fn make_seed(env: BackendEnv, p: MemoryPolicy, mut g: GuardState, bridge_di
         sock: "${l.root}/gimp-seed.sock", log: "${l.root}/gimp-seed.log", startup_timeout_ms: env.startup_timeout_ms,
         host_tmp: "${l.root}/gimp-seed-tmp", data_home: l.host_data_home()?, scoped: p.scoped(), session_limit: p.session_limit,
     })
+    // The seed's socket is its own: its alias link goes when the seed host does.
+    release_socket_alias("${l.root}/gimp-seed.sock")
     let h: Host = match launched {
         .Ok(h) => h,
         .Err(e) => {

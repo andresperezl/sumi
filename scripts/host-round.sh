@@ -9,6 +9,8 @@ export SUMI_RUNTIME_DIR="$dir/rt"
 # What the programs write (preferences, recent files, caches) stays in the scratch directory.
 export XDG_CONFIG_HOME="$dir/xdg/config" XDG_DATA_HOME="$dir/xdg/data" XDG_CACHE_HOME="$dir/xdg/cache" XDG_STATE_HOME="$dir/xdg/state"
 python3 scripts/privhome.py
+# These sessions and the user's do not count each other's memory.
+mkdir -m 700 -p "$dir/session-base" && export SUMI_SESSION_BASE="$dir/session-base"
 trap '"$sumi" session.stop_all >/dev/null 2>&1 || true' EXIT
 
 echo "== GIMP"

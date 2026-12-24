@@ -1,5 +1,33 @@
 namespace e2e
 
+// Agents may start sumi with next to no environment: no locale, the C locale, or one this machine does not have.
+
+/// An empty value counts as unset, for the programs and for sumi.
+@tag("e2e")
+test "both_backends_open_and_keep_names_whatever_the_locale" { provide { std.sys.Host } {
+    let none: Vec<str> = ["LC_ALL=", "LC_CTYPE=", "LANG="]
+    let c: Vec<str> = ["LC_ALL=C", "LC_CTYPE=", "LANG="]
+    let absent: Vec<str> = ["LC_ALL=", "LC_CTYPE=", "LANG=xx_XX.UTF-8"]
+    for l in [("none", none), ("c", c), ("absent", absent)] {
+        let env: Env = Env.new()?
+        defer env.cleanup()
+        for x in l.1 { env.extra_env.push(x.clone()) }
+        let o: Out = env.cmd("i", "session.new", "{\"backend\":\"inkscape\",\"width\":64,\"height\":64}")?
+        check(o.ok() && o.ms < 20000, "${l.0}: inkscape opened: exit ${o.code} after ${o.ms} ms ${o.stdout}")
+        let all = env.ok("i", "inkscape.action.list", "{\"allowed_only\": false}")?.encode()
+        check(all.contains("object-rotate-90-ccw") && all.contains("window-query-geometry"), "${l.0}: the action list is whole")
+        env.script_ok("i", "svg.el('rect',{id:'é',x:1,y:1,width:5,height:5}); return 1", "")?
+        check(env.ok("i", "doc.inspect", "{}")?.encode().contains("é"), "${l.0}: inkscape keeps é")
+        env.ok("i", "doc.export", "{\"path\": ${q(env.path("é-i.png"))}}")?
+        let g: Out = env.cmd("g", "session.new", "{\"backend\":\"gimp\",\"width\":64,\"height\":64}")?
+        check(g.ok() && g.ms < 40000, "${l.0}: gimp opened: exit ${g.code} after ${g.ms} ms ${g.stdout}")
+        env.script_ok("g", "gimp.layer.new({name:'é', width:8, height:8}); return 1", "")?
+        check(env.ok("g", "doc.inspect", "{}")?.encode().contains("é"), "${l.0}: gimp keeps é")
+        env.ok("g", "doc.export", "{\"path\": ${q(env.path("é-g.png"))}}")?
+        check(exists(env.path("é-i.png")) && exists(env.path("é-g.png")), "${l.0}: both exports are there")
+    }
+} }
+
 /// A daemon that dies comes back on the next command, so the same one has to be there at the end.
 @tag("e2e")
 test "saves_and_exports_to_non_ascii_names_keep_the_daemon" { provide { std.sys.Host } {

@@ -12,6 +12,7 @@
 #   (`.result.out[1].result.structuredContent.document`) to 0.5.0's values, and `#why` naming the DIFFERENCES.md
 #   section. compare reads it from `expected/` beside the first record's directory (`A_DIR/../expected`;
 #   scripts/conform-pair.sh links it there) and puts those values into 0.4.1's record, so the field is still
-#   compared and a regression in it is caught. A path 0.4.1's record does not have is reported as a difference.
+#   compared and a regression in it is caught. A path 0.4.1's record does not have is reported as a difference;
+#   `+PATH` adds a member it lacks.
 #   Pin only what 0.5.0 changed on purpose, never what depends on the machine (fonts, byte counts, host versions).
 # Whole-field ignores are never used for a chosen difference.

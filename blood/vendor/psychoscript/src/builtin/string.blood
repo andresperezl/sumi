@@ -69,7 +69,7 @@ priv fn bi_str_unit_at(tbl: StrTable, id: u32, idx: u64) -> u16 {
 }
 
 /// A fresh string id for `units`, the empty string for no units.
-priv fn bi_str_from_units(mut vm: Vm, move units: Vec<u16>) -> u32 {
+priv fn bi_str_from_units(mut vm: Vm, move units: Vec<u16>) -> u32 needs { std.sys.Clock } {
     if units.len() == 0u64 { return ATOM_EMPTY }
     match vm_str_utf16_checked(mut vm, move units) {
         .Some(id) => id,
@@ -87,14 +87,26 @@ priv fn bi_str_from_units(mut vm: Vm, move units: Vec<u16>) -> u32 {
 /// `meter.spent` (never reset by `vm_check_heap_limit`, which is what normally drains it after a
 /// collection) until `vm_gc_if_needed` sees it over the threshold and runs a full collection while
 /// one built string is assembled. So the meter is only touched for a VM that opted in.
-priv fn bi_str_charge(mut vm: Vm, bytes: u64) -> bool {
+priv fn bi_str_charge(mut vm: Vm, bytes: u64) -> bool needs { std.sys.Clock } { bi_str_charge_holding(mut vm, bytes, []) }
+
+/// `bi_str_charge` with the strings in `held` on the stack while the meter's turn collects (sumi fix):
+/// a receiver or argument converted to text is held by nothing else. The bytes also count toward
+/// `vm_alloc_tick`, so a stop reaches a loop of large copies.
+priv fn bi_str_charge_holding(mut vm: Vm, bytes: u64, held: Vec<u32>) -> bool needs { std.sys.Clock } {
+    if !vm_alloc_tick(mut vm, bytes) { return false }
     if !vm.limits.has_max_heap_bytes { return true }
     if bytes > vm.limits.max_heap_bytes {
         vm_set_heap_fatal(mut vm)
         return false
     }
     if !gc_meter_charge(mut vm.meter, bytes) { return true }
-    vm_check_heap_limit(mut vm)
+    let n: u64 = vm.stack.len()
+    for id in held {
+        if id.to_u64() < vm.strs.entries.len() { vm.stack.push(val_str(id)) }
+    }
+    vm_gc_if_needed(mut vm)
+    vm.stack.truncate(n)
+    !vm.has_fatal
 }
 
 /// Whether the accumulator `units` already passed `MAX_STRING_LEN`; `.true` with a RangeError.
@@ -621,7 +633,7 @@ priv fn bi_str_m_concat(mut vm: Vm, this_val: Slot, args: Vec<Slot>) -> Slot nee
         let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(total)
         for i: u64 in 0..ids.len() { str_push_to_bytes(vm.strs, ids[i], mut out) }
         if !vm_check_str_limit(mut vm) { return SLOT_UNDEF }
-        if !bi_str_charge(mut vm, total) { return SLOT_UNDEF }
+        if !bi_str_charge_holding(mut vm, total, ids) { return SLOT_UNDEF }
         return val_str(str_alloc_from_ascii_bytes(mut vm.strs, out.view_of()))
     }
     let out: Vec<u16> = Vec.with_capacity<u16>(total)
@@ -629,7 +641,7 @@ priv fn bi_str_m_concat(mut vm: Vm, this_val: Slot, args: Vec<Slot>) -> Slot nee
         bi_str_units_append(vm.strs, ids[i], mut out)
         if bi_str_too_long(mut vm, out) { return SLOT_UNDEF }
     }
-    if !bi_str_charge(mut vm, out.len() * 2u64) { return SLOT_UNDEF }
+    if !bi_str_charge_holding(mut vm, out.len() * 2u64, ids) { return SLOT_UNDEF }
     val_str(bi_str_from_units(mut vm, out))
 }
 
@@ -696,6 +708,7 @@ priv fn bi_str_m_substr(mut vm: Vm, this_val: Slot, args: Vec<Slot>) -> Slot nee
     }
     if count == 0u64 { return val_str(ATOM_EMPTY) }
     if start == 0u64 && count == n { return val_str(this_id) }
+    if !vm_alloc_tick(mut vm, count * 2u64) { return SLOT_UNDEF }
     val_str(str_slice_utf16(mut vm.strs, this_id, start, start + count))
 }
 
@@ -772,7 +785,7 @@ priv fn bi_str_m_ends_with(mut vm: Vm, this_val: Slot, args: Vec<Slot>) -> Slot 
 }
 
 /// The text of id with the JavaScript whitespace cut from the selected ends.
-priv fn bi_str_trim_id(mut vm: Vm, id: u32, left: bool, right: bool) -> u32 {
+priv fn bi_str_trim_id(mut vm: Vm, id: u32, left: bool, right: bool) -> u32 needs { std.sys.Clock } {
     let n: u64 = str_len_utf16(vm.strs, id)
     let start: u64 = 0u64
     let end: u64 = n
@@ -804,7 +817,7 @@ priv fn bi_str_trim_id(mut vm: Vm, id: u32, left: bool, right: bool) -> u32 {
 }
 
 /// The simple case mapping of id (ASCII fast, UnicodeData.txt per scalar above it).
-priv fn bi_str_case_id(mut vm: Vm, id: u32, upper: bool) -> u32 {
+priv fn bi_str_case_id(mut vm: Vm, id: u32, upper: bool) -> u32 needs { std.sys.Clock } {
     let n: u64 = str_len_utf16(vm.strs, id)
     if n == 0u64 { return ATOM_EMPTY }
     let units: Vec<u16> = str_to_utf16(vm.strs, id)
@@ -1060,7 +1073,7 @@ priv fn bi_str_units_has_lone(units: Vec<u16>) -> bool {
 }
 
 /// A canonical property-key id for units: interned when well formed, allocated when not.
-priv fn bi_str_intern_units(mut vm: Vm, move units: Vec<u16>) -> u32 {
+priv fn bi_str_intern_units(mut vm: Vm, move units: Vec<u16>) -> u32 needs { std.sys.Clock } {
     if units.len() == 0u64 { return ATOM_EMPTY }
     if bi_str_units_has_lone(units) {
         return match vm_str_utf16_checked(mut vm, move units) { .Some(id) => id, .None => ATOM_EMPTY }
@@ -1136,7 +1149,7 @@ priv fn bi_str_utf8_u16_len(d: [u8]) -> u64 {
     units
 }
 
-priv fn bi_str_push_slice(mut vm: Vm, arr: u32, hay_d: [u8], lo: u64, hi: u64) -> bool {
+priv fn bi_str_push_slice(mut vm: Vm, arr: u32, hay_d: [u8], lo: u64, hi: u64) -> bool needs { std.sys.Clock } {
     let end: u64 = if hi > hay_d.len() { hay_d.len() } else { hi }
     let sid: u32 = if lo >= end {
         ATOM_EMPTY
@@ -1151,7 +1164,7 @@ priv fn bi_str_push_slice(mut vm: Vm, arr: u32, hay_d: [u8], lo: u64, hi: u64) -
     true
 }
 
-priv fn bi_str_replace_finish(mut vm: Vm, mut buf: std.bytes.Bytes, hay_s: str, from: u64, all_ascii: bool, max_bytes: u64) -> Option<u32> {
+priv fn bi_str_replace_finish(mut vm: Vm, mut buf: std.bytes.Bytes, hay_s: str, from: u64, all_ascii: bool, max_bytes: u64) -> Option<u32> needs { std.sys.Clock } {
     let tail: u64 = if hay_s.len() > from { hay_s.len() - from } else { 0u64 }
     if tail > max_bytes - buf.len() {
         vm_throw_range(mut vm, "Invalid string length")
@@ -1377,7 +1390,7 @@ priv fn bi_str_m_split(mut vm: Vm, this_val: Slot, args: Vec<Slot>) -> Slot need
     }
     vm.stack.push(val_obj(arr))
     if bi_str_is_regexp(vm, sep) {
-        if !bi_str_charge(mut vm, str_len_utf16(vm.strs, this_id) * 2u64) {
+        if !bi_str_charge_holding(mut vm, str_len_utf16(vm.strs, this_id) * 2u64, [this_id]) {
             vm.stack.truncate(root_mark)
             return SLOT_UNDEF
         }
@@ -1390,7 +1403,7 @@ priv fn bi_str_m_split(mut vm: Vm, this_val: Slot, args: Vec<Slot>) -> Slot need
     let sep_opt: Option<u32> = bi_str_to_string_rooted(mut vm, sep)
     let sid: u32 = match sep_opt { .Some(v) => v, .None => { vm.stack.truncate(root_mark); return SLOT_UNDEF } }
     vm.stack.push(val_str(sid))
-    if !bi_str_charge(mut vm, str_len_utf16(vm.strs, this_id) * 2u64) {
+    if !bi_str_charge_holding(mut vm, str_len_utf16(vm.strs, this_id) * 2u64, [this_id]) {
         vm.stack.truncate(root_mark)
         return SLOT_UNDEF
     }
@@ -1423,7 +1436,7 @@ priv fn bi_str_replace_string(mut vm: Vm, hay: u32, search: u32, repl: Slot, is_
             if bi_str_too_long(mut vm, out) { return .None }
             i = i + 1u64
         }
-        if !bi_str_charge(mut vm, out.len() * 2u64) { return .None }
+        if !bi_str_charge_holding(mut vm, out.len() * 2u64, [hay, search, repl_id]) { return .None }
         return .Some(bi_str_from_units(mut vm, out))
     }
     let p: u64 = 0u64
@@ -1440,7 +1453,7 @@ priv fn bi_str_replace_string(mut vm: Vm, hay: u32, search: u32, repl: Slot, is_
         if !all { break }
     }
     bi_str_units_append_range(vm.strs, hay, p, n, mut out)
-    if !bi_str_charge(mut vm, out.len() * 2u64) { return .None }
+    if !bi_str_charge_holding(mut vm, out.len() * 2u64, [hay, search, repl_id]) { return .None }
     .Some(bi_str_from_units(mut vm, out))
 }
 
@@ -1479,7 +1492,7 @@ priv fn bi_str_replace_regex_inner(mut vm: Vm, hay: u32, re_id: u32, repl: Slot,
         if ok is .None { return .None }
         bi_str_units_append_range(vm.strs, hay, mstart + mlen, n, mut out)
         if bi_str_too_long(mut vm, out) { return .None }
-        if !bi_str_charge(mut vm, out.len() * 2u64) { return .None }
+        if !bi_str_charge_holding(mut vm, out.len() * 2u64, [hay, repl_id]) { return .None }
         return .Some(bi_str_from_units(mut vm, out))
     }
     bi_re_set_last(mut vm, val_obj(re_id), 0.0f64)
@@ -1604,7 +1617,7 @@ priv fn bi_str_replace_regex_inner(mut vm: Vm, hay: u32, re_id: u32, repl: Slot,
         if scan > n { going = false }
     }
     bi_str_units_append_range(vm.strs, hay, last, n, mut out)
-    if !bi_str_charge(mut vm, out.len() * 2u64) { return .None }
+    if !bi_str_charge_holding(mut vm, out.len() * 2u64, [hay, repl_id]) { return .None }
     let out_id: u32 = bi_str_from_units(mut vm, out)
     if vm.has_fatal { return .None }
     .Some(out_id)
@@ -1905,13 +1918,13 @@ priv fn bi_str_m_repeat(mut vm: Vm, this_val: Slot, args: Vec<Slot>) -> Slot nee
         return SLOT_UNDEF
     }
     let out: Vec<u16> = match made { .Some(v) => v, .None => return SLOT_UNDEF }
-    if !bi_str_charge(mut vm, out.len() * 2u64) { return SLOT_UNDEF }
+    if !bi_str_charge_holding(mut vm, out.len() * 2u64, [this_id]) { return SLOT_UNDEF }
     val_str(bi_str_from_units(mut vm, out))
 }
 
 /// The text of id padded to target code units with fill, at the start or the end; `.None` past
 /// `MAX_STRING_LEN`.
-priv fn bi_str_pad_id(mut vm: Vm, id: u32, target: u64, fill: u32, at_start: bool) -> Option<u32> {
+priv fn bi_str_pad_id(mut vm: Vm, id: u32, target: u64, fill: u32, at_start: bool) -> Option<u32> needs { std.sys.Clock } {
     let n: u64 = str_len_utf16(vm.strs, id)
     if target <= n { return .Some(id) }
     let fill_len: u64 = str_len_utf16(vm.strs, fill)
@@ -1956,7 +1969,7 @@ priv fn bi_str_m_pad(mut vm: Vm, this_val: Slot, args: Vec<Slot>, at_start: bool
     } else {
         str_intern(mut vm.strs, " ")
     }
-    if !bi_str_charge(mut vm, target * 2u64) { return SLOT_UNDEF }
+    if !bi_str_charge_holding(mut vm, target * 2u64, [this_id, fill]) { return SLOT_UNDEF }
     let padded: Option<u32> = bi_str_pad_id(mut vm, this_id, target, fill, at_start)
     if padded is .None {
         vm_throw_range(mut vm, "Invalid string length")
@@ -1974,6 +1987,7 @@ priv fn bi_str_m_is_well_formed(mut vm: Vm, this_val: Slot) -> Slot needs { ps.H
 /// String.prototype.toWellFormed.
 priv fn bi_str_m_to_well_formed(mut vm: Vm, this_val: Slot) -> Slot needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
     let this_id: u32 = match bi_str_this_id(mut vm, this_val, "toWellFormed") { .Some(v) => v, .None => return SLOT_UNDEF }
+    if !vm_alloc_tick(mut vm, str_len_utf16(vm.strs, this_id) * 2u64) { return SLOT_UNDEF }
     val_str(str_to_well_formed(mut vm.strs, this_id))
 }
 

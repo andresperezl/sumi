@@ -152,6 +152,8 @@ pub fn Out.cause_code(o: Out) -> str fails { Stop } { str_at(o.err()?, "details/
 pub struct Env {
     pub rt: str
     pub work: str
+    /// SUMI_SESSION_BASE, outside `rt` to keep it short: socket addresses go under it.
+    pub base: str
     pub extra_env: Vec<str>
     pub small: Option<str> = .None
     pub disk_pid: Option<u64> = .None
@@ -176,7 +178,7 @@ priv fn fresh_dir(base: str, prefix: str) -> str needs { std.sys.Fs, std.sys.Clo
 /// run. Only dirs of test processes that are gone are touched.
 priv fn sweep_dead(base: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     for n in list_names(base) {
-        let skip: u64 = if n.starts_with("sumi-e2e-rt-") { 12 } else if n.starts_with("sumi-e2e-w-") { 11 } else { continue }
+        let skip: u64 = if n.starts_with("sumi-e2e-rt-") { 12 } else if n.starts_with("sumi-e2e-w-") { 11 } else if n.starts_with("sb-") { 3 } else { continue }
         let i: u64 = skip
         while i < n.len() && n.byte(i) != 45u8 { i += 1 }
         let pid: str = "${n[skip..i]}"
@@ -193,8 +195,12 @@ pub fn Env.new() -> Env needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.
     sweep_dead(base)
     let rt: str = fresh_dir(base, "sumi-e2e-rt-")?
     let work: str = fresh_dir(base, "sumi-e2e-w-")?
-    Env { rt, work, extra_env: [] }
+    let own: str = fresh_dir(base, "sb-")?
+    Env { rt, work, base: own, extra_env: [] }
 }
+
+/// The test's own SUMI_SESSION_BASE: its sessions and the user's do not count each other's memory.
+pub fn Env.session_base(e: Env) -> str { e.base.clone() }
 
 pub fn Env.with_env(move e: Env, k: str, v: str) -> Env {
     e.extra_env.push("${k}=${v}")
@@ -316,7 +322,7 @@ pub fn Env.command(e: Env, extra: Vec<str>) -> (Vec<str>, Vec<str>) needs { std.
         .None => e.inside() ?? [],
     }
     argv.push(sumi_bin())
-    let vars: Vec<str> = ["SUMI_RUNTIME_DIR=${e.rt}"]
+    let vars: Vec<str> = ["SUMI_RUNTIME_DIR=${e.rt}", "SUMI_SESSION_BASE=${e.session_base()}"]
     for d in XDG_DIRS { vars.push("${d.0}=${xdg(d.0)}") }
     for x in e.extra_env { vars.push(x.clone()) }
     for x in extra { vars.push(x.clone()) }
@@ -416,6 +422,7 @@ pub fn Env.cleanup(e: Env) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std
     if e.disk_pid is .Some(pid) { let _k: Result<std.sys.BytesOutput, Stop> = try run("/usr/bin/kill", ["-KILL", "${pid}"], "/", .None, 10) }
     if e.small is .Some(slice) { let _s: Result<std.sys.BytesOutput, Stop> = try run("systemctl", ["--user", "stop", slice.clone()], "/", .None, 30) }
     std.sys.Fs.remove_tree(e.rt) catch { std.sys.IoError { .. } => () }
+    std.sys.Fs.remove_tree(e.base) catch { std.sys.IoError { .. } => () }
     std.sys.Fs.remove_tree(e.work) catch { std.sys.IoError { .. } => () }
 }
 

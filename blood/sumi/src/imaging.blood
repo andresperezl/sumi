@@ -63,7 +63,7 @@ pub fn save_png_in_round(move img: image.Image, path: str) -> Result<(), SumiErr
         .Ok(b) => b,
         .Err(e) => return .Err(if e.code == "STOPPED" { e } else { e_io("${path}: cannot encode PNG") }),
     }
-    let fd: std.os.Fd = std.sys.Fs.open(path, std.sys.OpenHow.Truncate) catch { std.sys.IoError { kind, path: p } => return .Err(e_io("${p}: ${io_kind_text(kind)}")) }
+    let fd: std.os.Fd = open_plain(path) catch { std.sys.IoError { kind, path: p } => return .Err(e_io("${p}: ${io_kind_text(kind)}")) }
     let at: u64 = 0
     while at < bytes.len() {
         if heard_stop() is .Err(e) {
@@ -94,7 +94,7 @@ priv const WRITE_PIECE: u64 = 4_194_304
 
 pub fn save_png(img: image.Image, path: str) -> Result<(), SumiError> needs { std.sys.Fs } {
     let bytes: Vec<u8> = image.png_encode(img) catch { _ => return .Err(e_io("${path}: cannot encode PNG")) }
-    std.sys.Fs.write(path, bytes) catch { std.sys.IoError { kind, path: p } => return .Err(e_io("${p}: ${io_kind_text(kind)}")) }
+    write_plain(path, bytes) catch { std.sys.IoError { kind, path: p } => return .Err(e_io("${p}: ${io_kind_text(kind)}")) }
     .Ok(())
 }
 

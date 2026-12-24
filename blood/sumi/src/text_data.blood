@@ -39,6 +39,9 @@ exact parameters and results; this guide gives the model and the traps.
   (backend from the file extension, or `backend`) and **replace** the document, clearing snapshots and undo.
 - State lives under `$SUMI_RUNTIME_DIR` (default `~/.sumi`). Set a short directory if socket paths get too long. On a
   memory-backed directory (tmpfs) the checkpoints count as memory in use.
+- `SUMI_SESSION_BASE` (default `$XDG_RUNTIME_DIR`) is where sumi sessions on one machine register to share memory and
+  short socket links; sessions with different bases don't see each other. Give a set of sessions a private one (mode
+  0700) to keep it apart.
 - After 10 idle minutes (`SUMI_IDLE_TIMEOUT_SECS`) the session parks: checkpoint written, processes gone.
   The next command wakes it and restores the document, its dirty state and its named snapshots; **the undo history is not
   restored**. `session.info` then carries `recovery`.
@@ -110,10 +113,11 @@ sumi --session guide-g script round.js --root . --params '{"n":2}' --json '{"pos
   image file as a `data:` URI. Imports must start with `./` or `../`, also for files in `module_paths`
   (`import {leaf} from "./plants.js"`): they resolve against the importing file, then `root`, then `module_paths`.
 - The engine's own limits answer `SCRIPT_ERROR` with a `RangeError`, not `RESOURCE_LIMIT`: arrays and typed
-  arrays hold at most 33554432 items, a string about 16 million characters (`+`, `+=`, `concat` and `join` past that throw), 10000 promises pending at once. Build long text in an array and `join` it, and
+  arrays hold at most a sixteenth of the heap in items (33554432 at 512 MiB, never fewer), a string about 16 million characters (`+`, `+=`, `concat` and `join` past that throw), 10000 promises pending at once. Build long text in an array and `join` it, and
   process big data in pieces. `Function`/`eval` of strings are not available, and built-in globals (`JSON`, `Math`, …)
   cannot be reassigned. A named import the module does not export is `undefined`, not an error. `max_heap_mb` bounds
-  what the script holds; what it drops is collected during the run.
+  what the script holds; what it drops is collected during the run. Without it the heap is an eighth of the memory
+  free when the round starts, at least 512 MiB (`script_heap_bytes` in `session.info` and `sumi doctor`).
 - **Rollback:** a throw, a timeout (`timeout_ms`, default 60000) or a failed command the script does not catch
   restores the document and every file the run wrote with `fs`, `doc.export` or
   `session.save` (`details.rolled_back: true`, `details.files_restored`); previews stay. A command
@@ -288,7 +292,7 @@ sumi image.stats --path guide-out.png
 - When a step would use that up, sumi stops the one command that is growing, not the machine: the error names the command,
   the document, what it used and what was left, and the document comes back from its checkpoint. Other sessions carry on.
 - Disk: GIMP keeps what does not fit in memory in a swap file, as it always does, and closing the session gives it back. With
-  less than 1 GiB free sumi starts no round, export or `fs.write` there (`details.reason: "disk"`); previews, `snapshot.undo` and
+  less than a sixteenth of the disk free (at most 1 GiB) sumi starts no round, export or `fs.write` there (`details.reason: "disk"`); previews, `snapshot.undo` and
   `session.save` still work. A disk that fills up during a step fails that step, and the document comes back.
 - On a huge image a timeout is the likelier end than a memory error: GIMP moves what does not fit to its swap file, so heavy
   work gets slow and meets `timeout_ms` first. The TIMEOUT error says what was kept (`recovered_round`, `lost_rounds`); raise
@@ -304,7 +308,7 @@ sumi image.stats --path guide-out.png
 - To use less: work on a smaller layer or in a smaller area, put many strokes in one round, `session.save` and reopen to drop
   the history, close sessions you are done with.
 - Settings, read when a session starts: `SUMI_MEMORY_RESERVE=2G|off` (what to keep free), `SUMI_MEMORY=6G` (limit for
-  one session, default none), `SUMI_DISK_RESERVE=200M|off` (the 1 GiB of disk above), `SUMI_UNDO_LIMIT=4G|off` (default:
+  one session, default none), `SUMI_DISK_RESERVE=200M|off` (the disk to keep free, above), `SUMI_UNDO_LIMIT=4G|off` (default:
   half of the memory for GIMP, an eighth for Inkscape), `SUMI_UNDO_DEPTH=20`, `SUMI_SCRATCH_DIR=/big/disk` (GIMP's swap
   and temporary files; on disk by default, never in a RAM-backed `/tmp` if there is a disk to use).
 

@@ -182,8 +182,17 @@ blood build sumi.main -o ../target/sumi                             # the sumi b
 blood test sumi                                                     # unit tests
 SUMI_BIN=$PWD/../target/sumi e2e/run                                # end-to-end tests; need GIMP, Inkscape, potrace and ImageMagick
 SUMI_BIN=$PWD/../target/sumi ../scripts/check-docs.sh               # every example in the skill and guide
-blood build conform.main -o ../target/conform                       # the corpus tool, then the corpus against 0.4.1:
-../scripts/conform-pair.sh ../target/sumi ../target/conform         # both recorded here and compared
+```
+
+CI runs the build, the unit tests and the end-to-end tests. After changing the engine or its patches, also run these by
+hand:
+
+```sh
+blood build sumi.main --release -o ../target/sumi
+blood build conform.main --release -o ../target/conform
+../scripts/conform-pair.sh ../target/sumi ../target/conform         # answers against 0.4.1's and Node's
+python3 -I ../scripts/gen-rooting-corpus.py --check                 # the generated cases match their entries
+../scripts/rooting-stress.sh ../target/sumi ../target/conform       # the generated cases, collecting at every allocation
 ```
 
 The guide and the error list are `blood/sumi/texts/`; after editing them run `python3 blood/sumi/gen_texts.py`. Every

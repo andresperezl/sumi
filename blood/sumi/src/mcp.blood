@@ -637,8 +637,6 @@ pub fn run_mcp_stdio(reg: Registry, args: McpArgs) -> Result<(), SumiError> need
     mcp_serve(McpFixed { args: args.clone(), reg: reg.clone(), client: "mcp-${current_pid()}-${now_ms()}", ce: ClientEnv.read_with_starter() })
 }
 
-/// Calls at once, beside the card's own worker (`scope` below holds both).
-priv const CALL_WORKERS: u64 = 8
 
 priv fn mcp_serve(f: McpFixed) -> Result<(), SumiError> needs { std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, std.sys.Unix } {
     let sh = McpShared {
@@ -650,9 +648,11 @@ priv fn mcp_serve(f: McpFixed) -> Result<(), SumiError> needs { std.tasks.Tasks,
     let calls: std.sync.Channel<McpJob> = std.sync.Channel.new(0)
     let card_calls: std.sync.Channel<McpJob> = std.sync.Channel.new(0)
     let outcome: Result<(), SumiError> = .Ok(())
-    scope(max_concurrency = 9) {
+    // Calls at once (`mcp_workers`), beside the card's own worker.
+    let n: u64 = mcp_workers(cores())
+    scope(max_concurrency = 65) {
         let workers: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
-        for _ in 0..CALL_WORKERS { workers.push_linear(fork { mcp_work(f, sh, calls) }) }
+        for _ in 0..n { workers.push_linear(fork { mcp_work(f, sh, calls) }) }
         // A card's poll never waits behind rounds.
         workers.push_linear(fork { mcp_work(f, sh, card_calls) })
         outcome = read_requests(f, sh, calls, card_calls)

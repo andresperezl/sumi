@@ -1,0 +1,491 @@
+--- a/src/builtin/regexp.blood
++++ b/src/builtin/regexp.blood
+@@ -1267,6 +1267,7 @@ priv fn bi_re_test_at(mut vm: Vm, re_obj_id: u32, hay_id: u32, start_u16: u64) -
+         let empty: [u8; 0] = []
+         bi_re_test_bytes(m, flags, empty, true, start_u16)?
+     } else {
++        str_settle(mut vm.strs, hay_id)
+         let g: u32 = str_grow_buf(vm.strs, hay_id)
+         if g == STR_NO_GROW {
+             let is_ascii: bool = vm.strs.entries[hay_id].is_ascii
+@@ -1303,6 +1304,7 @@ priv fn bi_re_match_at(mut vm: Vm, re_obj_id: u32, hay_id: u32, start_u16: u64)
+         let empty: [u8; 0] = []
+         bi_re_run_bytes(m, flags, empty, true, start_u16, want_indices)?
+     } else {
++        str_settle(mut vm.strs, hay_id)
+         let g: u32 = str_grow_buf(vm.strs, hay_id)
+         if g == STR_NO_GROW {
+             let is_ascii: bool = vm.strs.entries[hay_id].is_ascii
+--- a/src/snapshot/encode.blood
++++ b/src/snapshot/encode.blood
+@@ -400,7 +400,7 @@ priv fn snap_w_user_strs(mut b: std.bytes.Bytes, vm: Vm) {
+             snap_w_escaped(mut b, str_get_utf8(vm.strs, i.to_u32()))
+         } else if vm.strs.entries[i].alive {
+             b.push_str(",\"u16\":")
+-            snap_w_u16s(mut b, vm.strs.entries[i].utf16)
++            snap_w_u16s(mut b, str_to_utf16(vm.strs, i.to_u32()))
+         }
+         b.push_byte(0x7du8)
+         i += 1u64
+--- a/src/strings.blood
++++ b/src/strings.blood
+@@ -34,6 +34,18 @@ priv struct StrGrowRef {
+     len: u32,
+ }
+ 
++/// The smallest result beyond ASCII that takes a wide buffer; a shorter one is copied (sumi fix).
++priv const STR_WIDE_MIN: u64 = 1024u64
++
++/// One entry's text beyond ASCII in a wide buffer (sumi fix): the first `len` units of `wide_bufs[buf_id]`,
++/// `lones` of them unpaired surrogates, counted so that an append never scans the text before it.
++@derive(Copy)
++priv struct StrWideRef {
++    buf_id: u32,
++    len: u32,
++    lones: u32,
++}
++
+ /// FNV-1a offset basis: the hash of the empty string.
+ priv const STR_HASH_OFFSET: u64 = 14695981039346656037u64
+ 
+@@ -96,7 +108,7 @@ priv const ATOM_HAS_INDICES: u32 = 51u32
+ priv const ATOM_UNICODE_SETS: u32 = 52u32
+ priv const ATOM_BASE_COUNT: u32 = 53u32
+ 
+-/// One string. `utf16` is empty exactly when `is_ascii` is true.
++/// One string. `utf16` is empty when `is_ascii` is true, and when a wide ref holds the text.
+ priv struct StrEntry {
+     utf8: str,
+     utf16: Vec<u16>,
+@@ -127,6 +139,13 @@ priv struct StrTable {
+     grow_bufs: Vec<std.bytes.Bytes>,
+     /// Buffer ids that hold no live entry and can be handed out again.
+     grow_free: Vec<u32>,
++    /// The wide buffer each entry reads its text from (sumi fix). It may lag behind `entries`, and an
++    /// ASCII entry's ref means nothing: read it through [[str_wide_buf]].
++    wide_refs: Vec<StrWideRef>,
++    /// Code units of builders beyond ASCII, apart from `grow_bufs` so that no reader of bytes can take them.
++    wide_bufs: Vec<Vec<u16>>,
++    /// Wide buffer ids that hold no live entry.
++    wide_free: Vec<u32>,
+     /// The shared block small concatenations append to, or `STR_NO_GROW` before the first one.
+     arena_id: u32,
+     /// Set by a concatenation that was cut to `MAX_STRING_LEN`, for a caller that throws instead.
+@@ -157,6 +176,9 @@ priv fn str_table_new() -> StrTable {
+         grow_refs: Vec.new<StrGrowRef>(),
+         grow_bufs: Vec.new<std.bytes.Bytes>(),
+         grow_free: Vec.new<u32>(),
++        wide_refs: Vec.new<StrWideRef>(),
++        wide_bufs: Vec.new<Vec<u16>>(),
++        wide_free: Vec.new<u32>(),
+         arena_id: STR_NO_GROW,
+         ascii_chars: Vec.filled<u32>(128u64, STR_NO_GROW),
+         grow_allocs_since_gc: 0u32,
+@@ -248,6 +270,7 @@ priv fn str_intern_id(mut tbl: StrTable, id: u32) -> u32 {
+     let at: u64 = id.to_u64()
+     if tbl.entries[at].interned { return id }
+     str_sync_meta(mut tbl)
++    str_settle(mut tbl, id)
+     let text: str = str_get_utf8(tbl, id)
+     if tbl.intern.lookup_str(text) is .Some(hit) {
+         if str_entry_ok(tbl, hit) { return hit }
+@@ -375,7 +398,10 @@ priv fn str_alloc_utf16(mut tbl: StrTable, move units: Vec<u16>) -> u32 {
+ priv fn str_get_utf8(tbl: StrTable, id: u32) -> str {
+     if !str_entry_ok(tbl, id) { return "" }
+     let g: u32 = str_grow_buf(tbl, id)
+-    if g == STR_NO_GROW { return tbl.entries[id].utf8.clone() }
++    if g == STR_NO_GROW {
++        if str_wide_buf(tbl, id) != STR_NO_GROW { return str_utf16_to_utf8_lossy(str_to_utf16(tbl, id)) }
++        return tbl.entries[id].utf8.clone()
++    }
+     let off: u64 = str_grow_off(tbl, id)
+     let end: u64 = off + str_grow_len(tbl, id)
+     std.text.from_utf8_lossy(tbl.grow_bufs[g.to_u64()].view_range(off, end))
+@@ -387,6 +413,7 @@ priv fn str_len_utf16(tbl: StrTable, id: u32) -> u64 {
+     if !str_entry_ok(tbl, id) { return 0u64 }
+     if str_grow_buf(tbl, id) != STR_NO_GROW { return str_grow_len(tbl, id) }
+     if tbl.entries[id].is_ascii { return tbl.entries[id].utf8.len() }
++    if str_wide_buf(tbl, id) != STR_NO_GROW { return tbl.wide_refs[id.to_u64()].len.to_u64() }
+     tbl.entries[id].utf16.len()
+ }
+ 
+@@ -419,6 +446,112 @@ priv fn str_grow_buf(tbl: StrTable, id: u32) -> u32 {
+     r.buf_id
+ }
+ 
++/// The wide buffer live `id` reads its units from, or `STR_NO_GROW` when it stores the text itself.
++@inline
++priv fn str_wide_buf(tbl: StrTable, id: u32) -> u32 {
++    let at: u64 = id.to_u64()
++    if at >= tbl.wide_refs.len() || at >= tbl.entries.len() { return STR_NO_GROW }
++    if tbl.entries[at].is_ascii { return STR_NO_GROW }
++    let r: StrWideRef = tbl.wide_refs[at]
++    if r.buf_id == STR_NO_GROW || r.buf_id.to_u64() >= tbl.wide_bufs.len() { return STR_NO_GROW }
++    if r.len.to_u64() > tbl.wide_bufs[r.buf_id.to_u64()].len() { return STR_NO_GROW }
++    r.buf_id
++}
++
++/// Moves `id`'s text out of a wide buffer into its own entry, for a reader that needs the UTF-8 in
++/// place (a pattern search, a key of `intern`) and would otherwise encode it on every call.
++priv fn str_settle(mut tbl: StrTable, id: u32) {
++    if str_wide_buf(tbl, id) == STR_NO_GROW { return }
++    let units: Vec<u16> = str_to_utf16(tbl, id)
++    tbl.entries[id].utf8 = str_utf16_to_utf8_lossy(units)
++    tbl.entries[id].utf16 = units
++    tbl.wide_refs[id.to_u64()] = StrWideRef { buf_id: STR_NO_GROW, len: 0u32, lones: 0u32 }
++}
++
++/// How many unpaired surrogates live `id` holds.
++priv fn str_lone_count(tbl: StrTable, id: u32) -> u32 {
++    if !tbl.entries[id].has_lone_surrogates { return 0u32 }
++    if str_wide_buf(tbl, id) != STR_NO_GROW { return tbl.wide_refs[id.to_u64()].lones }
++    let n: u64 = tbl.entries[id].utf16.len()
++    let count: u32 = 0u32
++    let i: u64 = 0u64
++    while i < n {
++        let u: u16 = tbl.entries[id].utf16[i]
++        if str_is_high_surrogate(u) && i + 1u64 < n && str_is_low_surrogate(tbl.entries[id].utf16[i + 1u64]) {
++            i = i + 2u64
++            continue
++        }
++        if str_is_high_surrogate(u) || str_is_low_surrogate(u) { count = count + 1u32 }
++        i = i + 1u64
++    }
++    count
++}
++
++/// `a` ++ `b` with a unit beyond ASCII, inside the length cap (sumi fix): `b` goes onto `a`'s wide buffer
++/// when `a` ends it and there is room, else both are copied to one with as much room again. A shorter string that shares
++/// the buffer keeps its own length, so it never sees the units after it.
++priv fn str_concat_wide(mut tbl: StrTable, a: u32, b: u32, la: u64, lb: u64) -> u32 {
++    let lones: u32 = str_lone_count(tbl, a) + str_lone_count(tbl, b)
++    // A high surrogate at the end and a low one at the start were each unpaired; joined, they are a pair.
++    if lones > 1u32 && str_is_high_surrogate(str_unit(tbl, a, la - 1u64)) && str_is_low_surrogate(str_unit(tbl, b, 0u64)) {
++        lones = lones - 2u32
++    }
++    let total: u64 = la + lb
++    let g: u32 = str_wide_buf(tbl, a)
++    let tail: bool = g != STR_NO_GROW && tbl.wide_bufs[g.to_u64()].len() == la
++    if tail && tbl.wide_bufs[g.to_u64()].cap() >= total {
++        let at: u64 = g.to_u64()
++        if lb == 1u64 {
++            let u: u16 = str_unit(tbl, b, 0u64)
++            tbl.wide_bufs[at].push(u)
++        } else {
++            // Copied out first: `b` may read from this same buffer.
++            let piece: Vec<u16> = Vec.with_capacity<u16>(lb)
++            str_append_entry_units(tbl, b, mut piece)
++            tbl.wide_bufs[at].append_copy(piece)
++        }
++    } else {
++        let units: Vec<u16> = Vec.with_capacity<u16>(total * 2u64)
++        str_append_entry_units(tbl, a, mut units)
++        str_append_entry_units(tbl, b, mut units)
++        if tail {
++            tbl.wide_bufs[g.to_u64()] = units
++        } else if tbl.wide_free.is_empty() {
++            tbl.wide_bufs.push(units)
++            g = tbl.wide_bufs.len().to_u32() - 1u32
++        } else {
++            let last: u64 = tbl.wide_free.len() - 1u64
++            g = tbl.wide_free[last]
++            tbl.wide_free.truncate(last)
++            tbl.wide_bufs[g.to_u64()] = units
++        }
++    }
++    let id: u32 = str_push_entry(mut tbl, "", Vec.new<u16>(), false, lones > 0u32, 0u64)
++    while tbl.wide_refs.len() < tbl.entries.len() {
++        tbl.wide_refs.push(StrWideRef { buf_id: STR_NO_GROW, len: 0u32, lones: 0u32 })
++    }
++    tbl.wide_refs[id.to_u64()] = StrWideRef { buf_id: g, len: total.to_u32(), lones: lones }
++    id
++}
++
++/// Frees every wide buffer no live entry reads. Run after each sweep.
++priv fn str_wide_reclaim(mut tbl: StrTable) {
++    let n: u64 = tbl.wide_bufs.len()
++    if n == tbl.wide_free.len() { return }
++    let live: std.bytes.Bytes = std.bytes.Bytes.zeroed(n)
++    for f in 0..tbl.wide_free.len() { live.set(tbl.wide_free[f].to_u64(), 1u8) }
++    for i in 0..tbl.wide_refs.len() {
++        if i >= tbl.entries.len() || !tbl.entries[i].alive { continue }
++        let g: u32 = str_wide_buf(tbl, i.to_u32())
++        if g != STR_NO_GROW { live.set(g.to_u64(), 1u8) }
++    }
++    for g in 0..n {
++        if live.byte(g) != 0u8 { continue }
++        tbl.wide_bufs[g] = Vec.new<u16>()
++        tbl.wide_free.push(g.to_u32())
++    }
++}
++
+ /// The byte offset of `id` in its grow buffer: only read when [[str_grow_buf]] answered a buffer.
+ priv fn str_grow_off(tbl: StrTable, id: u32) -> u64 {
+     tbl.grow_refs[id.to_u64()].off.to_u64()
+@@ -604,6 +737,9 @@ priv fn str_concat(mut tbl: StrTable, a: u32, b: u32) -> u32 {
+         return str_concat_ascii(mut tbl, a, b, la, lb)
+     }
+     if la + lb > MAX_STRING_LEN { tbl.overlong = true }
++    if !ascii && la + lb >= STR_WIDE_MIN && la + lb <= MAX_STRING_LEN {
++        return str_concat_wide(mut tbl, a, b, la, lb)
++    }
+     let units: Vec<u16> = str_units_concat(tbl, a, b, la + lb)
+     if ascii || units.len() > MAX_STRING_LEN {
+         return str_alloc_utf16(mut tbl, move units)
+@@ -807,6 +943,7 @@ priv fn str_gc_sweep_release(mut tbl: StrTable, id: u32) -> bool {
+             tbl.grow_refs[at] = str_no_grow_ref()
+         }
+     }
++    if at < tbl.wide_refs.len() { tbl.wide_refs[at] = StrWideRef { buf_id: STR_NO_GROW, len: 0u32, lones: 0u32 } }
+     tbl.entries[at].interned = false
+     tbl.entries[at].alive = false
+     tbl.entries[at].utf8 = ""
+@@ -934,6 +1071,7 @@ priv fn str_hash(tbl: StrTable, id: u32) -> u64 {
+         }
+         return hv
+     }
++    if str_wide_buf(tbl, id) != STR_NO_GROW { return str_hash_units(str_to_utf16(tbl, id)) }
+     str_hash_units(tbl.entries[at].utf16)
+ }
+ 
+@@ -956,7 +1094,7 @@ priv fn str_hash_cache(mut tbl: StrTable, id: u32) -> u64 {
+ priv fn str_to_utf16(tbl: StrTable, id: u32) -> Vec<u16> {
+     let n: u64 = str_len_utf16(tbl, id)
+     if !str_entry_ok(tbl, id) { return Vec.new<u16>() }
+-    if str_grow_buf(tbl, id) != STR_NO_GROW {
++    if str_grow_buf(tbl, id) != STR_NO_GROW || str_wide_buf(tbl, id) != STR_NO_GROW {
+         let units: Vec<u16> = Vec.with_capacity<u16>(n)
+         str_append_entry_units(tbl, id, mut units)
+         return units
+@@ -1309,6 +1447,10 @@ priv fn str_push_to_bytes(tbl: StrTable, id: u32, mut out: std.bytes.Bytes) {
+         out.push_bytes(xs)
+         return
+     }
++    if str_wide_buf(tbl, id) != STR_NO_GROW {
++        out.push_str(str_get_utf8(tbl, id))
++        return
++    }
+     out.push_str(tbl.entries[id].utf8)
+ }
+ 
+@@ -1604,7 +1746,7 @@ priv fn str_entry_ok(tbl: StrTable, id: u32) -> bool {
+     id.to_u64() < tbl.entries.len() && tbl.entries[id].alive
+ }
+ 
+-/// Whether `id` is live and stores no `utf16` copy.
++/// Whether `id` is live and every code unit of it is ASCII.
+ priv fn str_entry_ascii(tbl: StrTable, id: u32) -> bool {
+     str_entry_ok(tbl, id) && tbl.entries[id].is_ascii
+ }
+@@ -1616,6 +1758,8 @@ priv fn str_unit(tbl: StrTable, id: u32, idx: u64) -> u16 {
+         return tbl.grow_bufs[g.to_u64()].byte(str_grow_off(tbl, id) + idx).to_u16()
+     }
+     if tbl.entries[id].is_ascii { return tbl.entries[id].utf8.byte(idx).to_u16() }
++    let w: u32 = str_wide_buf(tbl, id)
++    if w != STR_NO_GROW { return tbl.wide_bufs[w.to_u64()][idx] }
+     tbl.entries[id].utf16[idx]
+ }
+ 
+@@ -1692,6 +1836,7 @@ priv fn str_push_entry(
+     tbl.entries[id].alive = true
+     // A recycled slot drops whatever grow ref and key the entry before it left behind.
+     tbl.grow_refs[at] = str_no_grow_ref()
++    if at < tbl.wide_refs.len() { tbl.wide_refs[at] = StrWideRef { buf_id: STR_NO_GROW, len: 0u32, lones: 0u32 } }
+     tbl.entries[id].interned = false
+     id
+ }
+@@ -1888,6 +2033,17 @@ priv fn str_append_entry_units(tbl: StrTable, id: u32, mut units: Vec<u16>) {
+         }
+         return
+     }
++    let w: u32 = str_wide_buf(tbl, id)
++    if w != STR_NO_GROW {
++        let at: u64 = w.to_u64()
++        let n: u64 = tbl.wide_refs[id.to_u64()].len.to_u64()
++        if n == tbl.wide_bufs[at].len() {
++            units.append_copy(tbl.wide_bufs[at])
++        } else {
++            for i: u64 in 0..n { units.push(tbl.wide_bufs[at][i]) }
++        }
++        return
++    }
+     if !tbl.entries[id].is_ascii {
+         units.append_copy(tbl.entries[id].utf16)
+         return
+@@ -2228,3 +2384,127 @@ test "a long builder grows one buffer, not one string per step" {
+     let idx: Option<u32> = str_parse_array_index(tbl, s)
+     assert !(idx is .Some(_))
+ }
++
++/// Every reader answers for a wide-buffered `w` as for the flat string of the same units.
++priv fn str_check_wide(mut tbl: StrTable, w: u32, units: Vec<u16>) {
++    let flat: u32 = str_alloc_utf16(mut tbl, units.clone())
++    let n: u64 = units.len()
++    assert str_wide_buf(tbl, w) != STR_NO_GROW
++    assert str_wide_buf(tbl, flat) == STR_NO_GROW
++    assert str_len_utf16(tbl, w) == n
++    assert str_to_utf16(tbl, w) == units
++    assert str_get_utf8(tbl, w) == str_get_utf8(tbl, flat)
++    assert str_hash(tbl, w) == str_hash(tbl, flat)
++    assert str_is_well_formed(tbl, w) == str_is_well_formed(tbl, flat)
++    assert str_lone_count(tbl, w) == str_lone_count(tbl, flat)
++    assert str_eq(tbl, w, flat) && str_eq(tbl, flat, w)
++    assert str_cmp(tbl, w, flat) == 0i32
++    assert !str_is_ascii_fast(tbl, w)
++    let a: std.bytes.Bytes = std.bytes.Bytes.with_capacity(16u64)
++    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(16u64)
++    str_push_to_bytes(tbl, w, mut a)
++    str_push_to_bytes(tbl, flat, mut b)
++    assert std.bytes.eq(a.view_of(), b.view_of())
++    assert !str_push_json_quoted(tbl, w, mut a)
++    for i in [0u64, 1u64, n / 2u64, n - 1u64] {
++        assert str_code_unit_at(tbl, w, i) == str_code_unit_at(tbl, flat, i)
++        assert str_code_point_at(tbl, w, i) == str_code_point_at(tbl, flat, i)
++    }
++    assert str_code_unit_at(tbl, w, n) is .None
++    let cw: u32 = str_slice_utf16(mut tbl, w, n / 3u64, n - 1u64)
++    let cf: u32 = str_slice_utf16(mut tbl, flat, n / 3u64, n - 1u64)
++    assert str_eq(tbl, cw, cf)
++    assert str_index_of(tbl, w, cw, 0u64) == str_index_of(tbl, flat, cf, 0u64)
++    assert str_last_index_of(tbl, w, cw, n) == str_last_index_of(tbl, flat, cf, n)
++    assert str_starts_with_at(tbl, w, cw, n / 3u64)
++}
++
++test "a builder beyond ascii appends into one wide buffer and reads as its flat text" {
++    let tbl: StrTable = str_table_new()
++    let piece: u32 = str_alloc(mut tbl, "h\u{e9}llo \u{1f600} ")
++    let digit: u32 = str_intern(mut tbl, "7")
++    let units: Vec<u16> = []
++    let s: u32 = ATOM_EMPTY
++    for i in 0..600u64 {
++        let p: u32 = if i % 3u64 == 0u64 { digit } else { piece }
++        s = str_concat(mut tbl, s, p)
++        str_append_entry_units(tbl, p, mut units)
++    }
++    assert tbl.wide_bufs.len() == 1u64
++    str_check_wide(mut tbl, s, units)
++}
++
++test "strings that share a wide buffer keep their own text" {
++    let tbl: StrTable = str_table_new()
++    let base: Vec<u16> = Vec.filled<u16>(1500u64, 0xe9u16)
++    let flat: u32 = str_alloc_utf16(mut tbl, base.clone())
++    let x: u32 = str_intern(mut tbl, "xx")
++    let y: u32 = str_intern(mut tbl, "yy")
++    let head: u32 = str_concat(mut tbl, flat, x)
++    let left: u32 = str_concat(mut tbl, head, x)
++    let right: u32 = str_concat(mut tbl, head, y)
++    let twice: u32 = str_concat(mut tbl, left, left)
++    base.push(0x78u16)
++    base.push(0x78u16)
++    str_check_wide(mut tbl, head, base)
++    let l: Vec<u16> = base.clone()
++    l.push(0x78u16)
++    l.push(0x78u16)
++    str_check_wide(mut tbl, left, l)
++    base.push(0x79u16)
++    base.push(0x79u16)
++    str_check_wide(mut tbl, right, base)
++    let t: Vec<u16> = l.clone()
++    t.append_copy(l)
++    str_check_wide(mut tbl, twice, t)
++    // Settled or interned, the text is the same and the entry owns it.
++    str_settle(mut tbl, left)
++    assert str_wide_buf(tbl, left) == STR_NO_GROW && str_to_utf16(tbl, left) == l
++    let key: u32 = str_intern_id(mut tbl, right)
++    assert key == right && str_wide_buf(tbl, right) == STR_NO_GROW && str_to_utf16(tbl, right) == base
++    assert str_intern(mut tbl, str_get_utf8(tbl, right)) == right
++}
++
++test "surrogates split between appends pair up and a lone one is still counted" {
++    let tbl: StrTable = str_table_new()
++    let hi: u32 = str_alloc_utf16(mut tbl, [0xd83du16])
++    let lo: u32 = str_alloc_utf16(mut tbl, [0xde00u16])
++    let units: Vec<u16> = Vec.filled<u16>(1100u64, 0xe9u16)
++    let s: u32 = str_alloc_utf16(mut tbl, units.clone())
++    for i in 0..50u64 {
++        s = str_concat(mut tbl, s, hi)
++        units.push(0xd83du16)
++        str_check_wide(mut tbl, s, units)
++        assert !str_is_well_formed(tbl, s)
++        s = str_concat(mut tbl, s, lo)
++        units.push(0xde00u16)
++        str_check_wide(mut tbl, s, units)
++        assert str_is_well_formed(tbl, s)
++    }
++    for p in [lo, hi, hi, lo, lo] {
++        s = str_concat(mut tbl, s, p)
++        units.push(if p == hi { 0xd83du16 } else { 0xde00u16 })
++        str_check_wide(mut tbl, s, units)
++    }
++    assert str_lone_count(tbl, s) == 3u32
++}
++
++test "a swept builder gives its wide buffer back and a recycled id reads its new text" {
++    let tbl: StrTable = str_table_new()
++    let flat: u32 = str_alloc_utf16(mut tbl, Vec.filled<u16>(1200u64, 0xe9u16))
++    let x: u32 = str_intern(mut tbl, "x")
++    let s: u32 = str_concat(mut tbl, flat, x)
++    let keep: u32 = str_concat(mut tbl, s, x)
++    let _ = str_gc_sweep_release(mut tbl, s)
++    str_wide_reclaim(mut tbl)
++    assert tbl.wide_free.is_empty()
++    assert str_len_utf16(tbl, keep) == 1202u64
++    let _ = str_gc_sweep_release(mut tbl, keep)
++    str_wide_reclaim(mut tbl)
++    assert tbl.wide_free.len() == 1u64 && tbl.wide_bufs[0u64].is_empty()
++    let again: u32 = str_alloc(mut tbl, "\u{e8}")
++    assert again == keep || again == s
++    assert str_get_utf8(tbl, again) == "\u{e8}" && str_len_utf16(tbl, again) == 1u64
++    let next: u32 = str_concat(mut tbl, flat, x)
++    assert tbl.wide_bufs.len() == 1u64 && str_len_utf16(tbl, next) == 1201u64
++}
+--- a/src/vm.blood
++++ b/src/vm.blood
+@@ -3939,6 +3939,8 @@ priv fn vm_join_fuel(vm: Vm, fuel: u32, a: u32, joined: u32) -> u32 {
+     let copied: u64 = if ai < vm.strs.grow_refs.len() && oi < vm.strs.grow_refs.len() && vm.strs.grow_refs[ai].buf_id != STR_NO_GROW
+         && vm.strs.grow_refs[ai].buf_id != vm.strs.arena_id && vm.strs.grow_refs[ai].buf_id == vm.strs.grow_refs[oi].buf_id {
+         lj - str_len_utf16(vm.strs, a)
++    } else if str_wide_buf(vm.strs, joined) != STR_NO_GROW && str_wide_buf(vm.strs, a) == str_wide_buf(vm.strs, joined) {
++        lj - str_len_utf16(vm.strs, a)
+     } else { lj }
+     let c: u64 = copied >> 12
+     if c >= fuel.to_u64() { 1u32 } else { fuel - c.to_u32() }
+--- a/src/vm/gc.blood
++++ b/src/vm/gc.blood
+@@ -213,6 +213,7 @@ priv fn gc_measure_bytes(heap: Heap, strs: StrTable, cells: Vec<Slot>, roots: Ve
+     // charge 4 MB. The entry pays only its header here and `buf_counted` records the buffer, which
+     // is charged once at its real length below, so 100 slices of one 4 KB arena block cost 4 KB.
+     let buf_counted: std.bytes.Bytes = std.bytes.Bytes.zeroed(strs.grow_bufs.len())
++    let wide_counted: std.bytes.Bytes = std.bytes.Bytes.zeroed(strs.wide_bufs.len())
+     for i in strs.base_count.to_u64()..strs.entries.len() {
+         if !strs.entries[i].alive { continue }
+         if marks.str_marked[i] != GC_BLACK { continue }
+@@ -220,6 +221,9 @@ priv fn gc_measure_bytes(heap: Heap, strs: StrTable, cells: Vec<Slot>, roots: Ve
+         if b != STR_NO_GROW {
+             total = gc_add_saturating(total, HEAP_STRING_BYTES)
+             if b.to_u64() < strs.grow_bufs.len() { buf_counted.set(b.to_u64(), 1u8) }
++        } else if str_wide_buf(strs, i.to_u32()) != STR_NO_GROW {
++            total = gc_add_saturating(total, HEAP_STRING_BYTES)
++            wide_counted.set(str_wide_buf(strs, i.to_u32()).to_u64(), 1u8)
+         } else {
+             let text_bytes: u64 = str_measured_text_bytes(strs, i.to_u32())
+             total = gc_add_saturating(total, HEAP_STRING_BYTES + text_bytes)
+@@ -230,6 +234,9 @@ priv fn gc_measure_bytes(heap: Heap, strs: StrTable, cells: Vec<Slot>, roots: Ve
+             total = gc_add_saturating(total, strs.grow_bufs[g].len())
+         }
+     }
++    for g in 0..strs.wide_bufs.len() {
++        if wide_counted.byte(g) != 0u8 { total = gc_add_saturating(total, strs.wide_bufs[g].len() * 2u64) }
++    }
+     for i in 0..big_count {
+         let bytes: u64 = heap_bigint_bytes(heap.bigints[i])
+         if bytes <= HEAP_BIGINT_BYTES { continue }
+@@ -1054,6 +1061,7 @@ priv fn gc_sweep_strs(mut gc: GcState, mut strs: StrTable) {
+         if str_gc_sweep_release(mut strs, i.to_u32()) { freed_grow = true }
+     }
+     if freed_grow { str_gc_after_sweep(mut strs) }
++    str_wide_reclaim(mut strs)
+ }
+ 
+ /// Mark every `StrId` the intern map still hands out, so its text outlives the collection.

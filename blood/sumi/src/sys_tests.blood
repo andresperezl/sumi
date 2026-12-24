@@ -29,3 +29,42 @@ test "std replacements keep their old answers" {
     assert parse_decimal("1.2.3") == .None && parse_decimal("") == .None
     assert std.path.normalize("/a/./b/../c/") == "/a/c"
 }
+
+test "a plain write goes through what is there" {
+    provide { std.sys.Host, std.sys.ProcSys, CSys, std.os.Libc } {
+        let dir: str = "/var/tmp/sumi-plain-${current_pid()}"
+        std.sys.Fs.make_dir_all(dir)?
+        defer { std.sys.Fs.remove_tree(dir) catch { std.sys.IoError { .. } => {} } }
+        write_plain("${dir}/f", std.bytes.of_str("longer"))?
+        assert set_mode("${dir}/f", 0o604)
+        std.sys.Fs.symlink("${dir}/f", "${dir}/l")?
+        write_plain("${dir}/l", std.bytes.of_str("new"))?
+        assert read_text("${dir}/f") == .Some("new")
+        assert (std.sys.Fs.stat("${dir}/f")?.mode.to_u32() & 0o777) == 0o604
+        assert volunteer(4194305) is .Some(_)
+        assert set_slice_limit("/no-such.slice", 0) is .None
+    }
+}
+
+/// Tagged e2e as well: it needs a systemd user session, which the unit tests do without.
+@tag("e2e", "slice")
+test "the_limit_of_the_hosts_slice_can_be_read_back" {
+    provide { std.sys.Host, std.sys.ProcSys, CSys, std.os.Libc } {
+        let slice: str = "sumitest${current_pid()}.slice"
+        let own: str = slice_dir()
+        let dir: str = "${parent_dir(own)}/${slice}"
+        let held = run_quiet("systemd-run", ["--user", "-q", "--collect", "--slice", slice.clone(), "sleep", "60"], 10000)
+        defer { let _s = run_quiet("systemctl", ["--user", "stop", slice.clone()], 10000) }
+        assert held is .Some((true, _))
+        for _i in 0..100 {
+            if stat_sum(dir, ["anon", "shmem"]) > 0 { break }
+            std.sys.Clock.sleep(std.time.millis(50))
+        }
+        assert stat_sum(dir, ["anon", "shmem"]) > 0
+        let headroom: u64 = 1 << 30
+        let why: Option<str> = set_slice_limit(dir, headroom)
+        assert why is .None
+        let got: u64 = parse_u64_opt((read_text("${CGROUP_ROOT}${dir}/memory.max") ?? "").trim()) ?? 0
+        assert got >= headroom && got < headroom + (256 << 20)
+    }
+}

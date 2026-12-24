@@ -295,7 +295,8 @@ test "conc_deaf_round_sigterm_ends_the_daemon_within_5_s_and_the_session_recover
 
 /// A round the daemon ends itself answers why: past its deadline (a deaf script, `timeout_ms` 2000)
 /// with the script's TIMEOUT, after a memory guard stop with the guard's RESOURCE_LIMIT; the next
-/// command brings back the document and the files.
+/// command brings back the document and the files. The guard case raises `max_heap_mb` so the room,
+/// not the heap limit, binds: small strings fill it, with a large copy now and then at the stop.
 fn ended_itself(how: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.os.Libc, std.test.Asserts } fails { Stop } {
     let env: Env = Env.new()?
     defer env.cleanup()
@@ -687,6 +688,8 @@ fn trace_params(root: str) -> str {
     "{\"code\": ${q(code)}, \"root\": ${q(root)}, \"params\": {\"png\": ${q("${root}/noise.png")}}, \"timeout_ms\": 120000}"
 }
 
+/// The guard stops the trace either for SUMI_MEMORY (1 GiB) or, where the machine or a cgroup leaves less,
+/// for the room it keeps free: which one binds first depends on where the test runs, and both are its work.
 @tag("e2e", "heavy")
 test "conc_a_heavy_trace_under_sumi_memory_is_stopped_by_the_memory_guard" { provide { std.sys.Host, std.os.Libc } {
     let env: Env = Env.new()?
@@ -708,14 +711,23 @@ test "conc_a_heavy_trace_under_sumi_memory_is_stopped_by_the_memory_guard" { pro
     let m: str = str_at(e, "message")
     let hint: str = str_at(e, "fix_hint")
     check(str_at(e, "code") == "HOST_CRASHED" && took < 15000, "HOST_CRASHED after ${took} ms: got ${str_at(e, "code")}")
-    check(m.starts_with("Inkscape was killed: sumi stopped it because the session used ") && m.contains(", more than SUMI_MEMORY allows (")
-        && m.contains("). Command: script.run. Document: 100x100, ") && m.ends_with(" of SVG, 0 undo step(s)."), "Inkscape's guard message: ${m}")
-    if limit == "1G" { check(m.contains("more than SUMI_MEMORY allows (1.0 GiB)."), "the limit in the message: ${m}") }
+    let cause: str = str_at(e, "details/memory/cause")
+    check(cause == "session_limit" || cause == "pressure", "the guard stopped it, for the session's limit or the room: cause ${cause}: ${m}")
+    let by_limit: bool = cause == "session_limit"
+    if by_limit {
+        check(m.starts_with("Inkscape was killed: sumi stopped it because the session used ") && m.contains(", more than SUMI_MEMORY allows ("), "the guard's message for the limit: ${m}")
+        if limit == "1G" { check(m.contains("more than SUMI_MEMORY allows (1.0 GiB)."), "the limit in the message: ${m}") }
+    } else {
+        check(m.starts_with("Inkscape was killed: sumi stopped it because memory was running out: the session used ") && m.contains(", and sumi keeps "), "the guard's message for the room: ${m}")
+        let left: u64 = u64_at(e, "details/memory/available_bytes")
+        check(left <= u64_at(e, "details/memory/reserve_bytes"), "the room was at its reserve: ${left} bytes left: ${m}")
+    }
+    check(m.contains(". Command: script.run. Document: 100x100, ") && m.ends_with(" of SVG, 0 undo step(s)."), "the command and document: ${m}")
     check(!m.contains("HOST_ERROR") && !m.contains("potrace failed"), "no potrace exit in front: ${m}")
-    check(str_at(e, "details/reason") == "memory" && str_at(e, "details/memory/cause") == "session_limit", "reason memory, cause session_limit")
+    check(str_at(e, "details/reason") == "memory", "reason memory")
     check(at_path(e, "details/memory/session_limit_bytes").as_u64() is .Some(_), "details.memory.session_limit_bytes")
     check(bool_at(e, "details/recovered") && at_path(e, "details/lost_rounds").as_u64() == .Some(0), "recovered, nothing lost")
-    check(hint.starts_with("This step alone took ") && hint.contains(": do it on a smaller area or layer, with a smaller radius, or in parts. Or raise SUMI_MEMORY. The document is back as it was after round 0, the last checkpoint: no finished round was lost."), "the guard's hint: ${hint}")
+    check(hint.starts_with("This step alone took ") && hint.contains(": do it on a smaller area or layer, with a smaller radius, or in parts.") && hint.contains("Or raise SUMI_MEMORY.") == by_limit && hint.contains(" The document is back as it was after round 0, the last checkpoint: no finished round was lost."), "the guard's hint: ${hint}")
     check(restored(root), "files restored")
     let after: std.json.Value = h.call(qk, "doc.inspect", "{}", 120000)?.1
     check(same_doc(before, after), "the document is as before")
@@ -821,7 +833,7 @@ test "conc_a_hung_fc_match_during_a_font_check_ends_on_cancel_within_500_ms_or_b
         if cancel {
             check(took < 500, "cancel 1 s in: ended ${took} ms after the ask (< 500): ${said}")
         } else {
-            check(took < 4500, "no cancel: ended after ${took} ms (fc-match timeout 3 s): ${said}")
+            check(took < 6500, "no cancel: ended after ${took} ms (fc-match timeout 5 s): ${said}")
         }
         h.pump(200)
         check(host != 0 && pid_alive(host), "Inkscape (pid ${host}) was not stopped for it")

@@ -1267,6 +1267,7 @@ priv fn bi_re_test_at(mut vm: Vm, re_obj_id: u32, hay_id: u32, start_u16: u64) -
         let empty: [u8; 0] = []
         bi_re_test_bytes(m, flags, empty, true, start_u16)?
     } else {
+        str_settle(mut vm.strs, hay_id)
         let g: u32 = str_grow_buf(vm.strs, hay_id)
         if g == STR_NO_GROW {
             let is_ascii: bool = vm.strs.entries[hay_id].is_ascii
@@ -1284,7 +1285,7 @@ priv fn bi_re_test_at(mut vm: Vm, re_obj_id: u32, hay_id: u32, start_u16: u64) -
 }
 
 // Build the JS match array for the captures at start_u16; None when there is no match.
-priv fn bi_re_match_at(mut vm: Vm, re_obj_id: u32, hay_id: u32, start_u16: u64) -> Option<BiReMatch> fails { regex.MatchLimitExceeded } {
+priv fn bi_re_match_at(mut vm: Vm, re_obj_id: u32, hay_id: u32, start_u16: u64) -> Option<BiReMatch> needs { std.sys.Clock } fails { regex.MatchLimitExceeded } {
     if !bi_re_is_obj(vm, val_obj(re_obj_id)) { return .None }
     let pidx: u64 = bi_re_payload(vm, re_obj_id)
     let pat_id: u32 = vm.heap.regexps[pidx].pattern
@@ -1303,6 +1304,7 @@ priv fn bi_re_match_at(mut vm: Vm, re_obj_id: u32, hay_id: u32, start_u16: u64) 
         let empty: [u8; 0] = []
         bi_re_run_bytes(m, flags, empty, true, start_u16, want_indices)?
     } else {
+        str_settle(mut vm.strs, hay_id)
         let g: u32 = str_grow_buf(vm.strs, hay_id)
         if g == STR_NO_GROW {
             let is_ascii: bool = vm.strs.entries[hay_id].is_ascii
@@ -1427,7 +1429,7 @@ priv fn bi_re_match_at(mut vm: Vm, re_obj_id: u32, hay_id: u32, start_u16: u64) 
 }
 
 // The RegExp match array at or after start_u16, or SLOT_NULL.
-priv fn bi_re_exec_at(mut vm: Vm, re_obj_id: u32, hay_id: u32, start_u16: u64) -> Option<Slot> {
+priv fn bi_re_exec_at(mut vm: Vm, re_obj_id: u32, hay_id: u32, start_u16: u64) -> Option<Slot> needs { std.sys.Clock } {
     let got: Option<BiReMatch> = try {
         bi_re_match_at(mut vm, re_obj_id, hay_id, start_u16)?
     } catch {

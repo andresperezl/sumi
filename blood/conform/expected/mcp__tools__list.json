@@ -1,5 +1,5 @@
 {
- "#why": "DIFFERENCES.md \"Version\": the Blood build is sumi 0.5.0; DIFFERENCES.md \"died means the daemon ended on its own\": session.list names died; DIFFERENCES.md \"session.cancel\": the command and its MCP tool session_cancel are listed",
+ "#why": "DIFFERENCES.md \"Version\": the Blood build is sumi 0.5.0; DIFFERENCES.md \"died means the daemon ended on its own\": session.list names died; DIFFERENCES.md \"session.cancel\": the command and its MCP tool session_cancel are listed; DIFFERENCES.md \"The default heap follows the memory there is\"",
  ".result.out[0].result.serverInfo.version": "0.5.0",
  ".result.out[1].result.tools": [
   {
@@ -643,8 +643,7 @@
      },
      "max_heap_mb": {
       "type": "integer",
-      "description": "JS heap limit",
-      "default": 512,
+      "description": "JS heap limit (default: an eighth of what is free when the round starts, at least 512)",
       "minimum": 16,
       "maximum": 1048576
      },

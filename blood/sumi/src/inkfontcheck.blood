@@ -7,7 +7,7 @@ priv const MAX_FONT_IDS: u64 = 20
 priv const MAX_STACKS: u64 = 10
 priv const MAX_RULES: u64 = 2000
 priv const MAX_GLYPHS: u64 = 12
-priv const MATCH_TIMEOUT_MS: u64 = 3000
+priv const MATCH_TIMEOUT_MS: u64 = 5000
 priv const GENERIC: [str; 18] = ["serif", "sans-serif", "sans", "monospace", "mono", "cursive", "fantasy", "system-ui", "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded", "math", "emoji", "fangsong", "inherit", "initial", "unset"]
 
 /// One requested stack that is not drawn as asked.
