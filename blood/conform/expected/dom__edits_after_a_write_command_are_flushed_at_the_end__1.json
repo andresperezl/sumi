@@ -1,5 +1,0 @@
-{
- "#why": "blood/sumi/DIFFERENCES.md \"Engine messages and stacks\"",
- ".result.out.error.message": "TypeError: Cannot read properties of null (reading 'setAttribute').",
- ".result.stderr": "error: SCRIPT_ERROR: TypeError: Cannot read properties of null (reading 'setAttribute').\nfix: Fix the script using details.stack and details.logs; the document is unchanged.\n"
-}

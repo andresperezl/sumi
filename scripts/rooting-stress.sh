@@ -21,12 +21,11 @@ if [ ! -x "$work/sumi-stress" ]; then
   (cd "$work/tree/blood" && blood build sumi.main --release -o "$work/sumi-stress")
 fi
 
-rm -rf "$work/corpus" "$work/a" "$work/b" "$work/work-a" "$work/work-b" "$work/expected"
+rm -rf "$work/corpus" "$work/a" "$work/b" "$work/work-a" "$work/work-b"
 mkdir -p "$work/corpus" "$work/a"
 python3 -I "$repo/scripts/gen-rooting-corpus.py" --churn 8 --out "$work/corpus/54-script-rooting.json"
-ln -s "$repo/blood/conform/expected" "$work/expected"
 echo "rooting-stress: recording $new in $work/a/records"
 "$conform" record "$new" "$work/corpus" "$work/a/records" "$work/work-a"
 echo "rooting-stress: recording the stress build in $work/b"
 "$conform" record "$work/sumi-stress" "$work/corpus" "$work/b" "$work/work-b"
-"$conform" compare "$work/a/records" "$work/b" "$repo/blood/conform/ignore"
+"$conform" compare "$work/a/records" "$work/b" "$repo/blood/conform/ignore.txt"

@@ -118,13 +118,13 @@ Packages (`blood/`, one Blood workspace):
 | sumi | the `sumi` binary: CLI, MCP server, daemon, registry, GIMP and Inkscape backends, scripts, memory guard | `sumi/src/` |
 | svgdom | the SVG document and the `doc` DOM scripts see | `svgdom/src/`, `svgdom/js/` |
 | refs | the SVG reference sanitizer | `refs/src/` |
-| conform | records 0.4.1 and 0.5.0 answers to a corpus of requests and compares them | `conform/` |
+| conform | records two builds' answers to a corpus of requests and compares them | `conform/` |
 | e2e | end-to-end tests against real hosts | `e2e/src/` |
 | psychoscript | the JavaScript engine, vendored with sumi's patch | `vendor/psychoscript/`, `patches/` |
 
 The GIMP bridge is Python, in `sumi/bridge/`, and is embedded in the binary (`sumi/src/bridge_data.blood`, by
 `sumi/gen_bridge.py`). The guide and the error list are `sumi/texts/` (embedded by `sumi/gen_texts.py`). The conform corpus is
-recorded with 0.4.1's release and the new build on the same machine and the two compared (`scripts/conform-pair.sh`).
+recorded with the last release and the new build on the same machine and the two compared (`scripts/conform-pair.sh`).
 
 ## 4. Command surface
 

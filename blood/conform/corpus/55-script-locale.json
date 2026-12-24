@@ -16,10 +16,7 @@
   "cmd": "script.run",
   "params": {
    "code": "return new Date(0).toLocaleDateString('en-US', {timeZone: 'UTC'})"
-  },
-  "env": [
-   "TZ=UTC"
-  ]
+  }
  },
  {
   "name": "script/locale/time_in_tokyo",
@@ -38,10 +35,7 @@
   "cmd": "script.run",
   "params": {
    "code": "return new Date(0).toLocaleTimeString('en-US', {timeZone: 'Asia/Tokyo'})"
-  },
-  "env": [
-   "TZ=UTC"
-  ]
+  }
  },
  {
   "name": "script/locale/date_in_tokyo_after_midnight_there",
@@ -60,10 +54,7 @@
   "cmd": "script.run",
   "params": {
    "code": "return new Date(Date.UTC(2020, 0, 1, 20)).toLocaleDateString('en-US', {timeZone: 'Asia/Tokyo'})"
-  },
-  "env": [
-   "TZ=UTC"
-  ]
+  }
  },
  {
   "name": "script/locale/compare_base_letters",
@@ -82,10 +73,7 @@
   "cmd": "script.run",
   "params": {
    "code": "return 'a'.localeCompare('B', 'en', {sensitivity: 'base'})"
-  },
-  "env": [
-   "TZ=UTC"
-  ]
+  }
  },
  {
   "name": "script/locale/compare_base_case_only",
@@ -104,10 +92,7 @@
   "cmd": "script.run",
   "params": {
    "code": "return 'a'.localeCompare('A', 'en', {sensitivity: 'base'})"
-  },
-  "env": [
-   "TZ=UTC"
-  ]
+  }
  },
  {
   "name": "script/locale/compare_without_options",
@@ -126,9 +111,6 @@
   "cmd": "script.run",
   "params": {
    "code": "return 'a'.localeCompare('B')"
-  },
-  "env": [
-   "TZ=UTC"
-  ]
+  }
  }
 ]

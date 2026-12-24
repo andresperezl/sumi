@@ -1,5 +1,0 @@
-{
- "#why": "DIFFERENCES.md \"Engine messages and stacks\"",
- ".result.out.error.message": "SyntaxError: new.target is not supported.",
- ".result.stderr": "error: SCRIPT_ERROR: SyntaxError: new.target is not supported.\nfix: Fix the script using details.stack and details.logs; the document is unchanged.\n"
-}

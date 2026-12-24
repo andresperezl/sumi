@@ -1,0 +1,64 @@
+# What changes from one run to the next, or with the machine, and is not compared.
+# A line is a path shape (`.result.out.elapsed_ms`, indices as `[]`), or `FILE.json:SHAPE` for one case.
+# `~ SHAPE` compares only the kind of value (null, bool, number, string, list, object).
+# What a release changes on purpose does not go here but in expected/ (see corpus/README.md).
+
+# Times, process ids and the names made of them.
+.result.out.elapsed_ms
+.setup[].out.elapsed_ms
+.result.out.daemon_pid
+.result.out.host.pid
+.result.out.sessions[].pid
+.result.out.snapshots[].created_unix_ms
+.result.out.changes[].at_ms
+.result.out.checks[].open_sessions
+.result.out[].result.structuredContent.elapsed_ms
+.result.out[].result.structuredContent.sessions[].pid
+.result.out[].result.structuredContent.changes[].at_ms
+.result.out[].result.structuredContent.changes[].client
+.during[].out.elapsed_ms
+.background.lines[].at_ms
+.background.lines[].path
+.background.lines[].frame.path
+# The text block repeats structuredContent as one JSON string, times and pids included.
+mcp__tools__script_run.json:.result.out[].result.content[].text
+mcp__tools__session_history.json:.result.out[].result.content[].text
+mcp__tools__session_list.json:.result.out[].result.content[].text
+# /proc/self resolves to the daemon's pid.
+script__fs__escapes_are_permission_denied__13.json:.result.out.error.message
+script__fs__escapes_are_permission_denied__13.json:.result.out.error.details.cause.message
+script__fs__escapes_are_permission_denied__13.json:.result.stderr
+script__fs__escapes_are_permission_denied__13.json:.result.out.error.details.stack
+
+# Memory and disk.
+~ .result.out.memory.limit_bytes
+~ .result.out.memory.limit_is
+~ .result.out.memory.reserve_bytes
+~ .result.out.memory.script_heap_bytes
+~ .result.out.memory.script_heap_is
+~ .result.out.memory.undo_limit_bytes
+~ .result.out.memory.undo_limit_is
+~ .result.out.memory.session_limit_bytes
+~ .result.out.memory.swap_bytes
+~ .result.out.memory.available_bytes
+~ .result.out.memory.session_bytes
+~ .result.out.memory.host_bytes
+~ .result.out.memory.daemon_bytes
+~ .result.out.memory.disk.free_bytes
+~ .result.out.memory.disk.total_bytes
+~ .setup[].out.memory.available_bytes
+~ .setup[].out.memory.session_bytes
+~ .result.out[].result.structuredContent.memory.available_bytes
+~ .result.out[].result.structuredContent.memory.session_bytes
+~ .result.out.checks[].limit_bytes
+~ .result.out.checks[].limit_is
+~ .result.out.checks[].reserve_bytes
+~ .result.out.checks[].script_heap_bytes
+~ .result.out.checks[].available_bytes
+~ .result.out.checks[].disk.free_bytes
+~ .result.out.checks[].disk.total_bytes
+~ .during[].out.memory.available_bytes
+~ .during[].out.memory.session_bytes
+~ commands__doctor__valid.json:.result.out.checks[].detail
+# How many closed sessions there are depends on which corpus files ran before.
+~ mcp__tools__session_list.json:.result.out[].result.structuredContent.hidden

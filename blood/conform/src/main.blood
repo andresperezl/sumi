@@ -1,6 +1,6 @@
 namespace conform
 
-const USAGE: str = "usage: conform record SUMI CORPUS_DIR OUT_DIR WORK_DIR | conform compare A_DIR B_DIR [IGNORE_FILE_OR_DIR] | conform fold DIR...\n"
+const USAGE: str = "usage: conform record SUMI CORPUS_DIR OUT_DIR WORK_DIR | conform compare A_DIR B_DIR [IGNORE_FILE] | conform fold DIR...\n"
 
 priv fn jstr(s: str) -> std.json.Value { std.json.Value.Str { value: s.clone() } }
 
@@ -457,7 +457,7 @@ priv fn record(run: Paths, corpus: str, out_dir: str) -> u8 needs { std.os.Libc,
                 let items: buf<std.json.Value> = std.buf.new<std.json.Value>()
                 for nt in notes { say("${name}: ${nt}\n"); items.push(jstr(nt)) }
                 let listed: std.json.Value = std.json.Value.List { items: items }
-                if !expected_unexpected(corpus, name, listed) { failed += 1u64 }
+                failed += 1u64
                 kept.push("unexpected", listed)
             }
             std.sys.write_text("${out_dir}/${safe(name)}.json", "${kept.finish().encode()}\n") catch { std.sys.IoError { .. } => return 1 }
@@ -469,17 +469,6 @@ priv fn record(run: Paths, corpus: str, out_dir: str) -> u8 needs { std.os.Libc,
     say("recorded ${n} cases, skipped ${skipped}\n")
     if failed > 0u64 { say("${failed} cases did not run as written (see `unexpected` in their records)\n"); return 1 }
     0
-}
-
-/// Whether the case's expected record gives exactly these `unexpected` notes: a chosen difference, not a fault.
-priv fn expected_unexpected(corpus: str, name: str, notes: std.json.Value) -> bool needs { std.sys.Fs } {
-    let .Some(e) = read_json("${corpus}/../expected/${safe(name)}.json") else { return false }
-    let want: str = notes.encode()
-    if get(e, ".unexpected") is .Some(v) { if v.encode() == want { return true } }
-    if get(e, "") is .Some(whole) {
-        if get(whole, "unexpected") is .Some(v) { if v.encode() == want { return true } }
-    }
-    false
 }
 
 priv fn shape(path: str) -> str {
@@ -523,10 +512,8 @@ priv fn diff(path: str, a: std.json.Value, b: std.json.Value, file: str, by_shap
     match a {
         std.json.Value.Object { keys, values } => {
             if b is std.json.Value.Object { keys: bk, values: bv } {
-                let exit_chosen: bool = script_exit_chosen(a, b, by_shape)
                 for i in 0..std.buf.len(keys) {
                     let k: str = keys[i].clone()
-                    if exit_chosen && k == "exit" { continue }
                     match b.get_view(k) {
                         .Some(x) => diff("${path}.${k}", values[i].clone(), x.to_owned(), file, by_shape, mut out),
                         .None => out.push(("${path}.${k}", "only in A: ${short(values[i].clone())}")),
@@ -550,40 +537,7 @@ priv fn diff(path: str, a: std.json.Value, b: std.json.Value, file: str, by_shap
         },
         _ => {},
     }
-    if a.encode() != b.encode() {
-        if !numbers_agree(a, b, by_shape) { out.push(("${path}", "${short(a)} vs ${short(b)}")) }
-    }
-}
-
-/// With `@ numbers TOL` in an ignore list, two numbers agree when they are equal to TOL relative: `16.0` and `16` agree.
-pub fn numbers_agree(a: std.json.Value, b: std.json.Value, by_shape: Vec<str>) -> bool {
-    let tol: Option<f64> = number_tolerance(by_shape)
-    let .Some(t) = tol else { return false }
-    if !a.is_number() || !b.is_number() { return false }
-    let .Some(x) = a.as_f64() else { return false }
-    let .Some(y) = b.as_f64() else { return false }
-    if x == y { return true }
-    let scale: f64 = if x.abs() > y.abs() { x.abs() } else { y.abs() }
-    (x - y).abs() <= t * scale
-}
-
-/// With `@ script-error-exit N` in an ignore list, a script whose uncaught host call failed may exit N where A
-/// exited with the cause's status: both must be a SCRIPT_ERROR with a cause, and B's exit exactly N.
-pub fn script_exit_chosen(a: std.json.Value, b: std.json.Value, by_shape: Vec<str>) -> bool {
-    let want: Option<str> = .None
-    for e in by_shape { if e.starts_with("@script-error-exit ") { want = .Some(e[19..e.len()].trim()) } }
-    let .Some(n) = want else { return false }
-    let ea: std.json.Value = get(get(a, "out") ?? std.json.Value.Null, "error") ?? std.json.Value.Null
-    let eb: std.json.Value = get(get(b, "out") ?? std.json.Value.Null, "error") ?? std.json.Value.Null
-    let caused: bool = get_str(get(get(ea, "details") ?? std.json.Value.Null, "cause") ?? std.json.Value.Null, "code") is .Some(_)
-    get_str(ea, "code") == .Some("SCRIPT_ERROR") && get_str(eb, "code") == .Some("SCRIPT_ERROR") && caused && get_str(b, "exit") == .Some(n)
-}
-
-priv fn number_tolerance(by_shape: Vec<str>) -> Option<f64> {
-    for e in by_shape {
-        if e.starts_with("@numbers ") { return .Some(std.num.parse_f64(e[9..e.len()].trim()) ?? 0.0) }
-    }
-    .None
+    if a.encode() != b.encode() { out.push(("${path}", "${short(a)} vs ${short(b)}")) }
 }
 
 /// The differences of two records of case `file` that are not ignored, one line each.
@@ -601,19 +555,11 @@ pub fn differences(a: std.json.Value, b: std.json.Value, file: str, ignore: Vec<
 priv fn compare(a_dir: str, b_dir: str, ignore_file: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     let ignore: Vec<str> = []
     let by_shape: Vec<str> = []
-    let sources: Vec<str> = []
     if ignore_file.len() > 0u64 {
-        let listed: Vec<std.sys.DirEntry> = std.sys.Fs.list(ignore_file) catch { std.sys.IoError { .. } => [] }
-        if listed.len() == 0u64 { sources.push(ignore_file.clone()) }
-        for e in listed { if e.name.ends_with(".txt") { sources.push("${ignore_file}/${e.name}") } }
-    }
-    for src in sources {
-        let t: str = std.sys.Fs.read_text(src) catch { std.sys.IoError { .. } => "", std.Malformed { .. } => "" }
+        let t: str = std.sys.Fs.read_text(ignore_file) catch { _ => { say("cannot read ${ignore_file}\n"); return 2 } }
         for l in t.lines() {
             let s: str = l.trim()
             if s.starts_with("~ ") { by_shape.push("${s[2..s.len()]}".trim()) }
-            else if s.starts_with("@ numbers ") { by_shape.push("@numbers ${s[10..s.len()]}") }
-            else if s.starts_with("@ script-error-exit ") { by_shape.push("@script-error-exit ${s[20..s.len()]}") }
             else if s.len() > 0u64 && !s.starts_with("#") { ignore.push(s) }
         }
     }
@@ -626,7 +572,7 @@ priv fn compare(a_dir: str, b_dir: str, ignore_file: str) -> u8 needs { std.sys.
             .Some(v) => fold(v),
             .None => { differing += 1u64; say("${f}: missing in B\n"); continue },
         }
-        // A chosen 0.5.0 answer in expected/ beside A_DIR replaces 0.4.1's for its fields.
+        // What was changed on purpose: expected/ beside A_DIR replaces those fields of A's record.
         let wanted: std.json.Value = match read_json("${a_dir}/../expected/${f}") {
             .Some(x) => match with_expected(a, x) {
                 .Ok(v) => v,

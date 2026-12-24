@@ -2,7 +2,7 @@ namespace conform
 
 test "an expected file replaces the baseline's fields it names and nothing else" {
     let base: std.json.Value = parse("{\"result\":{\"exit\":\"0\",\"out\":[{\"id\":1},{\"result\":{\"document\":null,\"seq\":3}}]}}")
-    let exp: std.json.Value = parse("{\"#why\":\"DIFFERENCES.md x\",\".result.out[1].result.document\":\"untitled 16×16\"}")
+    let exp: std.json.Value = parse("{\"#why\":\"a change\",\".result.out[1].result.document\":\"untitled 16×16\"}")
     let got: std.json.Value = match with_expected(base, exp) { .Ok(v) => v, .Err(_) => std.json.Value.Null }
     assert got.encode() == "{\"result\":{\"exit\":\"0\",\"out\":[{\"id\":1},{\"result\":{\"document\":\"untitled 16×16\",\"seq\":3}}]}}"
     let b_same: std.json.Value = parse("{\"result\":{\"exit\":\"0\",\"out\":[{\"id\":1},{\"result\":{\"document\":\"untitled 16×16\",\"seq\":3}}]}}")

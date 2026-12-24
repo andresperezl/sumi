@@ -1,9 +1,0 @@
-{
- "#why": "DIFFERENCES.md \"session.cancel\": session.cancel is a new command (0.4.1: UNKNOWN_COMMAND)",
- ".result": {
-  "exit": "0",
-  "out": {
-   "cancelled": false
-  }
- }
-}

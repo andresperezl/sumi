@@ -1,4 +1,0 @@
-{
- "#why": "DIFFERENCES.md \"Locale functions use locale order for ASCII and UTC, and ignore their options\": localeCompare puts ASCII letters in locale order (0.4.1 compares code units) and ignores sensitivity",
- ".result.out.result": -1
-}

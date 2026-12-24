@@ -1,7 +1,0 @@
-{
- "#why": "DIFFERENCES.md \"Command lines are read by std.cli\"",
- ".result": {
-  "exit": "0",
-  "text": "gimp.layer.new name:str width?:int height?:int parent?:str x=0 y=0 fill=\"transparent\" opacity=100 mode=\"normal\" position=0 -> {layer}\nAdd a raster layer\ne.g. {\"name\":\"shade\",\"fill\":\"#00000080\",\"mode\":\"multiply\",\"opacity\":60}  (Semi-transparent multiply layer)\nMore: sumi describe gimp.layer.new --full; sumi guide\n"
- }
-}

@@ -1109,9 +1109,6 @@
      "code": "let t = [1]; for (let i = 0; i < 40; i++) t = [t, t]; try { JSON.stringify(t) } catch {} return 'went on'",
      "timeout_ms": 1000,
      "max_heap_mb": 512
-    },
-    {
-     "expect": "fail"
     }
    ]
   ],

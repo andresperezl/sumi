@@ -1,6 +1,0 @@
-{
- "#why": "DIFFERENCES.md \"Built-ins are fixed, dynamic code is not available\"",
- ".result.out.result": [
-  "require"
- ]
-}

@@ -1,5 +1,0 @@
-{
- "#why": "DIFFERENCES.md \"Engine messages and stacks\"",
- ".result.out.error.message": "TypeError: Do not know how to serialize a BigInt; convert it first, e.g. `String(n)`.",
- ".result.stderr": "error: SCRIPT_ERROR: TypeError: Do not know how to serialize a BigInt; convert it first, e.g. `String(n)`.\nfix: Fix the script using details.stack and details.logs; the document is unchanged.\n"
-}

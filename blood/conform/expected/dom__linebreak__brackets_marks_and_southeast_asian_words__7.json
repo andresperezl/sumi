@@ -1,7 +1,0 @@
-{
- "#why": "blood/svgdom/DIFFERENCES.md: \"`svg.wrap` and `svg.text` with `width` break lines by Unicode's line-breaking rules …\"",
- ".result.out.result": [
-  "ភាសាខ្មែរស្អាត"
- ],
- ".result.out.warnings[0].message": "1 line(s) are wider than 0.01 because they have no break point, e.g. 'ភាសាខ្មែរស្អាត'"
-}

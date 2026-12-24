@@ -1,5 +1,0 @@
-{
- "#why": "DIFFERENCES.md \"Engine messages and stacks\"",
- ".result.out.error.message": "ReferenceError: Unknown identifier 'nope'.",
- ".result.stderr": "error: SCRIPT_ERROR: ReferenceError: Unknown identifier 'nope'.\nfix: Fix the script using details.stack and details.logs; the document is unchanged.\n"
-}

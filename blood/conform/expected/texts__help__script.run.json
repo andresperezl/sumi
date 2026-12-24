@@ -1,4 +1,0 @@
-{
- "#why": "DIFFERENCES.md \"The default heap follows the memory there is\"",
- ".result.text": "script.run code?:str path?:str params?:{..} root?:str module_paths?:[str] max_heap_mb?:int fail_on?:[str] post?:{preview,export,snapshot} timeout_ms=60000 rollback=false -> {result,logs,mutated,elapsed_ms,warnings,result_file,...}\nRun one round of confined JavaScript against the live document\ne.g. {\"code\":\"gimp.layer.new({name:'glow', fill:'transparent'}); gimp.filter.apply({layer:'glow', op:'gegl:gaussian-blur', props:{'std-dev-x':8,'std-dev-y':8}}); return sumi.doc.inspect({}).layers.length\",\"post\":{\"preview\":{}}}  (One GIMP round with a preview)\nMore: sumi describe script.run --full; sumi guide\n"
-}

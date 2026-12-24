@@ -1,7 +1,0 @@
-{
- "#why": "DIFFERENCES.md \"session.cancel\": session.cancel is a new command (0.4.1: UNKNOWN_COMMAND)",
- ".result": {
-  "exit": "0",
-  "text": "session.cancel id?:str -> {cancelled,cmd,ms,id}\nCancel the round that runs, keeping the session\nMore: sumi describe session.cancel --full; sumi guide\n"
- }
-}

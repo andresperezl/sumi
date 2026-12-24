@@ -1,6 +1,0 @@
-{
- "#why": "DIFFERENCES.md \"Version\": the Blood build is sumi 0.5.0; DIFFERENCES.md \"The default heap follows the memory there is\"",
- ".result.out.build": "sumi 0.5.0",
- "+.result.out.memory.script_heap_bytes": 536870912,
- "+.result.out.memory.script_heap_is": "the default: 512 MiB, since an eighth of the 1.2 GiB of the memory limit sumi runs under free is less"
-}

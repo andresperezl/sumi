@@ -1,36 +1,11 @@
 {
- "#why": "DIFFERENCES.md \"Path effects\": the new commands",
- ".result.out.result": {
-  "action": {
-   "list": "function",
-   "run": "function"
-  },
-  "effect": {
-   "add": "function",
-   "delete": "function",
-   "flatten": "function",
-   "list": "function",
-   "set": "function",
-   "stack": "function"
-  },
-  "font": {
-   "list": "function"
-  },
-  "object": {
-   "align": "function",
-   "distribute": "function",
-   "to_path": "function"
-  },
-  "path": {
-   "boolean": "function",
-   "break_apart": "function",
-   "simplify": "function",
-   "stroke_to_path": "function"
-  },
-  "query": "function",
-  "text": {
-   "measure": "function"
-  },
-  "trace": "function"
+ "#why": "path effects (DIFFERENCES.md \"Path effects\")",
+ "+.result.out.result.effect": {
+  "add": "function",
+  "delete": "function",
+  "flatten": "function",
+  "list": "function",
+  "set": "function",
+  "stack": "function"
  }
 }

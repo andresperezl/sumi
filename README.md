@@ -192,13 +192,13 @@ SUMI_BIN=$PWD/../target/sumi e2e/run                                # end-to-end
 SUMI_BIN=$PWD/../target/sumi ../scripts/check-docs.sh               # every example in the skill and guide
 ```
 
-CI runs the build, the unit tests and the end-to-end tests. After changing the engine or its patches, also run these by
-hand:
+CI runs the build, the unit tests and the end-to-end tests. Run these by hand: the first once per release, before the
+version is raised, the others after changing the engine or its patches.
 
 ```sh
 blood build sumi.main --release -o ../target/sumi
 blood build conform.main --release -o ../target/conform
-../scripts/conform-pair.sh ../target/sumi ../target/conform         # answers against 0.4.1's and Node's
+../scripts/conform-pair.sh ../target/sumi ../target/conform         # answers against the last release's and Node's
 python3 -I ../scripts/gen-rooting-corpus.py --check                 # the generated cases match their entries
 ../scripts/rooting-stress.sh ../target/sumi ../target/conform       # the generated cases, collecting at every allocation
 ```
@@ -206,8 +206,7 @@ python3 -I ../scripts/gen-rooting-corpus.py --check                 # the genera
 `scripts/normalization-test.py` checks `normalize` against Unicode's conformance file, after a change to its tables.
 
 The guide and the error list are `blood/sumi/texts/`; after editing them run `python3 blood/sumi/gen_texts.py`. Every
-difference from 0.4.1 is listed in `blood/sumi/DIFFERENCES.md` and `blood/svgdom/DIFFERENCES.md`, and the conform corpus in
-`blood/conform/` compares the two builds' answers. Try things by hand with a temporary `SUMI_RUNTIME_DIR`, and end with
+difference from 0.4.1 is listed in `blood/sumi/DIFFERENCES.md` and `blood/svgdom/DIFFERENCES.md`. Try things by hand with a temporary `SUMI_RUNTIME_DIR`, and end with
 `sumi session.stop_all`. [DESIGN.md](DESIGN.md) is the design.
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org): `fix(inkscape): open without a locale

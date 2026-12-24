@@ -1,5 +1,0 @@
-{
- "#why": "blood/svgdom/DIFFERENCES.md: \"`documentElement.namespaceURI` is the SVG namespace …\"",
- ".result.out.result[1]": "http://www.w3.org/2000/svg",
- ".result.out.result[2]": "Layer 1"
-}

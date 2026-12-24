@@ -1,9 +1,9 @@
 namespace conform
 
-// `expected/CASE.json` holds 0.5.0's answer for fields whose content was chosen to differ from 0.4.1's:
-// `{"#why": "DIFFERENCES.md section", "<path>": value, ...}`, a path as compare prints it (`.result.out[1].text`).
-// Compare puts these values into 0.4.1's record, so the fields are still compared. `+<path>` adds a member
-// 0.4.1's record does not have to an object it has.
+// `expected/CASE.json` holds the new build's answer for fields that were changed on purpose since the baseline:
+// `{"#why": "the change", "<path>": value, ...}`, a path as compare prints it (`.result.out[1].text`).
+// Compare puts these values into the baseline's record, so the fields are still compared. `+<path>` adds a member
+// the baseline's record does not have to an object it has.
 
 /// One step of a path: a member name or a list index.
 priv enum Step {
@@ -80,7 +80,7 @@ pub fn add_path(record: std.json.Value, path: str, new: std.json.Value) -> Optio
     set_steps(record, steps_of(path)?, 0u64, new, true)
 }
 
-/// 0.4.1's record with the expected fields put in, or what is wrong with the expected file.
+/// The baseline's record with the expected fields put in, or what is wrong with the expected file.
 pub fn with_expected(record: std.json.Value, expected: std.json.Value) -> Result<std.json.Value, str> {
     let std.json.Value.Object { keys, values } = expected else { return .Err("an expected file must be an object") }
     let out: std.json.Value = record.clone()

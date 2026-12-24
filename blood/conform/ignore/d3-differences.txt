@@ -1,8 +1,0 @@
-# Chosen differences of the Blood sumi 0.5.0 from 0.4.1, CLI and MCP side, that are rules; each is explained in
-# blood/sumi/DIFFERENCES.md. Content that changed is in ../expected/.
-# DIFFERENCES.md "Numbers": whole numbers print as `16`, not `16.0`, and the daemon's numbers are printed as sent,
-# not re-read through serde_json (which could move the last digit).
-@ numbers 1e-12
-# DIFFERENCES.md "Exit status of a failed script": a script whose uncaught host call failed exits with the
-# script-error status (1), not the cause's; the cause stays in error.details.cause.
-@ script-error-exit 1

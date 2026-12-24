@@ -1,5 +1,0 @@
-{
- "#why": "DIFFERENCES.md \"Engine messages and stacks\"",
- ".result.out.error.message": "ReferenceError: Unknown identifier 'gimp'.",
- ".result.stderr": "error: SCRIPT_ERROR: ReferenceError: Unknown identifier 'gimp'.\nfix: gimp.* exists only in a session with a document of GIMP, and this one has none: use another session, or start with session.new or session.open.\n"
-}

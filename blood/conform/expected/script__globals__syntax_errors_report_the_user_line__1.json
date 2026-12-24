@@ -1,5 +1,0 @@
-{
- "#why": "DIFFERENCES.md \"Engine messages and stacks\"",
- ".result.out.error.message": "SyntaxError: unexpected ';' in an expression. Code must be plain JavaScript written as a program body.",
- ".result.stderr": "error: SCRIPT_ERROR: SyntaxError: unexpected ';' in an expression. Code must be plain JavaScript written as a program body.\nfix: Fix the script using details.stack and details.logs; the document is unchanged.\n"
-}

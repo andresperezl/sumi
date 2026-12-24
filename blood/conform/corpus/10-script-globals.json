@@ -866,6 +866,9 @@
     "script.run",
     {
      "code": "globalThis.leak = 1; JSON = {}; globalThis.params = 5; sumi = null; return 1"
+    },
+    {
+     "expect": "fail"
     }
    ]
   ],
