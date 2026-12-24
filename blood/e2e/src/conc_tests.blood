@@ -300,9 +300,9 @@ fn ended_itself(how: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.
     let env: Env = Env.new()?
     defer env.cleanup()
     let s: str = "end-${how}"
-    // The guard stops the round at its own 512 MiB ceiling whatever cgroup the runner is in; left
-    // to run, the work peaks near 900 MiB, so the 5 s until the daemon ends it fit a 2 GiB slot.
-    let extra: Vec<str> = if how == "deadline" { ["SUMI_TEST_DEAF_SCRIPT=1"] } else { ["SUMI_MEMORY=512M"] }
+    // The guard's work grows until it is stopped and holds what it makes, so it can neither finish before the
+    // guard looks nor be collected; SUMI_MEMORY binds first wherever it runs, below the heap limit asked for.
+    let extra: Vec<str> = if how == "deadline" { ["SUMI_TEST_DEAF_SCRIPT=1"] } else { ["SUMI_MEMORY=1G"] }
     let _c = env.run_raw(["--session", s.clone(), "session.close"], 60, extra)?
     let o: Out = env.run_raw(["--session", s.clone(), "session.new", "--json", gimp64()], 120, extra)?
     check(o.ok(), "[${s}] session.new: ${first_chars(o.stdout, 200)} ${first_chars(o.stderr, 200)}")
@@ -310,14 +310,14 @@ fn ended_itself(how: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.
     check(k.ok(), "a finished round first: ${first_chars(k.stdout, 120)}")
     let root: str = root_with_keep(env, s)?
     let pid: u64 = pid_of_daemon(env, s)
-    let work: str = if how == "deadline" { "for (;;) {}" } else { "let t = ''; for (let i = 0; i < 450; i++) t = t.concat('z' + 'y'.repeat(4000)); return t.length" }
+    let work: str = if how == "deadline" { "for (;;) {}" } else { "const keep = []; const t = 'y'.repeat(4e6) + '\\u00e9'; for (let i = 0; ; i++) { keep.push(('z' + i).repeat(4)); if ((i & 65535) == 0) t.concat('z') }" }
     let code: str = "fs.write('keep.txt', 'changed'); fs.write('new.txt', 'x'); gimp.layer.new({name: 'gone'}); ${work}"
-    let params: str = if how == "deadline" { "{\"code\": ${q(code)}, \"root\": ${q(root)}, \"timeout_ms\": 2000}" } else { "{\"code\": ${q(code)}, \"root\": ${q(root)}}" }
+    let params: str = if how == "deadline" { "{\"code\": ${q(code)}, \"root\": ${q(root)}, \"timeout_ms\": 2000}" } else { "{\"code\": ${q(code)}, \"root\": ${q(root)}, \"max_heap_mb\": 2048, \"timeout_ms\": 120000}" }
     let t0: u64 = now_ms()
     let r: Running = env.start_with(s, "script.run", params, extra)?
-    let end: u64 = ended_at(mut r, 90000)
+    let end: u64 = ended_at(mut r, 150000)
     let out: Out = r.finish()
-    let took: u64 = if end != 0 { since(t0, end) } else { 99000 }
+    let took: u64 = if end != 0 { since(t0, end) } else { 150000 }
     let said: str = "${out.stdout} | ${out.stderr}"
     let log: str = read_file("${env.rt_path()}/sessions/${s}/daemon.log")
     let by_daemon: bool = log.contains("the daemon ends so the session recovers")

@@ -14,9 +14,7 @@ priv fn name_tail(path: str) -> str {
     let b: Vec<u8> = std.bytes.of_str(file_name(path))
     let from: u64 = if b.len() > 180 { b.len() - 180 } else { 0 }
     while from < b.len() && b[from] >= 0x80u8 && b[from] < 0xC0u8 { from += 1 }
-    let out: str = ""
-    for i in from..b.len() { out.push_byte(b[i]) }
-    out
+    std.text.from_utf8_lossy(b.view_of()[from..b.len()])
 }
 
 /// A file being written beside its target; `abandon` leaves the target as it was.

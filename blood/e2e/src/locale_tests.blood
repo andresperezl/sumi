@@ -1,0 +1,21 @@
+namespace e2e
+
+/// A daemon that dies comes back on the next command, so the same one has to be there at the end.
+@tag("e2e")
+test "saves_and_exports_to_non_ascii_names_keep_the_daemon" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let cases: Vec<(str, str, Vec<str>)> = [("gimp", "é.xcf", ["é.png", "naïve.png"]), ("inkscape", "café.svg", ["é.svg"])]
+    for c in cases {
+        let _n = env.ok(c.0, "session.new", "{\"backend\": ${q(c.0)}, \"width\": 64, \"height\": 64}")?
+        let pid: u64 = pid_of_daemon(env, c.0)
+        let _s = env.ok(c.0, "session.save", "{\"path\": ${q(env.path(c.1))}}")?
+        check(exists(env.path(c.1)), "${c.0}: ${c.1}")
+        for f in c.2 {
+            let _e = env.ok(c.0, "doc.export", "{\"path\": ${q(env.path(f))}}")?
+            check(exists(env.path(f)), "${c.0}: ${f}")
+        }
+        let _i = env.ok(c.0, "doc.inspect", "{}")?
+        check(pid > 0 && pid_alive(pid) && pid_of_daemon(env, c.0) == pid, "${c.0}: the daemon was replaced")
+    }
+} }

@@ -1,0 +1,14 @@
+namespace sumi
+
+test "an_extension_is_found_after_non_ascii_names" {
+    for c in [("é-i.png", "png"), ("/d.x/日本.PNG", "png"), ("naïve ü.svg", "svg"), ("a.é", "é"), ("a.tar.gz", "gz"), (".hidden", ""), ("é", ""), ("é.", "")] {
+        assert extension(c.0) == c.1
+    }
+}
+
+test "the_end_of_a_long_name_starts_at_a_whole_character" {
+    assert name_tail("/x/é-i.png") == "é-i.png"
+    let long: str = "a${"é".repeat(100)}.png"
+    let t: str = name_tail(long)
+    assert t.len() <= 180 && t.starts_with("é") && t.ends_with("é.png") && long.ends_with(t)
+}

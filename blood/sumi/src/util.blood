@@ -251,14 +251,8 @@ pub fn parent_dir(p: str) -> str {
 /// The extension after the last dot of the file name, lowercased; "" without one.
 pub fn extension(p: str) -> str {
     let n: str = file_name(p)
-    let at: Option<u64> = .None
-    let i: u64 = 0
-    for c in n.chars() {
-        if c == '.' { at = .Some(i) }
-        i += 1
-    }
-    match at {
-        .Some(k) if k > 0 => ascii_lower(std.text.from_utf8_lossy(std.bytes.of_str(n).view_of()[k + 1..n.len()])),
+    match (try std.text.rfind(n, ".")).ok() {
+        .Some(k) if k > 0 => ascii_lower(n[k + 1..n.len()].clone()),
         _ => "",
     }
 }
