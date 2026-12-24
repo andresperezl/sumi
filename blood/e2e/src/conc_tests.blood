@@ -510,7 +510,8 @@ fn stop_a_stuck_load(how: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs,
     let o: Out = other.finish()
     let took: u64 = if fa.t != 0 { since(t_ask, fa.t) } else { 99000 }
     let _d = dbg("[${s}] the open answered ${took} ms after ${how}: ${got(fa.v)}; ${how} answered ${first_chars(o.stdout, 200)}")
-    check(took < 2000, "the stuck load ended ${took} ms after ${how} (< 2000): ${got(fa.v)}")
+    // Well before the 5 s after which the daemon ends itself: the host was stopped for it. A slow runner takes 2 s.
+    check(took < 4000, "the stuck load ended ${took} ms after ${how} (< 4000): ${got(fa.v)}")
     check(str_at(fa.v, "error/code") == "CANCELLED" && str_at(fa.v, "error/message") == "session.close or session.stop_all stopped its host: the session is closed and session.open did not land"
         && str_at(fa.v, "error/fix_hint").contains("session.open") && str_at(fa.v, "error/details/was") == "HOST_CRASHED", "the open answers CANCELLED, closed: ${first_chars(fa.v.encode(), 400)}")
     check(o.ok(), "${how} answered ${first_chars(o.stdout, 200)} ${first_chars(o.stderr, 200)}")
