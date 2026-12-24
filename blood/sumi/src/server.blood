@@ -42,6 +42,8 @@ priv struct Running {
     id: Option<str>
     cmd: str
     started_ns: u64
+    /// Its outcome is settled; only its answer is still to be written.
+    ended: bool = false
 }
 
 pub struct Hub {
@@ -101,6 +103,12 @@ priv fn send_frame(fd: i32, v: std.json.Value) -> bool needs { std.os.Libc } {
 }
 
 priv fn close_raw(fd: i32) needs { std.os.Libc } { std.os.close_quiet(move std.os.from_raw(fd)) }
+
+/// Whether a stop still reaches the running round: from `hub_next_job` to `hub_end_round`, both under the hub's lock.
+priv fn Hub.at_work(h: Hub) -> bool { match h.running { .Some(r) => !r.ended, .None => false } }
+
+/// Whether that round is the one that began at `round_ns`.
+priv fn Hub.still(h: Hub, round_ns: u64) -> bool { h.at_work() && match h.running { .Some(r) => r.started_ns == round_ns, .None => false } }
 
 priv fn Hub.find(h: Hub, conn: u64) -> Option<u64> {
     for j in 0..h.conns.len() { if h.conns[j].id == conn { return .Some(j) } }
@@ -175,7 +183,7 @@ priv fn Hub.at_once(mut h: Hub, i: u64, req: Request) -> Option<Result<std.json.
         "session.cancel" => {
             let want: Option<str> = jget_str(req.params, "id")
             let hit: bool = match h.running {
-                .Some(r) => match want { .Some(w) => r.id == .Some(w.clone()), .None => true },
+                .Some(r) => !r.ended && match want { .Some(w) => r.id == .Some(w.clone()), .None => true },
                 .None => false,
             }
             // A round that has committed is not stopped; it answers as it would have.
@@ -183,10 +191,18 @@ priv fn Hub.at_once(mut h: Hub, i: u64, req: Request) -> Option<Result<std.json.
             if told { h.cancel = true }
             let o = std.json.object()
             o.push("cancelled", jbool(told))
-            if hit && !told && h.running is .Some(r) && (r.cmd == "session.new" || r.cmd == "session.open") {
-                o.push("reason", jstr("loading"))
-                o.push("message", jstr("${r.cmd} is loading the document and cannot be cancelled"))
-                o.push("fix_hint", jstr("Wait for it, or run session.close, which stops it."))
+            if hit && !told && h.running is .Some(r) {
+                if Tick.stopped() == STOP_GUARD {
+                    o.push("reason", jstr("stopped"))
+                    o.push("message", jstr("the memory guard is already stopping ${r.cmd}"))
+                } else if r.cmd == "session.new" || r.cmd == "session.open" {
+                    o.push("reason", jstr("loading"))
+                    o.push("message", jstr("${r.cmd} is loading the document and cannot be cancelled"))
+                    o.push("fix_hint", jstr("Wait for it, or run session.close, which stops it."))
+                } else {
+                    o.push("reason", jstr("committed"))
+                    o.push("message", jstr("${r.cmd} has gone too far to be put back: it finishes and answers as usual"))
+                }
             }
             if told && h.running is .Some(r) {
                 o.push("cmd", jstr(r.cmd))
@@ -197,7 +213,8 @@ priv fn Hub.at_once(mut h: Hub, i: u64, req: Request) -> Option<Result<std.json.
         },
         "session.close" => {
             // A round that runs is cancelled first; the close then waits its turn.
-            if h.running is .Some(_) {
+            if h.at_work() {
+                Tick.stop(STOP_CANCEL)
                 h.cancel = true
                 if h.stopped_by == STOP_NONE { h.stopped_by = STOP_CANCEL }
             }
@@ -353,7 +370,8 @@ priv fn Hub.turn(mut h: Hub, events: Vec<std.sys.PollEvent>) -> Turn needs { std
             if !h.term {
                 h.term = true
                 t.term = true
-                if h.running is .Some(_) {
+                if h.at_work() {
+                    Tick.stop(STOP_SHUTDOWN)
                     h.cancel = true
                     h.stopped_by = STOP_SHUTDOWN
                 }
@@ -374,8 +392,8 @@ priv fn Hub.turn(mut h: Hub, events: Vec<std.sys.PollEvent>) -> Turn needs { std
     t.jobs = std.mem.replace(mut h.jobs_came, false)
     t.cancel = std.mem.replace(mut h.cancel, false)
     t.quit = h.quit
-    t.running = h.running is .Some(_)
-    if h.running is .Some(r) { t.round_ns = r.started_ns }
+    t.running = h.at_work()
+    if t.running && h.running is .Some(r) { t.round_ns = r.started_ns }
     let now: u64 = std.sys.Clock.now()
     let any: bool = false
     for c in h.conns { if c.waiting || c.watch is .Some(_) { any = true } }
@@ -436,7 +454,7 @@ priv fn io_loop(hub: std.sync.Shared<std.sync.Mutex<Hub>>, wake: std.sync.Shared
             stop_at = .None
         }
         if t.cancel {
-            Tick.stop(if t.term { STOP_SHUTDOWN } else { STOP_CANCEL })
+            if PAUSE_SWITCH { pause_if_asked(parent_dir(log), "told") }
             if cancel_at is .None { cancel_at = .Some(std.sys.Clock.now()) }
         }
         if !t.running {
@@ -450,7 +468,7 @@ priv fn io_loop(hub: std.sync.Shared<std.sync.Mutex<Hub>>, wake: std.sync.Shared
         let stop_due: bool = match stop_at { .Some(at) => now >= at + STOP_BOUND_NS, .None => false }
         let dl: u64 = if t.running { Tick.deadline_ns() } else { 0 }
         let late: bool = dl > 0 && now >= dl + STOP_BOUND_NS
-        if stop_due || late {
+        if (stop_due || late) && hub_runs(hub, round_ns) {
             let answer: Option<SumiError> = if stop_due {
                 log_line(log, "stop: the round did not end ${STOP_BOUND_NS / 1000000000} s after it was told to; the daemon ends so the session recovers without it")
                 if Tick.stopped() == STOP_GUARD { Tick.guard_answer() } else { .None }
@@ -465,9 +483,9 @@ priv fn io_loop(hub: std.sync.Shared<std.sync.Mutex<Hub>>, wake: std.sync.Shared
         // A host step does not look at the flag: its host is stopped, as the guard stops one.
         if cancel_at is .Some(c) {
             if !stopped_host && std.sys.Clock.now() >= c + CANCEL_GRACE_NS {
+                if PAUSE_SWITCH { pause_if_asked(parent_dir(log), "kill") }
                 stopped_host = true
-                log_line(log, "cancel: the round did not end by itself; its host processes are stopped")
-                stop_children()
+                if hub_stop_host(hub, round_ns) { log_line(log, "cancel: the round did not end by itself; its host processes are stopped") }
             }
         }
         Tick.io_look()
@@ -493,13 +511,37 @@ priv fn hub_wake(wake: std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>) {
     std.sync.Shared.with_mutex<Option<std.sys.Waker>, ()>(wake, |mut slot: Option<std.sys.Waker>| { if slot is .Some(w) { w.wake() } })
 }
 
-/// The executor's side.
-priv fn hub_next_job(hub: std.sync.Shared<std.sync.Mutex<Hub>>) -> Option<Job> needs { std.sys.Clock } {
+priv fn hub_runs(hub: std.sync.Shared<std.sync.Mutex<Hub>>, round_ns: u64) -> bool {
+    std.sync.Shared.with_mutex<Hub, bool>(hub, |mut h: Hub| -> bool { h.still(round_ns) })
+}
+
+/// Stops the host of the round that began at `round_ns`, under the lock, so that it cannot be the next round's.
+priv fn hub_stop_host(hub: std.sync.Shared<std.sync.Mutex<Hub>>, round_ns: u64) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.ProcSys } {
+    std.sync.Shared.with_mutex<Hub, bool>(hub, |mut h: Hub| -> bool {
+        let same: bool = h.still(round_ns)
+        if same { stop_children() }
+        same
+    })
+}
+
+/// The executor's side. A stop meant for the round before is forgotten in the step that lets one reach this round.
+priv fn hub_next_job(hub: std.sync.Shared<std.sync.Mutex<Hub>>) -> Option<Job> needs { std.sys.Clock, Tick } {
     std.sync.Shared.with_mutex<Hub, Option<Job>>(hub, |mut h: Hub| -> Option<Job> {
         if h.jobs.len() == 0 { return .None }
         let j: Job = try { h.jobs.remove(0)? } catch { _ => return .None }
+        let _old: bool = Tick.take_cancel()
         h.running = .Some(Running { conn: j.conn, id: j.req.id.clone(), cmd: j.req.cmd.clone(), started_ns: std.sys.Clock.now() })
         .Some(j)
+    })
+}
+
+/// Why the round was stopped, and what stopped its host (`Hub.stopped_by`); from here on no stop reaches it.
+priv fn hub_end_round(hub: std.sync.Shared<std.sync.Mutex<Hub>>) -> (u8, u8) needs { Tick } {
+    std.sync.Shared.with_mutex<Hub, (u8, u8)>(hub, |mut h: Hub| -> (u8, u8) {
+        if h.running is .Some(r) { h.running = .Some(Running { ended: true, ..r.clone() }) }
+        let why: u8 = Tick.stopped()
+        let _clear: bool = Tick.take_cancel()
+        (why, std.mem.replace(mut h.stopped_by, STOP_NONE))
     })
 }
 
@@ -622,7 +664,7 @@ pub layer Tick.Serve(deaf: bool, enc_jobs: std.sync.Channel<EncodeJob>, enc_done
     // One exchange decides whether a cancel or the round's commit came first.
     fn cancel(why: u8) -> bool {
         let r: (u8, bool) = flag.with { a => a.compare_exchange(STOP_NONE, why, std.sync.Ordering.SeqCst, std.sync.Ordering.SeqCst) }
-        r.1 || r.0 != STOP_COMMITTED
+        r.1 || r.0 == STOP_CANCEL || r.0 == STOP_SHUTDOWN
     }
     fn commit() -> bool {
         let r: (u8, bool) = flag.with { a => a.compare_exchange(STOP_NONE, STOP_COMMITTED, std.sync.Ordering.SeqCst, std.sync.Ordering.SeqCst) }
@@ -829,14 +871,14 @@ priv fn hub_has_jobs(hub: std.sync.Shared<std.sync.Mutex<Hub>>) -> bool { std.sy
 
 priv fn run_job(mut s: Session, hub: std.sync.Shared<std.sync.Mutex<Hub>>, wake: std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>, large: std.sync.Channel<Large>, shrunk: std.sync.Channel<Shrunk>, job: Job) needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
     let started: u64 = std.sys.Clock.now()
-    // A cancel meant for an earlier round does not reach this one.
-    let _stale: bool = Tick.take_cancel()
+    if PAUSE_SWITCH { pause_if_asked(parent_dir(s.log_path), "start") }
     let r0: Result<std.json.Value, SumiError> = s.handle(job.req)
-    let by: u8 = std.sync.Shared.with_mutex<Hub, u8>(hub, |mut h: Hub| -> u8 { std.mem.replace(mut h.stopped_by, STOP_NONE) })
+    if PAUSE_SWITCH { pause_if_asked(parent_dir(s.log_path), "end") }
+    let (told, by): (u8, u8) = hub_end_round(hub)
+    if PAUSE_SWITCH { pause_if_asked(parent_dir(s.log_path), "ended") }
     // A load past its commit does not hear a stop, but a close still stops its host: it answers as before.
     let crashed: bool = match r0 { .Err(e) => e.code == "HOST_CRASHED", .Ok(_) => false }
-    let why: u8 = if Tick.stopped() != STOP_NONE { Tick.stopped() } else if crashed { by } else { STOP_NONE }
-    let _clear: bool = Tick.take_cancel()
+    let why: u8 = if told != STOP_NONE { told } else if crashed { by } else { STOP_NONE }
     // A guard stop already reads as the guard's RESOURCE_LIMIT: `handle` turns it into that.
     let r: Result<std.json.Value, SumiError> = if why == STOP_CANCEL || why == STOP_SHUTDOWN {
         match r0 {

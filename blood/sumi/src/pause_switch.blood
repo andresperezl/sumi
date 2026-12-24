@@ -1,0 +1,15 @@
+namespace sumi
+
+/// Test only: `true` makes the daemon wait at named places of a round, so that a test can put a cancel exactly there.
+/// Set only in a scratch copy by `scripts/trap-build.sh`.
+pub const PAUSE_SWITCH: bool = false
+priv const PAUSE_MOST_NS: u64 = 60_000_000_000
+
+/// Waits at `place` when `dir` (the session's) holds `pause-PLACE`: renames it to `paused-PLACE` and goes on once that is gone.
+pub fn pause_if_asked(dir: str, place: str) needs { std.sys.Fs, std.sys.Clock } {
+    if !PAUSE_SWITCH { return }
+    let here: str = "${dir}/paused-${place}"
+    std.sys.Fs.rename("${dir}/pause-${place}", here) catch { std.sys.IoError { .. } => return }
+    let until: u64 = std.sys.Clock.now() + PAUSE_MOST_NS
+    while exists(here) && std.sys.Clock.now() < until { std.sys.Clock.sleep(std.time.millis(1)) }
+}

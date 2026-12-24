@@ -359,6 +359,10 @@ pub fn Session.name_snapshot(mut s: Session, name: str, in_round: bool) -> Resul
     if in_round { s.split_round() }
     let full: u64 = s.weight.document_bytes
     let id: u64 = s.alloc_snapshot()?
+    if !in_round && !s.commits() {
+        s.drop_snapshot(id)
+        return .Err(stopped_error())
+    }
     let snap: NamedSnap = NamedSnap { name: name.clone(), id, round: s.round, created_unix_ms: now_ms(), full, state: if in_round { .None } else { s.history.state } }
     match s.named_index(name) {
         .Some(i) => {

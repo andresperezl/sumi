@@ -198,7 +198,8 @@ and `sumi session.stop_all` closes every running session, leaving parked ones. D
 close a session only when that round's result is no longer wanted. To stop a mistaken round without closing the
 session, run `sumi --session NAME session.cancel` from another shell; another agent on the same MCP server can call
 `session_cancel`. An agent cannot cancel its own blocked call. A `session.new` or `session.open` that is loading
-cannot be cancelled (the answer is `cancelled: false`, reason `loading`); `session.close` stops it. A client that goes away (a killed `sumi`) does not
+cannot be cancelled (the answer is `cancelled: false`, reason `loading`); `session.close` stops it. Reason `committed` means the cancel
+came too late: the round lands. A client that goes away (a killed `sumi`) does not
 cancel: its round finishes and lands, and the next command waits for it. Only a cancel cancels. Over MCP an interrupted
 or timed-out call is cancelled: its round is rolled back and never lands. During a round `session.ping` answers at once, with
 `busy: {cmd, ms}`; other commands wait for the round and see its result. A session parks after 10 idle minutes and wakes on the next

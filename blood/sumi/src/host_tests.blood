@@ -166,6 +166,27 @@ test "the guard stops a host that grows while the daemon is blocked on its answe
     }
 }
 
+test "a cancel is told only when it ends the round" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, CSys } {
+        let ej: std.sync.Channel<EncodeJob> = std.sync.Channel.new(0)
+        let ed: std.sync.Channel<Encoded> = std.sync.Channel.new(0)
+        provide { Tick.Serve(false, ej, ed) } {
+            assert Tick.cancel(STOP_CANCEL) && Tick.cancel(STOP_CANCEL) && !Tick.commit()
+            let _a: bool = Tick.take_cancel()
+            assert Tick.commit() && !Tick.cancel(STOP_CANCEL) && Tick.commit()
+            let _b: bool = Tick.take_cancel()
+            // The guard came first: the round answers RESOURCE_LIMIT.
+            Tick.stop(STOP_GUARD)
+            assert !Tick.cancel(STOP_CANCEL) && Tick.stopped() == STOP_GUARD && !Tick.commit()
+            let _c: bool = Tick.take_cancel()
+            Tick.stop(STOP_SHUTDOWN)
+            assert Tick.cancel(STOP_CANCEL) && !Tick.commit()
+        }
+        std.sync.Channel.release(move ej)
+        std.sync.Channel.release(move ed)
+    }
+}
+
 test "a watched wait costs an ordinary host call nothing measurable" {
     provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, CSys } {
         let dir: str = scratch("lt")

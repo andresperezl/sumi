@@ -1,0 +1,154 @@
+namespace e2e
+
+// A cancel at the exact moment a round starts, commits or ends. The sumi scripts/trap-build.sh makes waits at a place
+// of the round while the test has a file there (blood/sumi/src/pause_switch.blood), so the order is forced.
+
+priv const PAUSE_MS: u64 = 30000
+
+fn place_file(env: Env, s: str, state: str, place: str) -> str { "${env.rt_path()}/sessions/${s}/${state}-${place}" }
+
+fn arm(env: Env, s: str, place: str) needs { std.sys.Fs } fails { Stop } { write_file(place_file(env, s, "pause", place), "")? }
+
+fn wait_paused(env: Env, s: str, place: str) needs { std.sys.Fs, std.sys.Clock, std.test.Asserts, std.sys.Env, std.sys.Stdio } {
+    check(wait_exists(place_file(env, s, "paused", place), true, PAUSE_MS), "nothing waits at '${place}'; is SUMI_BIN from scripts/trap-build.sh?")
+}
+
+fn go_on(env: Env, s: str, place: str) needs { std.sys.Fs } fails { Stop } {
+    std.sys.Fs.remove(place_file(env, s, "paused", place)) catch { std.sys.IoError { .. } => fail stop("nothing waited at '${place}'") }
+}
+
+fn new_session(env: Env, s: str, backend: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    let _n = env.ok(s, "session.new", if backend == "gimp" { gimp64() } else { ink100() })?
+    let _k = env.script_ok(s, "${layer(backend, "kept")} return 1", "")?
+}
+
+/// `cmd` runs up to `place`, is cancelled there and goes on. True when the cancel said it reached it; the answer must agree.
+fn cancel_there(env: Env, s: str, place: str, cmd: str, params: str) -> (bool, std.json.Value) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.os.Libc, std.test.Asserts } fails { Stop } {
+    let h: Hub = Hub.new()
+    let a: u64 = h.open(env, s)?
+    let b: u64 = h.open(env, s)?
+    arm(env, s, place)?
+    let sent: (str, u64) = h.send(a, cmd, params)?
+    wait_paused(env, s, place)
+    let c: std.json.Value = h.call(b, "session.cancel", cancel_params(sent.0), 5000)?.1
+    let told: bool = bool_at(c, "result/cancelled")
+    go_on(env, s, place)?
+    let f: Frame = h.answer(a, sent.0, 60000)
+    check(told == (str_at(f.v, "error/code") == "CANCELLED"), "${cmd} at '${place}': the cancel answered cancelled: ${told}, the round ${got(f.v)}")
+    check(told || place != "end" || str_at(c, "result/reason") == "committed", "${cmd} at '${place}': a cancel that comes too late says so: ${first_chars(c.encode(), 300)}")
+    h.close_all()
+    (told, f.v)
+}
+
+fn round_params(code: str, root: str) -> str { "{\"code\": ${q(code)}, \"root\": ${q(root)}, \"timeout_ms\": 60000}" }
+
+fn next_runs(env: Env, s: str, what: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.test.Asserts } fails { Stop } {
+    let o: Out = env.script(s, "return 'next'", "")?
+    check(o.ok() && str_at(o.json, "result") == "next", "${what}: the next round runs: ${first_chars(o.stdout, 300)}")
+}
+
+@tag("e2e", "trap")
+test "cancel_as_a_round_starts_cancels_it" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let s: str = "starts"
+    new_session(env, s, "inkscape")?
+    let root: str = root_with_keep(env, s)?
+    let before: str = env.ok(s, "doc.inspect", "{}")?.encode()
+    let r: (bool, std.json.Value) = cancel_there(env, s, "start", "script.run", round_params("fs.write('keep.txt', 'changed'); fs.write('new.txt', 'x'); ${layer("inkscape", "gone")} return 1", root))?
+    check(r.0, "a round that has started is reached")
+    check(restored(root) && env.ok(s, "doc.inspect", "{}")?.encode() == before, "files and document are as before")
+    next_runs(env, s, "after the cancel")?
+} }
+
+@tag("e2e", "trap")
+test "cancel_as_a_round_ends_agrees_with_its_answer" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let s: str = "ends"
+    new_session(env, s, "inkscape")?
+    let root: str = root_with_keep(env, s)?
+    for place in ["end", "ended"] {
+        let done: (bool, std.json.Value) = cancel_there(env, s, place, "script.run", round_params("${layer("inkscape", "lands-${place}")} return 1", root))?
+        check(!done.0 && bool_at(done.1, "ok"), "'${place}': a committed round lands: ${got(done.1)}")
+        next_runs(env, s, "after '${place}'")?
+        let _f = cancel_there(env, s, place, "script.run", round_params("throw new Error('own')", root))?
+        next_runs(env, s, "after a failed round at '${place}'")?
+    }
+} }
+
+fn all_of(env: Env, s: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    let i: std.json.Value = env.ok(s, "session.info", "{}")?
+    "dirty ${bool_at(i, "dirty")} round ${u64_at(i, "round")} path ${str_at(i, "doc/path")} ${env.ok(s, "snapshot.list", "{}")?.encode()} ${env.ok(s, "doc.inspect", "{}")?.encode()}"
+}
+
+/// Each command that changes something is cancelled right before it commits, and nothing has changed.
+@tag("e2e", "trap")
+test "cancel_as_a_command_commits_leaves_everything_as_before" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    for backend in ["inkscape", "gimp"] {
+        let s: str = "commits-${backend}"
+        let ext: str = if backend == "gimp" { "xcf" } else { "svg" }
+        new_session(env, s, backend)?
+        let first: str = env.path("${s}-é.${ext}")
+        let _s = env.ok(s, "session.save", "{\"path\": ${q(first)}}")?
+        let _n = env.ok(s, "snapshot.save", "{\"name\": \"before\"}")?
+        let _r = env.script_ok(s, "${layer(backend, "unsaved")} return 1", "")?
+        let saved: Vec<u8> = read_bytes(first)
+        let was: str = all_of(env, s)?
+        let other: str = env.path("${s}-other.${ext}")
+        let edit: (str, str) = if backend == "gimp" { ("gimp.layer.duplicate", "{\"layer\": \"kept\"}") } else { ("inkscape.object.to_path", "{\"ids\": [\"kept\"]}") }
+        let calls: Vec<(str, str)> = [
+            ("doc.inspect", "{}"), edit, ("session.save", "{}"), ("session.save", "{\"path\": ${q(other)}}"), ("snapshot.save", "{\"name\": \"new\"}"),
+            ("snapshot.save", "{\"name\": \"before\", \"overwrite\": true}"), ("snapshot.delete", "{\"name\": \"before\"}"), ("snapshot.restore", "{\"name\": \"before\"}"),
+            ("snapshot.undo", "{}"), ("session.close", "{\"save\": true}"), ("session.close", "{}"),
+        ]
+        for c in calls {
+            let r: (bool, std.json.Value) = cancel_there(env, s, "commit", c.0, c.1)?
+            check(r.0, "${backend} ${c.0}: not committed yet, so the cancel reaches it: ${got(r.1)}")
+            let is: str = all_of(env, s)?
+            check(is == was, "${backend} ${c.0} ${c.1}: as before\nwas ${was}\nis  ${is}")
+            check(read_bytes(first) == saved && !exists(other), "${backend} ${c.0} ${c.1}: the files are as before")
+        }
+        next_runs(env, s, backend)?
+    }
+} }
+
+/// The daemon hears a cancel of one round so late that the next one runs: once before it tells the round to stop, once
+/// before it stops the host of a round that did not end by itself.
+@tag("e2e", "trap")
+test "cancel_heard_late_does_not_reach_the_next_round" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    for place in ["told", "kill"] {
+        let s: str = "late-${place}"
+        new_session(env, s, "gimp")?
+        let root: str = env.path("root-${s}")
+        mkdirs(root)?
+        let h: Hub = Hub.new()
+        let a: u64 = h.open(env, s)?
+        let b: u64 = h.open(env, s)?
+        let c: u64 = h.open(env, s)?
+        arm(env, s, place)?
+        if place == "kill" { arm(env, s, "end")? }
+        let sa: (str, u64) = h.send(a, "script.run", round_params("fs.write('first.txt', 'x'); for (;;) {}", root))?
+        check(wait_exists("${root}/first.txt", true, PAUSE_MS), "the first round runs")
+        let sb: (str, u64) = h.send(b, "script.run", round_params("fs.write('second.txt', 'x'); while (!fs.exists('go.txt')) {} gimp.layer.new({name: 'second', width: 8, height: 8}); return 2", root))?
+        let r: std.json.Value = h.call(c, "session.cancel", cancel_params(sa.0), 5000)?.1
+        check(bool_at(r, "result/cancelled"), "the first round is cancelled: ${got(r)}")
+        wait_paused(env, s, place)
+        if place == "kill" { go_on(env, s, "end")? }
+        check(wait_exists("${root}/second.txt", true, PAUSE_MS), "'${place}': the second round runs")
+        go_on(env, s, place)?
+        // Answered by the loop that hears cancels, so by now it is past that place.
+        let p: std.json.Value = h.call(c, "session.ping", "{}", 5000)?.1
+        check(bool_at(p, "ok"), "'${place}': ${got(p)}")
+        write_file("${root}/go.txt", "")?
+        let fa: Frame = h.answer(a, sa.0, 60000)
+        check(str_at(fa.v, "error/code") == "CANCELLED", "'${place}': the first round ${got(fa.v)}")
+        let fb: Frame = h.answer(b, sb.0, 60000)
+        check(bool_at(fb.v, "ok"), "'${place}': the round after it is not touched: ${got(fb.v)}")
+        h.close_all()
+    }
+} }

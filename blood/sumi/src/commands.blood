@@ -231,9 +231,9 @@ pub fn Session.handle(mut s: Session, req: Request) -> Result<std.json.Value, Su
     s.running = match spec { .Some(sp) => [spec_name(sp)], .None => [] }
     if !quiet { guard_begin_work(mut s.guard) }
     let r0: Result<std.json.Value, SumiError> = s.attempt(req)
-    // A round that did not commit on its own (rounds that change the document do) commits here;
-    // when a cancel came first, what it wrote is put back below and it answers CANCELLED.
-    let r: Result<std.json.Value, SumiError> = if !quiet && r0 is .Ok(_) && s.rev == rev_before && !Tick.commit() { .Err(stopped_error()) } else { r0 }
+    // A round that did not commit on its own (whatever changes the document or the session does, before it cannot be
+    // put back) commits here; when a cancel came first, what it wrote is put back below and it answers CANCELLED.
+    let r: Result<std.json.Value, SumiError> = if !quiet && r0 is .Ok(_) && !s.commits() { .Err(stopped_error()) } else { r0 }
     if !quiet { guard_end_work(mut s.guard) }
     if r is .Ok(_) && s.rev != rev_before && s.has_doc { s.record_round(s.rev) }
     let unrecorded: Option<SumiError> = .None
@@ -381,6 +381,12 @@ pub fn Session.missing_snapshot(s: Session, name: str) -> SumiError {
     e_not_found("no snapshot named '${name}'").detail("known", jstrs(known)).hint(hint)
 }
 
+/// Commits the running round; false when a cancel or another stop came first, and nothing of the round may stay.
+pub fn Session.commits(s: Session) -> bool needs { Tick, std.sys.Fs, std.sys.Clock } {
+    if PAUSE_SWITCH { pause_if_asked(parent_dir(s.log_path), "commit") }
+    Tick.commit()
+}
+
 /// One mutating backend command (or snapshot.restore) as its own round.
 priv fn Session.round_cmd(mut s: Session, spec: std.json.Value, params: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
     let pre: Pre = s.begin_round()?
@@ -389,7 +395,7 @@ priv fn Session.round_cmd(mut s: Session, spec: std.json.Value, params: std.json
     match s.exec(spec, params, mut cx) {
         .Ok(v) => {
             if ps.TRAP_SWITCH { ps.trap_if_asked("command", params.encode()) }
-            if !Tick.commit() { return .Err(s.abort_round(pre, stopped_error())) }
+            if !s.commits() { return .Err(s.abort_round(pre, stopped_error())) }
             s.commit_round(pre, cx.mutated, true)
             if spec_name(spec) == "snapshot.restore" {
                 let of: Option<u64> = match restores { .Some(n) => match s.named_index(n) { .Some(i) => s.named[i].state, .None => .None }, .None => .None }
@@ -439,16 +445,17 @@ priv fn Session.exec_command(mut s: Session, spec: std.json.Value, params: std.j
             .Ok(o.finish())
         },
         "session.save" => {
-            let r: std.json.Value = s.save_document(jget_str(params, "path"), params)?
+            let r: std.json.Value = s.save_document(jget_str(params, "path"), params, cx.in_script)?
             cx.saved_clean = true
             .Ok(r)
         },
         "session.close" => {
             let saved: std.json.Value = jnull()
             if jflag(params, "save", false) && s.has_doc {
-                let r: std.json.Value = s.save_document(.None, jempty())?
+                let r: std.json.Value = s.save_document(.None, jempty(), false)?
                 saved = jat(r, "path")
             }
+            if !s.commits() { return .Err(stopped_error()) }
             s.draw_owed()
             s.close()
             let o = std.json.object()
@@ -460,7 +467,7 @@ priv fn Session.exec_command(mut s: Session, spec: std.json.Value, params: std.j
         "snapshot.save" => s.snapshot_save(params, cx.in_script),
         "snapshot.restore" => s.snapshot_restore(params, mut cx),
         "snapshot.list" => .Ok(s.snapshot_list()),
-        "snapshot.delete" => s.snapshot_delete(params),
+        "snapshot.delete" => s.snapshot_delete(params, cx.in_script),
         "snapshot.undo" => s.snapshot_undo(params),
         "render.preview" => s.render_preview(params, mut cx),
         "doc.export" => s.doc_export(params),
@@ -579,8 +586,8 @@ priv fn Session.session_open(mut s: Session, p: std.json.Value) -> Result<std.js
 /// A host that has begun loading has dropped the old document, so session.new and session.open
 /// commit before they ask it: a cancel up to here changes nothing, and a later one answers
 /// cancelled: false while the load runs to its end.
-priv fn Session.commit_before_load(_s: Session) -> Result<(), SumiError> needs { Tick } {
-    if Tick.commit() { .Ok(()) } else { .Err(stopped_error()) }
+priv fn Session.commit_before_load(s: Session) -> Result<(), SumiError> needs { Tick, std.sys.Fs, std.sys.Clock } {
+    if s.commits() { .Ok(()) } else { .Err(stopped_error()) }
 }
 
 priv fn Session.session_info(mut s: Session) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
@@ -623,7 +630,7 @@ pub fn Session.info_json(s: Session, doc: std.json.Value) -> std.json.Value need
     o.finish()
 }
 
-priv fn Session.save_document(mut s: Session, path: Option<str>, p: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+priv fn Session.save_document(mut s: Session, path: Option<str>, p: std.json.Value, in_round: bool) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
     let overwrite: bool = jflag(p, "overwrite", false)
     let .Some(kind) = s.kind else { return .Err(e_state("no document is open")) }
     s.need_backend()?
@@ -655,6 +662,11 @@ priv fn Session.save_document(mut s: Session, path: Option<str>, p: std.json.Val
             s.bk.not_saved(was, text)
             return .Err(disk_explain(name_target(e, part, target), [target.clone()]))
         },
+    }
+    if !in_round && !s.commits() {
+        out.abandon()
+        s.bk.not_saved(was, text)
+        return .Err(stopped_error())
     }
     if out.finish_synced() is .Err(e) {
         s.bk.not_saved(was, text)
@@ -730,9 +742,10 @@ priv fn Session.snapshot_list(s: Session) -> std.json.Value needs { std.sys.Fs, 
     out.finish()
 }
 
-priv fn Session.snapshot_delete(mut s: Session, p: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+priv fn Session.snapshot_delete(mut s: Session, p: std.json.Value, in_round: bool) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
     let name: str = jget_str(p, "name") ?? ""
     let .Some(i) = s.named_index(name) else { return .Err(s.missing_snapshot(name)) }
+    if !in_round && !s.commits() { return .Err(stopped_error()) }
     let snap: NamedSnap = s.named.remove(i) ?? return .Err(s.missing_snapshot(name))
     s.forget_named(snap)
     let o = std.json.object()
@@ -749,6 +762,7 @@ priv fn Session.snapshot_undo(mut s: Session, p: std.json.Value) -> Result<std.j
     let steps: u64 = std.num.min(wanted, available)
     let target: UndoStep = s.undo[available - steps].clone()
     s.need_backend()?
+    if !s.commits() { return .Err(stopped_error()) }
     let info: std.json.Value = s.bk.snapshot_restore(mut s.guard, target.id)?
     let gone: Vec<UndoStep> = []
     while s.undo.len() > available - steps { gone.insert(0, s.undo.pop() ?? target.clone()) catch { std.NotFound { .. } => {} } }

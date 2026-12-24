@@ -1040,7 +1040,7 @@ pub fn Session.script_round(mut s: Session, params: std.json.Value) -> Result<st
         }
     }
 
-    if !Tick.commit() { return .Err(s.abort_round(pre, stopped_error())) }
+    if !s.commits() { return .Err(s.abort_round(pre, stopped_error())) }
     let previews: Vec<str> = std.mem.replace(mut cx.previews, [])
     let post_out: std.json.Value = jempty()
     if probe {

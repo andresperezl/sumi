@@ -14,6 +14,10 @@
 - **`structuredClone` copies arrays with large gaps.** An array written far past its end (`a[70000] = 1`) or made with
   `new Array(n)` for more than 65,536 elements came out empty, without an error; the copy now has its length, gaps and values.
   Named properties of an array, such as `index` and `groups` of a `match` result, are copied too.
+- **`session.cancel` that answers `cancelled: true` always ends that round, and only that one.** One that arrived just as a round
+  began or ended could say so while the round landed, or cancel the next round or stop its host. A cancel that comes too late
+  now says why in `reason`. A cancelled `session.save`, `session.close`, `snapshot.save` or `snapshot.delete` no longer leaves the
+  session marked as saved, closed or its snapshots changed, and `snapshot.undo` can no longer be cancelled once it has begun.
 
 ## 0.6.0
 

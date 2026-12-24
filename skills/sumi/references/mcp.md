@@ -28,7 +28,7 @@ Every daemon tool takes the command's own parameters plus an optional `session` 
 | `doc_export`, `doc_inspect` | `doc.*` |
 | `sumi_exec {command: "session.history"}` | what happened to the document so far, with paths of small pictures; also for a parked or closed session. The last call's change is written just after its answer, so it may be missing if read at once |
 | `session_list` | lists running, parked and recoverable sessions in this runtime root (`all: true` adds closed ones; no daemon needed). `died`: the daemon was killed; with `recoverable` the next call brings the document back |
-| `session_cancel {session?}` | `session.cancel`: stops that session's running round, which answers `CANCELLED` and is rolled back; the session stays open. Answered at once, beside the blocked call; for another agent on the same server, since a call cannot cancel itself |
+| `session_cancel {session?}` | `session.cancel`: stops that session's running round, which answers `CANCELLED` and is rolled back; the session stays open. `cancelled: false` with a `reason` means it came too late and the round answers as usual. Answered at once, beside the blocked call; for another agent on the same server, since a call cannot cancel itself |
 | `sumi_exec {session?, command, params}` | any other command, e.g. `gimp.layer.new`, `image.stats`, `inkscape.query`, `session.stop_all` |
 | `sumi_describe {command?, full?, topic?, query?}` | `{command}` short signature, `{command, full: true}` schema and examples, `{topic}` a guide section, `{query}` a search |
 

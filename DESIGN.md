@@ -478,7 +478,7 @@ stops an agent from installing by habit, not one determined to.
 - **Faults.** Whoever waited for a daemon that died reads the runtime's last line from its log (`fault.blood`), waits for GIMP's file, puts the
   round's files back and answers `INTERNAL_ERROR` with `reason: fault`, not retryable. Named snapshots a daemon had not yet written
   are gone; when that is all that is lost, this answer is the notice. `scripts/trap-build.sh` builds a sumi that faults on
-  demand, for `blood/e2e/src/trap_tests.blood`.
+  demand, for `blood/e2e/src/trap_tests.blood`, and that waits at a place of a round, for `cancel_tests.blood`.
 - Host crash (HOST_CRASHED from any backend call): the daemon calls `recover(checkpoint)`,
   clears snapshots and the ring, returns the original error with `details.recovered: bool`,
   `details.recovered_round` and `details.lost_rounds`, and session.info carries `recovery`. Inkscape's document and history are in
@@ -525,8 +525,11 @@ server keeps the connection, the order of calls, the cards and the request ids t
 - Stopping a round: `session.cancel`, `session.close`, `session.stop_all` and SIGTERM set the stop flag (`Tick.stop` in
   `blood/sumi/src/host.blood`), as the memory guard does. Script code, DOM work, potrace and the helper programs (`fc-list`,
   `fc-match`, `--version` checks, in `helper.blood`), and a round's picture encodes and writes (every 4 MiB) look at it and end
-  the round as `CANCELLED`, rolled back. A round commits by taking the same flag (`Tick.commit`): a stop that comes later
-  does not reach it, and `session.cancel` answers `cancelled: false`, so a cancel it acknowledged always ends `CANCELLED`.
+  the round as `CANCELLED`, rolled back. A round commits by taking the same flag (`Session.commits`): a stop that comes later
+  does not reach it, and `session.cancel` answers `cancelled: false` with a `reason`, so a cancel it acknowledged always ends
+  `CANCELLED`. A command that changes the document or the session outside a round of the document (`session.save`, `close`,
+  `snapshot.save`, `delete`, `undo`) commits before the first change it could not put back. A round begins and ends for stops in
+  one step under the hub's lock (`hub_next_job`, `hub_end_round`), where stops are also given, so none is lost or reaches the next.
   `session.new` and `session.open` commit before the host begins loading, so `session.cancel` cannot stop them once it has
   (`cancelled: false`, reason `loading`); a close or SIGTERM still stops the host, and the load answers `CANCELLED`. A host step that
   has not ended 300 ms after a cancel has its host processes stopped, and the session recovers as after a crash. A round still
