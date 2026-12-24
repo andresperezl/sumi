@@ -21,6 +21,12 @@
 - **A cancelled MCP call no longer lands because it had not begun.** One cancelled right after it was sent, while its session was
   starting or while it waited behind another round ran all the same, usually without an answer. It now does not run, and
   `session.cancel` with the `id` of a waiting request takes it out of the queue.
+- **A stopped round no longer hides lost work.** When earlier rounds were lost while a round was cancelled or sumi shut down, the
+  answer said the document was as before, and the loss was not told again. It said so too when the cancel itself had to stop GIMP
+  and that cost rounds. Now the answer says which round the document is back at, how many are lost and that the undo history is
+  gone, and the next command tells a loss in full.
+- **`session.close` no longer denies a `session.save` that is done.** The save could answer that it did not land with the file in
+  place.
 
 ## 0.6.0
 

@@ -263,3 +263,147 @@ fn cancelled_early(env: Env, s: str, mut m: Mcp) needs { std.sys.Process, std.sy
         check(left == want, "'${place}': the cancelled call never lands: ${left}")
     }
 }
+
+/// Two rounds of the client `conc` are lost, and the next call of that client is the one to say so.
+fn lose_two_rounds(env: Env, s: str, how: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.test.Asserts } fails { Stop } {
+    let _n = env.ok(s, "session.new", gimp64())?
+    for n in ["é-one", "é-two"] {
+        let o: Out = env.cmd_as("conc", s, "script.run", "{\"code\": ${q("${layer("gimp", n)} return 1")}}")?
+        check(o.ok(), "${s}: ${first_chars(o.stdout, 300)}")
+    }
+    wait_checkpointed(env, s)
+    let info = env.ok(s, "session.info", "{}")?
+    let checkpoint: str = "${env.rt_path()}/sessions/${s}/checkpoint.xcf"
+    kill9_wait(u64_at(info, "host/pid"))?
+    if how == "earlier" {
+        // Lost with the daemon: a new one finds the checkpoint cut short and keeps it.
+        kill9_wait(u64_at(info, "daemon_pid"))?
+        write_file(checkpoint, "cut")?
+        let i = env.ok(s, "session.info", "{}")?
+        check(has(i, "notice"), "${s}: asking does not use the notice up: ${first_chars(i.encode(), 400)}")
+        return
+    }
+    std.sys.Fs.remove(checkpoint) catch { std.sys.IoError { .. } => fail stop("no ${checkpoint}") }
+    if how == "owed" {
+        let o: Out = env.cmd_as("other", s, "doc.inspect", "{}")?
+        check(at_path(o.json, "error/details/lost_rounds").as_u64() == .Some(2), "${s}: another client is told first: ${first_chars(o.stdout, 500)}")
+    }
+}
+
+/// A call that is to tell of lost rounds is stopped before it answers: found by this call, found by a new daemon before it,
+/// or owed to this client after another was told. The answer says that rounds are lost, and the next command tells it all, once.
+@tag("e2e", "trap")
+test "a_stopped_round_never_hides_lost_rounds" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    for how in ["found", "earlier", "owed"] { for stop_by in ["cancel", "sigterm"] {
+        let s: str = "${how}-${stop_by}"
+        lose_two_rounds(env, s, how)?
+        let params: str = round_params("${layer("gimp", "é-three")} return 1", env.work)
+        let answer: std.json.Value = if stop_by == "cancel" {
+            let r: (bool, std.json.Value) = cancel_there(env, s, "end", "script.run", params)?
+            check(r.0, "${s}: nothing was committed, so the cancel reaches it")
+            r.1
+        } else {
+            let h: Hub = Hub.new()
+            let a: u64 = h.open(env, s)?
+            let pid: u64 = pid_of_daemon(env, s)
+            for place in ["end", "told"] { arm(env, s, place)? }
+            let sent: (str, u64) = h.send(a, "script.run", params)?
+            wait_paused(env, s, "end")
+            kill_term(pid)?
+            wait_paused(env, s, "told")
+            for place in ["told", "end"] { go_on(env, s, place)? }
+            let f: Frame = h.answer(a, sent.0, 60000)
+            h.close_all()
+            check(wait_dead(pid, 30_000), "${s}: the daemon parks and ends")
+            f.v
+        }
+        let said: str = str_at(answer, "error/message")
+        check(str_at(answer, "error/code") == "CANCELLED" && said.contains("went back to round 0: 2 later round(s) are lost") && said.contains("undo history") && said.contains("The next command") && !said.contains("as it was before it"), "${s}: ${first_chars(answer.encode(), 900)}")
+        let next: Out = env.cmd_as("conc", s, "doc.inspect", "{}")?
+        check(next.err_code()? == "HOST_CRASHED" && at_path(next.err()?, "details/lost_rounds").as_u64() == .Some(2) && !bool_at(next.err()?, "details/executed"), "${s}: the next command tells it: ${first_chars(next.stdout, 900)}")
+        let hint: str = str_at(next.err()?, "fix_hint")
+        check(hint.contains("2 later round(s) are lost"), "${s}: in full: ${hint}")
+        if how == "earlier" {
+            let kept: Vec<std.json.Value> = items_at(next.err()?, "details/unrestored")
+            check(kept.len() == 1 && hint.contains(kept[0].as_str() ?? "-") && read_file(kept[0].as_str() ?? "") == "cut", "${s}: with the kept file: ${hint}")
+        }
+        let last: Out = env.cmd_as("conc", s, "doc.inspect", "{}")?
+        check(last.ok() && !last.stdout.contains("é-"), "${s}: once: ${first_chars(last.stdout, 500)}")
+        let _c = env.ok(s, "session.close", "{}")?
+    } }
+} }
+
+@tag("e2e", "trap")
+test "a_cancel_that_costs_nothing_else_says_so" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let s: str = "plain"
+    new_session(env, s, "gimp")?
+    let r: (bool, std.json.Value) = cancel_there(env, s, "commit", "script.run", round_params("${layer("gimp", "gone")} return 1", env.work))?
+    check(r.0 && str_at(r.1, "error/message") == "the round was cancelled (session.cancel or a close); the document is as it was before it", got(r.1))
+    next_runs(env, s, "after it")?
+} }
+
+fn signal_process(pid: u64, sig: str) needs { std.sys.Process } fails { Stop } { let _s = run("/usr/bin/kill", ["-${sig}", "${pid}"], "/", .None, 10)? }
+
+/// The cancel has to stop a GIMP that does not answer, and with it go the rounds no checkpoint holds.
+@tag("e2e", "trap")
+test "a_cancel_that_stops_the_host_says_what_that_cost" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    for lossy in [true, false] {
+        let s: str = if lossy { "lossy" } else { "whole" }
+        new_session(env, s, "gimp")?
+        wait_checkpointed(env, s)
+        let root: str = root_with_keep(env, s)?
+        let host: u64 = u64_at(env.ok(s, "session.info", "{}")?, "host/pid")
+        let h: Hub = Hub.new()
+        let a: u64 = h.open(env, s)?
+        let b: u64 = h.open(env, s)?
+        let sent: (str, u64) = h.send(a, "script.run", round_params("fs.write('first.txt', 'x'); for (;;) {}", root))?
+        check(wait_exists("${root}/first.txt", true, PAUSE_MS), "the round runs")
+        signal_process(host, "STOP")?
+        if lossy { std.sys.Fs.remove("${env.rt_path()}/sessions/${s}/checkpoint.xcf") catch { std.sys.IoError { .. } => fail stop("no checkpoint") } }
+        let c: std.json.Value = h.call(b, "session.cancel", cancel_params(sent.0), 5000)?.1
+        let f: Frame = h.answer(a, sent.0, 60000)
+        h.close_all()
+        let said: str = str_at(f.v, "error/message")
+        check(bool_at(c, "result/cancelled") && str_at(f.v, "error/code") == "CANCELLED" && said.contains("the undo history is gone") && !said.contains("as it was before it"), "${s}: ${got(f.v)}")
+        check(said.contains("went back to round ${if lossy { "0" } else { "1" }}") && said.contains("1 later round(s) are lost") == lossy && said.contains("The next command") == lossy, "${s}: ${said}")
+        check(env.cmd(s, "doc.inspect", "{}")?.ok() != lossy, "${s}: the next command tells a loss, and only that")
+        next_runs(env, s, s)?
+    }
+} }
+
+/// A close meets a command after its commit, with GIMP not answering any more: what is done is not denied.
+@tag("e2e", "trap")
+test "a_close_does_not_deny_what_has_committed" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    for cmd in ["session.save", "snapshot.undo"] {
+        let s: str = std.text.replace(cmd, ".", "-")
+        new_session(env, s, "gimp")?
+        let host: u64 = u64_at(env.ok(s, "session.info", "{}")?, "host/pid")
+        let file: str = env.path("${s}-é.xcf")
+        let h: Hub = Hub.new()
+        let a: u64 = h.open(env, s)?
+        let b: u64 = h.open(env, s)?
+        arm(env, s, "committed")?
+        let sent: (str, u64) = h.send(a, cmd, if cmd == "session.save" { "{\"path\": ${q(file)}}" } else { "{}" })?
+        wait_paused(env, s, "committed")
+        signal_process(host, "STOP")?
+        go_on(env, s, "committed")?
+        if cmd == "session.save" { check(wait_exists(file, true, PAUSE_MS), "${cmd}: the file is in place") }
+        let closed: (str, u64) = h.send(b, "session.close", "{}")?
+        let f: Frame = h.answer(a, sent.0, 60000)
+        let said: str = str_at(f.v, "error/message")
+        check(if cmd == "session.save" { bool_at(f.v, "ok") } else { str_at(f.v, "error/code") != "CANCELLED" && said.contains("was finishing") }, "${cmd}: ${got(f.v)}")
+        check(!said.contains("did not land"), "${cmd}: ${said}")
+        // The save left its host alive, and the close asks it.
+        if cmd == "session.save" { signal_process(host, "CONT")? }
+        check(bool_at(h.answer(b, closed.0, 60000).v, "ok"), "${cmd}: the close closes")
+        h.close_all()
+    }
+} }

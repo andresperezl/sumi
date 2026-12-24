@@ -95,6 +95,31 @@ priv fn e_cancelled_waiting(cmd: str) -> SumiError {
     err("CANCELLED", "${cmd} was cancelled before it began; it changed nothing").hint("Run it again if it is still wanted.").detail("executed", jbool(false))
 }
 
+/// A stopped round whose answer would have told `n`: rounds, undo steps or snapshots that are gone. With `again` the next
+/// command tells it in full.
+pub fn e_cancelled_losing(why: str, n: SumiError, again: bool) -> SumiError {
+    let d: std.json.Value = n.details
+    let lost: u64 = jget_u64(d, "lost_rounds") ?? 0
+    let snapshots: u64 = jget_u64(d, "lost_snapshots") ?? 0
+    let back: str = match jget_u64(d, "recovered_round") { .Some(r) => "the document went back to round ${r}", .None => "the session has no document now" }
+    let missing: str = if lost > 0 { ": ${lost} later round(s) are lost" } else { "" }
+    let gone: str = if snapshots > 0 { "the undo history and ${snapshots} named snapshot(s) are gone" } else { "the undo history is gone" }
+    let next: str = if again { ". The next command will not run but tell this in full" } else { "" }
+    err("CANCELLED", "the round was cancelled (${why}) and nothing of it stays, but ${back}${missing}, and ${gone}${next}")
+        .hint(if again { "Send the next command to read that, redo what is missing, then run this again if it is still wanted." } else { "Run it again if it is still wanted." })
+}
+
+/// A round that session.close or session.stop_all met after its commit, which it does not take back.
+pub fn e_closed_after_commit(e: SumiError, cmd: str) -> SumiError {
+    SumiError { message: "session.close or session.stop_all stopped its host while ${cmd} was finishing: the session is closed", retryable: false, ..e.clone() }
+        .hint("Files that it wrote are there. What was not saved to a file closed with the session.")
+}
+
+/// Whether an answer tells `n`: whatever passes a notice on keeps its text.
+pub fn tells(r: Result<std.json.Value, SumiError>, n: SumiError) -> bool {
+    match r { .Err(e) => (e.fix_hint ?? "").contains(n.fix_hint ?? ""), .Ok(_) => false }
+}
+
 /// A round that session.close or session.stop_all ended: the session closed with it.
 pub fn e_closed_round(cmd: str, host_stopped: bool) -> SumiError {
     let how: str = if host_stopped { "stopped its host" } else { "stopped it" }
@@ -920,12 +945,24 @@ priv fn run_job(mut s: Session, hub: std.sync.Shared<std.sync.Mutex<Hub>>, wake:
     // A load past its commit does not hear a stop, but a close still stops its host: it answers as before.
     let crashed: bool = match r0 { .Err(e) => e.code == "HOST_CRASHED", .Ok(_) => false }
     let why: u8 = if told != STOP_NONE { told } else if crashed { by } else { STOP_NONE }
+    let untold: Option<SumiError> = if !s.telling { .None } else { match s.notice { .Some(n) => .Some(n.clone()), .None => s.owed_to_caller() } }
+    let closing: bool = by == STOP_CANCEL && why == STOP_CANCEL
+    // A load commits before it begins, so for it that says nothing; one that was done says so.
+    let loads: bool = job.req.cmd == "session.new" || job.req.cmd == "session.open"
+    let done: bool = match r0 { .Err(e) => jget_bool(e.details, "executed") == .Some(true), .Ok(_) => true }
+    let late: bool = told == STOP_NONE && (!loads || done)
     // A guard stop already reads as the guard's RESOURCE_LIMIT: `handle` turns it into that.
     let r: Result<std.json.Value, SumiError> = if why == STOP_CANCEL || why == STOP_SHUTDOWN {
         match r0 {
+            // Past its commit a round is not denied: it answers what happened.
+            .Err(e) if late => .Err(if closing { e_closed_after_commit(e, job.req.cmd) } else { e }),
             // A close also ends the session, so nothing is left as it was.
-            .Err(e) if by == STOP_CANCEL && why == STOP_CANCEL => .Err(e_closed_round(job.req.cmd, e.code == "HOST_CRASHED").with_details(e.details).detail("was", jstr(e.code))),
-            .Err(e) => .Err(e_cancelled(if e.code == "HOST_CRASHED" { "its host was stopped" } else if why == STOP_SHUTDOWN { "sumi was told to shut down" } else { "session.cancel or a close" }).with_details(e.details).detail("was", jstr(e.code))),
+            .Err(e) if closing => .Err(e_closed_round(job.req.cmd, e.code == "HOST_CRASHED").with_details(e.details).detail("was", jstr(e.code))),
+            .Err(e) => {
+                let how: str = if e.code == "HOST_CRASHED" && jget_bool(e.details, "executed") is .None { "its host was stopped" } else if why == STOP_SHUTDOWN { "sumi was told to shut down" } else { "session.cancel or a close" }
+                let c: SumiError = match untold { .Some(n) => e_cancelled_losing(how, n, true), .None => if jhas(e.details, "recovered_round") { e_cancelled_losing(how, e, false) } else { e_cancelled(how) } }
+                .Err(c.with_details(e.details).detail("was", jstr(e.code)))
+            },
             ok => ok,
         }
     } else if why == STOP_GUARD {
@@ -934,6 +971,8 @@ priv fn run_job(mut s: Session, hub: std.sync.Shared<std.sync.Mutex<Hub>>, wake:
             other => other,
         }
     } else { r0 }
+    // Told only when the answer says it; a session that closes has nothing left to tell.
+    let told_now: bool = closing || match untold { .Some(n) => tells(r, n), .None => true }
     let ms: f64 = (std.sys.Clock.now() - started).to_f64() / 1000000.0
     let frame: std.json.Value = match r { .Ok(v) => response_ok(job.req.id, v, ms), .Err(e) => response_err(job.req.id, e, ms) }
     if s.history.changed() { s.history.worked(std.sys.Clock.now() - started) }
@@ -943,7 +982,7 @@ priv fn run_job(mut s: Session, hub: std.sync.Shared<std.sync.Mutex<Hub>>, wake:
     let written: bool = hub_reply(hub, wake, job.conn, frame)
     let telling: bool = s.telling
     s.telling = false
-    if telling && written {
+    if telling && told_now && written {
         s.notice_told()
         s.told_caller()
     }

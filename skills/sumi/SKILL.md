@@ -239,7 +239,7 @@ it again (`references/mcp.md`, "After a disconnect").
 | Text must sit on a line | `gimp.text.new({..., baseline: Y})`; the result's `baseline` is the offset from the top |
 | A PNG is too big for its use | GIMP `doc.export {colors: 64}` (indexed) or `{compression: 9}` |
 | `session.close` is NOT_FOUND | The session is not running; nothing to close |
-| `CANCELLED` | A cancel, a close or SIGTERM ended the round; it was rolled back like a failed one. Run it again if it is still wanted |
+| `CANCELLED` | A cancel, a close or SIGTERM ended the round; it was rolled back like a failed one. Run it again if it is still wanted. If it says that earlier rounds are lost, the next command tells which |
 | `HOST_CRASHED` with `details.reason` `daemon` | The round did not end 5 s after it was told to stop, so its daemon ended; the document is back without it. Run it again if it is still wanted |
 | `INTERNAL_ERROR: a fault inside sumi …` | A bug in sumi ended the round; files and document are as before it, undo and named snapshots are gone. Do not repeat the call: do it another way, and tell the user `details.fault` and `details.at` |
 | A GIMP preview is smaller than `max_size` | GIMP previews never upscale: a small image stays small. Zoom with `region: {x, y, width, height}`; Inkscape previews scale to `max_size` |

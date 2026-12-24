@@ -742,7 +742,7 @@ pub fn Session.handle_crash(mut s: Session, e0: SumiError) -> SumiError needs { 
     s.log("host crashed (had_doc=${had_doc}); recovered=${back is .Some(_)}; lost=${lost}")
     let out: SumiError = e.detail("recovered", jbool(back is .Some(_)))
         .detail("recovered_round", match back { .Some(src) => ju(src.at().0), .None => jnull() })
-        .detail("lost_rounds", ju(lost))
+        .detail("lost_rounds", ju(lost)).detail("lost_snapshots", ju(snapshots))
     if kept is .Some(c) { out = out.detail("checkpoint", jstr(c.path)) }
     let state: str = s.where_things_stand(back, kept, loss, snapshots)
     s.weigh()

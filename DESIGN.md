@@ -456,8 +456,8 @@ stops an agent from installing by habit, not one determined to.
   each answer goes out; the checkpoint, the file last opened or saved and the document as created carry the `rev` they hold. Whoever
   restores (the daemon after a host death, a new daemon after a killed one) takes the highest and compares. If it is
   lower than `rev`, or named snapshots are gone, that becomes the `notice`: kept in the manifest, returned once by the next command
-  instead of running it (`session.info` shows it as `notice` and leaves it), and cleared only when the reply carrying it was
-  written to a client. A loss found while a call is carried out is that call's answer. An error that reached nobody
+  instead of running it (`session.info` shows it as `notice` and leaves it), and cleared only when a reply carrying its text was
+  written to a client; a stop that turns that reply into `CANCELLED` leaves it for the next command (`run_job`). A loss found while a call is carried out is that call's answer. An error that reached nobody
   is thus given again. A checkpoint that does not load is never traded for something older.
 - The manifest announces a checkpoint (inode, time, `rev`) before the rename that puts it in place, so it is known whichever
   side of it the daemon dies on. A new daemon keeps everything its predecessor recorded until the document is loaded,

@@ -222,7 +222,7 @@ pub fn Session.handle(mut s: Session, req: Request) -> Result<std.json.Value, Su
     }
     if !asks && !quiet {
         if s.owed_to_caller() is .Some(n) {
-            s.told_caller()
+            s.telling = true
             return .Err(not_run(n, cmd))
         }
     }
@@ -384,7 +384,9 @@ pub fn Session.missing_snapshot(s: Session, name: str) -> SumiError {
 /// Commits the running round; false when a cancel or another stop came first, and nothing of the round may stay.
 pub fn Session.commits(s: Session) -> bool needs { Tick, std.sys.Fs, std.sys.Clock } {
     if PAUSE_SWITCH { pause_if_asked(parent_dir(s.log_path), "commit") }
-    Tick.commit()
+    let landed: bool = Tick.commit()
+    if PAUSE_SWITCH && landed { pause_if_asked(parent_dir(s.log_path), "committed") }
+    landed
 }
 
 /// One mutating backend command (or snapshot.restore) as its own round.
@@ -634,7 +636,8 @@ priv fn Session.save_document(mut s: Session, path: Option<str>, p: std.json.Val
     let overwrite: bool = jflag(p, "overwrite", false)
     let .Some(kind) = s.kind else { return .Err(e_state("no document is open")) }
     s.need_backend()?
-    let current: Option<str> = jget_str(s.bk.doc_info(mut s.guard)?, "path")
+    let info: std.json.Value = s.bk.doc_info(mut s.guard)?
+    let current: Option<str> = jget_str(info, "path")
     let target: str = match path {
         .Some(x) => x.clone(),
         .None => match current {
@@ -679,7 +682,8 @@ priv fn Session.save_document(mut s: Session, path: Option<str>, p: std.json.Val
     // The file will do.
     if s.checkpoint is .None { s.unsaved_work_ns = 0 }
     s.origin = .Some(Origin.File { f: saved_file_new(target, s.round, s.rev) })
-    let doc: std.json.Value = s.bk.doc_info(mut s.guard)?
+    // Without GIMP: the file is in place, whatever happens to its host now.
+    let doc: std.json.Value = if s.bk.ink_kind { s.bk.doc_info(mut s.guard)? } else { doc_info_from(info, .Some(target.clone()))? }
     let o = std.json.object()
     o.push("path", jstr(target))
     o.push("bytes", ju(bytes))
