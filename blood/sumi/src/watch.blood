@@ -70,6 +70,7 @@ priv fn read_change(v: std.json.Value) -> Option<ReadChange> {
     o.push("height", jwhole(height))
     o.push("same_as", jopt_u(jget_u64(v, "same_as")))
     if jget_u64(v, "lost_rounds") is .Some(l) { o.push("lost_rounds", ju(l)) }
+    if jitems(jat(v, "extensions")).len() > 0 { o.push("extensions", jat(v, "extensions")) }
     .Some(ReadChange { seq, doc, at_ms, json: o.finish(), has_origin: !origin.is_null() })
 }
 

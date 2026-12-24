@@ -36,6 +36,7 @@ parked, and with the closed ones that have a history. What happened before it st
 - `doc` grows with every `new` and `open`: it separates one document's story from the next.
 - `same_as` is the earlier `seq` whose state is back after an undo, restore or recovery, or null when that is not known. The changes in
   between happened and stay in the history, but are no longer part of the document.
+- `extensions` lists the extensions a round used, as `id@version`; it is absent when there were none.
 - `client` is the connection or program, null without a name. `origin` is on whose behalf it acted, in the caller's own words (below), null
   if it said nothing. Both, and `cmd`, are null for `recovered`, which nobody asked for.
 - `width` and `height` are the document's, in its own units: pixels in GIMP, units of the viewBox in Inkscape.

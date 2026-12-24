@@ -152,7 +152,7 @@ priv fn tool_for(spec: std.json.Value, no_output_schema: bool) -> std.json.Value
         input = jset(input, "properties", jset(jat(input, "properties"), "session", s.finish()))
     }
     let desc: str = spec_summary(spec)
-    if jis_true(spec, "returns_image") || spec_name(spec) == "script.run" { desc.push(". Attaches a preview image") }
+    if jis_true(spec, "returns_image") || is_run(spec_name(spec)) { desc.push(". Attaches a preview image") }
     let o = std.json.object()
     o.push("name", jstr(mcp_tool_name(spec)))
     o.push("description", jstr(desc))
@@ -494,6 +494,8 @@ priv fn run_tool(f: McpFixed, sh: McpShared, spec: std.json.Value, arguments: st
             }
             return .Ok(ok_result(session_history(rt, session, rest)?, [], []))
         }
+        if name == "ext.list" || name == "ext.describe" { return .Ok(ok_result(ext_lookup(rt, spec, arguments)?, [], [])) }
+        if spec_category(spec) == "ext" { return .Err(e_unsupported("${name} is the user's to run, on the command line").hint("Ask the user to run `sumi ${name}` in a terminal.")) }
         return .Err(e_unsupported("${name} is not available over MCP").hint("Use sumi_describe for guide/describe/search, or the CLI for doctor and session.watch."))
     }
     if !jis_obj(arguments) { return .Err(e_validation("arguments must be an object")) }
@@ -527,7 +529,7 @@ priv fn run_tool(f: McpFixed, sh: McpShared, spec: std.json.Value, arguments: st
     if name == "render.preview" {
         attach = attach_kind(jget(params, "attach"))
         if jhas(params, "attach") { params = jswap_remove(params, "attach") }
-    } else if name == "script.run" {
+    } else if is_run(name) {
         let post: std.json.Value = jat(params, "post")
         let preview: std.json.Value = jat(post, "preview")
         if jis_obj(preview) {
@@ -577,7 +579,7 @@ priv fn mcp_absolutize(spec: std.json.Value, params: std.json.Value, cwd: str) -
         let v: std.json.Value = jat(props, k)
         if jeq(v, "type", "array") && jhas(jat(v, "items"), "x-sumi-path") { out = abs_items(out, k, cwd) }
     }
-    if spec_name(spec) == "script.run" {
+    if is_run(spec_name(spec)) {
         out = abs_key(out, "root", cwd)
         out = abs_key(out, "path", cwd)
         out = abs_items(out, "module_paths", cwd)
@@ -598,7 +600,7 @@ priv fn collect_images(spec: std.json.Value, result: std.json.Value, attach: str
     let notes: Vec<str> = []
     if attach == "none" { return (images, notes) }
     let paths: Vec<str> = []
-    if spec_name(spec) == "script.run" {
+    if is_run(spec_name(spec)) {
         let previews: Vec<std.json.Value> = jitems(jat(result, "previews"))
         if previews.len() > 0 { if previews[previews.len() - 1].as_str() is .Some(p) { paths.push(p) } }
         if attach == "full" { if jget_str(jat(jat(jat(result, "post"), "preview"), "reference"), "path") is .Some(c) { paths.push(c) } }

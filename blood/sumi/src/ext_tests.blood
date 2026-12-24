@@ -1,0 +1,113 @@
+namespace sumi
+
+priv fn file(path: str, text: str) -> PkgFile { PkgFile { path: path.clone(), data: std.bytes.of_str(text) } }
+
+priv const GOOD: str = r###"{"schema":"sumi.extension/1","id":"a.b","version":"1.0.0-rc.1","summary":"Sträuße.","operations":{"go":{"entry":"m.js#go","program":"any","effects":["files_read"],"usage":"Goes.","input":{"type":"object","properties":{"n":{"type":"number"}}},"example":{"n":1}}}}"###
+
+priv fn why(files: Vec<PkgFile>) -> str { match package_check(files) { .Ok(_) => "", .Err(e) => e.message } }
+
+priv fn with_manifest(from: str, to: str) -> Vec<PkgFile> {
+    [file(EXT_MANIFEST, GOOD.replace(from, to)), file("m.js", "export const go = () => 1;")]
+}
+
+test "a package is taken whole or refused with the reason" {
+    let good: Vec<PkgFile> = [file("m.js", "import {x} from './d/ü'; export const go = () => x;"), file(EXT_MANIFEST, GOOD), file("d/ü.js", "export const x = 1;"), file("data/ñ.bin", "\u{1}")]
+    assert why(good) == ""
+    assert why([file("m.js", "")]).contains("no sumi.ext.json")
+    assert why([file(EXT_MANIFEST, GOOD)]).contains("has no m.js")
+    let extra: Vec<PkgFile> = with_manifest("", "")
+    extra.push(file("README.md", "x"))
+    assert why(extra).contains("'README.md'")
+    assert why([file(EXT_MANIFEST, GOOD), file("m.js", "import '../x.js'")]).contains("leaves the package")
+    assert why([file(EXT_MANIFEST, GOOD), file("m.js", "import fs from 'fs'")]).contains("only files of its own package")
+    assert why([file(EXT_MANIFEST, GOOD), file("m.js", "import './no.js'")]).contains("cannot find module")
+    assert why([file(EXT_MANIFEST, GOOD), file("m.js", "}{")]) != ""
+}
+
+test "a manifest says nothing sumi would not check or show" {
+    assert why(with_manifest("\"a.b\"", "\"../b\"")).contains("the id")
+    assert why(with_manifest("\"a.b\"", "\"ab\"")).contains("the id")
+    assert why(with_manifest("1.0.0-rc.1", "1/2")).contains("the version")
+    assert why(with_manifest("Sträuße", "a\\u001b[31m")).contains("control")
+    assert why(with_manifest("Goes", "a\\u202eb")).contains("invisible")
+    assert why(with_manifest("\"n\":1", "\"n\":\"x\"")).contains("example does not fit")
+    assert why(with_manifest("\"type\":\"number\"", "\"pattern\":\"a\"")).contains("'pattern'")
+    assert why(with_manifest("\"type\":\"number\"", "\"x-sumi-path\":\"read\"")).contains("x-sumi-path")
+    assert why(with_manifest("files_read", "network")).contains("network")
+    assert why(with_manifest("m.js#go", "m.js")).contains("FILE.js#EXPORT")
+    assert why(with_manifest("\"version\"", "\"hooks\":{},\"version\"")).contains("hooks")
+}
+
+/// One ustar header and its file.
+priv fn entry(name: str, kind: u8, data: str) -> Vec<u8> {
+    let h: Vec<u8> = []
+    for _i in 0..512 { h.push(0u8) }
+    let put = [(0u64, name.clone()), (100, "0000644"), (124, octal(data.len())), (148, "        "), (257, "ustar")]
+    for p in put { let i: u64 = p.0; for b in std.bytes.of_str(p.1) { h[i] = b; i += 1 } }
+    h[156] = kind
+    let sum: u64 = 0
+    for b in h { sum += b.to_u64() }
+    let i: u64 = 148
+    for b in std.bytes.of_str(octal(sum)) { if i < 155 { h[i] = b }; i += 1 }
+    h[155] = 0u8
+    for b in std.bytes.of_str(data) { h.push(b) }
+    while h.len() % 512 != 0 { h.push(0u8) }
+    h
+}
+
+priv fn octal(n: u64) -> str {
+    let s: str = ""
+    let v: u64 = n
+    for _i in 0..7 {
+        s = "${v % 8}${s}"
+        v = v / 8
+    }
+    s
+}
+
+priv fn tar(parts: Vec<Vec<u8>>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for p in parts { for b in p { out.push(b) } }
+    for _i in 0..1024 { out.push(0u8) }
+    out
+}
+
+priv fn names(t: Vec<u8>) -> str {
+    match tar_files(t) {
+        .Ok(fs) => {
+            let n: Vec<str> = []
+            for f in fs { n.push("${f.path}=${f.text() ?? "?"}") }
+            std.text.join(n, ",")
+        },
+        .Err(e) => "refused: ${e.message}",
+    }
+}
+
+test "an archive gives plain files with safe names only" {
+    assert names(tar([entry("p/", '5', ""), entry("p/sumi.ext.json", '0', "{}"), entry("p/é.js", '0', "x")])) == "sumi.ext.json={},é.js=x"
+    assert names(tar([entry("./sumi.ext.json", '0', "{}"), entry("./a/b.js", '0', "x")])) == "sumi.ext.json={},a/b.js=x"
+    assert names(tar([entry("x", 'x', "19 path=long/ü.js\n"), entry("cut", '0', "y")])) == "ü.js=y"
+    assert names(tar([entry("x", 'L', "a/né"), entry("cut", '0', "y"), entry("b", '0', "z")])) == "a/né=y,b=z"
+    for bad in [entry("../x.js", '0', "x"), entry("/etc/x", '0', "x"), entry("a//b", '0', "x"), entry("l", '2', ""), entry("l", '1', ""), entry("d", '3', "")] {
+        assert names(tar([bad.clone()])).starts_with("refused")
+    }
+    let hurt: Vec<u8> = tar([entry("a", '0', "x")])
+    hurt[0] = 'b'
+    assert names(hurt).contains("checksum")
+    assert names(entry("a", '0', "x").slice(0, 512)).contains("ends inside")
+}
+
+test "grants are some of what is declared" {
+    let d: Vec<str> = ["document", "files_read"]
+    assert grants_of("files_read, document", d) is .Ok(_)
+    assert (match grants_of("none", d) { .Ok(g) => g.len(), .Err(_) => 9 }) == 0
+    assert grants_of("files_write", d) is .Err(_)
+    assert grants_of("", d) is .Err(_)
+}
+
+test "a failed command's error is the operation's error" {
+    let e: SumiError = e_script("PERMISSION_DENIED: no").detail("line", ju(3)).detail("cause", sumi_error_json(e_permission("no").detail("effect", jstr("document"))))
+    let o: SumiError = own_cause(e)
+    assert o.code == "PERMISSION_DENIED" && o.message == "no"
+    assert o.details.encode() == r#"{"line":3,"effect":"document"}"#
+}

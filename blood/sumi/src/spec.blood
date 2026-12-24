@@ -8,11 +8,12 @@ pub struct Registry {
 }
 
 pub fn registry_load() -> Registry {
-    let all: std.json.Value = jparse(SPEC_JSON) ?? jlist([])
+    let all: Vec<std.json.Value> = jitems(jparse(SPEC_JSON) ?? jlist([]))
+    for s in jitems(jparse(EXT_SPEC_JSON) ?? jlist([])) { all.push(s.clone()) }
     let names: Vec<str> = []
     let specs: Vec<std.json.Value> = []
     let index: Map<str, u64> = Map.new()
-    for s in jitems(all) {
+    for s in all {
         let n: str = jget_str(s, "name") ?? ""
         index.insert(n.clone(), specs.len())
         names.push(n)

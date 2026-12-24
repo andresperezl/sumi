@@ -204,11 +204,25 @@ priv fn run_command(reg: Registry, cmd_in: str, rest: Vec<str>, mut g: Globals) 
     }
     let p: std.json.Value = parsed.params
     let pos: Vec<str> = parsed.positionals
+    // Commands that take several words, each a parameter.
+    let several: Vec<str> = match cmd {
+        "ext.run" => ["id", "op"],
+        "ext.describe" => ["id", "op"],
+        "ext.grant" => ["id", "effects"],
+        "ext.install" => ["path"],
+        "ext.enable" | "ext.disable" | "ext.remove" | "ext.verify" => ["id"],
+        _ => [],
+    }
+    if several.len() > 0 {
+        if pos.len() > several.len() { return .Err(e_validation("unexpected argument '${pos[several.len()]}'").hint("Run `sumi describe ${cmd}`.")) }
+        for i in 0..pos.len() { p = jset(p, several[i], jstr(pos[i])) }
+        pos = []
+    }
     let key: Option<(str, bool)> = match cmd {
         "script.run" => .Some(("path", false)),
         "guide" => .Some(("topic", true)),
         "describe" => .Some(("command", false)),
-        "search" => .Some(("query", true)),
+        "search" | "ext.list" => .Some(("query", true)),
         _ => .None,
     }
     match key {
@@ -276,7 +290,11 @@ priv fn run_command(reg: Registry, cmd_in: str, rest: Vec<str>, mut g: Globals) 
                 emit(d.0, g.pretty)
                 return .Ok(if d.1 { 0 } else { EXIT_HOST.to_u8() })
             },
-            other => return .Err(e_internal("${other} is not implemented")),
+            _ => {
+                let v: std.json.Value = ext_local(rt, spec, params)?
+                emit(v, g.pretty)
+                if cmd == "ext.verify" && !jflag(v, "ok", false) { return .Ok(EXIT_STATE.to_u8()) }
+            },
         }
         return .Ok(0)
     }

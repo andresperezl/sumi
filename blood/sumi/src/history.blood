@@ -25,6 +25,8 @@ pub struct Change {
     pub height: f64
     pub same_as: Option<u64> = .None
     pub lost_rounds: Option<u64> = .None
+    /// `id@version` of the extensions the round used.
+    pub extensions: Vec<str> = []
 }
 
 /// The first change that left this very state.
@@ -43,12 +45,19 @@ priv fn Change.push_fields(c: Change, mut o: std.json.ObjectBuilder) {
     o.push("height", whole(jf(c.height)))
     o.push("same_as", jopt_u(c.same_as))
     if c.lost_rounds is .Some(n) { o.push("lost_rounds", ju(n)) }
+    if c.extensions.len() > 0 { o.push("extensions", jstrs(c.extensions)) }
 }
 
 pub fn Change.to_json(c: Change) -> std.json.Value {
     let o = std.json.object()
     c.push_fields(mut o)
     o.finish()
+}
+
+priv fn strings_in(v: std.json.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in jitems(jat(v, key)) { if x.as_str() is .Some(s) { out.push(s) } }
+    out
 }
 
 priv fn change_from(v: std.json.Value) -> Option<Change> {
@@ -63,7 +72,7 @@ priv fn change_from(v: std.json.Value) -> Option<Change> {
     .Some(Change {
         seq, doc, kind, round, cmd: jget_str(v, "cmd"), client: jget_str(v, "client"),
         origin: if origin.is_null() { .None } else { .Some(origin) },
-        at_ms, width, height, same_as: jget_u64(v, "same_as"), lost_rounds: jget_u64(v, "lost_rounds"),
+        at_ms, width, height, same_as: jget_u64(v, "same_as"), lost_rounds: jget_u64(v, "lost_rounds"), extensions: strings_in(v, "extensions"),
     })
 }
 
@@ -242,6 +251,8 @@ pub struct History {
     pub cost: Option<(u64, u64)> = .None
     /// What the last requests that changed the document took (ns), oldest first.
     pub recent_rounds: Vec<u64> = []
+    /// Extensions the round being run has used, for its change.
+    pub using: Vec<str> = []
     pub next_tmp: u64 = 0
     /// Lines written since the executor last passed them to watchers.
     pub fed: Vec<std.json.Value> = []
@@ -448,6 +459,7 @@ priv fn History.note(mut h: History, kind: str, rev: u64, round: u64, width: f64
     let c: Change = Change {
         seq: l.1 + 1, doc: if kind == "new" { l.2 + 1 } else { std.num.max(l.2, 1) },
         kind: kind.clone(), round, at_ms: now_ms(), width, height, same_as,
+        extensions: if kind == "round" { std.mem.replace(mut h.using, []) } else { [] },
     }
     h.state = .Some(c.state())
     h.states_from(rev)

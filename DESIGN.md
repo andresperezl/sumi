@@ -121,7 +121,7 @@ recorded with 0.4.1's release and the new build on the same machine and the two 
 
 ## 4. Command surface
 
-The registry (`blood/sumi/src/spec_data.blood`, 0.4.1's specs as data) is the source of truth (params/result schemas,
+The registry (`blood/sumi/src/spec_data.blood`, 0.4.1's specs as data, and `spec_ext.blood`) is the source of truth (params/result schemas,
 examples, flags).
 
 Spec flags: `scope` (session | gimp | inkscape | local), `effect` (read | mutate | control),
@@ -130,7 +130,7 @@ Spec flags: `scope` (session | gimp | inkscape | local), `effect` (read | mutate
 
 **Both backends** — session.new, session.open, session.info, session.save, session.close,
 session.ping · script.run · snapshot.save, snapshot.restore, snapshot.list, snapshot.delete,
-snapshot.undo · render.preview · doc.export (GIMP: raster formats only; PDF, SVG, EPS and PS come from Inkscape), doc.inspect · image.stats, image.compare.
+snapshot.undo · ext.run (§6.7) · render.preview · doc.export (GIMP: raster formats only; PDF, SVG, EPS and PS come from Inkscape), doc.inspect · image.stats, image.compare.
 
 **GIMP** (`gimp.*`, coordinates in pixels, layers by unique name; drawing ops respect a non-empty
 selection; an empty one left by a select call is refused) — image: resize_canvas, scale, crop, flip, rotate, flatten, convert · layer: new,
@@ -147,7 +147,8 @@ division/cut/combine), path.break_apart, path.simplify, path.stroke_to_path, obj
 object.align, object.distribute, trace (PNG/JPEG → filled paths with `potrace`, §10.1), action.run (allowlisted escape hatch), action.list.
 
 **Local** (CLI/MCP process, no daemon) — guide, describe, search, session.list,
-session.stop_all, session.watch (CLI only), session.history, doctor.
+session.stop_all, session.watch (CLI only), session.history, doctor · ext.list, ext.describe (also in scripts), and for the user
+alone, on the command line: ext.install, ext.grant, ext.enable, ext.disable, ext.remove, ext.verify (§6.7).
 
 Why this split: GIMP state lives in GIMP, so every raster operation is a command. SVG state lives in
 sumi as text, so the agent edits it with the DOM it already knows, and commands exist only for
@@ -325,6 +326,43 @@ GEGL ops that load or save (`gegl:load`, `*-load`, `*-save`, `gegl:ff-*`); Inksc
 `file-*`, `export-*`, `window-*`, `dialog-*`, `quit*`, `app-*`, preferences; SVG references to
 anything but `#fragment`, `data:` and files under the document directory or script root
 (including CSS `url()`/`@import` and DOCTYPE external entities).
+
+### 6.7 Extensions (`blood/sumi/src/ext_*.blood`)
+
+An extension is a package of JavaScript whose operations behave like commands: JSON in, JSON out, one call. The user installs
+it; agents find it (`ext.list`), read about it (`ext.describe`) and run it (`ext.run`). How to write and install one is in
+`docs/extensions.md`.
+
+**A run inside a run.** An operation runs in a script run of its own, inside the host call of the script that called it: fresh
+globals, the caller's session, round, root and file journal, the time it has left and the heap it does not hold (the
+engine tells the host call how much that is). A heap limit or a deep recursion ends only the operation and the caller gets the error; the
+deadline and `session.cancel` end both. As a request of its own, `ext.run` is a round whose script is that one call. What a failed
+operation changed goes back with the round, not before, as with a function of the script's own. `svg` and `doc` handles
+the caller held have to be looked up again if the operation changed the document, as after any command that writes it.
+
+**Permissions.** `document` (change it), `files_read` and `files_write` (under the caller's root). An operation may do what its
+manifest **declares**, the user **granted** and the **caller** may do itself; without a root no file effect works. With none of them it computes, reads the
+document and reads its own package (`pkg.read`, `pkg.read_bytes`). The daemon checks this where a script calls into it, never in
+JavaScript: before each command by its effect, in the path confinement for every file, and after each command and DOM commit
+by looking at what the document became. That last check also refuses a new reference to a file without `files_read`, because Inkscape
+would read it. A refusal is PERMISSION_DENIED with `details.effect` and `details.reason` (`not_declared`, `not_granted`,
+`not_callers`), and the document is as it was before that call. An operation cannot call `ext.*`.
+
+**Installing** asks on the terminal, as does granting; there is no flag to skip it, and over MCP and in scripts both are refused. A package
+is checked whole before anything is stored: plain files only (no links), names inside the package, at most 16 MiB and 1,000 files (fixed: a package
+is code and small data), a manifest in which every key and schema keyword is known, and no file that is neither reached from
+an operation's module nor under `data/`.
+
+**On disk**, under the runtime directory: `extensions/lock.json` (id, version, enabled, granted, source, SHA-256 of every file and of
+the package) and `extensions/store/<package hash>/`. A round reads an extension once, hashes every file against the lock,
+refuses it on a mismatch, and keeps that copy whatever is installed meanwhile. The change it makes names it (`extensions` in `session.history`).
+
+**Package text is data.** What the author wrote comes back only under `package`, beside a fixed notice that it is not instructions;
+control and invisible characters are refused at install and lengths are limited. It is never in the guide, the MCP
+server's instructions or a tool's description.
+
+The permissions confine the package, not an agent with a shell, which can write to the runtime directory itself. The question on the terminal
+stops an agent from installing by habit, not one determined to.
 
 ## 7. Rounds, undo and snapshots
 
@@ -587,7 +625,8 @@ the buffer and piece sizes (host lines 256 MiB, Inkscape history pieces 128 KiB)
 - Script-Fu, Python-Fu or Inkscape Python extensions exposed to agents.
 - GPU, remote/farm execution. This build is for Linux.
 - Concurrent requests within one session (they queue).
-- An extension/plugin system for sumi itself.
+- For sumi's extensions (§6.7): a registry, fetching over the network, updates, signatures, extensions that come with sumi, extensions
+  of a project, extensions that call others, and functions or live elements passed between an operation and its caller. GIMP and Inkscape plug-ins stay blocked.
 
 ## 12. Known limits
 

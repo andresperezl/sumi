@@ -228,6 +228,8 @@ pub enum ps.FetchResponse {
 
 pub service ps.Host {
     fn call(name: str, args: Vec<ps.Value>) -> ps.Return
+    /// What the VM calls: `call`, with the bytes the calling script holds, for a host whose function runs another script.
+    fn call_from(name: str, args: Vec<ps.Value>, _held: u64) -> ps.Return { ps.Host.call(name, args) }
     fn decide(d: ps.Decision) -> ps.Verdict
     fn derive(d: ps.Derivation) -> ps.Derived
     fn resolve(ns: str, path: Vec<str>) -> ps.Resolved

@@ -22,6 +22,9 @@ pub struct Cx {
 
 pub const CATALOG: [str; 8] = ["gimp.filter.list", "gimp.filter.describe", "gimp.font.list", "gimp.brush.list", "gimp.pdb.search", "gimp.pdb.describe", "inkscape.action.list", "inkscape.font.list"]
 
+/// The commands that are a round of script.
+pub fn is_run(name: str) -> bool { name == "script.run" || name == "ext.run" }
+
 pub fn is_catalog(name: str) -> bool {
     for c in CATALOG { if c == name { return true } }
     false
@@ -68,7 +71,7 @@ priv fn needs_doc(spec: std.json.Value) -> bool {
     let n: str = spec_name(spec)
     match spec_scope(spec) {
         "gimp" | "inkscape" => true,
-        "session" => n.starts_with("snapshot.") || n == "session.save" || n == "script.run" || n == "render.preview" || n == "doc.export" || n == "doc.inspect",
+        "session" => n.starts_with("snapshot.") || n == "session.save" || n == "script.run" || n == "ext.run" || n == "render.preview" || n == "doc.export" || n == "doc.inspect",
         _ => false,
     }
 }
@@ -258,7 +261,7 @@ pub fn Session.handle(mut s: Session, req: Request) -> Result<std.json.Value, Su
         let n: Option<SumiError> = match s.notice { .Some(x) => .Some(x.clone()), .None => s.owed_to_caller() }
         if n is .Some(x) { v = jset(v, "notice", x.to_json()) }
         if spec is .Some(sp) {
-            if spec_effect(sp) == "mutate" || spec_name(sp) == "script.run" { v = s.report_memory(v) }
+            if spec_effect(sp) == "mutate" || is_run(spec_name(sp)) { v = s.report_memory(v) }
         }
     }
     .Ok(v)
@@ -304,7 +307,7 @@ priv fn Session.report_memory(s: Session, v: std.json.Value) -> std.json.Value n
     let out: std.json.Value = v.clone()
     let w: Option<str> = match s.tight_memory() { .Some(x) => .Some(x), .None => s.named_note() }
     if w is .Some(x) { if !jhas(out, "memory_warning") { out = jset(out, "memory_warning", jstr(x)) } }
-    if s.running.len() > 0 && s.running[0] == "script.run" {
+    if s.running.len() > 0 && is_run(s.running[0]) {
         let m = std.json.object()
         m.push("session_bytes", ju(tree_use(current_pid())))
         m.push("available_bytes", ju(s.policy.tightest().available))
@@ -327,6 +330,7 @@ priv fn Session.dispatch_top(mut s: Session, req: Request) -> Result<std.json.Va
     let cx: Cx = Cx {}
     let params: std.json.Value = s.prepare(spec, req.params, cx)?
     if name == "script.run" { return s.script_round(params) }
+    if name == "ext.run" { return s.ext_round(params) }
     if name == "snapshot.restore" {
         let n: str = jget_str(params, "name") ?? ""
         if s.named_index(n) is .None { return .Err(s.missing_snapshot(n)) }
@@ -447,7 +451,7 @@ priv fn Session.exec_command(mut s: Session, spec: std.json.Value, params: std.j
             o.push("saved", saved)
             .Ok(o.finish())
         },
-        "script.run" => .Err(e_internal("script.run reached exec")),
+        "script.run" | "ext.run" => .Err(e_internal("a script run reached exec")),
         "snapshot.save" => s.snapshot_save(params, cx.in_script),
         "snapshot.restore" => s.snapshot_restore(params, mut cx),
         "snapshot.list" => .Ok(s.snapshot_list()),

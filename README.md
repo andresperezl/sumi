@@ -141,6 +141,11 @@ experimental. It has not been tried in OpenCode's web client. What it reads from
 `sumi search <words>` print the same material from the binary.
 What changed for agents since 0.4.1 is in [CHANGELOG.md](CHANGELOG.md).
 
+## Extensions
+
+`sumi ext.install PATH` adds operations written by others or by you, which agents then run like any command. It shows what the package may do and
+asks first; agents cannot install. [docs/extensions.md](docs/extensions.md) covers installing, permissions and writing one.
+
 ## Containment
 
 Agent code is confined: scripts run in Psychoscript, a JavaScript engine with no network, processes or host modules; `fs`

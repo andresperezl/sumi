@@ -1578,7 +1578,7 @@ priv fn host_invoke_blood(mut vm: Vm, at: u64, args: Vec<Slot>) -> Slot needs { 
             }
         }
     }
-    let ret: ps.Return = ps.Host.call(name, val_args)
+    let ret: ps.Return = ps.Host.call_from(name, val_args, vm.meter.measured + vm.meter.spent)
     match ret {
         ps.Return.Value { value } => api_value_to_slot(mut vm, value, "Host function '${name}'"),
         ps.Return.Throw { value } => {

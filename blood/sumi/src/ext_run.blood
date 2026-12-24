@@ -1,0 +1,355 @@
+namespace sumi
+
+// An extension's operation: a script run of its own inside a host call of the caller's script, on the caller's
+// session, round, root, remaining time and remaining heap. What it may do is checked here, where the script calls
+// into sumi, so package code has nothing to get around.
+
+/// Less than this left of the caller's heap starts no operation.
+priv const MIN_HEAP: u64 = 4_194_304
+
+/// The operation that runs. The three refusals are .None for what it may do.
+pub struct ExtRun {
+    pub pkg: ExtLoaded
+    pub op: str
+    pub change: Option<SumiError>
+    pub read: Option<SumiError>
+    pub write: Option<SumiError>
+}
+
+priv fn effect_words(effect: str) -> str {
+    match effect { "document" => "change the document", "files_read" => "read files", _ => "write files" }
+}
+
+/// Why `op` may not do what `effect` stands for: it has to be declared, granted and the caller's own.
+priv fn effect_refusal(pkg: ExtLoaded, op: str, effect: str, caller_may: bool) -> Option<SumiError> {
+    let declared: bool = false
+    for e in jitems(jat(jat(jat(pkg.manifest, "operations"), op), "effects")) { if jsame(e, jstr(effect)) { declared = true } }
+    let id: str = pkg.entry.id.clone()
+    let (reason, why, hint): (str, str, str) = if !declared {
+        ("not_declared", "the package does not declare it", "The package's author would have to declare it in ${EXT_MANIFEST}.")
+    } else if !pkg.entry.granted.contains(effect) {
+        ("not_granted", "the user has not granted it", "The user can grant it with `sumi ext.grant ${id} EFFECTS`.")
+    } else if !caller_may {
+        ("not_callers", "the caller has no root, so it has no file access to pass on", "Pass root (an absolute directory) to script.run or ext.run.")
+    } else { return .None }
+    .Some(e_permission("${id} ${op} may not ${effect_words(effect)} (${effect}): ${why}").hint(hint)
+        .detail("extension", jstr(id)).detail("effect", jstr(effect)).detail("reason", jstr(reason)))
+}
+
+priv fn ExtRun.home(x: ExtRun) -> str { "ext:${x.pkg.entry.id}/" }
+
+/// `spec`, imported in the module `base`, as a module name: `ext:<id>/<file>`.
+pub fn ExtRun.resolve(x: ExtRun, base: str, spec: str) -> Result<str, SumiError> {
+    let p: str = package_resolve(x.pkg.files, strip_prefix(base, x.home()) ?? "", spec)?
+    .Ok("${x.home()}${p}")
+}
+
+pub fn ExtRun.source(x: ExtRun, name: str) -> Result<str, SumiError> {
+    let missing: SumiError = e_not_found("the package has no module ${name}")
+    let .Some(p) = strip_prefix(name, x.home()) else { return .Err(missing) }
+    let .Some(i) = file_named(x.pkg.files, p) else { return .Err(missing) }
+    match x.pkg.files[i].text() { .Some(t) => .Ok(t), .None => .Err(e_io("${name} is not valid UTF-8")) }
+}
+
+pub fn ScriptRun.pkg_read(r: ScriptRun, path: str, as_text: bool) -> ps.Return {
+    let .Some(x) = r.ext else { return host_err(e_internal("no extension runs")) }
+    let p: str = strip_prefix(std.path.normalize("/${path}"), "/") ?? ""
+    let .Some(i) = file_named(x.pkg.files, p) else { return host_err(e_not_found("${x.pkg.entry.id} has no file '${path}'")) }
+    if !as_text { return ps.Return.Value { value: ps.Value.Bytes { data: x.pkg.files[i].data.clone() } } }
+    match x.pkg.files[i].text() { .Some(t) => ok_text(t, path), .None => host_err(e_io("'${path}' is not valid UTF-8").hint("Use pkg.read_bytes for binary files.")) }
+}
+
+// ---- what an operation calls
+
+/// The document's text before a call that an operation may not let change it, or not let link files.
+pub fn ScriptRun.ext_watch(r: ScriptRun) -> Option<str> {
+    let .Some(x) = r.ext else { return .None }
+    if !r.s.has_doc || !r.s.bk.ink_kind || (x.change is .None && x.read is .None) { return .None }
+    .Some(r.s.bk.ink.text.clone())
+}
+
+/// After that call: the refusal, with the document put back, when it did so all the same.
+pub fn ScriptRun.ext_overstep(mut r: ScriptRun, text: Option<str>, gen: u64) -> Option<SumiError> needs { std.sys.Fs } {
+    let .Some(before) = text else { return .None }
+    if r.s.bk.ink.gen == gen || r.s.bk.ink.text == before { return .None }
+    let .Some(x) = r.ext else { return .None }
+    let e: Option<SumiError> = x.change.clone()
+    if e is .None && x.read is .Some(no) {
+        // Inkscape reads what the document links, so a new link is a file read.
+        let had: Vec<str> = refs.check(before, .None, [])
+        for o in refs.check(r.s.bk.ink.text, .None, []) { if e is .None && !had.contains(o) { e = .Some(no.detail("reference", jstr(o))) } }
+    }
+    if e is .Some(_) {
+        r.s.bk.ink.text = before.clone()
+        r.s.bk.ink.gen += 1
+    }
+    e
+}
+
+/// A command called by an operation.
+pub fn ScriptRun.ext_command(mut r: ScriptRun, cmd: str, params: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
+    let .Some(x) = r.ext else { return .Err(e_internal("no extension runs")) }
+    let .Some(spec) = r.s.reg.get(cmd) else { return .Err(unknown_command(r.s.reg, cmd)) }
+    let name: str = spec_name(spec)
+    if spec_category(spec) == "ext" { return .Err(e_unsupported("${name} is not available to an extension")) }
+    // inkscape.query only measures, unless it has to give elements ids; that is seen afterwards.
+    let changes: bool = (spec_effect(spec) == "mutate" && name != "inkscape.query") || name == "snapshot.save" || name == "snapshot.restore" || name == "snapshot.delete"
+    if changes { if x.change is .Some(e) { return .Err(e.clone()) } }
+    if name == "session.save" || name == "doc.export" { if x.write is .Some(e) { return .Err(e.clone()) } }
+    let gen: u64 = r.s.bk.ink.gen
+    let mutated: bool = r.cx.mutated
+    let before: Option<str> = r.ext_watch()
+    let res: Result<std.json.Value, SumiError> = r.command(cmd, params)
+    if r.ext_overstep(before, gen) is .Some(e) {
+        r.cx.mutated = mutated
+        return .Err(e)
+    }
+    res
+}
+
+// ---- the run
+
+/// The extension for this round: read once, then the same whatever is installed meanwhile.
+priv fn ScriptRun.ext_take(mut r: ScriptRun, id: str) -> Result<ExtLoaded, SumiError> needs { std.sys.Fs } {
+    let all: Vec<ExtLoaded> = std.mem.replace(mut r.loaded, [])
+    let hit: Option<ExtLoaded> = .None
+    for x in move all { if x.entry.id == id { hit = .Some(x) } else { r.loaded.push(x) } }
+    if hit is .Some(_) { return hit.ok_or(e_internal("extension")) }
+    ext_load(r.s.layout, id)
+}
+
+/// `ext.run` called by a script.
+pub fn ScriptRun.ext_run(mut r: ScriptRun, params: std.json.Value, held: u64) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
+    if r.ext is .Some(_) { return .Err(e_unsupported("ext.run is not available to an extension")) }
+    let .Some(spec) = r.s.reg.get("ext.run") else { return .Err(e_internal("ext.run is not registered")) }
+    check_params(spec, params)?
+    for k in jkeys(params) {
+        if k != "id" && k != "op" && k != "input" { return .Err(e_validation("ext.run: '${k}' belongs to the script's own call; inside a script pass only id, op and input")) }
+    }
+    let id: str = jget_str(params, "id") ?? ""
+    let pkg: ExtLoaded = r.ext_take(id)?
+    let label: str = "${id}@${pkg.entry.version}"
+    let started: Result<(ExtRun, std.json.Value), SumiError> = r.ext_prepare(pkg, jget_str(params, "op") ?? "", jget(params, "input") ?? jempty())
+    let (x, input): (ExtRun, std.json.Value) = match started {
+        .Ok(s) => s,
+        .Err(e) => {
+            r.loaded.push(pkg)
+            return .Err(e)
+        },
+    }
+    add_unique(mut r.s.history.using, label)
+    r.ext_nest(move x, input, held)
+}
+
+priv fn ScriptRun.ext_prepare(r: ScriptRun, pkg: ExtLoaded, op: str, given: std.json.Value) -> Result<(ExtRun, std.json.Value), SumiError> {
+    let id: str = pkg.entry.id.clone()
+    if !pkg.entry.enabled { return .Err(e_permission("extension ${id} is disabled").hint("The user can switch it on with `sumi ext.enable ${id}`.")) }
+    let ops: std.json.Value = jat(pkg.manifest, "operations")
+    let .Some(def) = jget(ops, op) else {
+        return .Err(e_not_found("${id} has no operation '${first_chars(op, 60)}'").detail("operations", jstrs(jkeys(ops))).hint("See ext.describe {\"id\": \"${id}\"}."))
+    }
+    let program: str = jget_str(def, "program") ?? "any"
+    if program != "any" && r.s.kind != .Some(program.clone()) { return .Err(e_unsupported("${id} ${op} needs a session of ${program}, this one is ${r.s.kind ?? "empty"}")) }
+    let input: std.json.Value = with_defaults(jat(def, "input"), given)
+    let errs: Vec<str> = validate(input, jat(def, "input"))
+    if errs.len() > 0 {
+        return .Err(e_validation("${id} ${op}: ${std.text.join(errs, "; ").replace("params", "input")}").detail("errors", jstrs(errs))
+            .hint("See ext.describe {\"id\": \"${id}\", \"op\": \"${op}\"} for its input."))
+    }
+    let rooted: bool = r.root is .Some(_)
+    let x: ExtRun = ExtRun {
+        op: op.clone(), change: effect_refusal(pkg, op, "document", true), read: effect_refusal(pkg, op, "files_read", rooted), write: effect_refusal(pkg, op, "files_write", rooted),
+        pkg: pkg.clone(),
+    }
+    .Ok((x, input))
+}
+
+priv fn ScriptRun.ext_nest(mut r: ScriptRun, move x: ExtRun, input: std.json.Value, held: u64) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
+    let id: str = x.pkg.entry.id.clone()
+    let version: str = x.pkg.entry.version.clone()
+    let op: str = x.op.clone()
+    let now: u64 = std.sys.Clock.now()
+    let end: u64 = r.cx.deadline_ns ?? now
+    if end <= now { return .Err(e_timeout("no time is left to run ${id} ${op}")) }
+    let left_ms: u64 = (end - now) / 1000000 + 1
+    let heap: u64 = sat_sub(r.heap, held)
+    if heap < MIN_HEAP { return .Err(e_resource("the script holds too much of its heap to run ${id} ${op}").hint("Hold less when calling it, or raise max_heap_mb.")) }
+    let home: str = x.home()
+    let parts: (str, str) = entry_parts(jget_str(jat(jat(x.pkg.manifest, "operations"), op), "entry") ?? "") ?? ("", "")
+    let entry: str = "${home}${parts.0}"
+    let code: str = "const f = require(${jstr("./${parts.0}").encode()})[${jstr(parts.1).encode()}]; if (typeof f !== 'function') throw new TypeError(${jstr("${parts.0} exports no function ${parts.1}").encode()}); return f(params);"
+    let backend: Option<str> = if r.s.has_doc { r.s.kind.clone() } else { .None }
+    let access: str = if backend == .Some("inkscape") { access_json(r.s.reg) } else { "{}" }
+    // Named like the core, so that its frames are left out of stacks as the core's are.
+    let filename: str = "${home}${CORE_NAME}"
+    let built: (ps.RunSpec, ps.Script) = spec_for(code, filename, input, backend, commands_json(r.s.reg, true), access, left_ms, heap, true)
+    let own: Confine = r.cx.confine.clone()
+    let cx: Cx = Cx { confine: Confine { read_only: [], deny_read: x.read.clone(), deny_write: x.write.clone(), ..own.clone() }, ..r.cx.clone() }
+    let scratch_only: bool = x.change is .Some(_)
+    let session: Session = std.mem.replace(mut r.s, r.s.hollow())
+    let inner: ScriptRun = ScriptRun {
+        s: session, cx, probe: r.probe, filename: filename.clone(), root: r.root.clone(), module_paths: [], max_read: std.num.min(r.max_read, heap / 2),
+        started_ns: now, journaled: r.journaled.clone(), written: r.written.clone(), heap, ext: .Some(x),
+    }
+    let got: Option<ScriptRun> = provide { RunSlot.Live } {
+        RunSlot.put(move inner)
+        let o: ps.Outcome = provide { ScriptHost, ScriptClock, ps.InternalSecrets } { ps.run_pure(built.0, built.1) }
+        match RunSlot.take() {
+            .Some(b) => {
+                b.ps_outcome = .Some(o)
+                .Some(b)
+            },
+            .None => .None,
+        }
+    }
+    let .Some(back) = got else { return .Err(e_internal("the extension's run went missing")) }
+    std.mem.swap(mut r.s, mut back.s)
+    r.cx = Cx { confine: own, ..back.cx.clone() }
+    r.journaled = back.journaled.clone()
+    r.written = back.written.clone()
+    r.host_calls += back.host_calls
+    for l in back.logs { r.log(jget_str(l, "level") ?? "log", jget_str(l, "message") ?? "") }
+    if back.logs_truncated { r.logs_truncated = true }
+    if std.mem.replace(mut back.ext, .None) is .Some(done) { r.loaded.push(done.pkg) }
+    // Edits it never got to hand in, and had no right to.
+    if scratch_only && r.s.has_doc && r.s.bk.ink_kind { if r.s.bk.ink.dom.dom.dirty { r.s.bk.ink.dom.drop() } }
+    let failed: Option<SumiError> = match back.ps_outcome {
+        .Some(o) => match o.result {
+            ps.RunResult.Failed { error } => .Some(vm_failure(error, entry, left_ms, heap)),
+            ps.RunResult.Done { .. } => match back.failure {
+                .Some(info) => .Some(script_failure(info, entry, back.module_error.clone(), heap)),
+                .None => if back.finished { .None } else { .Some(never_settles()) },
+            },
+        },
+        .None => .Some(e_internal("the extension did not run")),
+    }
+    let who = std.json.object()
+    who.push("id", jstr(id))
+    who.push("version", jstr(version))
+    who.push("op", jstr(op))
+    if failed is .Some(e) { return .Err(own_cause(e).detail("extension", who.finish())) }
+    let o = std.json.object()
+    o.push("result", match back.result { .Some(t) => jparse(t) ?? jnull(), .None => jnull() })
+    o.push("extension", who.finish())
+    .Ok(o.finish())
+}
+
+/// A script error that a failed command caused, as that command's error; where it was thrown stays in the details.
+pub fn own_cause(e: SumiError) -> SumiError {
+    let .Some(c) = jget(e.details, "cause") else { return e.clone() }
+    let cause: SumiError = SumiError.from_json(c)
+    let d: std.json.Value = jremove(e.details, "cause")
+    if jis_obj(cause.details) { d = jmerge(d, cause.details) }
+    SumiError { details: d, ..cause }
+}
+
+/// `ext.run` as a request of its own: a round whose script is the one call.
+pub fn Session.ext_round(mut s: Session, params: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
+    let call: std.json.Value = jempty()
+    let round: std.json.Value = jempty()
+    for k in jkeys(params) {
+        if k == "id" || k == "op" || k == "input" { call = jset(call, k, jat(params, k)) } else { round = jset(round, k, jat(params, k)) }
+    }
+    round = jset(jset(round, "code", jstr("return sumi.ext.run(params).result;")), "params", call)
+    match s.script_round(round) {
+        .Ok(v) => .Ok(v),
+        // The line and stack of the one call say nothing; the operation's own come with the cause.
+        .Err(e) => if jhas(e.details, "cause") { .Err(own_cause(SumiError { details: jremove(jremove(e.details, "stack"), "line"), ..e })) } else { .Err(e) },
+    }
+}
+
+// ---- looking them up
+
+priv fn operation_json(name: str, def: std.json.Value, granted: Vec<str>, brief: bool) -> std.json.Value {
+    let o = std.json.object()
+    o.push("op", jstr(name))
+    o.push("program", jat(def, "program"))
+    o.push("effects", jat(def, "effects"))
+    let lacking: Vec<str> = []
+    for e in jitems(jat(def, "effects")) { if e.as_str() is .Some(t) { if !granted.contains(t) { lacking.push(t) } } }
+    if lacking.len() > 0 { o.push("not_granted", jstrs(lacking)) }
+    let usage: str = jget_str(def, "usage") ?? ""
+    if brief {
+        o.push("usage", jstr(if char_count(usage) > 160 { "${first_chars(usage, 157)}..." } else { usage }))
+        return o.finish()
+    }
+    o.push("usage", jstr(usage))
+    o.push("input", jat(def, "input"))
+    if jget(def, "example") is .Some(x) { o.push("example", x) }
+    o.finish()
+}
+
+priv fn extension_json(e: ExtEntry, manifest: std.json.Value, only: Option<str>, brief: bool) -> std.json.Value {
+    let o = std.json.object()
+    o.push("id", jstr(e.id))
+    o.push("version", jstr(e.version))
+    o.push("enabled", jbool(e.enabled))
+    o.push("granted", jstrs(e.granted))
+    let ops: Vec<std.json.Value> = []
+    let defs: std.json.Value = jat(manifest, "operations")
+    for n in jkeys(defs) { if only is .None || only == .Some(n.clone()) { ops.push(operation_json(n, jat(defs, n), e.granted, brief)) } }
+    let p = std.json.object()
+    p.push("summary", jat(manifest, "summary"))
+    if !brief { p.push("keywords", if jhas(manifest, "keywords") { jat(manifest, "keywords") } else { jlist([]) }) }
+    p.push("operations", jlist(ops))
+    o.push("package", p.finish())
+    o.finish()
+}
+
+/// How many of `words` the manifest has, and how prominently.
+priv fn ext_score(id: str, m: std.json.Value, words: Vec<str>) -> (u64, u64) {
+    let fields: Vec<(u64, str)> = [(5, ascii_lower(id)), (3, ascii_lower(jget_str(m, "summary") ?? ""))]
+    for k in jitems(jat(m, "keywords")) { fields.push((4, ascii_lower(k.as_str() ?? ""))) }
+    let ops: std.json.Value = jat(m, "operations")
+    for n in jkeys(ops) {
+        fields.push((4, n.clone()))
+        fields.push((1, ascii_lower(jget_str(jat(ops, n), "usage") ?? "")))
+    }
+    let matched: u64 = 0
+    let score: u64 = 0
+    for w in words {
+        let best: u64 = 0
+        for f in fields { if f.0 > best && f.1.contains(w) { best = f.0 } }
+        if best > 0 { matched += 1 }
+        score += best
+    }
+    (matched, score)
+}
+
+/// ext.list and ext.describe, for the CLI, MCP and scripts.
+pub fn ext_lookup(l: Layout, spec: std.json.Value, params: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.sys.Fs } {
+    check_params(spec, params)?
+    let o = std.json.object()
+    o.push("notice", jstr(EXT_NOTICE))
+    if spec_name(spec) == "ext.describe" {
+        let id: str = jget_str(params, "id") ?? ""
+        let x: ExtLoaded = ext_load(l, id)?
+        let op: Option<str> = jget_str(params, "op")
+        let ops: std.json.Value = jat(x.manifest, "operations")
+        if op is .Some(n) { if !jhas(ops, n) { return .Err(e_not_found("${id} has no operation '${first_chars(printable(n), 60)}'").detail("operations", jstrs(jkeys(ops))).hint("Leave op out to see them all.")) } }
+        return .Ok(jmerge(o.finish(), extension_json(x.entry, x.manifest, op, false)))
+    }
+    let words: Vec<str> = []
+    for w in std.text.split_whitespace(jget_str(params, "query") ?? "") { words.push(ascii_lower(w)) }
+    let rows: Vec<(u64, u64, std.json.Value)> = []
+    for e in ext_entries(l)? {
+        match ext_load(l, e.id) {
+            .Ok(x) => {
+                let s: (u64, u64) = ext_score(e.id, x.manifest, words)
+                if words.len() == 0 || s.0 > 0 { rows.push((s.0, s.1, extension_json(e, x.manifest, .None, true))) }
+            },
+            .Err(why) => {
+                let bad = std.json.object()
+                bad.push("id", jstr(e.id))
+                bad.push("version", jstr(e.version))
+                bad.push("problem", jstr(why.message))
+                if words.len() == 0 { rows.push((0, 0, bad.finish())) }
+            },
+        }
+    }
+    rows.sort_by { a, b => b.0.cmp(a.0).then(b.1.cmp(a.1)) }
+    let items: Vec<std.json.Value> = []
+    for row in rows { items.push(row.2.clone()) }
+    o.push("extensions", jlist(items))
+    .Ok(o.finish())
+}

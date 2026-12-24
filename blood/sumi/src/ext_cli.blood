@@ -1,0 +1,138 @@
+namespace sumi
+
+// The user's side of extensions, on the command line only. Installing and granting ask on the terminal.
+
+priv fn no_terminal(cmd: str) -> SumiError {
+    e_permission("${cmd} asks the user on a terminal, and there is none here").hint("Ask the user to run it in a terminal.")
+}
+
+/// Whether the user typed yes. Asked on stderr: stdout carries the result only.
+priv fn asked(question: str) -> bool needs { std.sys.Stdio } {
+    std.sys.Stdio.write_err_bytes(std.bytes.of_str("${question} [y/N] ").view_of()) catch { std.sys.IoError { .. } => return false }
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    loop {
+        let n: u64 = std.sys.Stdio.read_in(mut b) catch { std.sys.IoError { .. } => return false }
+        if n == 0 || std.text.from_utf8_lossy(b.view_of()).contains("\n") || b.len() > 100 { break }
+    }
+    let a: str = ascii_lower(std.text.from_utf8_lossy(b.view_of()).trim())
+    a == "y" || a == "yes"
+}
+
+priv fn declined() -> SumiError { err("CANCELLED", "nothing was changed").hint("The user did not agree.") }
+
+/// `a,b` as effects the package declares; `none` is the empty list.
+pub fn grants_of(text: str, declared: Vec<str>) -> Result<Vec<str>, SumiError> {
+    let out: Vec<str> = []
+    if text.trim() == "none" { return .Ok(out) }
+    for part in text.split(",") {
+        let e: str = part.trim()
+        if !declared.contains(e) {
+            let list: str = if declared.len() == 0 { "none" } else { std.text.join(declared, ", ") }
+            return .Err(e_validation("cannot grant '${printable(e)}': the package declares ${list}").hint("Give some of those, separated by commas, or none."))
+        }
+        add_unique(mut out, e)
+    }
+    .Ok(out)
+}
+
+priv fn effect_line(e: str) -> str {
+    match e {
+        "document" => "document: change the open document",
+        "files_read" => "files_read: read files under the root a script or call was given",
+        _ => "files_write: write files under that root, exports and saving included",
+    }
+}
+
+priv fn granting(granted: Vec<str>, declared: Vec<str>) -> str {
+    let s: str = ""
+    if granted.len() == 0 { s.push("  It may only compute and read the document.\n") } else { s.push("  It may:\n") }
+    for e in granted { s.push("    ${effect_line(e)}\n") }
+    for e in declared { if !granted.contains(e) { s.push("  Asked for, not granted: ${e}\n") } }
+    s
+}
+
+priv fn entry_json(e: ExtEntry) -> std.json.Value {
+    let o = std.json.object()
+    o.push("id", jstr(e.id))
+    o.push("version", jstr(e.version))
+    o.push("enabled", jbool(e.enabled))
+    o.push("granted", jstrs(e.granted))
+    o.push("hash", jstr(e.package))
+    o.finish()
+}
+
+priv fn install(l: Layout, path: str, grant: Option<str>) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Libc } {
+    let p: ExtPackage = package_read(path)?
+    let declared: Vec<str> = declared_effects(p.manifest)
+    let granted: Vec<str> = match grant { .Some(g) => grants_of(g, declared)?, .None => declared.clone() }
+    let old: Option<ExtEntry> = .None
+    for e in ext_entries(l)? { if e.id == p.id { old = .Some(e.clone()) } }
+    let bytes: u64 = 0
+    for f in p.files { bytes += f.data.len() }
+    let s: str = "Extension ${p.id} ${p.version} (${p.files.len()} files, ${human(bytes)})\n  from ${printable(path)}\n"
+    s.push("  Its author says: ${jget_str(p.manifest, "summary") ?? ""}\n")
+    let ops: std.json.Value = jat(p.manifest, "operations")
+    for n in jkeys(ops) { s.push("    ${n} (${jget_str(jat(ops, n), "program") ?? ""}): ${first_chars(jget_str(jat(ops, n), "usage") ?? "", 160)}\n") }
+    s.push(granting(granted, declared))
+    if old is .Some(o) {
+        s.push("  It replaces ${o.version}")
+        let more: Vec<str> = []
+        for g in granted { if !o.granted.contains(g) { more.push(g.clone()) } }
+        if more.len() > 0 { s.push(", which was not granted ${std.text.join(more, ", ")}") }
+        s.push(".\n")
+    }
+    std.sys.Stdio.write_err_bytes(std.bytes.of_str(s).view_of()) catch { std.sys.IoError { .. } => return .Err(no_terminal("ext.install")) }
+    if !asked("Install it?") { return .Err(declined()) }
+    let e: ExtEntry = ext_put(l, p, granted, path)?
+    let r: std.json.Value = entry_json(e)
+    if old is .Some(o) { r = jset(r, "replaced", jstr(o.version)) }
+    .Ok(r)
+}
+
+/// The `ext.*` commands of the command line.
+pub fn ext_local(l: Layout, spec: std.json.Value, params: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Libc } {
+    let name: str = spec_name(spec)
+    let id: str = jget_str(params, "id") ?? ""
+    if name == "ext.install" || name == "ext.grant" { if !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(2) { return .Err(no_terminal(name)) } }
+    match name {
+        "ext.list" | "ext.describe" => ext_lookup(l, spec, params),
+        "ext.install" => install(l, jget_str(params, "path") ?? "", jget_str(params, "grant")),
+        "ext.grant" => {
+            let x: ExtLoaded = ext_load(l, id)?
+            let declared: Vec<str> = declared_effects(x.manifest)
+            let granted: Vec<str> = grants_of(jget_str(params, "effects") ?? "", declared)?
+            std.sys.Stdio.write_err_bytes(std.bytes.of_str("Extension ${id} ${x.entry.version}\n${granting(granted, declared)}").view_of()) catch { std.sys.IoError { .. } => return .Err(no_terminal(name)) }
+            if !asked("Grant this?") { return .Err(declined()) }
+            .Ok(entry_json(ext_change(l, id, .None, .Some(granted))?))
+        },
+        "ext.enable" => .Ok(entry_json(ext_change(l, id, .Some(true), .None)?)),
+        "ext.disable" => .Ok(entry_json(ext_change(l, id, .Some(false), .None)?)),
+        "ext.remove" => {
+            let e: ExtEntry = ext_remove(l, id)?
+            let o = std.json.object()
+            o.push("removed", jstr(e.id))
+            o.push("version", jstr(e.version))
+            .Ok(o.finish())
+        },
+        "ext.verify" => {
+            let all: Vec<ExtEntry> = if jhas(params, "id") { [ext_entry(l, id)?] } else { ext_entries(l)? }
+            let rows: Vec<std.json.Value> = []
+            let ok: bool = true
+            for e in all {
+                let wrong: Vec<str> = ext_problems(l, e)
+                if wrong.len() > 0 { ok = false }
+                let o = std.json.object()
+                o.push("id", jstr(e.id))
+                o.push("version", jstr(e.version))
+                o.push("ok", jbool(wrong.len() == 0))
+                if wrong.len() > 0 { o.push("problems", jstrs(wrong)) }
+                rows.push(o.finish())
+            }
+            let o = std.json.object()
+            o.push("ok", jbool(ok))
+            o.push("extensions", jlist(rows))
+            .Ok(o.finish())
+        },
+        other => .Err(e_internal("${other} is not implemented")),
+    }
+}

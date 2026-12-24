@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0
+
+- **Extensions.** `sumi ext.install PATH` installs a package of JavaScript operations (a directory or `.tar.gz`) after showing what it is and
+  asking on the terminal; agents find, read about and run the operations with `ext.list`, `ext.describe` and `ext.run`. An
+  operation may do only what it declares, you granted and its caller may do. See [docs/extensions.md](docs/extensions.md).
+
 ## 0.5.0
 
 sumi is now written in [Blood](https://github.com/anomalyco/blood), and scripts run in Psychoscript instead of QuickJS.

@@ -45,6 +45,12 @@ pub struct ScriptRun {
     pub pending: str = ""
     pub pending_bytes: Vec<u8> = []
     pub ps_outcome: Option<ps.Outcome> = .None
+    /// The heap limit of the run.
+    pub heap: u64 = 0
+    /// Set while an extension's operation runs.
+    pub ext: Option<ExtRun> = .None
+    /// Extensions this round has used, as they were at the first use.
+    pub loaded: Vec<ExtLoaded> = []
 }
 
 priv struct RunOutcome {
@@ -57,14 +63,14 @@ priv struct RunOutcome {
 }
 
 /// Holds the run while the VM has it.
-priv service RunSlot {
+service RunSlot {
     fn put(move r: ScriptRun)
     fn take() -> Option<ScriptRun>
-    fn call(name: str, args: Vec<ps.Value>) -> ps.Return
+    fn call(name: str, args: Vec<ps.Value>, held: u64) -> ps.Return
     fn module(name: str) -> ps.ModuleSource
 }
 
-priv layer RunSlot.Live(): RunSlot needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
+layer RunSlot.Live(): RunSlot needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
     let st: std.sync.Shared<std.sync.Mutex<Vec<ScriptRun>>> = std.sync.Shared.new_mutex<Vec<ScriptRun>>([])
 
     fn put(move r: ScriptRun) {
@@ -73,10 +79,10 @@ priv layer RunSlot.Live(): RunSlot needs { std.os.Libc, std.sys.Clock, std.sys.P
     fn take() -> Option<ScriptRun> {
         std.sync.Shared.with_mutex<Vec<ScriptRun>, Option<ScriptRun>>(st, |mut v: Vec<ScriptRun>| -> Option<ScriptRun> { if v.len() == 0 { .None } else { try { .Some(v.remove(0)?) } catch { _ => .None } } })
     }
-    fn call(name: str, args: Vec<ps.Value>) -> ps.Return {
+    fn call(name: str, args: Vec<ps.Value>, held: u64) -> ps.Return {
         std.sync.Shared.with_mutex<Vec<ScriptRun>, ps.Return>(st, |mut v: Vec<ScriptRun>| -> ps.Return {
             if v.len() == 0 { return ps.Return.Fail { failure: ps.failure("HostFailure", "no script run is active") } }
-            ScriptRun.host(mut v[0], name, args)
+            ScriptRun.host(mut v[0], name, args, held)
         })
     }
     fn module(name: str) -> ps.ModuleSource {
@@ -87,8 +93,9 @@ priv layer RunSlot.Live(): RunSlot needs { std.os.Libc, std.sys.Clock, std.sys.P
     }
 }
 
-priv layer ScriptHost: ps.Host needs { RunSlot } {
-    fn call(name: str, args: Vec<ps.Value>) -> ps.Return { RunSlot.call(name, args) }
+layer ScriptHost: ps.Host needs { RunSlot } {
+    fn call(name: str, args: Vec<ps.Value>) -> ps.Return { RunSlot.call(name, args, 0) }
+    fn call_from(name: str, args: Vec<ps.Value>, held: u64) -> ps.Return { RunSlot.call(name, args, held) }
     fn decide(_d: ps.Decision) -> ps.Verdict { ps.Verdict.Allow }
     fn derive(_d: ps.Derivation) -> ps.Derived { ps.Derived.Allow }
     fn resolve(ns: str, _path: Vec<str>) -> ps.Resolved { ps.Resolved.Missing { failure: ps.failure("NotFound", "${ns} is not defined") } }
@@ -98,7 +105,7 @@ priv layer ScriptHost: ps.Host needs { RunSlot } {
 
 /// The clock the VM measures its deadline with: it lets the daemon tick now and then, and jumps
 /// past every deadline once the memory guard wants the script to end.
-priv layer ScriptClock: std.sys.Clock needs { std.sys.Clock, Tick } {
+layer ScriptClock: std.sys.Clock needs { std.sys.Clock, Tick } {
     fn now() -> u64 {
         let held: u64 = Tick.script_held()
         if held != 0 { held } else { std.sys.Clock.now() + Tick.script_clock() }
@@ -116,7 +123,7 @@ priv fn ps_text(v: ps.Value) -> Option<str> {
     }
 }
 
-priv fn arg_text(args: Vec<ps.Value>, i: u64) -> Option<str> {
+pub fn arg_text(args: Vec<ps.Value>, i: u64) -> Option<str> {
     if i >= args.len() { return .None }
     ps_text(args[i])
 }
@@ -149,7 +156,7 @@ priv fn ok_str(s: str) -> ps.Return { ps.Return.Value { value: ps.str(s) } }
 priv fn ok_undef() -> ps.Return { ps.Return.Value { value: ps.Value.Undefined } }
 
 /// The error a script sees: thrown as a SumiError by the core.
-priv fn host_err(e: SumiError) -> ps.Return {
+fn host_err(e: SumiError) -> ps.Return {
     ps.Return.Value { value: ps.Value.Object { keys: ["__sumi_err"], values: [ps.str(sumi_error_json(e).encode())] } }
 }
 
@@ -165,7 +172,7 @@ pub fn sumi_error_json(e: SumiError) -> std.json.Value {
 }
 
 /// Text handed to the VM; longer than it can hold is refused rather than cut short.
-priv fn ok_text(s: str, what: str) -> ps.Return {
+fn ok_text(s: str, what: str) -> ps.Return {
     if s.len() > PS_MAX_STRING {
         let n: u64 = utf16_len(s)
         if n > PS_MAX_STRING {
@@ -189,14 +196,15 @@ pub fn ScriptRun.take_bytes(mut r: ScriptRun, args: Vec<ps.Value>, i: u64) -> Op
 
 // ---- host functions
 
-pub fn ScriptRun.host(mut r: ScriptRun, name: str, args: Vec<ps.Value>) -> ps.Return needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
+pub fn ScriptRun.host(mut r: ScriptRun, name: str, args: Vec<ps.Value>, held: u64) -> ps.Return needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
     match name {
         "__sumi_call" => {
             let cmd: str = arg_text(args, 0) ?? ""
             let text: str = r.take_text(args, 1) ?? "{}"
             r.host_calls += 1
             let .Some(params) = jparse(text) else { return host_err(e_validation("bad params JSON")) }
-            match r.command(cmd, params) {
+            let answer: Result<std.json.Value, SumiError> = if cmd == "ext.run" { r.ext_run(params, held) } else if r.ext is .Some(_) { r.ext_command(cmd, params) } else { r.command(cmd, params) }
+            match answer {
                 .Ok(v) => ok_text(v.encode(), "the result of ${cmd}"),
                 .Err(e) => host_err(e),
             }
@@ -255,7 +263,9 @@ pub fn ScriptRun.host(mut r: ScriptRun, name: str, args: Vec<ps.Value>) -> ps.Re
         _ => {
             if name.starts_with("__d_") && r.s.has_doc && r.s.bk.ink_kind {
                 let before: u64 = r.s.bk.ink.gen
+                let text: Option<str> = if name == "__d_flush" { r.ext_watch() } else { .None }
                 let out: ps.Return = match r.s.bk.ink.dom_call(name, args) { .Ok(ret) => ret, .Err(e) => host_err(e) }
+                if r.ext_overstep(text, before) is .Some(e) { return host_err(e) }
                 if r.s.bk.ink.gen != before && name == "__d_flush" {
                     r.cx.mutated = true
                     r.cx.saved_clean = false
@@ -283,6 +293,7 @@ pub fn ScriptRun.log(mut r: ScriptRun, level: str, msg: str) {
 /// One command called by the script.
 pub fn ScriptRun.command(mut r: ScriptRun, cmd: str, params: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
     let .Some(spec) = r.s.reg.get(cmd) else { return .Err(unknown_command(r.s.reg, cmd)) }
+    if spec_name(spec) == "ext.list" || spec_name(spec) == "ext.describe" { return ext_lookup(r.s.layout, spec, params) }
     if spec_scope(spec) == "local" { return .Err(e_unsupported("${cmd} is not available inside script.run")) }
     if !spec_script_allowed(spec) {
         return .Err(e_unsupported("${cmd} cannot be called from script.run").hint("Make this call as its own request, before or after the script."))
@@ -359,6 +370,7 @@ pub fn ScriptRun.fs_call(mut r: ScriptRun, args: Vec<ps.Value>) -> ps.Return nee
             .Ok(p) => ps.Return.Value { value: ps.Value.Bool { value: exists(p) } },
             .Err(e) => host_err(e),
         },
+        "pkg_read" | "pkg_read_bytes" => r.pkg_read(path, op == "pkg_read"),
         "stat" => match r.fs_stat(path) { .Ok(v) => ok_str(v.encode()), .Err(e) => host_err(e) },
         "list" => match r.fs_list(path) { .Ok(v) => ok_text(v.encode(), path), .Err(e) => host_err(e) },
         "mkdir" => match r.fs_mkdir(path) { .Ok(()) => ok_undef(), .Err(e) => host_err(e) },
@@ -532,6 +544,7 @@ priv fn ScriptRun.module_allowed(r: ScriptRun, p: str) -> bool {
 }
 
 pub fn ScriptRun.resolve_module(r: ScriptRun, base: str, spec: str) -> Result<str, SumiError> needs { std.sys.Fs } {
+    if r.ext is .Some(x) { return x.resolve(base, spec) }
     let relative: bool = spec == "." || spec == ".." || spec.starts_with("./") || spec.starts_with("../")
     let candidates: Vec<str> = []
     if relative {
@@ -582,6 +595,9 @@ priv fn ScriptRun.module_refused(mut r: ScriptRun, e: SumiError) -> ps.ModuleSou
 pub fn ScriptRun.load_module(mut r: ScriptRun, name: str) -> ps.ModuleSource needs { std.sys.Fs } {
     if name == CORE_NAME { return ps.ModuleSource.Code { name: CORE_NAME, code: CORE_JS } }
     if name == SVGDOM_NAME { return ps.ModuleSource.Code { name: SVGDOM_NAME, code: "${svgdom.BUNDLE_JS}\nreturn globalThis.__svgdom;" } }
+    if r.ext is .Some(x) {
+        return match x.source(name) { .Ok(t) => r.module_code(name, t), .Err(e) => r.module_refused(e) }
+    }
     let real: str = std.sys.Fs.resolve(name) catch {
         std.sys.IoError { kind, .. } => {
             let e: SumiError = e_not_found("${name}: ${io_kind_text(kind)}")
@@ -606,28 +622,33 @@ pub fn ScriptRun.load_module(mut r: ScriptRun, name: str) -> ps.ModuleSource nee
             return r.module_refused(e)
         },
     }
+    r.module_code(real, source)
+}
+
+priv fn ScriptRun.module_code(mut r: ScriptRun, real: str, source: str) -> ps.ModuleSource {
     let low: ps.EsmLowered = ps.ps_lower_esm_to_cjs(source, false, 0)
     if !low.ok {
         r.module_error = .None
         return ps.ModuleSource.Missing { failure: ps.failure("SyntaxError", "${low.error} (in ${real})") }
     }
     let body: str = rewrite_dynamic_import(lower_esm(source) ?? source)
-    let names: str = scope_names(if r.s.has_doc { r.s.kind.clone() } else { .None })
-    ps.ModuleSource.Code { name: real, code: "return function (exports, ${names}) { ${body}\nreturn exports; };" }
+    let names: str = scope_names(if r.s.has_doc { r.s.kind.clone() } else { .None }, r.ext is .Some(_))
+    ps.ModuleSource.Code { name: real.clone(), code: "return function (exports, ${names}) { ${body}\nreturn exports; };" }
 }
 
 // ---- one run
 
-priv fn scope_names(backend: Option<str>) -> str {
-    match backend {
+priv fn scope_names(backend: Option<str>, ext: bool) -> str {
+    let own: str = match backend {
         .Some("gimp") => "${SCOPE_NAMES}, gimp",
         .Some("inkscape") => "${SCOPE_NAMES}, ${SVGDOM_SCOPE}",
         _ => SCOPE_NAMES,
     }
+    if ext { "${own}, pkg" } else { own }
 }
 
 /// {command: 0 none, 1 read, 2 write}: what each command does with the document.
-priv fn access_json(reg: Registry) -> str {
+fn access_json(reg: Registry) -> str {
     let o = std.json.object()
     for sp in reg.specs {
         let a: str = spec_doc_access(sp)
@@ -636,9 +657,10 @@ priv fn access_json(reg: Registry) -> str {
     o.finish().encode()
 }
 
-priv fn commands_json(reg: Registry) -> str {
+/// The commands a script finds under `sumi`; an extension's operation gets none of `ext.*`.
+fn commands_json(reg: Registry, ext: bool) -> str {
     let names: Vec<std.json.Value> = []
-    for sp in reg.specs { if spec_scope(sp) != "local" { names.push(jstr(spec_name(sp))) } }
+    for sp in reg.specs { if (spec_scope(sp) != "local" || spec_script_allowed(sp)) && !(ext && spec_category(sp) == "ext") { names.push(jstr(spec_name(sp))) } }
     jlist(names).encode()
 }
 
@@ -674,7 +696,7 @@ priv fn first_line(s: str) -> str {
 }
 
 /// What the script threw, as the error of the round.
-priv fn script_failure(info: std.json.Value, filename: str, module_error: Option<SumiError>, heap: u64) -> SumiError {
+fn script_failure(info: std.json.Value, filename: str, module_error: Option<SumiError>, heap: u64) -> SumiError {
     if jget_bool(info, "error") != .Some(true) {
         let shown: str = jget_str(info, "shown") ?? "undefined"
         return e_script("Uncaught ${shown}")
@@ -718,7 +740,7 @@ priv fn script_failure(info: std.json.Value, filename: str, module_error: Option
     e
 }
 
-priv fn never_settles() -> SumiError {
+fn never_settles() -> SumiError {
     e_script("the script is waiting on a promise that can never settle (there are no timers or I/O to wait for)")
         .hint("Command functions are synchronous; do not await timers or events.")
 }
@@ -728,7 +750,7 @@ priv fn heap_error(heap: u64) -> SumiError {
 }
 
 /// A failure the VM itself reported (limits, syntax).
-priv fn vm_failure(err: ps.RunError, filename: str, timeout_ms: u64, heap: u64) -> SumiError {
+fn vm_failure(err: ps.RunError, filename: str, timeout_ms: u64, heap: u64) -> SumiError {
     match err.kind {
         "TimeoutExceeded" => e_timeout("script exceeded its ${timeout_ms} ms timeout"),
         "MemoryLimitExceeded" => heap_error(heap),
@@ -745,14 +767,14 @@ priv fn vm_failure(err: ps.RunError, filename: str, timeout_ms: u64, heap: u64) 
     }
 }
 
-priv fn Session.hollow(s: Session) -> Session {
+fn Session.hollow(s: Session) -> Session {
     Session {
         reg: Registry { names: [], specs: [], index: Map.new() }, args: s.args.clone(), layout: s.layout.clone(), name: "", session_dir: "", log_path: "",
         env: s.env.clone(), policy: MemoryPolicy {}, guard: GuardState {}, bk: backend_new(s.env, "gimp", false), files: Journal {}, history: History {},
     }
 }
 
-priv fn spec_for(code: str, filename: str, params: std.json.Value, backend: Option<str>, cmds: str, access: str, timeout_ms: u64, heap: u64) -> (ps.RunSpec, ps.Script) {
+fn spec_for(code: str, filename: str, params: std.json.Value, backend: Option<str>, cmds: str, access: str, timeout_ms: u64, heap: u64, ext: bool) -> (ps.RunSpec, ps.Script) {
     let spec: ps.RunSpec = ps.run_spec_default()
     let globals: Vec<ps.Global> = []
     for n in HOST_FNS { globals.push(ps.Global.HostFn { name: n.clone() }) }
@@ -760,6 +782,7 @@ priv fn spec_for(code: str, filename: str, params: std.json.Value, backend: Opti
     globals.push(ps.Global.Value { name: "__sumi_cmds", value: ps.str(cmds) })
     globals.push(ps.Global.Value { name: "__sumi_backend", value: match backend { .Some(b) => ps.str(b), .None => ps.Value.Null } })
     globals.push(ps.Global.Value { name: "__sumi_filename", value: ps.str(filename) })
+    globals.push(ps.Global.Value { name: "__sumi_ext", value: ps.Value.Bool { value: ext } })
     if backend == .Some("inkscape") {
         for n in svgdom.DOM_FNS { globals.push(ps.Global.HostFn { name: n.clone() }) }
         for n in SVGDOM_FNS { globals.push(ps.Global.HostFn { name: n.clone() }) }
@@ -777,7 +800,7 @@ priv fn spec_for(code: str, filename: str, params: std.json.Value, backend: Opti
         body = low
         pre = "var exports = {}; "
     }
-    let names: str = scope_names(backend)
+    let names: str = scope_names(backend, ext)
     body = rewrite_dynamic_import(body)
     let text: str = "${pre}return __ps_module(\"${CORE_NAME}\")(async (${names}) => { ${body}\n});"
     (spec, ps.Script { name: filename.clone(), code: text })
@@ -796,7 +819,7 @@ priv fn Session.run_script(mut s: Session, code: str, filename: str, params: std
     for m in module_paths { mps.push(std.sys.Fs.resolve(m) catch { std.sys.IoError { kind, .. } => return .Err(e_not_found("module path ${m}: ${io_kind_text(kind)}")) }) }
     let max_read: u64 = if heap == 0 { MAX_READ_BYTES } else { std.num.min(MAX_READ_BYTES, heap / 2) }
     let access: str = if backend == .Some("inkscape") { access_json(s.reg) } else { "{}" }
-    let built: (ps.RunSpec, ps.Script) = spec_for(code, filename, params, backend, commands_json(s.reg), access, timeout_ms, heap)
+    let built: (ps.RunSpec, ps.Script) = spec_for(code, filename, params, backend, commands_json(s.reg, false), access, timeout_ms, heap, false)
     if backend == .Some("inkscape") { s.bk.ink.dom.begin_run() }
     let ctx: MemoryCtx = s.memory_ctx()
     let taken: Session = std.mem.replace(mut s, s.hollow())
@@ -804,7 +827,7 @@ priv fn Session.run_script(mut s: Session, code: str, filename: str, params: std
     let guard: GuardState = taken.guard.clone()
     let run: ScriptRun = ScriptRun {
         s: taken, cx: cx.clone(), probe: cx.probe, filename: filename.clone(), root: if roots.len() > 0 { .Some(roots[0].clone()) } else { .None },
-        module_paths: mps, max_read, started_ns: started,
+        module_paths: mps, max_read, started_ns: started, heap,
     }
     let got: Option<ScriptRun> = provide { RunSlot.Live } {
         RunSlot.put(move run)
@@ -956,6 +979,7 @@ pub fn Session.script_round(mut s: Session, params: std.json.Value) -> Result<st
     let grant: HeapGrant = script_heap(s.policy, tight, asked)
     let heap: u64 = grant.bytes
     s.script_warnings = []
+    s.history.using = []
     let pre: Pre = s.begin_round()?
     let started: u64 = std.sys.Clock.now()
     let cx: Cx = Cx { confine, in_script: true, probe, deadline_ns: .Some(started + timeout_ms * 1000000) }

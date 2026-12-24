@@ -109,7 +109,7 @@ filters: for those ask `gimp.filter.list {query}`.
 {"name": "sumi_describe", "arguments": {"topic": "GIMP"}}
 ```
 
-Topics: Model, Sessions, Scripts, GIMP, Inkscape, Snapshots and undo, Previews, Memory, Errors, Containment. `{"query": "blur"}`
+Topics: Model, Sessions, Scripts, GIMP, Inkscape, Snapshots and undo, Previews, Memory, Extensions, Errors, Containment. `{"query": "blur"}`
 searches commands; `{"command": "gimp.filter.apply", "full": true}` gives parameters, results and examples.
 
 ## Errors

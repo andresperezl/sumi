@@ -144,7 +144,7 @@ pub fn category_index(r: Registry) -> str {
     for c in cats {
         let lines: str = ""
         for x in specs {
-            if spec_category(x) == c && spec_scope(x) != "local" {
+            if spec_category(x) == c && (spec_scope(x) != "local" || c == "ext") {
                 lines.push("  ${spec_name(x)}  ${spec_summary(x)}\n")
             }
         }

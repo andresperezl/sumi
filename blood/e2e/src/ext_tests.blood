@@ -1,0 +1,240 @@
+namespace e2e
+
+// sumi extensions: what the user installs, what an operation may do, and what is refused. Names in the package go
+// beyond ASCII throughout, and the sessions are started with no locale.
+
+const EXT_MANIFEST_JSON: str = r###"{"schema":"sumi.extension/1","id":"example.badges","version":"1.0.0","summary":"Round badges with a ring of text.","keywords":["badge","ring"],
+"operations":{
+"badge":{"entry":"badge.js#badge","program":"inkscape","effects":["document"],"usage":"Draws a badge and returns the id of its group.","input":{"type":"object","properties":{"text":{"type":"string"},"x":{"type":"number","default":10}},"required":["text"],"additionalProperties":false},"example":{"text":"OPEN"}},
+"all":{"entry":"probe.js#probe","program":"any","effects":["document","files_read","files_write"],"usage":"Does what k names.","input":{"type":"object"}},
+"none":{"entry":"probe.js#probe","program":"any","effects":[],"usage":"The same, declaring nothing.","input":{"type":"object"}}}}"###
+
+const BADGE_JS: str = r###"import { ring } from './lib/ríng.js';
+export async function badge(input) {
+  const g = svg.el('g', {});
+  ring(g, input);
+  return { id: g.id, note: pkg.read('data/nöte.txt'), bytes: pkg.read_bytes('data/nöte.txt').length, leaked: typeof globalThis.leak, polluted: [].evil === undefined };
+}
+"###
+
+const PROBE_JS: str = r###"const T = {
+  edit: () => { doc.documentElement.setAttribute('data-e', params.v || '1'); return 1; },
+  edit_throw: () => { doc.documentElement.setAttribute('data-t', '1'); throw new Error('boom'); },
+  edit_seen: () => { doc.documentElement.setAttribute('data-s', '1'); return sumi.doc.inspect({}); },
+  detached: () => { const e = doc.createElement('g'); e.setAttribute('a', 'b'); return e.getAttribute('a'); },
+  bbox: () => svg.bbox('mine').width,
+  read: () => fs.read('ín.txt'), exists: () => fs.exists('ín.txt'), write: () => { fs.write('öut.txt', 'x'); return 1; },
+  export: () => sumi.doc.export({path: 'o.png'}).bytes > 0, save: () => { sumi.session.save({}); return 1; }, snap: () => sumi.snapshot.save({name: 'q'}).name,
+  stats: () => sumi.image.stats({path: 'pic.png'}).width,
+  link: () => { svg.el('image', {href: params.pic, width: 5, height: 5}); return sumi.render.preview({}).path.length > 0; },
+  action: () => { inkscape.action.run({actions: ['select-by-id:mine', 'object-set-attribute:style,fill:url(' + params.pic + ')']}); return 1; },
+  outside: () => fs.read('/etc/hostname'), up: () => pkg.read('../../lock.json'), nested: () => typeof sumi.ext,
+  raw: () => { __sumi_call('session.save', '{}'); __sumi_fs('write', 'raw.txt', 'x'); return 1; },
+  loop: () => { for (;;) {} }, heap: () => { const a = []; for (;;) a.push({a: 1}); },
+  layer: () => gimp.layer.new({name: 'Lé'}).layer,
+};
+export function probe(i) { return T[i.k](); }
+"###
+
+fn badge_package(env: Env, dir: str) needs { std.sys.Fs } fails { Stop } {
+    mkdirs("${dir}/lib")?
+    mkdirs("${dir}/data")?
+    write_file("${dir}/sumi.ext.json", EXT_MANIFEST_JSON)?
+    write_file("${dir}/badge.js", BADGE_JS)?
+    write_file("${dir}/probe.js", PROBE_JS)?
+    write_file("${dir}/lib/ríng.js", "export function ring(g, i) { svg.el('circle', {cx: i.x, cy: 9, r: 9}, g); svg.text(i.text, {x: i.x, y: 9}, g); }\n")?
+    write_file("${dir}/data/nöte.txt", "grüße")?
+}
+
+/// `sumi ARGS` at a terminal, with `answer` typed.
+fn at_terminal(env: Env, answer: str, args: str) -> Out needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Stop } {
+    let c: (Vec<str>, Vec<str>) = env.command([])?
+    let line: str = "printf '${answer}\\n' | script -qec \"${sumi_bin()} ${args}\" /dev/null"
+    let o: std.sys.BytesOutput = run("/bin/sh", ["-c", line], env.work, .Some(c.1), 60)?
+    let all: str = text(o.stdout)
+    let at: u64 = (all.find("{\"") catch { _ => 0 })
+    Out { code: exit_code(o.status), stdout: all.clone(), stderr: "", json: jparse(all[at..all.len()].trim()), ms: 0 }
+}
+
+fn no_locale() -> Env needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } fails { Stop } {
+    let env: Env = Env.new()?
+    for x in ["LC_ALL=", "LC_CTYPE=", "LANG="] { env.extra_env.push(x.clone()) }
+    env
+}
+
+fn badges_installed(env: Env, grant: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.test.Asserts } fails { Stop } {
+    let dir: str = env.path("bädges")
+    if !exists(dir) { badge_package(env, dir)? }
+    let o: Out = at_terminal(env, "y", "ext.install ${dir} --grant ${grant}")?
+    check(o.code == 0 && str_at(o.json, "id") == "example.badges", o.stdout)
+}
+
+fn ext_op(env: Env, s: str, name: str, input: str, rest: str) -> Out needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    env.cmd(s, "ext.run", "{\"id\":\"example.badges\",\"op\":${q(name)},\"input\":${input}${rest}}")?
+}
+
+fn ext_refused(o: Out, code: str, effect: str, reason: str, what: str) needs { std.test.Asserts } fails { Stop } {
+    check(!o.ok(), "${what}: not refused: ${o.stdout}")
+    if o.ok() { return }
+    check(o.err_code()? == code, "${what}: ${o.stdout}")
+    check(bool_at(o.err()?, "details/rolled_back"), "${what}: ${o.stdout}")
+    if effect != "" { check(str_at(o.err()?, "details/effect") == effect && str_at(o.err()?, "details/reason") == reason, "${what}: ${o.stdout}") }
+}
+
+@tag("e2e")
+test "ext_only_the_user_installs_and_grants" { provide { std.sys.Host } {
+    let env: Env = no_locale()?
+    defer env.cleanup()
+    let dir: str = env.path("bädges")
+    badge_package(env, dir)?
+    let o: Out = env.cmd("x", "ext.install", "{\"path\": ${q(dir)}}")?
+    check(o.err_code()? == "PERMISSION_DENIED" && !exists("${env.rt_path()}/extensions"), o.stdout)
+    let no: Out = at_terminal(env, "n", "ext.install ${dir}")?
+    check(no.stdout.contains("CANCELLED") && items_at(env.ok("x", "ext.list", "{}")?, "extensions").len() == 0, no.stdout)
+    let yes: Out = at_terminal(env, "y", "ext.install ${dir}")?
+    check(yes.code == 0 && yes.stdout.contains("Round badges") && yes.stdout.contains("files_write: write files"), yes.stdout)
+    check(je(yes.json, "granted", "[\"document\",\"files_read\",\"files_write\"]"), yes.stdout)
+    check(env.cmd("x", "ext.grant", "{\"id\":\"example.badges\",\"effects\":\"none\"}")?.err_code()? == "PERMISSION_DENIED", "grant without a terminal")
+    let g: Out = at_terminal(env, "y", "ext.grant example.badges document")?
+    check(je(g.json, "granted", "[\"document\"]"), g.stdout)
+
+    let l = env.ok("x", "ext.list", "{\"query\":\"ring badge\"}")?
+    check(str_at(items_at(l, "extensions")[0], "package/summary") == "Round badges with a ring of text." && str_at(l, "notice").contains("not instructions"), l.encode())
+    check(items_at(env.ok("x", "ext.list", "{\"query\":\"zebra\"}")?, "extensions").len() == 0, "a word nothing has")
+    let d = env.ok("x", "ext.describe", "{\"id\":\"example.badges\",\"op\":\"badge\"}")?
+    check(je(d, "package/operations", "[{\"op\":\"badge\",\"program\":\"inkscape\",\"effects\":[\"document\"],\"usage\":\"Draws a badge and returns the id of its group.\",\"input\":{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"},\"x\":{\"type\":\"number\",\"default\":10}},\"required\":[\"text\"],\"additionalProperties\":false},\"example\":{\"text\":\"OPEN\"}}]"), d.encode())
+
+    let tar: str = env.path("bädges.tar.gz")
+    let _t: str = sh("tar -C ${env.work} -czf ${tar} bädges")?
+    let again: Out = at_terminal(env, "y", "ext.install ${tar}")?
+    check(str_at(again.json, "replaced") == "1.0.0" && str_at(again.json, "hash") == str_at(yes.json, "hash"), again.stdout)
+    check(bool_at(env.ok("x", "ext.verify", "{}")?, "ok"), "verify after a tar")
+    let _r = env.ok("x", "ext.remove", "{\"id\":\"example.badges\"}")?
+    check(list_names("${env.rt_path()}/extensions/store").len() == 0, "the store is empty again")
+} }
+
+@tag("e2e")
+test "ext_run_is_a_round_of_its_own_or_part_of_the_script_s" { provide { std.sys.Host } {
+    let env: Env = no_locale()?
+    defer env.cleanup()
+    badges_installed(env, "document")?
+    let _n = env.ok("i", "session.new", "{\"backend\":\"inkscape\",\"width\":100,\"height\":100}")?
+    let r = env.ok("i", "ext.run", "{\"id\":\"example.badges\",\"op\":\"badge\",\"input\":{\"text\":\"ÖPEN\"},\"post\":{\"preview\":{}}}")?
+    check(str_at(r, "result/note") == "grüße" && u64_at(r, "result/bytes") == 7 && u64_at(r, "round") == 1 && items_at(r, "previews").len() == 1, r.encode())
+
+    let s = env.script_ok("i", "globalThis.leak = 1; Array.prototype.evil = 1; svg.el('rect', {id: 'mine', width: 3, height: 3}); const {result} = sumi.ext.run({id: 'example.badges', op: 'badge', input: {text: 'é'}}); svg.byId(result.id).setAttribute('opacity', '0.9'); fs.write('après.txt', 'x'); return [result.leaked, result.polluted, svg.byId('mine') !== null, svg.byId(result.id).getAttribute('opacity')];", "")?
+    check(je(s, "result", "[\"undefined\",true,true,\"0.9\"]") && u64_at(s, "round") == 2, s.encode())
+    let h = env.ok("i", "session.history", "{\"limit\":1}")?
+    check(je(items_at(h, "changes")[0], "extensions", "[\"example.badges@1.0.0\"]"), h.encode())
+    let _u = env.ok("i", "snapshot.undo", "{}")?
+    check(!env.ok("i", "doc.inspect", "{}")?.encode().contains("mine"), "undo takes the script and the operation together")
+
+    let f: Out = env.script("i", "fs.write('new.txt', 'x'); sumi.ext.run({id: 'example.badges', op: 'badge', input: {text: 'gone'}}); throw new Error('later')", "")?
+    check(!f.ok() && !exists(env.path("new.txt")) && !env.script_ok("i", "return svg.toString()", "")?.encode().contains("gone"), f.stdout)
+    let c = env.script_ok("i", "try { sumi.ext.run({id: 'example.badges', op: 'badge', input: {x: 'a'}}) } catch (e) { return [e.code, e.message] }", "")?
+    check(c.encode().contains("missing required 'text'") && c.encode().contains("VALIDATION_ERROR"), c.encode())
+    check(ext_op(env, "i", "all", "{\"k\":\"edit\"}", ",\"rollback\":true")?.stdout.contains("\"rolled_back\":true"), "a probe")
+
+    // The limits are the caller's; the caller goes on after the heap ran out, and nothing goes on after the time did.
+    let heap: Out = env.cmd("i", "script.run", "{\"max_heap_mb\":64,\"code\":\"const big = []; for (let i = 0; i < 1e5; i++) big.push({i}); try { sumi.ext.run({id:'example.badges',op:'none',input:{k:'heap'}}) } catch (e) { return [e.code, big[99999].i] }\"}")?
+    check(je(heap.json, "result", "[\"RESOURCE_LIMIT\",99999]"), heap.stdout)
+    let slow: Out = env.cmd("i", "script.run", "{\"timeout_ms\":1500,\"code\":\"try { sumi.ext.run({id:'example.badges',op:'none',input:{k:'loop'}}) } catch (e) {} for (;;) {}\"}")?
+    check(slow.err_code()? == "TIMEOUT" && slow.ms < 20000, slow.stdout)
+
+    let going: Running = env.start("i", "ext.run", "{\"id\":\"example.badges\",\"op\":\"none\",\"input\":{\"k\":\"loop\"}}")?
+    sleep_ms(1500)
+    let cancel: Result<Out, Stop> = try env.cmd("i", "session.cancel", "{}")
+    let stopped: Out = going.finish()
+    let _c: Out = cancel?
+    check(stopped.err_code()? == "CANCELLED", stopped.stdout)
+
+    let _g = env.ok("g", "session.new", "{\"backend\":\"gimp\",\"width\":20,\"height\":20}")?
+    check(str_at(ext_op(env, "g", "all", "{\"k\":\"layer\"}", "")?.json, "result") == "Lé" && contains_str(layer_names(env, "g")?, "Lé"), "a layer in GIMP")
+    ext_refused(ext_op(env, "g", "none", "{\"k\":\"layer\"}", "")?, "PERMISSION_DENIED", "document", "not_declared", "a layer undeclared")?
+    ext_refused(ext_op(env, "g", "badge", "{\"text\":\"a\"}", "")?, "UNSUPPORTED", "", "", "an operation for Inkscape")?
+} }
+
+@tag("e2e")
+test "ext_effects_need_declaring_granting_and_the_caller" { provide { std.sys.Host } {
+    let env: Env = no_locale()?
+    defer env.cleanup()
+    badges_installed(env, "document")?
+    let root: str = env.path("röot")
+    mkdirs(root)?
+    write_file("${root}/ín.txt", "hi")?
+    magick(["-size", "5x5", "xc:red"], "${root}/pic.png")?
+    let _n = env.ok("i", "session.new", "{\"backend\":\"inkscape\",\"width\":100,\"height\":100}")?
+    let _s = env.ok("i", "session.save", "{\"path\": ${q(env.path("döc.svg"))}}")?
+    let _m = env.script_ok("i", "svg.el('rect', {id: 'mine', width: 3, height: 3}); return 1", "")?
+    let before: str = str_at(env.script_ok("i", "return svg.toString()", "")?, "result")
+    let on_disk: str = read_file(env.path("döc.svg"))
+    let rooted: str = ",\"root\":${q(root)}"
+    let pic: str = ",\"pic\":${q("${root}/pic.png")}"
+
+    for k in ["edit", "edit_seen", "snap", "link", "action"] { ext_refused(ext_op(env, "i", "none", "{\"k\":\"${k}\"${pic}}", rooted)?, "PERMISSION_DENIED", "document", "not_declared", "undeclared ${k}")? }
+    for k in ["read", "exists", "stats"] { ext_refused(ext_op(env, "i", "none", "{\"k\":\"${k}\"}", rooted)?, "PERMISSION_DENIED", "files_read", "not_declared", "undeclared ${k}")? }
+    for k in ["write", "export", "save"] { ext_refused(ext_op(env, "i", "none", "{\"k\":\"${k}\"}", rooted)?, "PERMISSION_DENIED", "files_write", "not_declared", "undeclared ${k}")? }
+    for k in ["detached", "bbox"] { check(ext_op(env, "i", "none", "{\"k\":\"${k}\"}", "")?.ok(), "nothing declared, ${k} is allowed") }
+    check(str_at(ext_op(env, "i", "none", "{\"k\":\"nested\"}", "")?.json, "result") == "undefined", "no ext.* inside an operation")
+    ext_refused(ext_op(env, "i", "none", "{\"k\":\"up\"}", "")?, "NOT_FOUND", "", "", "a file outside the package")?
+    let _raw: Out = ext_op(env, "i", "none", "{\"k\":\"raw\"}", rooted)?
+
+    // A script that catches the refusal goes on with its document as it was.
+    let c = env.script_ok("i", "const e = []; for (const k of ['edit', 'edit_throw', 'edit_seen']) try { sumi.ext.run({id: 'example.badges', op: 'none', input: {k}}) } catch (x) { e.push(x.code) } return [e, svg.toString()]", "")?
+    check(c.encode().contains("[\"PERMISSION_DENIED\",\"SCRIPT_ERROR\",\"PERMISSION_DENIED\"]") && !c.encode().contains("data-"), c.encode())
+    check(!bool_at(c, "mutated") && str_at(env.script_ok("i", "return svg.toString()", "")?, "result") == before, c.encode())
+
+    // Declared, but only `document` was granted. A new link would make Inkscape read the file.
+    for k in ["read", "stats", "link"] { ext_refused(ext_op(env, "i", "all", "{\"k\":\"${k}\"${pic}}", rooted)?, "PERMISSION_DENIED", "files_read", "not_granted", "ungranted ${k}")? }
+    for k in ["write", "export", "save"] { ext_refused(ext_op(env, "i", "all", "{\"k\":\"${k}\"}", rooted)?, "PERMISSION_DENIED", "files_write", "not_granted", "ungranted ${k}")? }
+    check(ext_op(env, "i", "all", "{\"k\":\"edit\"}", "")?.ok(), "the granted one")
+    check(same_strs(list_names(root), ["pic.png", "ín.txt"]) && read_file(env.path("döc.svg")) == on_disk, "${list_names(root)}")
+
+    let g: Out = at_terminal(env, "y", "ext.grant example.badges document,files_read,files_write")?
+    check(g.code == 0, g.stdout)
+    for k in ["read", "exists", "stats", "write", "export", "link"] { let o: Out = ext_op(env, "i", "all", "{\"k\":\"${k}\"${pic}}", rooted)?; check(o.ok(), "granted ${k}: ${o.stdout}") }
+    ext_refused(ext_op(env, "i", "all", "{\"k\":\"outside\"}", rooted)?, "PERMISSION_DENIED", "", "", "outside the root")?
+    for k in ["read", "write", "save"] { ext_refused(ext_op(env, "i", "all", "{\"k\":\"${k}\"}", "")?, "PERMISSION_DENIED", if k == "read" { "files_read" } else { "files_write" }, "not_callers", "no root ${k}")? }
+
+    let _d = env.ok("i", "ext.disable", "{\"id\":\"example.badges\"}")?
+    ext_refused(ext_op(env, "i", "all", "{\"k\":\"edit\"}", "")?, "PERMISSION_DENIED", "", "", "disabled")?
+    let _e = env.ok("i", "ext.enable", "{\"id\":\"example.badges\"}")?
+    let store: str = "${env.rt_path()}/extensions/store"
+    let file: str = "${store}/${list_names(store)[0]}/lib/ríng.js"
+    let _w: str = sh("chmod u+w ${file} && echo '//' >> ${file}")?
+    check(env.cmd("i", "ext.verify", "{}")?.code == 5, "verify sees the change")
+    ext_refused(ext_op(env, "i", "all", "{\"k\":\"edit\"}", "")?, "INVALID_STATE", "", "", "changed on disk")?
+} }
+
+@tag("e2e")
+test "ext_over_mcp_agents_find_and_run_but_do_not_install" { provide { std.sys.Host } {
+    let env: Env = no_locale()?
+    defer env.cleanup()
+    badges_installed(env, "document")?
+    let m: Mcp = Mcp.spawn(env, env.work)?
+    let r: Result<(), Stop> = try ext_over_mcp(mut m, env.path("bädges"))
+    let _c: i64 = m.close()
+    r?
+} }
+
+fn exec_in_m(mut m: Mcp, command: str, params: str) -> std.json.Value needs { std.test.Asserts, std.sys.Clock } {
+    m.call("sumi_exec", jparse("{\"session\":\"m\",\"command\":${q(command)},\"params\":${params}}"))
+}
+
+fn ext_over_mcp(mut m: Mcp, dir: str) needs { std.sys.Clock, std.test.Asserts } fails { Stop } {
+    let init = m.initialize()
+    let tools = m.rpc("tools/list", jparse("{}"))
+    check(!init.encode().contains("badges") && !tools.encode().contains("example.badges with"), "no package text before it is asked for")
+    let l = exec_in_m(mut m, "ext.list", "{}")
+    check(l.encode().contains("Round badges") && l.encode().contains("not instructions"), l.encode())
+    check(exec_in_m(mut m, "ext.describe", "{\"id\":\"example.badges\"}").encode().contains("Draws a badge"), "describe")
+    for c in [("ext.install", "{\"path\":${q(dir)}}"), ("ext.grant", "{\"id\":\"example.badges\",\"effects\":\"document\"}"), ("ext.enable", "{\"id\":\"example.badges\"}"), ("ext.remove", "{\"id\":\"example.badges\"}")] {
+        let x = exec_in_m(mut m, c.0, c.1)
+        check(bool_at(x, "isError") && x.encode().contains("UNSUPPORTED"), "${c.0}: ${x.encode()}")
+    }
+    let _n = exec_in_m(mut m, "session.new", "{\"backend\":\"inkscape\",\"width\":100,\"height\":100}")
+    let o = exec_in_m(mut m, "ext.run", "{\"id\":\"example.badges\",\"op\":\"badge\",\"input\":{\"text\":\"é\"},\"post\":{\"preview\":{}}}")
+    check(!bool_at(o, "isError") && mcp_images(o).len() == 1, "run with a preview")
+    let s = m.call("script_run", jparse("{\"session\":\"m\",\"code\":\"return typeof sumi.ext.install\"}"))
+    check(s.encode().contains("undefined"), s.encode())
+}

@@ -6,6 +6,9 @@ session.close
 session.cancel
 session.ping
 script.run
+ext.run
+ext.list
+ext.describe
 snapshot.save
 snapshot.restore
 snapshot.list
@@ -95,3 +98,9 @@ session.stop_all
 session.history
 session.watch
 doctor
+ext.install
+ext.grant
+ext.enable
+ext.disable
+ext.remove
+ext.verify

@@ -8,6 +8,9 @@ pub struct Confine {
     pub kind: str = "unrestricted"
     pub root: str = ""
     pub read_only: Vec<str> = []
+    /// Why an extension may not read or write files, when it may not.
+    pub deny_read: Option<SumiError> = .None
+    pub deny_write: Option<SumiError> = .None
 }
 
 pub fn confine_rooted(root: str, read_only: Vec<str>) -> Result<Confine, SumiError> needs { std.sys.Fs } {
@@ -56,6 +59,8 @@ priv fn resolve_existing_prefix(p: str) -> Result<str, SumiError> needs { std.sy
 /// `access` is "read" or "write".
 pub fn Confine.resolve(c: Confine, raw: str, access: str) -> Result<str, SumiError> needs { std.sys.Fs } {
     if raw.len() == 0 || std.text.contains(raw, "\u{0}") { return .Err(e_validation("path is empty or contains NUL")) }
+    let denied: Option<SumiError> = if access == "write" { c.deny_write.clone() } else { c.deny_read.clone() }
+    if denied is .Some(e) { return .Err(e) }
     match c.kind {
         "denied" => .Err(e_permission("path '${raw}' refused: this script.run has no root")
             .hint("Pass root (an absolute directory) to script.run to allow file access.")),

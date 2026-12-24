@@ -1,0 +1,451 @@
+namespace sumi
+
+// An extension package: a directory or .tar.gz of JavaScript with a manifest, read and checked whole before
+// anything of it is stored (DESIGN.md §6.7).
+
+pub const EXT_MANIFEST: str = "sumi.ext.json"
+pub const EXT_SCHEMA: str = "sumi.extension/1"
+pub const EXT_MAX_BYTES: u64 = 16_777_216
+pub const EXT_MAX_FILES: u64 = 1000
+priv const MAX_MANIFEST: u64 = 65_536
+priv const MAX_PATH: u64 = 512
+pub const EFFECTS: [str; 3] = ["document", "files_read", "files_write"]
+
+pub struct PkgFile {
+    /// Relative to the package, with `/`.
+    pub path: str
+    pub data: Vec<u8>
+}
+
+pub struct ExtPackage {
+    pub id: str
+    pub version: str
+    pub manifest: std.json.Value
+    /// Sorted by path.
+    pub files: Vec<PkgFile>
+}
+
+priv fn refuse(m: str) -> SumiError {
+    e_validation(m).hint("Nothing was installed. DESIGN.md §6.7 and `sumi guide Extensions` describe a package.")
+}
+
+// ---- reading
+
+pub fn package_read(path: str) -> Result<ExtPackage, SumiError> needs { std.sys.Fs } {
+    if !exists(path) { return .Err(e_not_found("${path}: ${io_kind_text(std.sys.IoKind.NotFound)}").hint("Pass a package's directory or its .tar.gz.")) }
+    let files: Vec<PkgFile> = []
+    if is_dir(path) {
+        let total: u64 = 0
+        read_dir_into(path, "", mut files, mut total)?
+    } else {
+        let raw: std.bytes.Bytes = std.sys.Fs.read_regular_bounded(path, EXT_MAX_BYTES) catch {
+            std.sys.IoError { kind, .. } => return .Err(refuse("${path} cannot be read as a package of at most ${EXT_MAX_BYTES} bytes: ${io_kind_text(kind)}"))
+        }
+        // Headers and padding come on top of the files.
+        let room: u64 = EXT_MAX_BYTES + EXT_MAX_FILES * 4096
+        let tar: Vec<u8> = std.compress.gzip.decompress(raw.view_of(), room) catch { _ => return .Err(refuse("${path} is not a .tar.gz, or unpacks to more than ${EXT_MAX_BYTES} bytes")) }
+        files = tar_files(tar)?
+    }
+    package_check(files)
+}
+
+priv fn read_dir_into(dir: str, prefix: str, mut out: Vec<PkgFile>, mut total: u64) -> Result<(), SumiError> needs { std.sys.Fs } {
+    let l: std.os.DirListing = std.sys.Fs.list_lossless(dir) catch { std.sys.IoError { kind, path } => return .Err(io_error(kind, path)) }
+    if l.invalid.len() > 0 { return .Err(refuse("a file name in ${dir} is not UTF-8")) }
+    for e in l.entries {
+        let rel: str = "${prefix}${e.name}"
+        let full: str = "${dir}/${e.name}"
+        path_check(rel)?
+        let st: std.sys.Stat = std.sys.Fs.lstat(full) catch { std.sys.IoError { kind, path } => return .Err(io_error(kind, path)) }
+        match st.kind {
+            .Dir => read_dir_into(full, "${rel}/", mut out, mut total)?,
+            .File => {
+                total += st.len
+                if total > EXT_MAX_BYTES || out.len() >= EXT_MAX_FILES { return .Err(too_big()) }
+                let b: std.bytes.Bytes = std.sys.Fs.read_regular_bounded_nofollow(full, EXT_MAX_BYTES) catch { std.sys.IoError { kind, path } => return .Err(io_error(kind, path)) }
+                out.push(PkgFile { path: rel, data: b.view_of().to_vec() })
+            },
+            _ => return .Err(refuse("'${rel}' is a link or a special file; a package holds plain files only")),
+        }
+    }
+    .Ok(())
+}
+
+priv fn too_big() -> SumiError { refuse("the package is over ${EXT_MAX_BYTES} bytes or ${EXT_MAX_FILES} files") }
+
+priv fn path_check(p: str) -> Result<(), SumiError> {
+    let ok: bool = p.len() > 0 && p.len() <= MAX_PATH && !p.starts_with("/") && !p.contains("\\") && !has_control(p)
+    for part in p.split("/") { if part.len() == 0 || part == "." || part == ".." || part.len() > 255 { ok = false } }
+    if ok { return .Ok(()) }
+    .Err(refuse("the package has a file name it may not have: '${printable(p)}'"))
+}
+
+/// Control characters, and those that reorder or hide the text around them.
+pub fn has_control(s: str) -> bool {
+    for c in s.chars() {
+        if c < 0x20 || (c >= 0x7f && c < 0xa0) || (c >= 0x200b && c <= 0x200f) || (c >= 0x2028 && c <= 0x202e) || (c >= 0x2060 && c <= 0x206f) || c == 0xfeff { return true }
+        // Tag characters: text no terminal shows.
+        if c >= 0xe0000 && c <= 0xe007f { return true }
+    }
+    false
+}
+
+// ---- tar
+
+priv fn field_text(h: [u8], at: u64, len: u64) -> Result<str, SumiError> {
+    let n: u64 = 0
+    while n < len && h[at + n] != 0u8 { n += 1 }
+    match std.text.from_utf8(h[at..at + n].to_vec()) catch { std.Malformed { .. } => return .Err(refuse("a file name in the archive is not UTF-8")) } { t => .Ok(t) }
+}
+
+priv fn field_octal(h: [u8], at: u64, len: u64) -> Option<u64> {
+    let v: u64 = 0
+    let digits: u64 = 0
+    for i in 0..len {
+        let b: u8 = h[at + i]
+        if b == 0x20u8 || b == 0u8 {
+            if digits > 0 { break }
+            continue
+        }
+        if b < 0x30u8 || b > 0x37u8 || digits > 11 { return .None }
+        v = v * 8 + (b - 0x30u8).to_u64()
+        digits += 1
+    }
+    .Some(v)
+}
+
+/// The `path` a pax header gives the next file.
+priv fn pax_path(data: [u8]) -> Result<Option<str>, SumiError> {
+    let out: Option<str> = .None
+    let i: u64 = 0
+    while i < data.len() {
+        let n: u64 = 0
+        let j: u64 = i
+        while j < data.len() && data[j] >= 0x30u8 && data[j] <= 0x39u8 && n < EXT_MAX_BYTES {
+            n = n * 10 + (data[j] - 0x30u8).to_u64()
+            j += 1
+        }
+        if j >= data.len() || data[j] != 0x20u8 || n < j - i + 3 || n > data.len() - i { return .Err(refuse("the archive has a broken pax header")) }
+        let rec: str = std.text.from_utf8(data[j + 1..i + n - 1].to_vec()) catch { std.Malformed { .. } => return .Err(refuse("a file name in the archive is not UTF-8")) }
+        if strip_prefix(rec, "path=") is .Some(p) { out = .Some(p) }
+        i += n
+    }
+    .Ok(out)
+}
+
+/// The files of a tar (ustar, with pax and GNU long names). One directory around everything is taken off.
+pub fn tar_files(tar: Vec<u8>) -> Result<Vec<PkgFile>, SumiError> {
+    let out: Vec<PkgFile> = []
+    let total: u64 = 0
+    let long: Option<str> = .None
+    let at: u64 = 0
+    let v: [u8] = tar.view_of()
+    let ended: bool = false
+    while v.len() - at >= 512 {
+        let h: [u8] = v[at..at + 512]
+        at += 512
+        let sum: u64 = 0
+        let any: bool = false
+        for i in 0..512 {
+            let b: u64 = h[i].to_u64()
+            if b != 0 { any = true }
+            sum += if i >= 148 && i < 156 { 32 } else { b }
+        }
+        if !any { ended = true; break }
+        if field_octal(h, 148, 8) != .Some(sum) { return .Err(refuse("the archive is damaged: a header's checksum does not match")) }
+        let .Some(size) = field_octal(h, 124, 12) else { return .Err(refuse("the archive has a file of unreadable size")) }
+        if size > v.len() - at { return .Err(refuse("the archive ends inside a file")) }
+        let data: [u8] = v[at..at + size]
+        let kind: u8 = h[156]
+        let name: str = field_text(h, 0, 100)?
+        if h[257..262] == b"ustar" && h[262] == 0u8 {
+            let prefix: str = field_text(h, 345, 155)?
+            if prefix.len() > 0 { name = "${prefix}/${name}" }
+        }
+        at += (size + 511) / 512 * 512
+        if at > v.len() { at = v.len() }
+        if kind == 0x67u8 { continue }
+        if kind == 0x78u8 {
+            if pax_path(data)? is .Some(p) { long = .Some(p) }
+            continue
+        }
+        if kind == 0x4cu8 {
+            let n: u64 = 0
+            while n < data.len() && data[n] != 0u8 { n += 1 }
+            long = .Some(std.text.from_utf8(data[0..n].to_vec()) catch { std.Malformed { .. } => return .Err(refuse("a file name in the archive is not UTF-8")) })
+            continue
+        }
+        if long is .Some(l) { name = l.clone() }
+        long = .None
+        while strip_prefix(name, "./") is .Some(r) { name = r }
+        if kind == 0x35u8 {
+            let d: str = strip_suffix(name, "/") ?? name
+            if d.len() > 0 && d != "." { path_check(d)? }
+            continue
+        }
+        if kind != 0x30u8 && kind != 0u8 { return .Err(refuse("'${printable(name)}' is a link or a special file; a package holds plain files only")) }
+        path_check(name)?
+        total += size
+        if total > EXT_MAX_BYTES || out.len() >= EXT_MAX_FILES { return .Err(too_big()) }
+        out.push(PkgFile { path: name, data: data.to_vec() })
+    }
+    if !ended && at < v.len() { return .Err(refuse("the archive is cut short")) }
+    .Ok(without_wrapper(out))
+}
+
+priv fn without_wrapper(files: Vec<PkgFile>) -> Vec<PkgFile> {
+    if files.len() == 0 { return files.clone() }
+    let parts: Vec<str> = files[0].path.split("/")
+    let top: str = "${parts[0]}/"
+    for f in files { if f.path == EXT_MANIFEST || !f.path.starts_with(top) { return files.clone() } }
+    let out: Vec<PkgFile> = []
+    for f in files { out.push(PkgFile { path: strip_prefix(f.path, top) ?? f.path, data: f.data.clone() }) }
+    out
+}
+
+// ---- checking
+
+pub fn PkgFile.text(f: PkgFile) -> Option<str> {
+    let t: str = std.text.from_utf8(f.data.clone()) catch { std.Malformed { .. } => return .None }
+    .Some(t)
+}
+
+pub fn file_named(files: Vec<PkgFile>, path: str) -> Option<u64> {
+    for i in 0..files.len() { if files[i].path == path { return .Some(i) } }
+    .None
+}
+
+priv fn is_module(p: str) -> bool { p.ends_with(".js") || p.ends_with(".mjs") }
+
+pub fn package_check(given: Vec<PkgFile>) -> Result<ExtPackage, SumiError> {
+    let files: Vec<PkgFile> = given.clone()
+    files.sort_by { a, b => a.path.cmp(b.path) }
+    for i in 1..files.len() { if files[i].path == files[i - 1].path { return .Err(refuse("the package has '${files[i].path}' twice")) } }
+    let .Some(m) = file_named(files, EXT_MANIFEST) else { return .Err(refuse("the package has no ${EXT_MANIFEST} at its top")) }
+    if files[m].data.len() > MAX_MANIFEST { return .Err(refuse("${EXT_MANIFEST} is over ${MAX_MANIFEST} bytes")) }
+    let text: str = files[m].text() ?? return .Err(refuse("${EXT_MANIFEST} is not UTF-8"))
+    let manifest: std.json.Value = match parse_json_text(text) { .Ok(v) => v, .Err(why) => return .Err(refuse("${EXT_MANIFEST}: ${why}")) }
+    manifest_check(manifest)?
+    modules_check(files, manifest)?
+    .Ok(ExtPackage { id: jget_str(manifest, "id") ?? "", version: jget_str(manifest, "version") ?? "", manifest, files })
+}
+
+priv const MANIFEST_SCHEMA: str = r###"{"type":"object","additionalProperties":false,
+"required":["schema","id","version","summary","operations"],
+"properties":{"schema":{"type":"string","enum":["sumi.extension/1"]},"id":{"type":"string"},"version":{"type":"string"},
+"summary":{"type":"string"},"keywords":{"type":"array","items":{"type":"string"},"maxItems":16},"operations":{"type":"object"}}}"###
+
+priv const OPERATION_SCHEMA: str = r###"{"type":"object","additionalProperties":false,
+"required":["entry","program","effects","usage","input"],
+"properties":{"entry":{"type":"string"},"program":{"type":"string","enum":["inkscape","gimp","any"]},
+"effects":{"type":"array","items":{"type":"string","enum":["document","files_read","files_write"]}},
+"usage":{"type":"string"},"input":{"type":"object"},"example":{"type":"object"}}}"###
+
+priv const INPUT_KEY_LIST: str = "type, properties, required, additionalProperties, items, enum, minimum, maximum, minItems, maxItems, default, description"
+priv const INPUT_KEYS: [str; 12] = ["type", "properties", "required", "additionalProperties", "items", "enum", "minimum", "maximum", "minItems", "maxItems", "default", "description"]
+
+priv fn words_ok(s: str, extra: str, max: u64) -> bool {
+    if s.len() == 0 || s.len() > max { return false }
+    for c in std.bytes.of_str(s) {
+        let word: bool = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+        let other: bool = false
+        for x in std.bytes.of_str(extra) { if x == c { other = true } }
+        if !word && !other { return false }
+    }
+    true
+}
+
+pub fn valid_ext_id(id: str) -> bool {
+    if !words_ok(id, "-.", 64) || !id.contains(".") { return false }
+    for p in id.split(".") { if p.len() == 0 || p.starts_with("-") || p.ends_with("-") { return false } }
+    true
+}
+
+priv fn text_check(what: str, s: str, max: u64) -> Result<(), SumiError> {
+    if has_control(s) { return .Err(refuse("${what} has control or invisible characters")) }
+    if char_count(s) > max { return .Err(refuse("${what} is longer than ${max} characters")) }
+    if s.trim().len() == 0 { return .Err(refuse("${what} is empty")) }
+    .Ok(())
+}
+
+/// Every string of `v`, keys included.
+priv fn strings_check(what: str, v: std.json.Value) -> Result<(), SumiError> {
+    if v.as_str() is .Some(s) { if has_control(s) { return .Err(refuse("${what} has control or invisible characters")) } }
+    if v.is_array() { for x in jitems(v) { strings_check(what, x)? } }
+    if jis_obj(v) {
+        for k in jkeys(v) {
+            if has_control(k) { return .Err(refuse("${what} has control or invisible characters")) }
+            strings_check(what, jat(v, k))?
+        }
+    }
+    .Ok(())
+}
+
+/// A schema that holds only what `validate` looks at, so that nothing in it is silently not checked.
+priv fn schema_check(s: std.json.Value, at: str, depth: u64) -> Result<(), SumiError> {
+    if !jis_obj(s) || depth > 16 { return .Err(refuse("${at} is not a schema sumi can check")) }
+    for k in jkeys(s) {
+        let known: bool = false
+        for n in INPUT_KEYS { if n == k { known = true } }
+        if !known { return .Err(refuse("${at}: '${k}' is not part of the schemas sumi checks (${INPUT_KEY_LIST})")) }
+    }
+    if jget(s, "type") is .Some(t) {
+        let names: Vec<std.json.Value> = if t.is_array() { jitems(t) } else { [t.clone()] }
+        for n in names {
+            let known: bool = false
+            for k in ["object", "array", "string", "boolean", "null", "number", "integer"] { if jsame(n, jstr(k)) { known = true } }
+            if !known { return .Err(refuse("${at}: ${short(n)} is not a type")) }
+        }
+    }
+    for k in ["required", "enum"] { if jhas(s, k) && !jat(s, k).is_array() { return .Err(refuse("${at}: ${k} must be an array")) } }
+    for r in jitems(jat(s, "required")) { if !r.is_str() { return .Err(refuse("${at}: required must list names")) } }
+    for k in ["minimum", "maximum", "minItems", "maxItems"] { if jhas(s, k) && !jat(s, k).is_number() { return .Err(refuse("${at}: ${k} must be a number")) } }
+    if jhas(s, "additionalProperties") && !jat(s, "additionalProperties").is_bool() { return .Err(refuse("${at}: additionalProperties must be true or false")) }
+    if jget(s, "description") is .Some(d) {
+        let .Some(t) = d.as_str() else { return .Err(refuse("${at}: description must be a string")) }
+        text_check("${at}.description", t, 500)?
+    }
+    if jget(s, "properties") is .Some(ps) {
+        if !jis_obj(ps) { return .Err(refuse("${at}: properties must be an object")) }
+        for k in jkeys(ps) { schema_check(jat(ps, k), "${at}.${k}", depth + 1)? }
+    }
+    if jget(s, "items") is .Some(i) { schema_check(i, "${at}[]", depth + 1)? }
+    .Ok(())
+}
+
+/// (file, export) of `badge.js#badge`.
+pub fn entry_parts(entry: str) -> Option<(str, str)> {
+    let p: Vec<str> = entry.split("#")
+    if p.len() != 2 || !is_module(p[0]) || p[1].len() == 0 || p[1].len() > 64 { return .None }
+    let first: bool = true
+    for c in std.bytes.of_str(p[1]) {
+        let letter: bool = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '$'
+        let digit: bool = c >= '0' && c <= '9'
+        if !letter && (first || !digit) { return .None }
+        first = false
+    }
+    .Some((p[0].clone(), p[1].clone()))
+}
+
+priv fn manifest_check(m: std.json.Value) -> Result<(), SumiError> {
+    let errs: Vec<str> = validate(m, jparse(MANIFEST_SCHEMA) ?? jempty())
+    if errs.len() > 0 { return .Err(refuse("${EXT_MANIFEST}: ${printable(std.text.join(errs, "; ").replace("params", "manifest"))}")) }
+    strings_check(EXT_MANIFEST, m)?
+    let id: str = jget_str(m, "id") ?? ""
+    if !valid_ext_id(id) { return .Err(refuse("the id '${first_chars(id, 80)}' must be two or more dotted parts of a-z 0-9 -, at most 64 characters, like example.badges")) }
+    let version: str = jget_str(m, "version") ?? ""
+    if !words_ok(ascii_lower(version), ".-+", 32) { return .Err(refuse("the version '${first_chars(version, 40)}' must be at most 32 characters of letters, digits and . - +")) }
+    text_check("summary", jget_str(m, "summary") ?? "", 200)?
+    for k in jitems(jat(m, "keywords")) { text_check("a keyword", k.as_str() ?? "", 32)? }
+    let ops: std.json.Value = jat(m, "operations")
+    let names: Vec<str> = jkeys(ops)
+    if names.len() == 0 || names.len() > 64 { return .Err(refuse("a package has 1 to 64 operations")) }
+    for name in names {
+        if !words_ok(name, "_", 48) { return .Err(refuse("the operation name '${first_chars(name, 60)}' must be at most 48 characters of a-z 0-9 _")) }
+        let op: std.json.Value = jat(ops, name)
+        let bad: Vec<str> = validate(op, jparse(OPERATION_SCHEMA) ?? jempty())
+        if bad.len() > 0 { return .Err(refuse("operation ${name}: ${std.text.join(bad, "; ").replace("params", name)}")) }
+        text_check("the usage of ${name}", jget_str(op, "usage") ?? "", 2000)?
+        let entry: str = jget_str(op, "entry") ?? ""
+        if entry_parts(entry) is .None { return .Err(refuse("operation ${name}: the entry '${entry}' must be FILE.js#EXPORT")) }
+        let input: std.json.Value = jat(op, "input")
+        if !jeq(input, "type", "object") { return .Err(refuse("operation ${name}: input must have type \"object\"")) }
+        schema_check(input, "${name}.input", 0)?
+        if jget(op, "example") is .Some(ex) {
+            let wrong: Vec<str> = validate(ex, input)
+            if wrong.len() > 0 { return .Err(refuse("operation ${name}: its example does not fit its input: ${std.text.join(wrong, "; ").replace("params", "example")}")) }
+        }
+    }
+    .Ok(())
+}
+
+/// The names in `require("...")` of a module once lowered; one inside a string or comment does no harm.
+priv fn required_names(code: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for q in ["\"", "'"] {
+        let pieces: Vec<str> = code.split("require(${q}")
+        for i in 1..pieces.len() {
+            let rest: Vec<str> = pieces[i].split(q)
+            if rest.len() > 1 { add_unique(mut out, rest[0]) }
+        }
+    }
+    out
+}
+
+/// The package file `spec` names in the file `base`.
+pub fn package_resolve(files: Vec<PkgFile>, base: str, spec: str) -> Result<str, SumiError> {
+    if !(spec.starts_with("./") || spec.starts_with("../")) {
+        return .Err(e_unsupported("cannot import '${spec}': an extension imports only files of its own package").hint("Write './FILE.js'."))
+    }
+    let dir: str = parent_dir("/${base}")
+    // Counted by hand: normalize would stop at the top and hide a path that leaves the package.
+    let depth: i64 = 0
+    for part in dir.split("/") { if part.len() > 0 { depth += 1 } }
+    for part in spec.split("/") {
+        if part == ".." { depth -= 1 } else if part.len() > 0 && part != "." { depth += 1 }
+        if depth < 0 { return .Err(e_permission("import '${spec}' (in ${base}) leaves the package")) }
+    }
+    let p: str = strip_prefix(std.path.normalize("${dir}/${spec}"), "/") ?? ""
+    for t in [p.clone(), "${p}.js", "${p}.mjs"] { if is_module(t) { if file_named(files, t) is .Some(_) { return .Ok(t.clone()) } } }
+    .Err(e_not_found("cannot find module '${spec}' (imported from ${base})"))
+}
+
+/// Every module can be parsed and is reached from an operation; what is left is data.
+priv fn modules_check(files: Vec<PkgFile>, manifest: std.json.Value) -> Result<(), SumiError> {
+    let reached: Vec<str> = []
+    let ops: std.json.Value = jat(manifest, "operations")
+    for name in jkeys(ops) {
+        let .Some(e) = entry_parts(jget_str(jat(ops, name), "entry") ?? "") else { continue }
+        if file_named(files, e.0) is .None { return .Err(refuse("operation ${name}: the package has no ${e.0}")) }
+        add_unique(mut reached, e.0)
+    }
+    let i: u64 = 0
+    while i < reached.len() {
+        let path: str = reached[i].clone()
+        i += 1
+        let .Some(k) = file_named(files, path) else { continue }
+        let .Some(source) = files[k].text() else { return .Err(refuse("${path} is not UTF-8")) }
+        let low: ps.EsmLowered = ps.ps_lower_esm_to_cjs(source, false, 0)
+        if !low.ok { return .Err(refuse("${path}: ${low.error}")) }
+        for spec in required_names(rewrite_dynamic_import(low.code)) {
+            match package_resolve(files, path, spec) {
+                .Ok(p) => add_unique(mut reached, p),
+                .Err(e) => return .Err(refuse("${path}: ${e.message}")),
+            }
+        }
+    }
+    for f in files {
+        if f.path == EXT_MANIFEST || f.path.starts_with("data/") || reached.contains(f.path) { continue }
+        let why: str = if is_module(f.path) { "no operation reaches it" } else { "it is no module" }
+        return .Err(refuse("the package has a file nothing accounts for, '${f.path}': ${why}").hint("Nothing was installed. Leave the file out, or put it under data/."))
+    }
+    .Ok(())
+}
+
+/// The effects any operation declares, in the order sumi lists them.
+pub fn declared_effects(manifest: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    let ops: std.json.Value = jat(manifest, "operations")
+    for e in EFFECTS {
+        for name in jkeys(ops) { for x in jitems(jat(jat(ops, name), "effects")) { if jsame(x, jstr(e)) { add_unique(mut out, e.clone()) } } }
+    }
+    out
+}
+
+pub fn sha_hex(data: Vec<u8>) -> str {
+    let d: [u8; 32] = std.crypto.sha256(data.view_of())
+    let digits: [u8] = b"0123456789abcdef"
+    let out: Vec<u8> = []
+    for b in d {
+        out.push(digits[(b >> 4).to_u64()])
+        out.push(digits[(b & 15u8).to_u64()])
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// The package's own hash: over every path and file hash, so a renamed file changes it too.
+pub fn package_hash(files: Vec<(str, str)>) -> str {
+    let s: str = "${EXT_SCHEMA}\n"
+    for f in files { s.push("${f.1} ${f.0}\n") }
+    sha_hex(std.bytes.of_str(s))
+}

@@ -10,9 +10,9 @@ const H = {
 };
 const M = G.__ps_module;
 const PARAMS = G.__sumi_params, CMDS = G.__sumi_cmds, BACKEND = G.__sumi_backend, FILENAME = G.__sumi_filename;
-const ACCESS = G.__sumi_access;
+const ACCESS = G.__sumi_access, EXT = G.__sumi_ext;
 for (const k of ['__sumi_call', '__sumi_part', '__sumi_part_bytes', '__sumi_log', '__sumi_fs', '__sumi_resolve', '__sumi_done',
-  '__sumi_failed', '__sumi_now', '__sumi_params', '__sumi_cmds', '__sumi_backend', '__sumi_filename', '__ps_module', 'require', '__sumi_access']) {
+  '__sumi_failed', '__sumi_now', '__sumi_params', '__sumi_cmds', '__sumi_backend', '__sumi_filename', '__ps_module', 'require', '__sumi_access', '__sumi_ext']) {
   let gone = false;
   try { gone = delete G[k]; } catch (e) { gone = false; }
   if (!gone || k in G) G[k] = undefined;
@@ -199,6 +199,12 @@ define(Number.prototype, 'toLocaleString', {
 const SCOPE = [sumi, JP(PARAMS), console, fs, G.queueMicrotask, G.performance];
 if (BACKEND === 'gimp') SCOPE.push(sumi.gimp);
 if (INKV !== null) for (const k of INK.names) SCOPE.push(INKV[k]);
+if (EXT) {
+  SCOPE.push(Object.freeze({
+    read: (p) => host(H.fs('pkg_read', path(p))),
+    read_bytes: (p) => host(H.fs('pkg_read_bytes', path(p))),
+  }));
+}
 
 const cache = new Map();
 function makeRequire(base) {
