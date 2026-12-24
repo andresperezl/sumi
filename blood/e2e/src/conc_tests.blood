@@ -392,10 +392,10 @@ test "conc_keepalives_flow_during_a_native_step_that_never_yields" { provide { s
     let fa: Frame = h.answer(a, sa.0, 300000)
     let fb: Frame = h.answer(b, sb.0, 120000)
     let _d = dbg("the compare took ${since(sa.1, fa.t)} ms: ${got(fa.v)}")
-    check(fa.t != 0 && since(sa.1, fa.t) > 1000, "the work ran long enough to tell (> 1 s)")
+    check(fa.t != 0 && since(sa.1, fa.t) > 500, "the work ran longer than the silence allowed (> 500 ms)")
     let ga: u64 = h.gap(a, sa.1, if fa.t != 0 { fa.t } else { sa.1 })
     check(ga < 500, "longest silence to its client: ${ga} ms (< 500)")
-    check(fb.t != 0 && since(sb.1, fb.t) < 200, "a ping during it answered in ${since(sb.1, fb.t)} ms (< 200)")
+    check(fb.t != 0 && fb.t < fa.t && since(sb.1, fb.t) < 200, "a ping during it answered in ${since(sb.1, fb.t)} ms (< 200), before the work ended")
     h.close_all()
 } }
 

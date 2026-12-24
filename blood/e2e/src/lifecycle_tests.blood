@@ -268,17 +268,8 @@ fn checkpoint_in(dir: str) -> str needs { std.sys.Fs } {
     ""
 }
 
-fn wait_checkpoint(dir: str, ms: u64) -> str needs { std.sys.Fs, std.sys.Clock } {
-    let until: u64 = now_ms() + ms
-    while now_ms() < until {
-        let c: str = checkpoint_in(dir)
-        if c != "" { return c }
-        sleep_ms(100)
-    }
-    checkpoint_in(dir)
-}
-
-/// A checkpoint nobody has looked at is not thrown away by the first command that discards.
+/// A checkpoint nobody has looked at is not thrown away by the first command that discards: one that does not load, and one
+/// that is shorter than it was written.
 @tag("e2e")
 test "a_discarding_first_command_after_a_death_keeps_the_checkpoint" { provide { std.sys.Host } {
     let cases: Vec<(str, str, str)> = [
@@ -287,7 +278,7 @@ test "a_discarding_first_command_after_a_death_keeps_the_checkpoint" { provide {
         ("gimp", "host", "session.new"),
         ("gimp", "host", "session.close"),
     ]
-    for c in cases {
+    for short in [false, true] { for c in cases {
         let backend: str = c.0.clone()
         let who: str = c.1.clone()
         let cmd: str = c.2.clone()
@@ -298,7 +289,7 @@ test "a_discarding_first_command_after_a_death_keeps_the_checkpoint" { provide {
         let code: str = if backend == "gimp" { "gimp.layer.new({name:'a'}); return 1" } else { "svg.el('rect',{id:'a',width:5,height:5}); return 1" }
         env.script_ok("d", code, "")?
         let dir: str = "${env.rt_path()}/sessions/d"
-        check(wait_checkpoint(dir, 10_000) != "", "no checkpoint in ${dir}")
+        wait_checkpointed(env, "d")
         let info = env.ok("d", "session.info", "{}")?
         let pid: u64 = if who == "daemon" {
             std.text.parse_u64(read_file("${dir}/daemon.pid").trim()) catch { _ => 0 }
@@ -307,20 +298,26 @@ test "a_discarding_first_command_after_a_death_keeps_the_checkpoint" { provide {
         kill9(pid)?
         check(wait_dead(pid, 5000), "${who} ${pid} still alive")
         let ckpt: str = checkpoint_in(dir)
-        write_file(ckpt, "not a document")?
+        let damaged: str = "not a document"
+        if !short { while damaged.len() < read_bytes(ckpt).len() { damaged = "${damaged}." } }
+        write_file(ckpt, damaged)?
 
         let params: str = if cmd == "session.new" { new.clone() } else { "{}" }
-        let case: str = "${backend} ${who} ${cmd}"
+        let case: str = "${backend} ${who} ${cmd}, ${if short { "short" } else { "of the right length" }}"
         let first: Out = env.cmd("d", cmd, params)?
         check(first.err_code()? == "HOST_CRASHED", "${case}: ${first.stdout}")
         let hint: str = str_at(first.err()?, "fix_hint")
-        check(ckpt != "" && hint.contains(ckpt), "${case}: ${hint}")
+        // The next daemon does not try one that is too short.
+        let aside: bool = short && who == "daemon"
+        let named: str = if aside { "" } else { ckpt }
+        if aside { for n in list_names(dir) { if n.starts_with("unrestored-") && hint.contains("${dir}/${n}") { named = "${dir}/${n}" } } }
+        check(named != "" && hint.contains(named) && read_file(named) == damaged, "${case}: the file is there and named: ${hint}")
         let again: Out = env.cmd("d", cmd, params)?
         check(again.ok(), "${case}: ${again.stdout}")
-        let kept: str = str_at(again.json, "unrestored")
-        check(kept != "" && is_file(kept), "${case}: ${again.stdout}")
+        let kept: str = if aside { named } else { str_at(again.json, "unrestored") }
+        check(kept != "" && read_file(kept) == damaged, "${case}: the file is kept: ${again.stdout}")
         let _c: Out = env.cmd("d", "session.close", "{}")?
-    }
+    } }
 } }
 
 @tag("e2e")

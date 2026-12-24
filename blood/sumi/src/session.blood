@@ -1224,7 +1224,7 @@ pub fn Session.init_from_manifest(mut s: Session) needs { std.os.Libc, std.sys.C
         if kept is .Some(c) { n = n.detail("checkpoint", jstr(c.path)) }
         let earlier: str = match before { .Some(b) => " Before that: ${b.message}", .None => "" }
         let damaged: str = match cut {
-            .Some(c) => " The checkpoint of round ${c.round} was cut short, as a power cut can leave it, and was not used. What there is of it is kept: ${std.text.join(aside, ", ")}.",
+            .Some(c) => " The checkpoint of round ${c.round} is shorter than it was written, as after a power cut, and was not used. What there is of it is kept: ${std.text.join(aside, ", ")}.",
             .None => "",
         }
         if cut is .Some(_) { n = n.detail("unrestored", jstrs(aside)) }

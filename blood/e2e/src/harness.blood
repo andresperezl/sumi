@@ -513,6 +513,27 @@ pub fn wait_dead(pid: u64, ms: u64) -> bool needs { std.sys.Fs, std.sys.Clock } 
     !pid_alive(pid)
 }
 
+/// Until the manifest names a checkpoint of the document as it is now. Ask nothing meanwhile: a checkpoint waits for quiet.
+pub fn wait_checkpointed(env: Env, s: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.test.Asserts } {
+    let path: str = "${env.rt_path()}/sessions/${s}/manifest.json"
+    let until: u64 = now_ms() + 60_000
+    let last: str = ""
+    while now_ms() < until {
+        last = read_file(path)
+        let m = jparse(last)
+        let file: str = str_at(m, "checkpoint")
+        if file != "" && is_file(file) && u64_at(m, "checkpoint_rev") == u64_at(m, "rev") { return }
+        sleep_ms(50)
+    }
+    check(false, "${s}: no checkpoint of the last round within 60 s: ${first_chars(last, 700)}")
+}
+
+/// `kill -9` returns before the process is gone, and a command sent meanwhile is told that its daemon died under it.
+pub fn kill9_wait(pid: u64) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    kill9(pid)?
+    if !wait_dead(pid, 30_000) { fail stop("${pid} is still there 30 s after kill -9") }
+}
+
 pub fn wait_no_leftovers(e: Env, ms: u64) -> bool needs { std.sys.Fs, std.sys.Clock } {
     let until: u64 = now_ms() + ms
     while now_ms() < until {

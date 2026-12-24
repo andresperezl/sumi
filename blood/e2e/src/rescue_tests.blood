@@ -44,13 +44,12 @@ test "a_killed_daemon_costs_no_answered_round_and_no_undo" { provide { std.sys.H
         if s == "large" { large_gimp(env, s)? } else { small_doc(env, s, b)? }
         round(env, s, b, "é-one")?
         round(env, s, b, "é-two")?
-        kill9(pid_of_daemon(env, s))?
+        kill9_wait(pid_of_daemon(env, s))?
         nothing_lost(env, s, ["é-one", "é-two"], [], "${s}: killed after an answer")?
         round(env, s, b, "é-three")?
-        // Now the checkpoint holds it.
-        sleep_ms(4000)
+        wait_checkpointed(env, s)
         let _u = env.ok(s, "snapshot.undo", "{}")?
-        kill9(pid_of_daemon(env, s))?
+        kill9_wait(pid_of_daemon(env, s))?
         nothing_lost(env, s, ["é-one", "é-two"], ["é-three"], "${s}: killed after an undo")?
         let _c = env.ok(s, "session.close", "{}")?
         check(session_files(env, s, "rescue").len() == 0 && session_files(env, s, "checkpoint").len() == 0, "${s}: closing leaves no file of these behind")
@@ -67,7 +66,7 @@ test "a_gimp_that_is_gone_or_busy_or_dies_writing_costs_counted_rounds" { provid
     // Each case: the last checkpoint is up to date, then two rounds it does not hold.
     for how in ["gone", "writing", "busy"] {
         round(env, s, "gimp", "kept-${how}")?
-        sleep_ms(5000)
+        wait_checkpointed(env, s)
         round(env, s, "gimp", "one-${how}")?
         round(env, s, "gimp", "two-${how}")?
         let info = env.ok(s, "session.info", "{}")?
@@ -87,6 +86,7 @@ test "a_gimp_that_is_gone_or_busy_or_dies_writing_costs_counted_rounds" { provid
             check(session_files(env, s, "rescue-${daemon}.part").len() == 1, "GIMP was at writing its file")
             kill9(gimp)?
         }
+        check(wait_dead(daemon, 30_000), "${how}: the daemon is gone")
         let o: Out = env.cmd(s, "doc.inspect", "{}")?
         h.close_all()
         check(!o.ok() && at_path(o.json, "error/details/lost_rounds").as_u64() == .Some(2), "${how}: both rounds are counted: ${first_chars(o.stdout, 600)}")
@@ -107,18 +107,18 @@ test "a_record_or_checkpoint_cut_short_is_told_and_never_taken_for_whole" { prov
         let s: str = "${b}-${what}-${part}"
         small_doc(env, s, b)?
         for n in ["é-one", "é-two", "é-three"] { round(env, s, b, n)? }
-        sleep_ms(3000)
+        wait_checkpointed(env, s)
         let info = env.ok(s, "session.info", "{}")?
         // GIMP first: it is not to write anything now.
         if b == "gimp" { kill9(u64_at(info, "host/pid"))? }
-        kill9(u64_at(info, "daemon_pid"))?
+        kill9_wait(u64_at(info, "daemon_pid"))?
         let f: str = "${env.rt_path()}/sessions/${s}/${if what == "manifest" { "manifest.json" } else if b == "gimp" { "checkpoint.xcf" } else { "checkpoint.svg" }}"
         cut_to(f, part)?
         let o: Out = env.cmd(s, "doc.inspect", "{}")?
         check(o.err_code()? == "HOST_CRASHED" && !bool_at(o.err()?, "details/executed"), "${s}: told first: ${first_chars(o.stdout, 700)}")
         let kept: Vec<std.json.Value> = items_at(o.err()?, "details/unrestored")
         check(kept.len() == 1 && exists(kept[0].as_str() ?? ""), "${s}: the file is kept and named: ${first_chars(o.stdout, 900)}")
-        check(what == "manifest" || str_at(o.err()?, "fix_hint").contains("was cut short") && at_path(o.err()?, "details/lost_rounds").as_u64() == .Some(3), "${s}: says why, and what is lost: ${first_chars(o.stdout, 900)}")
+        check(what == "manifest" || str_at(o.err()?, "fix_hint").contains("is shorter than it was written") && at_path(o.err()?, "details/lost_rounds").as_u64() == .Some(3), "${s}: says why, and what is lost: ${first_chars(o.stdout, 900)}")
         let next: Out = env.cmd(s, "doc.inspect", "{}")?
         check(next.ok() || next.err_code()? == "INVALID_STATE", "${s}: told once: ${first_chars(next.stdout, 500)}")
         check(!next.stdout.contains("é-"), "${s}: no part of the document passes for it: ${first_chars(next.stdout, 500)}")
