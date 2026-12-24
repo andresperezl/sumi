@@ -100,6 +100,22 @@ pub fn file_bytes(p: str) -> Option<u64> needs { std.sys.Fs } {
     if st.kind is std.sys.FileKind.File { .Some(st.len) } else { .None }
 }
 
+/// CRC-32 of a file, read in pieces; `.None` when it cannot be read to its end.
+pub fn file_crc(p: str) -> Option<u32> needs { std.sys.Fs } {
+    let .Some(len) = file_bytes(p) else { return .None }
+    let fd: std.os.Fd = std.sys.Fs.open(p, std.sys.OpenHow.Read) catch { std.sys.IoError { .. } => return .None }
+    let at: u64 = 0
+    let crc: u32 = 0
+    while at < len {
+        let got: Vec<u8> = std.sys.Fs.read_exact_at(fd, at, std.num.min(len - at, 1 << 20)) catch { std.sys.IoError { .. } => [] }
+        if got.len() == 0 { break }
+        crc = std.hash.crc32_from(crc, got.view_of())
+        at += got.len()
+    }
+    std.sys.Fs.close_quiet(move fd)
+    if at == len { .Some(crc) } else { .None }
+}
+
 pub fn stamp_json(s: Option<(u64, u64)>) -> std.json.Value {
     match s { .Some(t) => jlist([ju(t.0), ju(t.1)]), .None => jnull() }
 }
@@ -187,6 +203,7 @@ pub struct NextCheckpoint {
     pub rev: u64
     pub dirty: bool
     pub bytes: Option<u64> = .None
+    pub crc: Option<u32> = .None
 }
 
 pub struct KeptSnapshot {
@@ -230,6 +247,26 @@ pub struct Checkpoint {
     pub dirty: bool
     /// How long the file was when it was whole.
     pub bytes: Option<u64> = .None
+    /// The CRC-32 of what was written; 0.6.0 recorded none.
+    pub crc: Option<u32> = .None
+}
+
+/// Whether a checkpoint is still what was written. Only what is certain is called damaged, and `what` says how it is known.
+pub enum Look {
+    Whole
+    Damaged { what: str }
+    Unreadable
+}
+
+pub fn Checkpoint.look(c: Checkpoint) -> Look needs { std.sys.Fs } {
+    let other: Look = Look.Damaged { what: "is damaged (it no longer holds what sumi wrote) and was not used. It is kept" }
+    let .Some(len) = file_bytes(c.path) else { return Look.Unreadable }
+    if c.bytes is .Some(n) {
+        if len < n { return Look.Damaged { what: "is shorter than it was written, as after a power cut, and was not used. What there is of it is kept" } }
+        if len > n { return other }
+    }
+    let .Some(now) = file_crc(c.path) else { return Look.Unreadable }
+    match c.crc { .Some(was) if was != now => other, _ => Look.Whole }
 }
 
 /// `manifest.json`, rewritten atomically by the daemon. Field order is 0.4.1's.
@@ -252,6 +289,7 @@ pub struct Manifest {
     pub rev: u64 = 0
     pub checkpoint_rev: u64 = 0
     pub checkpoint_bytes: Option<u64> = .None
+    pub checkpoint_crc: Option<u32> = .None
     /// The undos no checkpoint is newer than: the `rev` each made and the round it went back to, both rising.
     pub undos: Vec<(u64, u64)> = []
     pub next: Option<NextCheckpoint> = .None
@@ -289,6 +327,7 @@ pub fn Manifest.to_json(m: Manifest) -> std.json.Value {
     o.push("rev", ju(m.rev))
     o.push("checkpoint_rev", ju(m.checkpoint_rev))
     if m.checkpoint_bytes is .Some(n) { o.push("checkpoint_bytes", ju(n)) }
+    if m.checkpoint_crc is .Some(n) { o.push("checkpoint_crc", ju(n.to_u64())) }
     if m.undos.len() > 0 {
         let us: Vec<std.json.Value> = []
         for u in m.undos { us.push(jlist([ju(u.0), ju(u.1)])) }
@@ -302,6 +341,7 @@ pub fn Manifest.to_json(m: Manifest) -> std.json.Value {
             x.push("rev", ju(n.rev))
             x.push("dirty", jbool(n.dirty))
             if n.bytes is .Some(b) { x.push("bytes", ju(b)) }
+            if n.crc is .Some(c) { x.push("crc", ju(c.to_u64())) }
             x.finish()
         },
         .None => jnull(),
@@ -322,6 +362,10 @@ pub fn Manifest.to_json(m: Manifest) -> std.json.Value {
     o.push("created_unix_ms", ju(m.created_unix_ms))
     o.push("last_used_unix_ms", ju(m.last_used_unix_ms))
     o.finish()
+}
+
+priv fn jcrc(v: std.json.Value, k: str) -> Option<u32> {
+    match jget_u64(v, k) { .Some(n) if n <= 4294967295 => .Some(n.to_u32()), _ => .None }
 }
 
 pub fn Manifest.from_json(v: std.json.Value) -> Manifest {
@@ -355,7 +399,7 @@ pub fn Manifest.from_json(v: std.json.Value) -> Manifest {
             round: jget_u64(n, "round") ?? 0,
             rev: jget_u64(n, "rev") ?? 0,
             dirty: jflag(n, "dirty", false),
-            bytes: jget_u64(n, "bytes"),
+            bytes: jget_u64(n, "bytes"), crc: jcrc(n, "crc"),
         }),
         _ => .None,
     }
@@ -376,7 +420,7 @@ pub fn Manifest.from_json(v: std.json.Value) -> Manifest {
         created_as: created,
         document: jflag(v, "document", false),
         rev: jget_u64(v, "rev") ?? 0,
-        checkpoint_rev: jget_u64(v, "checkpoint_rev") ?? 0, checkpoint_bytes: jget_u64(v, "checkpoint_bytes"),
+        checkpoint_rev: jget_u64(v, "checkpoint_rev") ?? 0, checkpoint_bytes: jget_u64(v, "checkpoint_bytes"), checkpoint_crc: jcrc(v, "checkpoint_crc"),
         undos: undos,
         next: next,
         named: named,
@@ -454,19 +498,27 @@ pub fn Manifest.cut_checkpoint(m: Manifest) -> Option<Checkpoint> needs { std.sy
     .None
 }
 
-priv fn Manifest.checkpoint_file(m: Manifest) -> Option<Checkpoint> needs { std.sys.Fs } {
+/// `m` with `c` as the checkpoint that is on disk.
+pub fn Manifest.holding(m: Manifest, c: Option<Checkpoint>) -> Manifest {
+    let .Some(x) = c else {
+        return Manifest { checkpoint: .None, checkpoint_round: .None, checkpoint_dirty: .None, checkpoint_rev: 0, checkpoint_bytes: .None, checkpoint_crc: .None, ..m.clone() }
+    }
+    Manifest { checkpoint: .Some(x.path.clone()), checkpoint_round: .Some(x.round), checkpoint_dirty: .Some(x.dirty), checkpoint_rev: x.rev, checkpoint_bytes: x.bytes, checkpoint_crc: x.crc, ..m.clone() }
+}
+
+pub fn Manifest.checkpoint_file(m: Manifest) -> Option<Checkpoint> needs { std.sys.Fs } {
     let .Some(path) = m.checkpoint else { return .None }
     if !is_file(path) { return .None }
     let at: Option<(u64, u64)> = file_id(path)
     if m.next is .Some(n) {
         let same: bool = match (n.stamp, at) { (.Some(a), .Some(b)) => a.0 == b.0 && a.1 == b.1, (.None, .None) => true, _ => false }
-        if same { return .Some(Checkpoint { path: path.clone(), round: n.round, rev: n.rev, dirty: n.dirty, bytes: n.bytes }) }
+        if same { return .Some(Checkpoint { path: path.clone(), round: n.round, rev: n.rev, dirty: n.dirty, bytes: n.bytes, crc: n.crc }) }
     }
     .Some(Checkpoint {
         path: path.clone(),
         round: m.checkpoint_round ?? m.round,
         rev: m.checkpoint_rev,
-        dirty: m.checkpoint_dirty ?? m.dirty, bytes: m.checkpoint_bytes,
+        dirty: m.checkpoint_dirty ?? m.dirty, bytes: m.checkpoint_bytes, crc: m.checkpoint_crc,
     })
 }
 

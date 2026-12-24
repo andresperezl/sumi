@@ -130,6 +130,204 @@ test "a_record_or_checkpoint_cut_short_is_told_and_never_taken_for_whole" { prov
     } } }
 } }
 
+/// Kill what holds the document (`daemon` too, or only the host) and wait until it is gone.
+fn kill_session(env: Env, s: str, daemon: bool) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.test.Asserts } fails { Stop } {
+    let info = env.ok(s, "session.info", "{}")?
+    let gimp: u64 = u64_at(info, "host/pid")
+    // GIMP first: it is not to write anything now.
+    if gimp != 0 { kill9_wait(gimp)? }
+    if daemon { kill9_wait(u64_at(info, "daemon_pid"))? }
+}
+
+fn checkpoint_of(env: Env, s: str, backend: str) -> str { "${env.rt_path()}/sessions/${s}/checkpoint.${if backend == "gimp" { "xcf" } else { "svg" }}" }
+
+/// The next command tells once: `lost` rounds, and the file kept with the bytes it had. The one after works on.
+fn told_once_and_goes_on(env: Env, s: str, backend: str, lost: u64, held: Vec<u8>, says: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.test.Asserts } fails { Stop } {
+    let o: Out = env.cmd(s, "doc.inspect", "{}")?
+    check(o.err_code()? == "HOST_CRASHED", "${s}: told first: ${first_chars(o.stdout, 900)}")
+    let e = o.err()?
+    let kept: Vec<std.json.Value> = items_at(e, "details/unrestored")
+    let file: str = if kept.len() == 1 { kept[0].as_str() ?? "" } else { "" }
+    check(file != "" && str_at(e, "fix_hint").contains(file) && str_at(e, "fix_hint").contains(says), "${s}: names the file and says why: ${first_chars(o.stdout, 1200)}")
+    check(read_bytes(file) == held, "${s}: the file is as it was")
+    check(at_path(e, "details/lost_rounds").as_u64() == .Some(lost), "${s}: ${lost} rounds counted: ${first_chars(o.stdout, 900)}")
+    let next: Out = env.cmd(s, "doc.inspect", "{}")?
+    check(next.ok() && !next.stdout.contains("é-"), "${s}: told once, and nothing of the damaged file is there: ${first_chars(next.stdout, 600)}")
+    round(env, s, backend, "é-new")?
+    nothing_lost(env, s, ["é-new"], ["é-one"], s)?
+    let _c = env.ok(s, "session.close", "{}")?
+    check(read_bytes(file) == held, "${s}: closing keeps the file")
+}
+
+/// Change a file without changing its length: all of it, or a stretch of zeros in the middle.
+fn damage(path: str, how: str) -> Vec<u8> needs { std.sys.Fs } fails { Stop } {
+    let all: Vec<u8> = read_bytes(path)
+    let n: u64 = all.len()
+    let (a, b): (u64, u64) = if how == "all" { (0, n) } else { (n * 2 / 5, n * 3 / 5) }
+    for i in a..b { all[i] = if how == "all" { '.' } else { 0 } }
+    std.sys.Fs.write(path, all) catch { std.sys.IoError { .. } => fail stop("cannot write ${path}") }
+    all
+}
+
+/// Of the right length but not what was written: not loaded, also when GIMP would load the layers that are whole.
+@tag("e2e")
+test "a_damaged_checkpoint_of_the_right_length_is_set_aside_and_told_once" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    for b in ["inkscape", "gimp"] { for how in ["all", "middle"] { for who in ["daemon", "host"] {
+        // Inkscape's document lives in the daemon, so its host's death costs nothing.
+        if b == "inkscape" && who == "host" { continue }
+        let s: str = "${b}-${how}-${who}"
+        small_doc(env, s, b)?
+        for n in ["é-one", "é-two", "é-three"] { round(env, s, b, n)? }
+        wait_checkpointed(env, s)
+        kill_session(env, s, who == "daemon")?
+        let held: Vec<u8> = damage(checkpoint_of(env, s, b), how)?
+        told_once_and_goes_on(env, s, b, 3, held, "no longer holds what sumi wrote")?
+    } } }
+} }
+
+/// A record of 0.6.0 has no checksum: its checkpoint is loaded as before, and one of the right length counts as whole.
+@tag("e2e")
+test "a_record_without_a_checksum_still_restores" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    for b in ["inkscape", "gimp"] { for whole in [true, false] {
+        let s: str = "${b}-${if whole { "whole" } else { "damaged" }}"
+        small_doc(env, s, b)?
+        for n in ["é-one", "é-two"] { round(env, s, b, n)? }
+        wait_checkpointed(env, s)
+        kill_session(env, s, true)?
+        let m: str = "${env.rt_path()}/sessions/${s}/manifest.json"
+        let lines: Vec<str> = []
+        for l in std.text.split(read_file(m), "\n") { if !l.contains("_crc\"") { lines.push(l.clone()) } }
+        check(lines.len() + 1 == std.text.split(read_file(m), "\n").len(), "${s}: the record had a checksum")
+        write_file(m, std.text.join(lines, "\n"))?
+        if whole {
+            nothing_lost(env, s, ["é-one", "é-two"], [], s)?
+            let _c = env.ok(s, "session.close", "{}")?
+        } else {
+            let held: Vec<u8> = damage(checkpoint_of(env, s, b), "all")?
+            stays_until_told_to_go(env, s, b, held)?
+        }
+    } }
+} }
+
+/// Every command fails and says what the host answered, until one of the three that go on without the file moves it away.
+fn stays_until_told_to_go(env: Env, s: str, backend: str, held: Vec<u8>) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.test.Asserts } fails { Stop } {
+    for k in 0..4u64 {
+        let o: Out = env.cmd(s, "doc.inspect", "{}")?
+        let hint: str = str_at(o.err()?, "fix_hint")
+        check(hint.contains("As far as sumi can tell that file is intact") && hint.contains("run session.new, session.open or session.close"), "${s}, command ${k}: says how it stands: ${first_chars(o.stdout, 1500)}")
+        check(!s.starts_with("never") || hint.contains("kein Speicherplatz mehr"), "${s}, command ${k}: says what the host answered: ${hint}")
+        check(read_bytes(checkpoint_of(env, s, backend)) == held && session_files(env, s, "unrestored").len() == 0, "${s}, command ${k}: kept where it is")
+    }
+    let c = env.ok(s, "session.close", "{}")?
+    let file: str = str_at(c, "unrestored")
+    check(file != "" && read_bytes(file) == held, "${s}: closing moves it away and names it: ${c.encode()}")
+}
+
+/// A GIMP that dies, or refuses in German, in the way the file `dies` says when it is to open a document, as often as that file has lines.
+const DYING_GIMP: str = r###"import json, os, signal, socket, sys
+flag = sys.argv[1]
+s = socket.socket(socket.AF_UNIX); s.connect(os.environ["SUMI_BRIDGE_SOCK"]); f = s.makefile("rwb")
+f.write(b'{"bridge": "sumi-gimp", "protocol": 1, "gimp_version": "3.2.0", "ops": ["_doc.open"]}\n'); f.flush()
+for line in f:
+    r = json.loads(line)
+    if r["op"] == "_doc.open":
+        how, *rest = open(flag).read().split()
+        if rest: open(flag, "w").write("\n".join(rest))
+        else: os.unlink(flag)
+        if how == "exit": os._exit(64)
+        if how == "refuse":
+            f.write((json.dumps({"id": r["id"], "ok": False, "error": {"code": "HOST_ERROR", "message": "Öffnen fehlgeschlagen: Auf dem Gerät ist kein Speicherplatz mehr verfügbar"}}) + "\n").encode()); f.flush()
+            continue
+        signal.signal(signal.SIGSEGV, signal.SIG_DFL)
+        os.kill(os.getpid(), getattr(signal, how))
+    f.write((json.dumps({"id": r["id"], "ok": True, "result": {}}) + "\n").encode()); f.flush()
+    if r["op"] == "_shutdown": break
+"###
+
+fn with_dying_gimp(move env: Env) -> Env needs { std.sys.Process, std.sys.Fs } fails { Stop } {
+    let (flag, py, sh): (str, str, str) = (env.path("dies"), env.path("dying.py"), env.path("gimp"))
+    write_file(py, DYING_GIMP)?
+    write_file(sh, "#!/bin/sh\nif [ -f '${flag}' ]; then exec /usr/bin/python3 -I '${py}' '${flag}'; fi\nexec /usr/bin/gimp-console \"$@\"\n")?
+    let _m = run("/usr/bin/chmod", ["755", sh.clone()], "/", .None, 30)?
+    env.with_env("SUMI_GIMP_BINARY", sh)
+}
+
+/// The checkpoint stays where it is while its host dies, and is loaded once it no longer does.
+fn kept_until_it_loads(env: Env, s: str, held: Vec<u8>) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.test.Asserts } fails { Stop } {
+    let failed: u64 = 0
+    let last: Out = env.cmd(s, "doc.inspect", "{}")?
+    while !last.ok() && failed < 6 {
+        failed += 1
+        check(last.err_code()? == "HOST_CRASHED" && read_bytes(checkpoint_of(env, s, "gimp")) == held, "${s}: kept where it is: ${first_chars(last.stdout, 900)}")
+        last = env.cmd(s, "doc.inspect", "{}")?
+    }
+    check(last.ok() && failed > 0, "${s}: loaded in the end, after ${failed} failures: ${first_chars(last.stdout, 900)}")
+    nothing_lost(env, s, ["é-one", "é-two"], [], s)?
+    check(session_files(env, s, "unrestored").len() == 0, "${s}: nothing was set aside")
+    let _c = env.ok(s, "session.close", "{}")?
+}
+
+/// A file that is as it was written stays however often its host refuses it, crashes on it or is killed: why cannot be known.
+@tag("e2e")
+test "a_whole_file_the_host_does_not_load_is_kept_and_tried_again" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = with_dying_gimp(Env.new()?)?
+    defer env.cleanup()
+    for c in [("segv", "SIGSEGV"), ("abort", "SIGABRT"), ("trap", "SIGTRAP"), ("killed", "SIGKILL"), ("exit", "exit"), ("refused", "refuse")] {
+        let s: str = c.0.clone()
+        small_doc(env, s, "gimp")?
+        for n in ["é-one", "é-two"] { round(env, s, "gimp", n)? }
+        wait_checkpointed(env, s)
+        kill_session(env, s, true)?
+        let held: Vec<u8> = read_bytes(checkpoint_of(env, s, "gimp"))
+        write_file(env.path("dies"), "${c.1} ${c.1} ${c.1} ${c.1} ${c.1} ${c.1}")?
+        kept_until_it_loads(env, s, held)?
+    }
+    let s: str = "never"
+    small_doc(env, s, "gimp")?
+    for n in ["é-one", "é-two"] { round(env, s, "gimp", n)? }
+    wait_checkpointed(env, s)
+    kill_session(env, s, true)?
+    let held: Vec<u8> = read_bytes(checkpoint_of(env, s, "gimp"))
+    let often: Vec<str> = []
+    for _ in 0..40 { often.push("refuse") }
+    write_file(env.path("dies"), std.text.join(often, " "))?
+    stays_until_told_to_go(env, s, "gimp", held)?
+} }
+
+/// Loading fails for lack of memory, and works once there is enough.
+@tag("e2e")
+test "a_checkpoint_that_only_lacks_memory_is_kept_and_loads_later" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    for c in [("inkscape", "1M"), ("gimp", "150M")] {
+        let (b, limit): (str, str) = c
+        let s: str = "knapp-${b}"
+        // Large, so that loading it takes GIMP long enough for sumi to see what it uses.
+        if b == "gimp" { large_gimp(env, s)? } else { small_doc(env, s, b)? }
+        for n in ["é-one", "é-two"] { round(env, s, b, n)? }
+        wait_checkpointed(env, s)
+        kill_session(env, s, true)?
+        let held: Vec<u8> = read_bytes(checkpoint_of(env, s, b))
+        // The daemon starts with too little, and is soon short of it.
+        let until: u64 = now_ms() + 60_000
+        while env.run_raw(["--session", s.clone(), "doc.inspect"], 120, ["SUMI_MEMORY=${limit}"])?.ok() && now_ms() < until { sleep_ms(50) }
+        for k in 0..3u64 {
+            let o: Out = env.cmd(s, "doc.inspect", "{}")?
+            check(!o.ok(), "${s}: ${limit} is too little, command ${k}: ${first_chars(o.stdout, 700)}")
+            check(read_bytes(checkpoint_of(env, s, b)) == held && session_files(env, s, "unrestored").len() == 0, "${s}: kept where it is: ${first_chars(o.stdout, 900)}")
+        }
+        kill9_wait(pid_of_daemon(env, s))?
+        // A notice of the earlier trouble may come first.
+        let _o: Out = env.cmd(s, "doc.inspect", "{}")?
+        nothing_lost(env, s, ["é-one", "é-two"], [], s)?
+        let _c = env.ok(s, "session.close", "{}")?
+    }
+} }
+
 /// Leave the first `percent` of a file.
 fn cut_to(path: str, percent: u64) needs { std.sys.Fs } fails { Stop } {
     let all: Vec<u8> = read_bytes(path)

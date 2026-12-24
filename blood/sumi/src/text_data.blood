@@ -49,8 +49,11 @@ exact parameters and results; this guide gives the model and the traps.
   before a round starts if finished rounds are in none yet. Only when writing one takes over a quarter of a second (tens of
   megapixels) does that wait until the finished work took twice as long. The failing call returns `HOST_CRASHED`;
   `fix_hint` says which round the document is back at, `details.lost_rounds` how many to redo. Snapshots and undo
-  are gone. If Inkscape crashes nothing is lost: the document and its history live in sumi. A checkpoint that cannot be loaded is kept, named in the error and tried again
-  by the next command. A round still running 5 s after it was told to stop (a cancel, a close, `session.stop_all`, the
+  are gone. If Inkscape crashes nothing is lost: the document and its history live in sumi. A damaged checkpoint (not what sumi
+  wrote) is set aside: the document goes back to the saved or blank one, the error names the kept file (`details.unrestored`) and counts the lost
+  rounds, and the next command runs. An intact one that GIMP or Inkscape does not load, for lack of memory or disk or for any other reason, is
+  never given up: each command tries again and says what the program answered, until `session.open`, `session.new` or `session.close`
+  moves it away and names it. A round still running 5 s after it was told to stop (a cancel, a close, `session.stop_all`, the
   memory guard or SIGTERM), or 5 s past its `timeout_ms`, ends its daemon: the call gets the memory guard's
   `RESOURCE_LIMIT` or the script's `TIMEOUT` when one of those ended it, otherwise `HOST_CRASHED` with `details.reason`
   `daemon`, and the next command brings the document back without that round.

@@ -137,6 +137,8 @@ pub struct Session {
     pub checkpoint: Option<Checkpoint> = .None
     pub unrestored: bool = false
     pub set_aside: Option<str> = .None
+    /// A checkpoint that turned out damaged, set aside and not told yet: what is said, and where it is.
+    pub damaged: Option<(str, str)> = .None
     pub ckpt_pending: bool = false
     /// See `Manifest.undos`.
     pub undos: Vec<(u64, u64)> = []
@@ -714,9 +716,10 @@ pub fn Session.handle_crash(mut s: Session, e0: SumiError) -> SumiError needs { 
         match s.load(.None) { .Ok(_) => .Ok(.None), .Err(x) => .Err(x) }
     }
     if outcome is .Err(x) { s.log("recovery after crash failed: ${x.message}") }
+    let why: str = match outcome { .Err(x) => x.message.clone(), .Ok(_) => "" }
     let back: Option<Source> = match outcome { .Ok(b) => b, .Err(_) => .None }
     let snapshots: u64 = if back is .Some(_) { s.load_snapshots(kept_snaps) } else { kept_snaps.len() }
-    s.unrestored = had_doc && back is .None && ckpt is .Some(_)
+    s.unrestored = had_doc && back is .None && ckpt is .Some(_) && s.checkpoint is .Some(_)
     let kept: Option<Checkpoint> = if s.unrestored { ckpt.clone() } else { .None }
     let loss: Loss = match back {
         .Some(src) => loss_since(undos, (rounds, reached), (src.at().0, src.at().1)),
@@ -744,14 +747,19 @@ pub fn Session.handle_crash(mut s: Session, e0: SumiError) -> SumiError needs { 
         .detail("recovered_round", match back { .Some(src) => ju(src.at().0), .None => jnull() })
         .detail("lost_rounds", ju(lost)).detail("lost_snapshots", ju(snapshots))
     if kept is .Some(c) { out = out.detail("checkpoint", jstr(c.path)) }
-    let state: str = s.where_things_stand(back, kept, loss, snapshots)
+    let state: str = s.where_things_stand(back, kept, why, loss, snapshots)
+    let aside: Option<(str, str)> = std.mem.replace(mut s.damaged, .None)
+    if aside is .Some(a) {
+        state = "${state} ${a.0}"
+        out = out.detail("unrestored", jstrs([a.1.clone()]))
+    }
     s.weigh()
     let known: bool = jeq(out.details, "reason", "memory") || jeq(out.details, "reason", "disk")
     out = out.hint(match (known, out.fix_hint) {
         (true, .Some(w)) => "${w} ${state}",
         _ => state,
     })
-    if had_doc && (loss.any() || snapshots > 0 || back is .None) { s.notice = .Some(out.clone()) }
+    if had_doc && (loss.any() || snapshots > 0 || back is .None || aside is .Some(_)) { s.notice = .Some(out.clone()) }
     let from: u64 = match (back, kept) { (.Some(src), _) => src.at().1, (.None, .Some(c)) => c.rev, _ => 0 }
     s.owe_loss(from, reached, out)
     out
@@ -787,13 +795,21 @@ pub fn Session.sources(s: Session) -> Vec<Source> needs { std.sys.Fs } {
     all
 }
 
-/// Load the first source that can be and take its state on.
+/// Load the first source that can be and take its state on. Only a checkpoint that is not what sumi wrote is set aside
+/// for an older source. Why a host does not load a whole one cannot be known for certain, so that one stays.
 pub fn Session.bring_back(mut s: Session, sources: Vec<Source>) -> Result<Option<Source>, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
     if sources.len() == 0 { let _x: Option<std.json.Value> = s.load(.None)? }
     let failed: Option<SumiError> = .None
     let kept: u64 = 0
     for src in sources {
         if src.at().1 < kept { break }
+        if src is Source.Ckpt { c } {
+            if c.look() is Look.Damaged { what } {
+                failed = .Some(e_host("${c.path} is not what sumi wrote"))
+                if !s.put_aside(c, what) { kept = c.rev }
+                continue
+            }
+        }
         let path: Option<str> = s.doc_path.clone()
         match s.load(.Some(src.clone())) {
             .Ok(.Some(info)) => {
@@ -826,10 +842,25 @@ pub fn Session.bring_back(mut s: Session, sources: Vec<Source>) -> Result<Option
             },
         }
     }
+    // Its file was not loaded, so nothing has started the host yet.
+    if s.damaged is .Some(_) && s.has_backend && !s.bk.is_alive() { let _x: Option<std.json.Value> = s.load(.None)? }
     match failed { .Some(e) => .Err(e), .None => .Ok(.None) }
 }
 
-pub fn Session.where_things_stand(s: Session, back: Option<Source>, kept: Option<Checkpoint>, loss: Loss, snapshots: u64) -> str needs { std.sys.Fs } {
+/// Keep a damaged checkpoint as `unrestored-N`, out of the way of the next one. False when it had to stay where it is.
+priv fn Session.put_aside(mut s: Session, c: Checkpoint, what: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let to: str = s.layout.unrestored_path(s.name, c.path)
+    std.sys.Fs.rename(c.path, to) catch { std.sys.IoError { kind, .. } => {
+        s.log("${c.path}: cannot set it aside: ${io_kind_text(kind)}")
+        return false
+    } }
+    s.log("kept the damaged checkpoint as ${to}")
+    s.checkpoint = .None
+    s.damaged = .Some(("The checkpoint of round ${c.round} ${what}: ${to}.", to))
+    true
+}
+
+pub fn Session.where_things_stand(s: Session, back: Option<Source>, kept: Option<Checkpoint>, why: str, loss: Loss, snapshots: u64) -> str needs { std.sys.Fs } {
     let lost: u64 = loss.rounds
     let gone: str = if snapshots == 0 { "The undo history is gone." } else { "The undo history and ${snapshots} named snapshot(s) are gone." }
     let missing: str = if lost == 0 { "no finished round was lost" } else { "${lost} later round(s) are lost and need redoing" }
@@ -841,7 +872,7 @@ pub fn Session.where_things_stand(s: Session, back: Option<Source>, kept: Option
             "There was no checkpoint to go back to, so the document is back as it was created: ${rounds}. ${gone}"
         },
         .None => match kept {
-            .Some(c) => s.unrestored_hint(c, lost),
+            .Some(c) => s.unrestored_hint(c, lost, why),
             .None => match s.origin {
                 .Some(.File { f }) => "The session has no document now: reopen ${f.path} with session.open.",
                 _ => "The session has no document now and it was never saved (${rounds}): start over with session.new.",
@@ -875,7 +906,7 @@ pub fn Session.reload_released(mut s: Session, e: SumiError) -> SumiError needs 
             s.has_doc = false
             s.unrestored = true
             let out: SumiError = e.detail("restore_error", x.to_json())
-            match ckpt { .Some(c) => out.hint(s.unrestored_hint(c, 0)), .None => out }
+            match ckpt { .Some(c) => out.hint(s.unrestored_hint(c, 0, x.message)), .None => out }
         },
     }
 }
@@ -909,16 +940,22 @@ pub fn Session.load(mut s: Session, source: Option<Source>) -> Result<Option<std
     }
 }
 
-pub fn Session.unrestored_hint(s: Session, c: Checkpoint, lost: u64) -> str needs { std.sys.Fs } {
+pub fn Session.unrestored_hint(s: Session, c: Checkpoint, lost: u64, why: str) -> str needs { std.sys.Fs } {
     let l: str = if lost == 0 { "" } else { " ${lost} later round(s) are lost." }
-    "Loading the checkpoint failed too, so the session has no document for now, but its checkpoint, written after round ${c.round}, is kept: ${c.path}.${l} Any next command tries again; session.new, session.open and session.close move it to ${s.layout.unrestored_path(s.name, c.path)} first. With more memory or disk free, session.open can read it there."
+    let state: str = match c.look() {
+        .Whole => "As far as sumi can tell that file is intact",
+        .Damaged { .. } => "That file is damaged, and sumi could not move it out of the way",
+        .Unreadable => "sumi cannot read that file at the moment",
+    }
+    let said: str = if why == "" { "" } else { " (${why})" }
+    "Loading the checkpoint failed too${said}, so the session has no document for now, but its checkpoint, written after round ${c.round}, is kept: ${c.path}. ${state}.${l} Any next command tries again. To go on without it, run session.new, session.open or session.close: they move it to ${s.layout.unrestored_path(s.name, c.path)} first. With more memory or disk free, session.open can read it there."
 }
 
 /// Before each command: bring back a document that could not be loaded earlier, or keep its
 /// checkpoint out of the way of a new one.
 pub fn Session.settle_unrestored(mut s: Session, cmd: str) -> Result<(), SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
     if !s.unrestored { return .Ok(()) }
-    let .Some(c) = s.checkpoint else { return .Ok(()) }
+    let .Some(c) = s.checkpoint.clone() else { return .Ok(()) }
     if cmd == "session.new" || cmd == "session.open" || cmd == "session.close" {
         let to: str = s.layout.unrestored_path(s.name, c.path)
         std.sys.Fs.rename(c.path, to) catch { std.sys.IoError { kind, path } => return .Err(io_error(kind, path)) }
@@ -928,17 +965,42 @@ pub fn Session.settle_unrestored(mut s: Session, cmd: str) -> Result<(), SumiErr
         s.set_aside = .Some(to)
         return .Ok(())
     }
-    let src: Source = Source.Ckpt { c: c.clone() }
-    match s.bring_back([src.clone()]) {
-        .Ok(.Some(_)) => {
+    let sources: Vec<Source> = []
+    for src in s.sources() { if src.at().1 <= c.rev { sources.push(src.clone()) } }
+    let (undos, now): (Vec<(u64, u64)>, (u64, u64)) = (s.undos.clone(), (s.round, s.rev))
+    let r: Result<Option<Source>, SumiError> = s.bring_back(sources)
+    if std.mem.replace(mut s.damaged, .None) is .Some(a) {
+        let back: Option<Source> = match r { .Ok(b) => b, .Err(_) => .None }
+        let loss: Loss = match back { .Some(src) => loss_since(undos, now, (src.at().0, src.at().1)), .None => Loss { rounds: now.0 } }
+        let out: SumiError = e_host_crashed("${cmd} did not run: the document could not be restored from its checkpoint")
+            .detail("executed", jbool(false)).detail("recovered", jbool(back is .Some(_)))
+            .detail("recovered_round", match back { .Some(src) => ju(src.at().0), .None => jnull() })
+            .detail("lost_rounds", ju(loss.rounds)).detail("lost_snapshots", ju(0)).detail("unrestored", jstrs([a.1.clone()]))
+            .hint("${s.where_things_stand(back, .None, "", loss, 0)} ${a.0}")
+        match back {
+            .Some(src) => { s.recovery = .Some(recovery_info("crashed", src, loss.rounds)) },
+            .None => {
+                s.round = 0
+                s.dirty = false
+                s.doc_path = .None
+            },
+        }
+        s.unrestored = false
+        s.weigh()
+        s.notice = .Some(out.clone())
+        s.owe_loss(match back { .Some(src) => src.at().1, .None => 0 }, now.1, out)
+        return .Err(out)
+    }
+    match r {
+        .Ok(.Some(src)) => {
             s.recovery = .Some(recovery_info("crashed", src, 0))
             .Ok(())
         },
         r => {
             let why: str = match r { .Err(e) => e.message, _ => "it is empty" }
-            .Err(e_host_crashed("${cmd} did not run: the document could not be restored from its checkpoint: ${why}")
+            .Err(e_host_crashed("${cmd} did not run: the document could not be restored from its checkpoint")
                 .detail("recovered", jbool(false)).detail("recovered_round", jnull()).detail("checkpoint", jstr(c.path))
-                .hint(s.unrestored_hint(c, 0)))
+                .hint(s.unrestored_hint(c, 0, why)))
         },
     }
 }
@@ -956,13 +1018,17 @@ pub fn Session.write_checkpoint(mut s: Session) -> Result<(), SumiError> needs {
         remove_quiet(tmp)
         return .Err(e)
     }
-    // Announced first: whoever finds the file knows what it holds.
+    let (bytes, crc): (Option<u64>, Option<u32>) = (file_bytes(tmp), file_crc(tmp))
+    if PAUSE_SWITCH { pause_if_asked(s.session_dir, "checkpoint") }
+    // Announced first: whoever finds the file knows what it holds. The file it replaces is described as it is, whether or
+    // not the last manifest that told of it could be written.
     if s.written is .Some(m) {
-        let n: Manifest = Manifest { checkpoint: .Some(fin.clone()), next: .Some(NextCheckpoint { stamp: file_id(tmp), round: s.round, rev: s.rev, dirty: s.dirty, bytes: file_bytes(tmp) }), ..m.clone() }
+        let n: Manifest = Manifest { checkpoint: .Some(fin.clone()), next: .Some(NextCheckpoint { stamp: file_id(tmp), round: s.round, rev: s.rev, dirty: s.dirty, bytes, crc }), ..m.holding(s.checkpoint) }
         n.write_atomic(s.layout.manifest_path(s.name))?
         s.written = .Some(n)
         s.manifest_key = .None
     }
+    if PAUSE_SWITCH { pause_if_asked(s.session_dir, "announced") }
     std.sys.Fs.rename(tmp, fin) catch { std.sys.IoError { kind, path } => return .Err(io_error(kind, path)) }
     if is_file(meta_path(tmp)) {
         std.sys.Fs.rename(meta_path(tmp), meta_path(fin)) catch { std.sys.IoError { kind, path } => return .Err(io_error(kind, path)) }
@@ -973,8 +1039,7 @@ pub fn Session.write_checkpoint(mut s: Session) -> Result<(), SumiError> needs {
     s.ckpt_written_ns = now
     s.ckpt_bytes = s.weight.document_bytes
     s.unsaved_work_ns = 0
-    let bytes: Option<u64> = file_bytes(fin)
-    s.checkpoint = .Some(Checkpoint { path: fin, round: s.round, rev: s.rev, dirty: s.dirty, bytes })
+    s.checkpoint = .Some(Checkpoint { path: fin, round: s.round, rev: s.rev, dirty: s.dirty, bytes, crc })
     // Nothing older than a checkpoint is ever brought back.
     s.undos = []
     s.ckpt_pending = false
@@ -1003,21 +1068,18 @@ pub fn Session.remove_checkpoint_files(mut s: Session) needs { std.sys.Fs } {
 }
 
 pub fn Session.manifest(s: Session, state: str) -> Manifest needs { std.os.Libc, std.sys.Clock } {
-    Manifest {
+    let m: Manifest = Manifest {
         name: s.name.clone(), state: state.clone(), build: build_id(),
         pid: if state == "running" { .Some(current_pid()) } else { .None },
         backend: s.kind.clone(), doc_path: s.doc_path.clone(), unrestored: s.unrestored, dirty: s.dirty, round: s.round,
-        checkpoint: match s.checkpoint { .Some(c) => .Some(c.path.clone()), .None => .None },
-        checkpoint_round: match s.checkpoint { .Some(c) => .Some(c.round), .None => .None },
-        checkpoint_dirty: match s.checkpoint { .Some(c) => .Some(c.dirty), .None => .None },
-        checkpoint_rev: match s.checkpoint { .Some(c) => c.rev, .None => 0 }, undos: s.undos.clone(),
-        checkpoint_bytes: match s.checkpoint { .Some(c) => c.bytes, .None => .None },
+        undos: s.undos.clone(),
         saved: match s.origin { .Some(.File { f }) => .Some(f.clone()), _ => .None },
         created_as: match s.origin { .Some(.New { doc, rev }) => .Some((doc.clone(), rev)), _ => .None },
         document: s.has_doc || s.unrestored, rev: s.rev, named: s.kept_snapshots(), notice: s.notice.clone(),
         round_clients: s.round_clients.clone(), owed: s.owed.clone(), done: s.done_id.clone(),
         reproducible: s.reproducible, created_unix_ms: s.created_ms, last_used_unix_ms: now_ms(),
     }
+    m.holding(s.checkpoint)
 }
 
 pub fn Session.write_manifest(mut s: Session, state: str) -> Result<(), SumiError> needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
@@ -1157,8 +1219,8 @@ pub fn Session.init_from_manifest(mut s: Session) needs { std.os.Libc, std.sys.C
     sweep_scratch(s.layout.scratch_dir(s.name), m.last_used_unix_ms, now_ms())
     m.await_rescue()
     if s.adopt_rescue(m) is .Some(n) { m = n }
-    let ckpt: Option<Checkpoint> = m.checkpoint_now()
-    let cut: Option<Checkpoint> = m.cut_checkpoint()
+    // One that was cut short too: `bring_back` sets it aside.
+    let ckpt: Option<Checkpoint> = match m.checkpoint_now() { .Some(c) => .Some(c), .None => m.cut_checkpoint() }
     let aside: Vec<str> = s.keep_unknown_checkpoints(ckpt)
     let es: Vec<std.sys.DirEntry> = std.sys.Fs.list(s.session_dir) catch { std.sys.IoError { .. } => [] }
     for e in es {
@@ -1189,6 +1251,7 @@ pub fn Session.init_from_manifest(mut s: Session) needs { std.os.Libc, std.sys.C
         .Err(e) => .Err(e),
     }
     if back0 is .Err(e) { s.log("restoring the session failed: ${e.message}") }
+    let why: str = match back0 { .Err(e) => e.message.clone(), .Ok(_) => "" }
     let back: Option<Source> = match back0 { .Ok(b) => b, .Err(_) => .None }
     let parked: bool = m.state == "parked"
     let snapshots: u64 = if back is .Some(_) {
@@ -1216,8 +1279,9 @@ pub fn Session.init_from_manifest(mut s: Session) needs { std.os.Libc, std.sys.C
             }
         },
     }
-    if loss.any() || snapshots > 0 || back is .None {
-        let state: str = s.where_things_stand(back, kept, loss, snapshots)
+    let damaged: Option<(str, str)> = std.mem.replace(mut s.damaged, .None)
+    if loss.any() || snapshots > 0 || back is .None || damaged is .Some(_) {
+        let state: str = s.where_things_stand(back, kept, why, loss, snapshots)
         let before: Option<SumiError> = std.mem.replace(mut s.notice, .None)
         let earlier_lost: u64 = match before { .Some(b) => jget_u64(b.details, "lost_rounds") ?? 0, .None => 0 }
         let all_lost: u64 = lost + earlier_lost
@@ -1227,12 +1291,12 @@ pub fn Session.init_from_manifest(mut s: Session) needs { std.os.Libc, std.sys.C
             .detail("lost_rounds", ju(all_lost)).detail("lost_snapshots", ju(snapshots))
         if kept is .Some(c) { n = n.detail("checkpoint", jstr(c.path)) }
         let earlier: str = match before { .Some(b) => " Before that: ${b.message}", .None => "" }
-        let damaged: str = match cut {
-            .Some(c) => " The checkpoint of round ${c.round} is shorter than it was written, as after a power cut, and was not used. What there is of it is kept: ${std.text.join(aside, ", ")}.",
-            .None => "",
+        let about: str = match damaged { .Some(a) => " ${a.0}", .None => "" }
+        if damaged is .Some(a) {
+            aside.push(a.1.clone())
+            n = n.detail("unrestored", jstrs(aside))
         }
-        if cut is .Some(_) { n = n.detail("unrestored", jstrs(aside)) }
-        n = n.hint("${state}${damaged}${earlier}")
+        n = n.hint("${state}${about}${earlier}")
         let from: u64 = match (back, kept) { (.Some(src), _) => sat_sub(src.at().1, earlier_lost), (.None, .Some(c)) => sat_sub(c.rev, earlier_lost), _ => 0 }
         s.owe_loss(from, m.rev, n)
         s.notice = .Some(n)
@@ -1260,7 +1324,7 @@ priv fn Session.adopt_rescue(mut s: Session, m: Manifest) -> Option<Manifest> ne
     let fin: str = s.layout.checkpoint_path(s.name, "gimp")
     let meta = std.json.object()
     meta.push("doc_path", jopt_str(m.doc_path))
-    let n: Manifest = Manifest { checkpoint: .Some(fin.clone()), next: .Some(NextCheckpoint { stamp: file_id(from), round: m.round, rev: m.rev, dirty: m.dirty, bytes: file_bytes(from) }), ..m.clone() }
+    let n: Manifest = Manifest { checkpoint: .Some(fin.clone()), next: .Some(NextCheckpoint { stamp: file_id(from), round: m.round, rev: m.rev, dirty: m.dirty, bytes: file_bytes(from), crc: file_crc(from) }), ..m.holding(m.checkpoint_file()) }
     let done: Result<(), std.sys.IoError> = try {
         write_quick(meta_path(from), std.bytes.of_str(meta.finish().encode()))?
         if n.write_atomic(s.layout.manifest_path(s.name)) is .Err(e) { s.log("writing manifest: ${e.message}") }

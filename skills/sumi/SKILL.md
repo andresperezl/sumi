@@ -205,7 +205,8 @@ or timed-out call is cancelled, also while it waits its turn: its round does not
 committed or was loading a document. During a round `session.ping` answers at once, with
 `busy: {cmd, ms}`; other commands wait for the round and see its result. A session parks after 10 idle minutes and wakes on the next
 command with its document and named snapshots intact (undo is gone; `session.info` shows `recovery`). After a host
-crash the daemon restores the last checkpoint and returns `HOST_CRASHED`; its `fix:` says which rounds to redo. A fault inside sumi (`INTERNAL_ERROR`,
+crash the daemon restores the last checkpoint and returns `HOST_CRASHED`; its `fix:` says which rounds to redo. If the checkpoint is
+damaged, you are back at the saved or blank document and `details.unrestored` names the kept file. A fault inside sumi (`INTERNAL_ERROR`,
 `details.reason` `fault`) costs the round, the undo history and the named snapshots; earlier rounds stay, or `details.lost_rounds` counts them. If something
 died between two commands, the next one does not run but says so first (`details.executed: false`, `lost_rounds`),
 even when it is `session.new`, `session.open` or `session.close`: send it again to go ahead. Agents sharing a session

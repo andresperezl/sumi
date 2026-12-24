@@ -268,8 +268,7 @@ fn checkpoint_in(dir: str) -> str needs { std.sys.Fs } {
     ""
 }
 
-/// A checkpoint nobody has looked at is not thrown away by the first command that discards: one that does not load, and one
-/// that is shorter than it was written.
+/// A damaged checkpoint nobody has looked at is not thrown away by the first command that discards.
 @tag("e2e")
 test "a_discarding_first_command_after_a_death_keeps_the_checkpoint" { provide { std.sys.Host } {
     let cases: Vec<(str, str, str)> = [
@@ -307,15 +306,12 @@ test "a_discarding_first_command_after_a_death_keeps_the_checkpoint" { provide {
         let first: Out = env.cmd("d", cmd, params)?
         check(first.err_code()? == "HOST_CRASHED", "${case}: ${first.stdout}")
         let hint: str = str_at(first.err()?, "fix_hint")
-        // The next daemon does not try one that is too short.
-        let aside: bool = short && who == "daemon"
-        let named: str = if aside { "" } else { ckpt }
-        if aside { for n in list_names(dir) { if n.starts_with("unrestored-") && hint.contains("${dir}/${n}") { named = "${dir}/${n}" } } }
+        let named: str = ""
+        for n in list_names(dir) { if n.starts_with("unrestored-") && hint.contains("${dir}/${n}") { named = "${dir}/${n}" } }
         check(named != "" && hint.contains(named) && read_file(named) == damaged, "${case}: the file is there and named: ${hint}")
         let again: Out = env.cmd("d", cmd, params)?
         check(again.ok(), "${case}: ${again.stdout}")
-        let kept: str = if aside { named } else { str_at(again.json, "unrestored") }
-        check(kept != "" && read_file(kept) == damaged, "${case}: the file is kept: ${again.stdout}")
+        check(read_file(named) == damaged, "${case}: the file is kept: ${again.stdout}")
         let _c: Out = env.cmd("d", "session.close", "{}")?
     } }
 } }

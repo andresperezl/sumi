@@ -458,7 +458,7 @@ stops an agent from installing by habit, not one determined to.
   lower than `rev`, or named snapshots are gone, that becomes the `notice`: kept in the manifest, returned once by the next command
   instead of running it (`session.info` shows it as `notice` and leaves it), and cleared only when a reply carrying its text was
   written to a client; a stop that turns that reply into `CANCELLED` leaves it for the next command (`run_job`). A loss found while a call is carried out is that call's answer. An error that reached nobody
-  is thus given again. A checkpoint that does not load is never traded for something older.
+  is thus given again. A checkpoint is traded for something older only when it is damaged (below), and the loss is then told.
 - The manifest announces a checkpoint (inode, time, `rev`) before the rename that puts it in place, so it is known whichever
   side of it the daemon dies on. A new daemon keeps everything its predecessor recorded until the document is loaded,
   and sets aside checkpoints no record mentions. Files are deleted only after the manifest stopped referring to them.
@@ -472,9 +472,14 @@ stops an agent from installing by habit, not one determined to.
   wait while GIMP holds the lock on `rescue-PID.lock`: at most 5 s for it to begin and 60 s to finish. The daemon then puts
   the file in the checkpoint's place. A GIMP that is gone holds no lock and costs no wait; the checkpoint and its count remain.
 - What a power cut leaves empty or cut short is said once and never passes for whole: an unreadable manifest leaves the session without a
-  document, and a checkpoint shorter than the manifest says (`checkpoint_bytes`; GIMP would load its whole layers and not mention the others) is
-  not loaded, so the session goes back to the saved or blank document. The file is kept as `unrestored-N`. A checkpoint of the right length
-  that does not load is tried again before each command until `session.open`, `new` or `close`, as it may only lack memory.
+  document, and a damaged checkpoint is not loaded.
+- **Damaged or only unlucky.** The manifest holds the length and CRC-32 of the finished checkpoint (`checkpoint_bytes`, `checkpoint_crc`),
+  announced together before the rename, beside those of the file it replaces. Both are compared before a host sees the file: GIMP would load the layers that are whole and not
+  mention the others, or fill memory on a damaged size. One that differs is kept as `unrestored-N`, the session goes back to the saved or
+  blank document, and the next command says so once with the rounds lost. One that is as written, or that cannot be read, is never set aside by sumi,
+  whatever a host does with it: a refusal, a crash or a kill can each come from a lack of memory or disk, and only the words of a message, in any
+  language, would tell. Each command tries it again and says what the host answered, until `session.open`, `new` or `close` moves it away and
+  names it. A manifest without a checksum (0.6.0's) goes by the length alone.
 - **Faults.** Whoever waited for a daemon that died reads the runtime's last line from its log (`fault.blood`), waits for GIMP's file, puts the
   round's files back and answers `INTERNAL_ERROR` with `reason: fault`, not retryable. Named snapshots a daemon had not yet written
   are gone; when that is all that is lost, this answer is the notice. `scripts/trap-build.sh` builds a sumi that faults on
@@ -482,7 +487,7 @@ stops an agent from installing by habit, not one determined to.
 - Host crash (HOST_CRASHED from any backend call): the daemon calls `recover(checkpoint)`,
   clears snapshots and the ring, returns the original error with `details.recovered: bool`,
   `details.recovered_round` and `details.lost_rounds`, and session.info carries `recovery`. Inkscape's document and history are in
-  the daemon, so its crash loses nothing. A checkpoint that fails to load three times stays (`unrestored`): each
+  the daemon, so its crash loses nothing. A whole checkpoint that does not load stays (`unrestored`): each
   following command tries again, and `session.new`/`open`/`close` move it to `unrestored-N.*` in the session directory, which
   nothing deletes, and name it in their reply (`unrestored`). Before those three run, the host is asked for the
   document (a killed process counts as running until its last thread has ended), and one that died unseen is

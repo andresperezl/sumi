@@ -17,3 +17,26 @@ test "a_loss_counts_missing_rounds_and_undone_ones_apart" {
         assert "${c.5}: ${l.rounds} ${l.undone}" == "${c.5}: ${c.3} ${c.4}"
     }
 }
+
+test "a_checkpoint_is_known_by_its_length_and_its_checksum" { provide { std.sys.Host } {
+    let p: str = "${std.sys.Env.var_non_empty("TMPDIR") ?? "/tmp"}/sumi-look-${std.sys.Clock.now()}"
+    let data: Vec<u8> = []
+    for i in 0..3000000u64 { data.push((i % 251).to_u8()) }
+    std.sys.Fs.write(p, data) catch { _ => std.r#test.fail_msg("write") }
+    let was: Checkpoint = Checkpoint { path: p.clone(), round: 1, rev: 2, dirty: true, bytes: file_bytes(p), crc: file_crc(p) }
+    assert was.crc == .Some(std.hash.crc32(data.view_of()))
+    let m: Manifest = Manifest.from_json(Manifest { name: "s", checkpoint: .Some(p.clone()), checkpoint_bytes: was.bytes, checkpoint_crc: was.crc, next: .Some(NextCheckpoint { stamp: .None, round: 1, rev: 2, dirty: true, bytes: was.bytes, crc: was.crc }) }.to_json())
+    assert m.checkpoint_crc == was.crc
+    assert match m.next { .Some(n) => n.crc == was.crc, .None => false }
+    assert was.look() is Look.Whole
+    data[2000000] = 252
+    std.sys.Fs.write(p, data) catch { _ => std.r#test.fail_msg("write") }
+    assert was.look() is Look.Damaged { .. }
+    // 0.6.0 recorded no checksum, and such a file is never called damaged for it.
+    assert Checkpoint { crc: .None, ..was.clone() }.look() is Look.Whole
+    let _x: u8 = data.pop()?
+    std.sys.Fs.write(p, data) catch { _ => std.r#test.fail_msg("write") }
+    assert was.look() is Look.Damaged { .. }
+    remove_quiet(p)
+    assert was.look() is Look.Unreadable
+} }

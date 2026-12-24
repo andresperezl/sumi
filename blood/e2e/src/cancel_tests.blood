@@ -452,3 +452,75 @@ test "a_cancelled_command_puts_its_files_back" { provide { std.sys.Host, std.os.
     check(!p.0 && bool_at(p.1, "ok") && !read_file(posted).starts_with("mine"), "post.export: ${got(p.1)}")
     next_runs(env, s, "after them")?
 } }
+
+/// A cancel meets the call that finds the checkpoint damaged, before it looks and after it has set the file aside: after
+/// GIMP died, and when a file that did not load at first is tried again. The loss and the kept file are told in full, once.
+@tag("e2e", "trap")
+test "a_cancel_does_not_swallow_that_a_checkpoint_was_damaged" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = with_dying_gimp(Env.new()?)?
+    defer env.cleanup()
+    for found in ["crash", "again"] { for place in ["start", "end"] {
+        let s: str = "${found}-${place}"
+        new_session(env, s, "gimp")?
+        let _v = env.ok(s, "session.save", "{\"path\": ${q(env.path("${s}.xcf"))}}")?
+        for n in ["é-one", "é-two"] { let _l = env.script_ok(s, "${layer("gimp", n)} return 1", "")? }
+        wait_checkpointed(env, s)
+        kill_session(env, s, found == "again")?
+        if found == "again" {
+            write_file(env.path("dies"), "SIGKILL SIGKILL SIGKILL")?
+            let o: Out = env.cmd(s, "doc.inspect", "{}")?
+            check(!o.ok() && exists(checkpoint_of(env, s, "gimp")), "${s}: kept at first: ${first_chars(o.stdout, 900)}")
+        }
+        let held: Vec<u8> = damage(checkpoint_of(env, s, "gimp"), "middle")?
+        let r: (bool, std.json.Value) = cancel_there(env, s, place, "script.run", round_params("${layer("gimp", "é-three")} return 1", env.work))?
+        let said: str = str_at(r.1, "error/message")
+        check(r.0 && said.contains("2 later round(s) are lost") && said.contains("The next command") && !said.contains("as it was before it"), "${s}: ${first_chars(r.1.encode(), 1200)}")
+        let next: Out = env.cmd(s, "doc.inspect", "{}")?
+        let e = next.err()?
+        let kept: Vec<std.json.Value> = items_at(e, "details/unrestored")
+        let file: str = if kept.len() == 1 { kept[0].as_str() ?? "" } else { "" }
+        check(file != "" && read_bytes(file) == held && str_at(e, "fix_hint").contains(file) && str_at(e, "fix_hint").contains("2 later round(s) are lost"), "${s}: the next command tells it with the kept file: ${first_chars(next.stdout, 1200)}")
+        for k in ["lost_rounds", "lost_snapshots", "recovered_round", "unrestored"] {
+            check(has(e, "details/${k}") && at_path(e, "details/${k}").encode() == at_path(r.1, "error/details/${k}").encode(), "${s}: both answers agree on ${k}: ${first_chars(r.1.encode(), 900)} ${first_chars(next.stdout, 900)}")
+        }
+        let last: Out = env.cmd(s, "doc.inspect", "{}")?
+        check(last.ok() && last.stdout.contains("kept") && !last.stdout.contains("é-"), "${s}: once, and the saved document is there: ${first_chars(last.stdout, 700)}")
+        next_runs(env, s, s)?
+        let _c = env.ok(s, "session.close", "{}")?
+    } }
+} }
+
+fn wide(v: str, root: str) -> str { round_params("doc.getElementById('é').setAttribute('width', '${v}'); return 1", root) }
+
+/// The manifest that tells of a checkpoint in its place cannot be written, the next one announces another, and the daemon
+/// dies before that one is in place: the file is the one before it, and whole.
+@tag("e2e", "trap")
+test "a_checkpoint_the_manifest_could_not_tell_of_is_not_called_damaged" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let s: str = "untold"
+    let _n = env.ok(s, "session.new", ink100())?
+    let _r = env.script_ok(s, "svg.el('rect', {id: 'é', width: 4, height: 5}); return 1", "")?
+    // A directory where the manifest is written before it is renamed makes every write fail.
+    let block: str = "${env.rt_path()}/sessions/${s}/manifest.json.tmp"
+    let h: Hub = Hub.new()
+    let a: u64 = h.open(env, s)?
+    arm(env, s, "announced")?
+    let five: (str, u64) = h.send(a, "script.run", wide("5", env.work))?
+    wait_paused(env, s, "announced")
+    mkdirs(block)?
+    go_on(env, s, "announced")?
+    check(bool_at(h.answer(a, five.0, 60000).v, "ok"), "the round lands, though its manifest does not")
+    for place in ["checkpoint", "announced"] { arm(env, s, place)? }
+    let _six: (str, u64) = h.send(a, "script.run", wide("6", env.work))?
+    wait_paused(env, s, "checkpoint")
+    let _d = sh("rmdir '${block}'")?
+    go_on(env, s, "checkpoint")?
+    wait_paused(env, s, "announced")
+    kill9_wait(pid_of_daemon(env, s))?
+    h.close_all()
+    let o: Out = env.script(s, "return doc.getElementById('é').getAttribute('width')", "")?
+    if !o.ok() { o = env.script(s, "return doc.getElementById('é').getAttribute('width')", "")? }
+    check(str_at(o.json, "result") == "5", "the round that answered is there: ${first_chars(o.stdout, 900)}")
+    check(session_files(env, s, "unrestored").len() == 0, "nothing was set aside")
+} }

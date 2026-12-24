@@ -11,6 +11,11 @@
 
 ### Fixed
 
+- **A damaged recovery file no longer blocks the session.** Every command used to fail until `session.open`, `new` or `close`. Now
+  the next command says once what happened, how many rounds are lost and where the file is kept, the document goes back to
+  the saved or blank one, and work goes on. An intact file that GIMP or Inkscape cannot load, for example for lack of memory, is still kept
+  and tried again, and the error now says so, with what the program answered and how to go on without it.
+- **Damage in the middle of a recovery file is noticed.** GIMP loaded such a file with layers missing and nothing was said.
 - **`structuredClone` copies arrays with large gaps.** An array written far past its end (`a[70000] = 1`) or made with
   `new Array(n)` for more than 65,536 elements came out empty, without an error; the copy now has its length, gaps and values.
   Named properties of an array, such as `index` and `groups` of a `match` result, are copied too.
