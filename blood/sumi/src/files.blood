@@ -39,6 +39,42 @@ pub fn Output.finish(o: Output) -> Result<(), SumiError> needs { std.sys.Fs, CSy
     .Ok(())
 }
 
+/// Forces a file or directory to disk. Where the file system has no such thing for it, there is nothing to wait for.
+priv fn force(path: str, dir: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd: std.os.Fd = std.sys.Fs.open(path, std.sys.OpenHow.Read) catch { std.sys.IoError { kind, path: p } => {
+        // One may write in a directory that one may not read.
+        if dir && kind is std.sys.IoKind.Denied { return }
+        fail std.sys.io(kind, p)
+    } }
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.sync(fd, std.os.SyncMode.Stable) catch { std.sys.IoError { kind, path: p } => {
+        let unsupported: bool = match kind {
+            .Invalid => true,
+            .Other(code) => code == std.os.ENOTSUP || code == std.os.ENOSYS,
+            _ => false,
+        }
+        if !unsupported { fail std.sys.io(kind, p) }
+    } }
+}
+
+/// `finish` for `session.save`: once this is `.Ok`, a power cut does not cost the file.
+pub fn Output.finish_synced(o: Output) -> Result<(), SumiError> needs { std.sys.Fs, CSys, std.os.Libc, std.sys.ProcSys } {
+    if o.part == o.target { return .Ok(()) }
+    // GIMP wrote it through another descriptor; syncing any one writes the whole file out.
+    let synced: Result<(), std.sys.IoError> = try { force(o.part, false)? }
+    if synced is .Err(e) {
+        remove_quiet(o.part)
+        return .Err(e_io("${o.target} was not saved, its data could not be forced to disk: ${io_kind_text(e.kind)}")
+            .hint("Nothing was replaced. Save to another disk with session.save {path}."))
+    }
+    o.finish()?
+    force(parent_dir(o.target), true) catch { std.sys.IoError { kind, .. } => {
+        return .Err(e_io("${o.target} was written but may not survive a power cut, its directory could not be forced to disk: ${io_kind_text(kind)}")
+            .hint("The session does not count as saved. Save again with overwrite: true, or to another disk."))
+    } }
+    .Ok(())
+}
+
 pub fn Output.abandon(o: Output) needs { std.sys.Fs } {
     if o.part != o.target { remove_quiet(o.part) }
 }

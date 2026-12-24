@@ -17,6 +17,15 @@ pub fn Backend.pid(b: Backend) -> Option<u64> { if b.ink_kind { b.ink.pid } else
 pub fn Backend.version(b: Backend) -> Option<str> { if b.ink_kind { b.ink.version.clone() } else { b.gimp.version.clone() } }
 pub fn Backend.doc_path(b: Backend) -> Option<str> { if b.ink_kind { b.ink.doc_path.clone() } else { b.gimp.doc_path.clone() } }
 pub fn Backend.set_doc_path(mut b: Backend, p: Option<str>) { if b.ink_kind { b.ink.doc_path = p.clone() } else { b.gimp.doc_path = p.clone() } }
+/// A save failed: the document is as it was before.
+pub fn Backend.not_saved(mut b: Backend, was: Option<str>, text: str) {
+    b.set_doc_path(was)
+    if b.ink_kind && b.ink.text != text {
+        b.ink.text = text.clone()
+        b.ink.gen += 1
+    }
+}
+
 pub fn Backend.set_reproducible(mut b: Backend, on: bool) { b.gimp.reproducible = on; b.ink.reproducible = on }
 
 pub fn Backend.start(mut b: Backend, p: MemoryPolicy, mut g: GuardState) -> Result<(), SumiError> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Unix, std.sys.Net, std.os.Libc, CSys, Tick } {

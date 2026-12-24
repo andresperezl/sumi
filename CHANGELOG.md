@@ -20,6 +20,8 @@
   call runs in a process of its own, so a fault there costs that call only.
 - An undone round no longer comes back after a crash, and is not counted as lost. Rounds are faster: sumi's records are forced to disk once
   the session is quiet, and every 10 s while it is not, instead of in every round.
+- `session.save` returns only once the file is on disk, so a power cut right after it no longer costs the file. If that
+  fails, the call fails and the session stays unsaved.
 - A GIMP checkpoint that a power cut left cut short no longer comes back with layers missing and nothing said.
 
 ## 0.5.0

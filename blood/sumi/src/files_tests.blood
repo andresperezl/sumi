@@ -1,0 +1,89 @@
+namespace sumi
+
+priv const OLD: str = "the user's file"
+priv const NEW: str = "the new document"
+priv const EDQUOT: i32 = 122
+
+/// Puts a new file in the place of an old one while the disk fails its `eio_at`th write or sync (0: none).
+priv fn save_failing(eio_at: u64) -> Result<(), SumiError> needs { std.sim.Disk, std.sys.Fs, CSys, std.os.Libc, std.sys.ProcSys } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/work")?
+    std.sys.Fs.write("/work/é.xcf", std.bytes.of_str(OLD))?
+    write_plain("/work/part", std.bytes.of_str(NEW))?
+    std.sim.Disk.faults(std.sim.SimFsFaults { eio_at, space: 0 })
+    let r: Result<(), SumiError> = Output { target: "/work/é.xcf", part: "/work/part" }.finish_synced()
+    std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 0 })
+    r
+}
+
+test "a save that a failing disk does not take is an error that says what is there" {
+    let kept: u64 = 0
+    let unsure: u64 = 0
+    // The disk also counts what came before the save.
+    for n in 1u64..=12 {
+        provide { std.sim.SimDisk, std.sys.SimFs, CSys, std.os.Libc, std.sys.ProcSys } {
+            if save_failing(n)? is .Err(e) {
+                assert e.code == "IO_ERROR" && !exists("/work/part")
+                if e.message.contains("was not saved") {
+                    kept += 1
+                    assert read_text("/work/é.xcf") == .Some(OLD)
+                } else {
+                    unsure += 1
+                    assert e.message.contains("was written but may not survive a power cut")
+                    assert read_text("/work/é.xcf") == .Some(NEW)
+                }
+            }
+        }
+    }
+    assert kept == 1 && unsure == 1
+}
+
+/// A disk whose syncs, or whose opening of a directory, answer `code`.
+priv layer std.sim.Disk.Refusing(code: i32, opening: bool): std.sim.Disk needs { std.sim.Disk } {
+    fn run(op: std.sim.SimOp) -> std.sim.SimOut fails { std.sys.IoError } {
+        let refused: bool = match op {
+            .Sync { .. } => !opening,
+            .Open { path, .. } => opening && path == "/work",
+            _ => false,
+        }
+        if refused { fail std.sys.io_of(code, "") }
+        std.sim.Disk.run(op)?
+    }
+    fn crash(seed: u64) { std.sim.Disk.crash(seed) }
+    fn crash_from(mut t: std.Tape) { std.sim.Disk.crash_from(mut t) }
+    fn faults(f: std.sim.SimFsFaults) { std.sim.Disk.faults(f) }
+    fn faults_from(mut t: std.Tape, max_eio_op: u64, max_space: u64) { std.sim.Disk.faults_from(mut t, max_eio_op, max_space) }
+}
+
+test "a save is done where the file system cannot sync, and only there" {
+    let cases: Vec<(i32, bool, bool)> = [
+        (std.os.EINVAL, false, true), (std.os.ENOTSUP, false, true), (std.os.ENOSYS, false, true),
+        (std.os.EACCES, true, true), (std.os.EPERM, true, true),
+        (std.os.EIO, false, false), (std.os.ENOSPC, false, false), (EDQUOT, false, false), (std.os.EACCES, false, false),
+        (std.os.EIO, true, false),
+    ]
+    for c in cases {
+        provide { std.sim.SimDisk(), std.sim.Disk.Refusing(c.0, c.1), std.sys.SimFs, CSys, std.os.Libc, std.sys.ProcSys } {
+            assert save_failing(0)?.is_ok() == c.2
+            // An error of the directory comes after the file is in place.
+            assert read_text("/work/é.xcf") == .Some(if c.2 || c.1 { NEW } else { OLD })
+        }
+    }
+}
+
+/// This kernel answers EINVAL for both.
+test "forcing what cannot be synced to disk is no error" {
+    provide { std.sys.Host } {
+        force("/proc", true)?
+        force("/proc/self/comm", false)?
+    }
+}
+
+test "a finished save outlives a power cut" {
+    for seed in 0u64..32 {
+        provide { std.sim.SimDisk, std.sys.SimFs, CSys, std.os.Libc, std.sys.ProcSys } {
+            assert save_failing(0)? is .Ok(_)
+            std.sim.Disk.crash(seed)
+            assert read_text("/work/é.xcf") == .Some(NEW)
+        }
+    }
+}

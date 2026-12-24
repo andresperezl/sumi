@@ -645,17 +645,19 @@ priv fn Session.save_document(mut s: Session, path: Option<str>, p: std.json.Val
     let out: Output = s.files.output(target)?
     let part: str = out.part.clone()
     let was: Option<str> = s.doc_path.clone()
+    // Inkscape's save points relative references at the new directory.
+    let text: str = if s.bk.ink_kind { s.bk.ink.text.clone() } else { "" }
     let saved: Result<u64, SumiError> = s.bk.save(mut s.guard, part)
     let bytes: u64 = match saved {
         .Ok(b) => b,
         .Err(e) => {
             out.abandon()
-            s.bk.set_doc_path(was)
+            s.bk.not_saved(was, text)
             return .Err(disk_explain(name_target(e, part, target), [target.clone()]))
         },
     }
-    if out.finish() is .Err(e) {
-        s.bk.set_doc_path(was)
+    if out.finish_synced() is .Err(e) {
+        s.bk.not_saved(was, text)
         return .Err(e)
     }
     s.bk.set_doc_path(.Some(target.clone()))
