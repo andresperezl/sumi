@@ -200,6 +200,10 @@ difference from 0.4.1 is listed in `blood/sumi/DIFFERENCES.md` and `blood/svgdom
 `blood/conform/` compares the two builds' answers. Try things by hand with a temporary `SUMI_RUNTIME_DIR`, and end with
 `sumi session.stop_all`. [DESIGN.md](DESIGN.md) is the design.
 
+Commit messages follow [Conventional Commits](https://www.conventionalcommits.org): `fix(inkscape): open without a locale
+set`. Common scopes are `gimp`, `inkscape`, `script`, `mcp`, `cli`, `daemon`, `installer`, `panel` and `engine`. Mark a change
+that agents or users must adapt to with `!` and a `BREAKING CHANGE:` footer.
+
 ## Credits
 
 sumi is modelled on [Baku](https://github.com/anomalyco/Baku), which does this for Blender.
