@@ -1,0 +1,1 @@
+{"name": "script/rooting/TypedArray.findLastIndex.callback", "from": "rooting entry: callback, blood/vendor/psychoscript/src/builtin/typed.blood:4839", "result": {"exit": "0", "out": {"result": [2, "heap12"]}}}

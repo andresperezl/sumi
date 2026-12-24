@@ -1,0 +1,1 @@
+{"name": "script/rooting/Iterator.helper.return", "from": "rooting entry: generator, blood/vendor/psychoscript/src/vm/iter.blood:251", "result": {"exit": "0", "out": {"result": [["0heap12!", "1heap12!"], 1, "heap12"]}}}

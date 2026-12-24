@@ -1,0 +1,1 @@
+{"name": "script/rooting/syntax.destructure.array.generator", "from": "rooting entry: generator, blood/vendor/psychoscript/src/vm/iter.blood:581", "result": {"exit": "0", "out": {"result": ["v0heap12", "v2heap12", ["v3heap12"], "heap12"]}}}

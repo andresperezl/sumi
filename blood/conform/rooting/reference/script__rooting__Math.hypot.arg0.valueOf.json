@@ -1,0 +1,1 @@
+{"name": "script/rooting/Math.hypot.arg0.valueOf", "from": "rooting entry: coerce:valueOf, blood/vendor/psychoscript/src/builtin/core.blood:402", "result": {"exit": "0", "out": {"result": [12.806248474865697, "heap12"]}}}

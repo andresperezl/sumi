@@ -1,0 +1,1 @@
+{"name": "script/rooting/Promise.any.generator", "from": "rooting entry: generator, blood/vendor/psychoscript/src/vm/promise.blood:78", "result": {"exit": "0", "out": {"result": {"settled": ["v0heap12", "heap12"]}}}}

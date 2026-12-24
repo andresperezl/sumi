@@ -1,0 +1,1 @@
+{"name": "script/rooting/Iterator.from.iterable", "from": "rooting entry: iterator, blood/vendor/psychoscript/src/vm/iter.blood:246", "result": {"exit": "0", "out": {"result": [["v0heap12", "v1heap12", "v2heap12"], "heap12"]}}}

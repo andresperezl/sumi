@@ -1,0 +1,1 @@
+{"name": "script/rooting/syntax.template.toPrimitive", "from": "rooting entry: coerce:toPrimitive, blood/vendor/psychoscript/src/vm/ops.blood:913", "result": {"exit": "0", "out": {"result": ["aheap12bbheap12c", "heap12"]}}}

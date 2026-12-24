@@ -1,0 +1,1 @@
+{"name": "script/rooting/String.replaceAll.fn.regex", "from": "rooting entry: callback, blood/vendor/psychoscript/src/builtin/string.blood:2047", "result": {"exit": "0", "out": {"result": ["h<e1><a2>p12h<e7><a8>p12", "heap12"]}}}

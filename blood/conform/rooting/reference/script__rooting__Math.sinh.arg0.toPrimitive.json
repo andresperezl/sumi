@@ -1,0 +1,1 @@
+{"name": "script/rooting/Math.sinh.arg0.toPrimitive", "from": "rooting entry: coerce:toPrimitive, blood/vendor/psychoscript/src/builtin/core.blood:415", "result": {"exit": "0", "out": {"result": [3.626860407847019, "heap12"]}}}

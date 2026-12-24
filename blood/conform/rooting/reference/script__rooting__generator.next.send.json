@@ -1,0 +1,1 @@
+{"name": "script/rooting/generator.next.send", "from": "rooting entry: generator, blood/vendor/psychoscript/src/vm/iter.blood:254", "result": {"exit": "0", "out": {"result": [{"value": "aheap12bheap12cheap12", "done": true}, "heap12"]}}}

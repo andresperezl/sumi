@@ -411,7 +411,11 @@ order sent, and answers are matched by id. `notifications/cancelled` sends `sess
   `session.close`, idle timeout, or SIGTERM (treated like park).
 - Stopping a round: `session.cancel`, `session.close`, `session.stop_all` and SIGTERM set the stop flag (`Tick.stop` in
   `blood/sumi/src/host.blood`), as the memory guard does. Script code, DOM work, potrace and the helper programs (`fc-list`,
-  `fc-match`, `--version` checks, in `helper.blood`) look at it and end the round as `CANCELLED`, rolled back. A host step that
+  `fc-match`, `--version` checks, in `helper.blood`), and a round's picture encodes and writes (every 4 MiB) look at it and end
+  the round as `CANCELLED`, rolled back. A round commits by taking the same flag (`Tick.commit`): a stop that comes later
+  does not reach it, and `session.cancel` answers `cancelled: false`, so a cancel it acknowledged always ends `CANCELLED`.
+  `session.new` and `session.open` commit before the host begins loading, so `session.cancel` cannot stop them once it has
+  (`cancelled: false`, reason `loading`); a close or SIGTERM still stops the host, and the load answers `CANCELLED`. A host step that
   has not ended 300 ms after a cancel has its host processes stopped, and the session recovers as after a crash. A round still
   running 5 s after any stop ends the daemon (`HOST_CRASHED`, `details.reason` `daemon`); the next command brings the
   document back from its checkpoint.

@@ -1,0 +1,1 @@
+{"name": "script/rooting/Number.toPrecision.arg0.valueOf", "from": "rooting entry: coerce:valueOf, blood/vendor/psychoscript/src/builtin/core.blood:364", "result": {"exit": "0", "out": {"result": ["18", "heap12"]}}}

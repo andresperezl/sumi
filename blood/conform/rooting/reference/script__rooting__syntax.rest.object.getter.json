@@ -1,0 +1,1 @@
+{"name": "script/rooting/syntax.rest.object.getter", "from": "rooting entry: getter, blood/vendor/psychoscript/src/vm/ops.blood:3286", "result": {"exit": "0", "out": {"result": ["xheap12", {"b": "yheap12", "c": "z"}, "heap12"]}}}

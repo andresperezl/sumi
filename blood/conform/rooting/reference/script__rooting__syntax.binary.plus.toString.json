@@ -1,0 +1,1 @@
+{"name": "script/rooting/syntax.binary.plus.toString", "from": "rooting entry: coerce:toString, blood/vendor/psychoscript/src/vm/ops.blood:913", "result": {"exit": "0", "out": {"result": ["heap12bheap12", "bheap12heap12", "heap12"]}}}

@@ -1,0 +1,1 @@
+{"name": "script/rooting/URL.search.setter.toString", "from": "rooting entry: coerce:toString, blood/vendor/psychoscript/src/builtin/web.blood:2552", "result": {"exit": "0", "out": {"result": ["https://x.test/?q=heap12", "heap12"]}}}

@@ -1,7 +1,9 @@
 # sumi 0.5.0 (Blood): differences from sumi 0.4.1
 
 Each difference was chosen. The corpus still compares it: a rule is a directive in `blood/conform/ignore/`, changed
-content a record in `blood/conform/expected/`; each names its section here.
+content a record in `blood/conform/expected/`; each names its section here. The `script/rooting/` cases are compared
+with Node's answers instead (`blood/conform/rooting/reference/`), and sumi's answers where they differ are in
+`blood/conform/rooting/expected/`.
 
 ## CLI and MCP
 
@@ -305,9 +307,18 @@ scope and the guard's `daemon_limit` stop bound what is not collected yet. What 
 `new Array(n).fill(1.5)` stops past about 1,016,000 elements where 0.4.1 went to 688,000, and `fill(0).map(...)` past
 about 508,000 (0.4.1: 295,000).
 
-Why: how Psychoscript accounts its heap (patches 0003 and 0006).
+One exception: garbage that string built-ins and template literals make is not collected in time. A loop that keeps
+making and dropping large strings (`s = s.concat(big)`, `'é'.padEnd(2e6, 'y')` 2,000 times, a template-literal builder
+to 4 MB beyond ASCII) grows to 1.6 to 1.8 GB and the memory guard ends the daemon: `HOST_CRASHED`, or
+`RESOURCE_LIMIT`, and the round's work is lost.
 
-What an agent writes now: nothing different.
+Known fault: a script heap above about 2 GiB is stopped whatever `max_heap_mb` says; fixed in 0.5.1.
+
+Why: how Psychoscript accounts its heap (patches 0003 and 0006); the string built-ins measure the heap without
+letting the collector run.
+
+What an agent writes now: nothing different for ordinary data. For large text, push the pieces to an array and `join`
+once, rather than `concat`, `padEnd` or a template literal in a loop.
 
 Corpus note: `heap_limit_is_per_run` 1 and 2 stop at 16 MiB as in 0.4.1. Temporary data under the default limit
 (`script/limits/five_million_temporary_objects`, `two_hundred_temporary_1mb_strings`,
@@ -326,6 +337,171 @@ What an agent writes now: write functions inline; keep own state in own variable
 
 Corpus note: `user_globals_do_not_leak_between_runs_and_builtins_are_restored` 1; `dynamic_code_has_no_extra_power` 1;
 `text_encoding_everywhere_and_dom_parser_with_the_dom` 1; `ambient_globals_are_absent` 1.
+
+### Proxy, WeakRef, Symbol.for and other built-ins of 0.4.1 are not available
+
+What changed: these globals of 0.4.1 do not exist: `typeof` gives `"undefined"` and using one is a `ReferenceError`.
+
+| Global | 0.4.1 | 0.5.0 |
+|---|---|---|
+| `Proxy` | a function | absent |
+| `WeakRef`, `FinalizationRegistry` | functions | absent |
+| `SharedArrayBuffer`, `Atomics` | a function, an object | absent |
+| `DisposableStack`, `AsyncDisposableStack`, `SuppressedError` | functions | absent |
+| `DOMException`, `InternalError` | functions | absent |
+| `escape`, `unescape` | functions | absent |
+
+`Symbol.for` and `Symbol.keyFor` are `undefined` (calling one is `TypeError: Symbol.for is not a function.`).
+`Object.getOwnPropertyNames(globalThis)` is `[]`, so code cannot list the globals; test one with `typeof`.
+
+`Symbol.hasInstance`, `Symbol.isConcatSpreadable`, `Symbol.match`, `Symbol.matchAll`, `Symbol.replace`,
+`Symbol.search`, `Symbol.split`, `Symbol.species` and `Symbol.unscopables` are `undefined`, so the hooks they name are
+not consulted:
+- a computed key made from one (`{[Symbol.split]: f}`) is a property named `"undefined"`;
+- `replace`, `replaceAll`, `split`, `search`, `match` and `matchAll` treat such an object as text (its `toString`),
+  not as a matcher;
+- `instanceof` an object with a `Symbol.hasInstance` method is a `TypeError`;
+- `concat` does not spread array-likes;
+- `Array` and `Promise` cannot be extended at all ("Constructs the engine refuses"), so there is no subclass for
+  `Symbol.species` to name.
+
+`Intl` and `AsyncIterator` do not exist either. `Reflect`, `Iterator`, `queueMicrotask`, `Symbol.iterator`,
+`Symbol.asyncIterator`, `Symbol.toPrimitive` and `Symbol.toStringTag` do.
+
+Why: Psychoscript does not implement them.
+
+What an agent writes now: call functions where a Proxy trap or a matcher object would run; use a `Map` keyed by the
+object instead of a `WeakRef`, and a `Map` of names instead of `Symbol.for`; `try`/`finally` instead of
+`DisposableStack`; `encodeURIComponent` instead of `escape`; check types with `typeof` or a method of your own instead
+of `Symbol.hasInstance`.
+
+Corpus note: the `script/rooting/` cases marked `absent` in `blood/conform/rooting/entries.json` have their 0.5.0
+records in `blood/conform/rooting/expected/`.
+
+### Constructs the engine refuses
+
+What changed: these run on 0.4.1 and throw on 0.5.0, with a message that names the way out.
+
+| Construct | 0.5.0 throws | Write instead |
+|---|---|---|
+| `new String(x)`, `new Number(x)`, `new Boolean(x)`, `Object(primitive)` | `TypeError: new String(...) is not supported; call String(...) without new instead.` (`Object(number) wrapper objects are not supported; …`) | the primitive: `String(x)`, `Number(x)` |
+| `Symbol()` or `Symbol('name')` | `TypeError: Symbol is not callable; only Symbol.asyncIterator, Symbol.iterator, Symbol.toPrimitive and Symbol.toStringTag are available.` | a string key, or a `Map` keyed by the object |
+| `class X extends Map` (any built-in but `Error` and its kinds: `Array`, `Set`, `Promise`, `Date`, `RegExp`, typed arrays, `Object`), `extends null` | `TypeError: Extending the built-in Map is not supported. Only classes and Error types can be extended.` | a class that holds a `Map` in a field and forwards to it |
+| `Object.defineProperty(array, i, {get})` | `TypeError: Accessor properties are not supported on array elements; store the value or use a plain object.` | store the value, or use a plain object |
+| `new f()` where `f` is a function, not a class, bound or not | `TypeError: The called value is not a constructor: only classes can be constructed with new. …` | a `class`, or a function that returns an object |
+| `class C { static { … } }` | `SyntaxError: Class static blocks are not supported. Assign static fields instead.` | static fields, or code after the class |
+| `Date.prototype.toJSON.call(notADate)` | `TypeError: Date.prototype.toJSON called on incompatible receiver.` | call its `toISOString()` |
+| `String.fromCodePoint(obj)` with an object whose `valueOf` gives a code point | `RangeError: Arguments contain a value that is out of range of code points` | `String.fromCodePoint(Number(obj))` |
+
+Why: Psychoscript does not implement them.
+
+What an agent writes now: the right-hand column.
+
+Corpus note: `script/rooting/` cases that use these constructs have their 0.5.0 records in
+`blood/conform/rooting/expected/`.
+
+### Values the engine reads wrongly
+
+What changed: these give a wrong answer without an error. The first three are the ones ordinary scripts meet:
+- `normalize` returns the string unchanged for every form: `'é'.normalize('NFD').length` is `1`, not `2`, and
+  `'\ufb01'.normalize('NFKC')` stays `ﬁ`. A form other than the four is still a `RangeError`.
+- `await Array.fromAsync(asyncIterable)` is `[]` for an async generator or any object with `Symbol.asyncIterator`;
+  arrays and sync iterables, of values or promises, work. Collect with `for await (const x of it) out.push(x)`.
+- `structuredClone` copies an own getter as a meaningless tiny number, not the value the getter returns:
+  `structuredClone({get b() { return 'y'; }}).b` is `5.1e-322`. Getters on a class's prototype are skipped, as
+  specified. Clone plain data, or spread the object first (`structuredClone({...o})`, which reads its getters).
+  For the fix: an accessor property stores the index of its getter/setter pair as raw slot bits; the clone copies
+  that slot instead of calling the getter (`bi_web_clone_value`, `src/builtin/web.blood:2329-2336` for ordinary
+  objects and `2418-2425` for errors), and index 103 read as a double is `5.1e-322`. It is the pair's index, not
+  freed memory.
+
+Rare:
+- `Array.prototype` methods read an object given as an index, start, end or count (`at`, `slice`, `splice`,
+  `toSpliced`, `with`, `fill`, `includes`, `indexOf`, `lastIndexOf`) as `0`, without calling its `valueOf` or
+  `Symbol.toPrimitive`; assigning such an object to `length` is `RangeError: Invalid array length`. Numbers, numeric
+  strings and `Date`s work, as do the string and typed-array methods.
+- `String.fromCharCode(obj)` gives `"\0"`, not the code its `valueOf` gives.
+- `JSON.parse(obj)` returns the object itself instead of parsing its `toString`.
+- `Object.entries`, `Object.values`, `Object.assign` and object spread still list a key that a getter earlier in the
+  same call deleted, with `undefined` for its value.
+- `Math.log1p(2)` is `1.0986122886681098`, one unit in the last place above the correctly rounded value.
+- `Reflect.get(target, key, receiver)` runs a getter with `this` the target, not the receiver.
+- `new Map(entries)` and `new Set(values)` do not call a replaced `Map.prototype.set` or `Set.prototype.add`.
+- `Array.from(array, mapper)` stops at the length the array had when it started, though the mapper adds to it.
+- `sort` with a comparator that shortens the array keeps the shorter array; the standard writes every element back.
+- `Buffer.prototype.fill(obj)` leaves the bytes as they were, without calling its `valueOf`
+  (`Buffer.alloc(2).fill({valueOf() { return 7; }})` stays `[0, 0]`), and `writeIntBE` and kin throw `TypeError` for
+  such a value; `Buffer.from(obj)` with only a `toString` is an empty buffer, and `Buffer.alloc(obj)` and `write(obj)`
+  answer where Node throws `TypeError`. Pass `Number(x)` or `String(x)`.
+- `URLSearchParams.prototype.forEach` and `Headers.prototype.forEach` walk a copy taken when they start: a pair the
+  callback deletes is still visited, one it appends is not. Change the list after the walk.
+
+Why: faults in Psychoscript, listed in `blood/patches/psychoscript/README.md` when one is scheduled.
+
+What an agent writes now: what each line says; for the rare ones, `Number(x)` before an array index and
+`String(x)` before a string function, and no changes to a collection while a built-in walks it. Strip accents with a
+table of your own, not `normalize('NFD')`.
+
+Corpus note: the `script/rooting/` cases that show these have their 0.5.0 records in
+`blood/conform/rooting/expected/`, and each comes out when its fault is fixed.
+
+### Three answers 0.4.1 got wrong
+
+What changed: 0.5.0 gives the specified answer where 0.4.1 did not:
+- `new Date(2020, 0, 86400000)`, a date about 236,000 years out: 0.4.1 is an hour off, even with `TZ=UTC`;
+- `sort` on an array-like whose elements have setters writes the sorted values back through them; 0.4.1 skipped them;
+- `'a'.localeCompare('B')` (see "Locale functions use locale order for ASCII and UTC, and ignore their options").
+
+Why: 0.5.0 follows the specification here.
+
+What an agent writes now: nothing different.
+
+Corpus note: `script/rooting/Date.ctor.fields.arg2.*` and `script/rooting/Array.sort.arraylike.getters` match Node's
+answers in `blood/conform/rooting/reference/`.
+
+### Buffer, URL, URLSearchParams, Headers, structuredClone and crypto are available
+
+What changed: these globals, absent in 0.4.1 (where using one is a `ReferenceError`), exist:
+- `Buffer`, Node's byte buffer (`Buffer.from`, `alloc`, `concat`, `read*`/`write*`, `toString(encoding)`);
+- `URL` (with `URL.canParse` and `URL.parse`), `URLSearchParams` and `Headers`, as in the WHATWG specs;
+- `structuredClone`;
+- `crypto.getRandomValues` and `crypto.randomUUID`.
+
+`TextEncoder.prototype.encodeInto` exists too (0.4.1 had `encode` only).
+
+Why: Psychoscript provides them; none reaches the network or the file system.
+
+What an agent writes now: the same code as in Node or a browser, for these.
+
+Corpus note: the `script/rooting/` cases of these globals are compared with Node's answers; those that differ are
+listed under "Values the engine reads wrongly" and have their records in `blood/conform/rooting/expected/`.
+
+### Locale functions use locale order for ASCII and UTC, and ignore their options
+
+What changed:
+- `localeCompare` puts ASCII letters in locale order: case-insensitive first, then lowercase before uppercase.
+  0.4.1 compared code units, so `'a'` came after `'B'`. Other characters compare by code point
+  (`'é'.localeCompare('f')` is `1`, not `-1`), and `sensitivity` is ignored.
+- `toLocaleString`, `toLocaleDateString` and `toLocaleTimeString` format in UTC whatever the host zone or `timeZone`,
+  in en-US form (`1/1/1970`, `12:00:00 AM`). 0.4.1 formatted in the host's zone and padded (`01/01/1970`).
+- The locale argument is ignored: `toLocaleDateString('de-DE')` is en-US too.
+
+| Expression | 0.4.1 | 0.5.0 | Correct |
+|---|---|---|---|
+| `new Date(0).toLocaleDateString('en-US', {timeZone: 'UTC'})` | `01/01/1970` with TZ=UTC, `12/31/1969` in Toronto | `1/1/1970` | `1/1/1970` |
+| `new Date(0).toLocaleTimeString('en-US', {timeZone: 'Asia/Tokyo'})` | `12:00:00 AM` with TZ=UTC, `07:00:00 PM` in Toronto | `12:00:00 AM` | `9:00:00 AM` |
+| `new Date(Date.UTC(2020, 0, 1, 20)).toLocaleDateString('en-US', {timeZone: 'Asia/Tokyo'})` | `01/01/2020` | `1/1/2020` | `1/2/2020` |
+| `'a'.localeCompare('B', 'en', {sensitivity: 'base'})` | `1` | `-1` | `-1` |
+| `'a'.localeCompare('A', 'en', {sensitivity: 'base'})` | `1` | `-1` | `0` |
+| `'a'.localeCompare('B')` | `1` | `-1` | `-1` |
+
+Why: Psychoscript has no time zone database or collation tables; its locale functions are en-US in UTC.
+
+What an agent writes now: format dates from `getUTC*` with the offset added when the zone matters; compare with
+`toLowerCase()` first when case must not count.
+
+Corpus note: `script/locale/*` run with `TZ=UTC`, since 0.4.1's dates follow the host zone and CI's runner is UTC.
+The Tokyo time row is the same on both there; the other five have their 0.5.0 records in `blood/conform/expected/`.
 
 ### A sort without a comparator is numeric for numbers
 
@@ -401,8 +577,12 @@ sends for `notifications/cancelled`). It is answered at once, also while a round
 `id`, only the request of that id) ends: a script round fails `CANCELLED` and is rolled back as any failed round is (the
 document and the files it wrote as before it); a host step that does not end within 300 ms has its host processes
 stopped, and the session recovers as after a crash, again answered `CANCELLED` (`details.was` is the code it ended
-with). The session stays open. The answer is `{cancelled: true, cmd, ms, id}`; with nothing running, or a session whose
-daemon is not running, it is `{cancelled: false}`, not an error. Scripts cannot call it.
+with). The session stays open. The answer is `{cancelled: true, cmd, ms, id}`, and that round then answers `CANCELLED`; with nothing
+running, a round already committing (it answers as it would have, its changes kept), or a session whose daemon is not
+running, it is `{cancelled: false}`, not an error. `session.new` and `session.open` cannot be cancelled once the host has
+begun loading (it has dropped the old document by then): a cancel answers `cancelled: false` with `reason: "loading"`,
+`message` and `fix_hint`, and the call lands; `session.close` or `session.stop_all` stops it (`CANCELLED`, saying the
+session is closed and the call did not land; `session.open` of the last saved file brings the document back). Scripts cannot call it.
 
 Why: a person at a terminal, or a second agent or another client, stops a mistaken round
 without closing the session; an agent cannot cancel its own blocked call. A client that gives up on a round frees its

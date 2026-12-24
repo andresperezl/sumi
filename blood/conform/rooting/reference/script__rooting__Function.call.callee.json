@@ -1,0 +1,1 @@
+{"name": "script/rooting/Function.call.callee", "from": "rooting entry: callback, blood/vendor/psychoscript/src/builtin/core.blood:311", "result": {"exit": "0", "out": {"result": ["heap12pheap12q", "heap12"]}}}

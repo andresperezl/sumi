@@ -1,0 +1,1 @@
+{"name": "script/rooting/Iterator.some", "from": "rooting entry: callback, blood/vendor/psychoscript/src/vm/iter.blood:236", "result": {"exit": "0", "out": {"result": [true, "heap12"]}}}

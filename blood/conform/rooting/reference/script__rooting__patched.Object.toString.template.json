@@ -1,0 +1,1 @@
+{"name": "script/rooting/patched.Object.toString.template", "from": "rooting entry: coerce:toString, blood/vendor/psychoscript/src/vm/ops.blood:913", "result": {"exit": "0", "out": {"result": ["Oheap12", "Oheap12", "heap12"]}}}

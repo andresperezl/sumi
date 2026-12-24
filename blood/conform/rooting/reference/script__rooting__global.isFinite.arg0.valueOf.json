@@ -1,0 +1,1 @@
+{"name": "script/rooting/global.isFinite.arg0.valueOf", "from": "rooting entry: coerce:valueOf, blood/vendor/psychoscript/src/builtin/core.blood:583", "result": {"exit": "0", "out": {"result": [true, "heap12"]}}}

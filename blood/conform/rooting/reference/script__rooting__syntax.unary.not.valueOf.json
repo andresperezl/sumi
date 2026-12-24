@@ -1,0 +1,1 @@
+{"name": "script/rooting/syntax.unary.not.valueOf", "from": "rooting entry: coerce:valueOf, blood/vendor/psychoscript/src/vm/ops.blood:1081", "result": {"exit": "0", "out": {"result": [-3, "heap12"]}}}

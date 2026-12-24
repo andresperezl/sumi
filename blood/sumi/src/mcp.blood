@@ -656,6 +656,10 @@ priv fn mcp_serve(f: McpFixed) -> Result<(), SumiError> needs { std.tasks.Tasks,
         // A card's poll never waits behind rounds.
         workers.push_linear(fork { mcp_work(f, sh, card_calls) })
         outcome = read_requests(f, sh, calls, card_calls)
+        // Nobody reads the answers any more. The rounds that run are their daemons' and land there;
+        // waiting for them here would only keep this process around.
+        let read: bool = sh.out_ok.with { ok => ok }
+        if !read { std.sys.Process.exit(0) }
         // Calls still waiting behind their session's are handed on by the workers; close only after them.
         loop {
             let left: u64 = sh.queues.with { qs => qs.len() }
@@ -673,12 +677,9 @@ priv fn mcp_serve(f: McpFixed) -> Result<(), SumiError> needs { std.tasks.Tasks,
     let st: CardState = std.sync.Mutex.into_inner(move cards)
     card_watch_stop(mut st)
     let _in: Vec<InFlight> = std.sync.Mutex.into_inner(move inflight)
-    let ok: bool = std.sync.Mutex.into_inner(move out_ok)
-    if outcome is .Ok(_) && !ok { return .Err(broken_pipe()) }
+    let _ok: bool = std.sync.Mutex.into_inner(move out_ok)
     outcome
 }
-
-priv fn broken_pipe() -> SumiError { e_io("writing the answer: Broken pipe (os error 32)") }
 
 /// One answer, as one line, unless an earlier one could not be written.
 priv fn send_answer(sh: McpShared, line: str) needs { std.sys.Stdio } {
@@ -773,7 +774,7 @@ priv fn read_requests(f: McpFixed, sh: McpShared, calls: std.sync.Channel<McpJob
     let eof: bool = false
     loop {
         let writing: bool = sh.out_ok.with { ok => ok }
-        if !writing { return .Err(broken_pipe()) }
+        if !writing { return .Ok(()) }
         let at: Option<u64> = .None
         let view: [u8] = pending.view_of()
         for i in 0..view.len() {

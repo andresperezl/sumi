@@ -1,0 +1,1 @@
+{"name": "script/rooting/Symbol.match.String.match", "from": "rooting entry: hook, blood/vendor/psychoscript/src/builtin/string.blood:2048", "result": {"exit": "0", "out": {"result": [["Mheap12"], "heap12"]}}}

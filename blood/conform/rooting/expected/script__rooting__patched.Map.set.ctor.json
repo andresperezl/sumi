@@ -1,0 +1,12 @@
+{
+ "#why": "known fault: blood/patches/psychoscript/README.md, open candidate \"new Map(entries) and new Set(values) do not call a replaced\"",
+ ".result.out.result": [
+  [
+   [
+    "a",
+    "x"
+   ]
+  ],
+  "heap12"
+ ]
+}

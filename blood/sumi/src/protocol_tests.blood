@@ -1,0 +1,37 @@
+namespace sumi
+
+test "children get SIGPIPE's default back though sumi ignores it" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc } {
+        std.sys.Process.ignore_sigpipe()
+        let own: str = std.sys.Fs.read_text("/proc/self/status")?
+        assert pipe_ignored(own)
+        // run_quiet starts systemd-run and systemctl, run_helper fc-list, fc-match and every --version.
+        let .Some(q) = run_quiet("/usr/bin/cat", ["/proc/self/status"], 5000) else { std.r#test.fail_msg("cat did not run"); return }
+        assert q.0 && q.1.contains("SigIgn") && !pipe_ignored(q.1)
+        let end: HelperEnd = provide { Tick = Tick.Quiet } { run_helper("/usr/bin/cat", ["/proc/self/status"], [], 5000, 65536) }
+        let said: str = match end { .Done { stdout, .. } => stdout, _ => "" }
+        assert said.contains("SigIgn") && !pipe_ignored(said)
+    }
+}
+
+/// Whether the SigIgn mask of a /proc/PID/status names signal 13 (bit 0x1000, the fourth digit from the end).
+priv fn pipe_ignored(status: str) -> bool {
+    for l in status.lines() {
+        if l.starts_with("SigIgn:") {
+            let d: u8 = l.trim().byte(l.trim().len() - 4)
+            return d == '1' || d == '3' || d == '5' || d == '7' || d == '9' || d == 'b' || d == 'd' || d == 'f'
+        }
+    }
+    false
+}
+
+test "a frame to a peer that is gone is refused, and the process lives" {
+    provide { std.sys.Host, std.os.Libc } {
+        let pair: (std.os.Fd, std.os.Fd) = std.os.unix_pair()?
+        let (here, there) = move pair
+        std.os.close_quiet(move there)
+        let fd: i32 = std.os.into_raw(move here)
+        assert !write_frame(fd, jstr("x"))
+        std.os.close_quiet(std.os.from_raw(fd))
+    }
+}

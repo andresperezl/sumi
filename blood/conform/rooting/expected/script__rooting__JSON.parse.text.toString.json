@@ -1,0 +1,11 @@
+{
+ "#why": "known fault: blood/patches/psychoscript/README.md, open candidate \"JSON.parse(obj) returns the object\"",
+ ".result.out.result": [
+  {
+   "toString": {
+    "function": "toString"
+   }
+  },
+  "heap12"
+ ]
+}

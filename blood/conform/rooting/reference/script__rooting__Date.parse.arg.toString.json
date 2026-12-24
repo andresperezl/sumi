@@ -1,0 +1,1 @@
+{"name": "script/rooting/Date.parse.arg.toString", "from": "rooting entry: coerce:toString, blood/vendor/psychoscript/src/builtin/date.blood:41", "result": {"exit": "0", "out": {"result": [1577934245000, "heap12"]}}}

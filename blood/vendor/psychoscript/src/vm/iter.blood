@@ -666,6 +666,16 @@ priv fn iter_next(mut vm: Vm, iter: Slot, send_val: Slot) -> Option<(Slot, bool)
         vm_throw_type(mut vm, "Iterator next() result must be an object.")
         return .None
     }
+    let root_mark: u64 = vm.stack.len()
+    vm.stack.push(res)
+    let out: Option<(Slot, bool)> = iter_read_result(mut vm, res)
+    vm.stack.truncate(root_mark)
+    out
+}
+
+/// The `done` and `value` of an iterator result, which the caller holds on the stack (sumi fix):
+/// a getter on one runs user code while the result is held by nothing else.
+priv fn iter_read_result(mut vm: Vm, res: Slot) -> Option<(Slot, bool)> needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
     let done: Option<Slot> = ops_get_prop(mut vm, res, ATOM_DONE, false)
     if done is .None { return .None }
     if done is .Some(ds) {
@@ -1470,10 +1480,15 @@ priv fn iter_method_reduce(mut vm: Vm, this_val: Slot, args: Vec<Slot>) -> Slot 
     if !ops_is_callable(vm, cb) { return SLOT_UNDEF }
     let has: bool = args.len() > 1u64
     let acc: Slot = if has { args[1u64] } else { SLOT_UNDEF }
+    // The accumulator is held while the iterator and the callback run (sumi fix); the built-in's
+    // call truncates.
+    let held: u64 = vm.stack.len()
     let index: u64 = 0u64
     let steps: u64 = 0u64
     let running: bool = true
     while running {
+        vm.stack.truncate(held)
+        vm.stack.push(acc)
         steps += 1u64
         if (steps & 63u64) == 0u64 && !vm_check_limits(mut vm, 64u64) { return SLOT_UNDEF }
         let step: Option<(Slot, bool)> = iter_next(mut vm, this_val, SLOT_UNDEF)
@@ -1522,6 +1537,8 @@ priv fn iter_method_test(mut vm: Vm, this_val: Slot, args: Vec<Slot>, mode: u8, 
         } else {
             let i: u64 = index
             index += 1u64
+            // `find` answers `v` after `return()` has run (sumi fix).
+            if mode == 3u8 { vm.stack.push(v) }
             let call_args: Vec<Slot> = [v, val_num(i.to_f64())]
             let r: Option<Slot> = vm_call(mut vm, cb, SLOT_UNDEF, call_args)
             if r is .None {
@@ -2530,6 +2547,8 @@ priv fn iter_afs_return_native(mut vm: Vm, this_val: Slot, val: Slot) -> Slot ne
         prom_reject(mut vm, pid, err)
         return val_obj(pid)
     }
+    vm.stack.push(val_obj(pid))
+    vm.stack.push(r_obj)
     let d_opt: Option<Slot> = ops_get_prop(mut vm, r_obj, ATOM_DONE, false)
     if d_opt is .None {
         let err: Slot = vm.exception
@@ -2605,6 +2624,8 @@ priv fn iter_afs_throw_native(mut vm: Vm, this_val: Slot, val: Slot) -> Slot nee
         prom_reject(mut vm, pid, err)
         return val_obj(pid)
     }
+    vm.stack.push(val_obj(pid))
+    vm.stack.push(r_obj)
     let d_opt: Option<Slot> = ops_get_prop(mut vm, r_obj, ATOM_DONE, false)
     if d_opt is .None {
         let err: Slot = vm.exception

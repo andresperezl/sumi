@@ -1,0 +1,1 @@
+{"name": "script/rooting/Symbol.species.Promise.then", "from": "rooting entry: hook, blood/vendor/psychoscript/src/vm/promise.blood:69", "result": {"exit": "0", "out": {"result": [false, "heap12"]}}}

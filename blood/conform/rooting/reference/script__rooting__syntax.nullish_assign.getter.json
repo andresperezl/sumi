@@ -1,0 +1,1 @@
+{"name": "script/rooting/syntax.nullish_assign.getter", "from": "rooting entry: getter, blood/vendor/psychoscript/src/vm/ops.blood:559", "result": {"exit": "0", "out": {"result": ["nheap12", "heap12"]}}}

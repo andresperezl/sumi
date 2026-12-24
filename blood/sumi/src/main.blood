@@ -1,5 +1,10 @@
 namespace sumi
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.sys.ProcSys, CSys, std.os.Libc, std.tasks.PoolTasks } { cli_main(std.os.args()) }
+    provide { std.sys.Host, std.sys.ProcSys, CSys, std.os.Libc, std.tasks.PoolTasks } {
+        // Every sumi process starts here, the daemon too: a write to a pipe or socket whose reader is
+        // gone fails where it is made instead of ending the process.
+        std.sys.Process.ignore_sigpipe()
+        cli_main(std.os.args())
+    }
 }

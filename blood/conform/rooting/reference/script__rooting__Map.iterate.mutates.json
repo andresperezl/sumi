@@ -1,0 +1,1 @@
+{"name": "script/rooting/Map.iterate.mutates", "from": "rooting entry: iterator, blood/vendor/psychoscript/src/builtin/collections.blood:106", "result": {"exit": "0", "out": {"result": [["a", "b", "a6", "b6", "a66"], "heap12"]}}}

@@ -1,0 +1,1 @@
+{"name": "script/rooting/spread.getter.deletes_next", "from": "rooting entry: getter, blood/vendor/psychoscript/src/vm/ops.blood:3352", "result": {"exit": "0", "out": {"result": [{"a": "xheap12", "b": "yheap12", "d": "heap12"}, "heap12"]}}}

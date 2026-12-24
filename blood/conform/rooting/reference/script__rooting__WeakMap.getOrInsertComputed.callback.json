@@ -1,0 +1,1 @@
+{"name": "script/rooting/WeakMap.getOrInsertComputed.callback", "from": "rooting entry: callback, blood/vendor/psychoscript/src/builtin/collections.blood:164", "result": {"exit": "0", "out": {"result": ["vheap12", "vheap12", "heap12"]}}}

@@ -133,7 +133,7 @@ pub fn human_size(bytes: u64) -> str {
 
 priv fn default_reserve(limit: u64) -> u64 { std.num.min(limit / 16 + 256 * MIB, limit / 5) }
 
-pub fn policy_from_env() -> MemoryPolicy needs { std.sys.Env, std.sys.Fs, std.sys.Process, CSys, std.os.Libc, std.sys.ProcSys } {
+pub fn policy_from_env() -> MemoryPolicy needs { std.sys.Env, std.sys.Fs, std.sys.Process, CSys, std.os.Libc, std.sys.ProcSys, std.sys.Clock } {
     let problem: Option<str> = .None
     let vars: Vec<str> = ["SUMI_MEMORY", "SUMI_MEMORY_RESERVE", "SUMI_UNDO_LIMIT", "SUMI_DISK_RESERVE"]
     let vals: Vec<Option<Option<u64>>> = []
@@ -384,7 +384,7 @@ pub fn describe_kill(s: Sample, cause: str) -> MemoryKill {
 }
 
 /// Why a host died for lack of memory, looked at after it died on its own.
-pub fn memory_kill(mut g: GuardState, unit: Option<str>, oom_before: Option<u64>, signal: Option<i32>, output: str) -> Option<MemoryKill> needs { std.sys.Fs, std.sys.Process } {
+pub fn memory_kill(mut g: GuardState, unit: Option<str>, oom_before: Option<u64>, signal: Option<i32>, output: str) -> Option<MemoryKill> needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.ProcSys } {
     if g.stop is .Some(_) {
         let k: Option<MemoryKill> = std.mem.replace(mut g.stop, .None)
         return k
@@ -476,17 +476,18 @@ priv fn held(dir: str) -> Option<u64> needs { std.sys.Fs } {
 }
 
 /// Run a small helper with no input; .Some((success, stdout)) unless it could not run in time.
-pub fn run_quiet(program: str, args: Vec<str>, timeout_ms: u64) -> Option<(bool, str)> needs { std.sys.Process } {
-    let o: std.sys.Output = std.sys.Process.run_status(std.sys.Command {
-        program: program.clone(), args: args.clone(), cwd: "/",
-        stdout: std.sys.Stream.Capture, stderr: std.sys.Stream.Null, timeout_ns: timeout_ms * 1000000,
-    }) catch { std.sys.IoError { .. } => return .None }
-    if o.timed_out { return .None }
-    .Some((o.status is std.sys.Exit.Code { code: 0 }, o.stdout.clone()))
+pub fn run_quiet(program: str, args: Vec<str>, timeout_ms: u64) -> Option<(bool, str)> needs { std.sys.Process, std.sys.ProcSys, std.sys.Clock } {
+    // Not a round's work: nothing stops it but its own time limit.
+    provide { Tick = Tick.Quiet } {
+        match run_helper_in("/", program, args, .None, timeout_ms, 1 << 20) {
+            .Done { ok, stdout, .. } => .Some((ok, stdout)),
+            _ => .None,
+        }
+    }
 }
 
 /// Whether the systemd user manager can make scopes for us.
-pub fn scopes_work() -> bool needs { std.sys.Process } {
+pub fn scopes_work() -> bool needs { std.sys.Process, std.sys.Clock, std.sys.ProcSys } {
     match run_quiet("systemd-run", ["--user", "--scope", "-q", "-p", "MemoryMax=1G", "true"], 3000) {
         .Some(r) => r.0,
         .None => false,
@@ -525,7 +526,7 @@ pub fn own_oom_kills() -> Option<u64> needs { std.sys.Fs } {
 }
 
 /// Whether systemd recorded an OOM kill in the scope. Clears the failed unit.
-pub fn scope_oom(unit: str) -> bool needs { std.sys.Process } {
+pub fn scope_oom(unit: str) -> bool needs { std.sys.Process, std.sys.Clock, std.sys.ProcSys } {
     for _i in 0..30 {
         let .Some(r) = run_quiet("systemctl", ["--user", "show", unit.clone(), "-p", "Result,ActiveState"], 2000) else { return false }
         let result: str = ""

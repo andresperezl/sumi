@@ -1,0 +1,1 @@
+{"name": "script/rooting/TypedArray.setFromHex.toString", "from": "rooting entry: coerce:toString, blood/vendor/psychoscript/src/builtin/typed.blood:4798", "result": {"exit": "0", "out": {"result": ["TypeError", "heap12"]}}}

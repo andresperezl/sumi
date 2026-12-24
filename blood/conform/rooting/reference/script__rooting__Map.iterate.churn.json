@@ -1,0 +1,1 @@
+{"name": "script/rooting/Map.iterate.churn", "from": "rooting entry: iterator, blood/vendor/psychoscript/src/builtin/collections.blood:106", "result": {"exit": "0", "out": {"result": [["axheap12", "by"], "heap12"]}}}

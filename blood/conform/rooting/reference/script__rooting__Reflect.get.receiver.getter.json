@@ -1,0 +1,1 @@
+{"name": "script/rooting/Reflect.get.receiver.getter", "from": "rooting entry: getter, blood/vendor/psychoscript/src/builtin/core.blood:534", "result": {"exit": "0", "out": {"result": ["rheap12", "heap12"]}}}

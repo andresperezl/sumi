@@ -1,0 +1,1 @@
+{"name": "script/rooting/TypedArray.from.arraylike.getters", "from": "rooting entry: getter, blood/vendor/psychoscript/src/builtin/typed.blood:4790", "result": {"exit": "0", "out": {"result": [[1, 6, 3], "heap12"]}}}

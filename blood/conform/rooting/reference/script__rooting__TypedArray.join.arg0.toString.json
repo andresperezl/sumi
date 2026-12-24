@@ -1,0 +1,1 @@
+{"name": "script/rooting/TypedArray.join.arg0.toString", "from": "rooting entry: coerce:toString, blood/vendor/psychoscript/src/builtin/typed.blood:4826", "result": {"exit": "0", "out": {"result": ["9bheap127bheap128", [9, 7, 8], "heap12"]}}}

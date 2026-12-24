@@ -1,0 +1,1 @@
+{"name": "script/rooting/patched.Array.join.toString", "from": "rooting entry: callback, blood/vendor/psychoscript/src/builtin/array.blood:111", "result": {"exit": "0", "out": {"result": ["a#bheap12", "cheap12", "heap12"]}}}

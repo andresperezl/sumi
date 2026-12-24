@@ -1,0 +1,1 @@
+{"name": "script/rooting/Array.every.callback.mutates", "from": "rooting entry: callback, blood/vendor/psychoscript/src/builtin/array.blood:119", "result": {"exit": "0", "out": {"result": [true, ["pheap12", "rheap12"], "heap12"]}}}

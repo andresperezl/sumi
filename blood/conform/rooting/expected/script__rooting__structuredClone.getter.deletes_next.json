@@ -1,0 +1,12 @@
+{
+ "#why": "known fault: blood/patches/psychoscript/README.md, open candidate \"structuredClone copies an own getter's slot\"",
+ ".result.out.result": [
+  {
+   "a": "xheap12",
+   "b": 5.1e-322,
+   "c": "zheap12",
+   "d": "heap12"
+  },
+  "heap12"
+ ]
+}

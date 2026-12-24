@@ -1,0 +1,1 @@
+{"name": "script/rooting/Date.ctor.fields.arg2.toPrimitive", "from": "rooting entry: coerce:toPrimitive, blood/vendor/psychoscript/src/builtin/date.blood:38", "result": {"exit": "0", "out": {"result": [7464962603045000, "heap12"]}}}

@@ -1,0 +1,1 @@
+{"name": "script/rooting/encoder", "from": "the result encoder every case of this file imports (scripts/gen-rooting-corpus.py)", "result": {"exit": "0", "out": {"result": [[{"undefined": true}, {"number": "-0"}, {"Float64Array": [1.5]}, {"Map": [[1, 2]]}], {"threw": "TypeError"}]}}}

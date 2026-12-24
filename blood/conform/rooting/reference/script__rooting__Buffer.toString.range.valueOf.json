@@ -1,0 +1,1 @@
+{"name": "script/rooting/Buffer.toString.range.valueOf", "from": "rooting entry: coerce:valueOf, blood/vendor/psychoscript/src/builtin/typed.blood:4850", "result": {"exit": "0", "out": {"result": ["eap", "heap12"]}}}

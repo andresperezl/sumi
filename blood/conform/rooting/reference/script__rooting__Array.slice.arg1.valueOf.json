@@ -1,0 +1,1 @@
+{"name": "script/rooting/Array.slice.arg1.valueOf", "from": "rooting entry: coerce:valueOf, blood/vendor/psychoscript/src/builtin/array.blood:98", "result": {"exit": "0", "out": {"result": [["qheap12"], "heap12"]}}}

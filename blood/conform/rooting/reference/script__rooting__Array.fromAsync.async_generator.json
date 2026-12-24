@@ -1,0 +1,1 @@
+{"name": "script/rooting/Array.fromAsync.async_generator", "from": "rooting entry: generator, blood/vendor/psychoscript/src/builtin/array.blood:88", "result": {"exit": "0", "out": {"result": {"settled": [["0heap12", "1heap12", "2heap12"], "heap12"]}}}}

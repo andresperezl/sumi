@@ -1,0 +1,1 @@
+{"name": "script/rooting/global.parseInt.arg0.toPrimitive", "from": "rooting entry: coerce:toPrimitive, blood/vendor/psychoscript/src/builtin/core.blood:577", "result": {"exit": "0", "out": {"result": [{"number": "NaN"}, "heap12"]}}}

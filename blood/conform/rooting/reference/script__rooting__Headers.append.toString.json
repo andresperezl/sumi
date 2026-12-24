@@ -1,0 +1,1 @@
+{"name": "script/rooting/Headers.append.toString", "from": "rooting entry: coerce:toString, blood/vendor/psychoscript/src/builtin/web.blood:2610", "result": {"exit": "0", "out": {"result": [[["x-heap12", "bheap12"]], "heap12"]}}}

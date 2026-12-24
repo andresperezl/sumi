@@ -1,0 +1,7 @@
+{
+ "#why": "known fault: blood/patches/psychoscript/README.md, open candidate \"Buffer converts object arguments otherwise than Node\"",
+ ".result.out.result": [
+  "heap12",
+  "heap12"
+ ]
+}

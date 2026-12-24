@@ -1,0 +1,1 @@
+{"name": "script/rooting/AggregateError.ctor.generator", "from": "rooting entry: generator, blood/vendor/psychoscript/src/builtin/core.blood:508", "result": {"exit": "0", "out": {"result": [["e0heap12", "e1heap12", "e2heap12"], "mheap12", "heap12"]}}}

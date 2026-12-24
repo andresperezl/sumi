@@ -1,0 +1,1 @@
+{"name": "script/rooting/Promise.try.callback", "from": "rooting entry: callback, blood/vendor/psychoscript/src/vm/promise.blood:80", "result": {"exit": "0", "out": {"result": {"settled": ["xheap12", "heap12"]}}}}

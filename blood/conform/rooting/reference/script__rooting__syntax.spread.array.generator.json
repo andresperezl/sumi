@@ -1,0 +1,1 @@
+{"name": "script/rooting/syntax.spread.array.generator", "from": "rooting entry: generator, blood/vendor/psychoscript/src/vm/ops.blood:3425", "result": {"exit": "0", "out": {"result": [["a", "v0heap12", "v1heap12", "v2heap12", "z"], "heap12"]}}}

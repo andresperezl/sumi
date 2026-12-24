@@ -1,0 +1,6 @@
+{
+ "#why": "DIFFERENCES.md \"Constructs the engine refuses\"",
+ ".result.out.result": {
+  "threw": "RangeError"
+ }
+}

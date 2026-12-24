@@ -1,0 +1,1 @@
+{"name": "script/rooting/Set.ctor.generator", "from": "rooting entry: generator, blood/vendor/psychoscript/src/builtin/collections.blood:124", "result": {"exit": "0", "out": {"result": [["v0heap12", "v1heap12", "v2heap12"], "heap12"]}}}

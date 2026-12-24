@@ -1,0 +1,1 @@
+{"name": "script/rooting/WeakSet.ctor.generator", "from": "rooting entry: generator, blood/vendor/psychoscript/src/builtin/collections.blood:178", "result": {"exit": "0", "out": {"result": [[true, true], "heap12"]}}}

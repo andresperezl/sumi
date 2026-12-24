@@ -1,0 +1,1 @@
+{"name": "script/rooting/String.lastIndexOf.arg1.toPrimitive", "from": "rooting entry: coerce:toPrimitive, blood/vendor/psychoscript/src/builtin/string.blood:2025", "result": {"exit": "0", "out": {"result": [2, "heap12"]}}}

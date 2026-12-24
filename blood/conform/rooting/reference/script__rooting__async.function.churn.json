@@ -1,0 +1,1 @@
+{"name": "script/rooting/async.function.churn", "from": "rooting entry: callback, blood/vendor/psychoscript/src/vm/promise.blood:1184", "result": {"exit": "0", "out": {"result": {"settled": [["aheap12", "bheap12"], "heap12"]}}}}

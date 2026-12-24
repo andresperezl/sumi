@@ -1,0 +1,1 @@
+{"name": "script/rooting/syntax.class.static.block", "from": "rooting entry: callback, blood/vendor/psychoscript/src/vm/ops.blood:3080", "result": {"exit": "0", "out": {"result": ["staticheap12", "heap12"]}}}

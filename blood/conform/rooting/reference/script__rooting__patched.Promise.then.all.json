@@ -1,0 +1,1 @@
+{"name": "script/rooting/patched.Promise.then.all", "from": "rooting entry: callback, blood/vendor/psychoscript/src/vm/promise.blood:75", "result": {"exit": "0", "out": {"result": {"settled": [["aheap12"], "heap12"]}}}}

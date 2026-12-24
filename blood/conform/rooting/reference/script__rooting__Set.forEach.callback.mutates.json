@@ -1,0 +1,1 @@
+{"name": "script/rooting/Set.forEach.callback.mutates", "from": "rooting entry: callback, blood/vendor/psychoscript/src/builtin/collections.blood:132", "result": {"exit": "0", "out": {"result": [["aheap12", "c", "dheap12"], ["aheap12", "c", "dheap12"], "heap12"]}}}

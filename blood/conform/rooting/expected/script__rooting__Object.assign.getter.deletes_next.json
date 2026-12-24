@@ -1,0 +1,14 @@
+{
+ "#why": "known fault: blood/patches/psychoscript/README.md, open candidate \"A getter that deletes a later key\"",
+ ".result.out.result": [
+  {
+   "a": "xheap12",
+   "b": "yheap12",
+   "c": {
+    "undefined": true
+   },
+   "d": "heap12"
+  },
+  "heap12"
+ ]
+}

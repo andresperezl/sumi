@@ -1,0 +1,1 @@
+{"name": "script/rooting/iterator_result.getters.Promise.all", "from": "rooting entry: iterator, blood/vendor/psychoscript/src/vm/promise.blood:75", "result": {"exit": "0", "out": {"result": {"settled": [["v0heap12", "v1heap12"], "heap12"]}}}}

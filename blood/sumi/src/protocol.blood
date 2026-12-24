@@ -89,12 +89,21 @@ pub fn write_frame(fd: i32, v: std.json.Value) -> bool needs { std.os.Libc } {
     write_all_waiting(fd, b.view_of())
 }
 
-/// All of `bytes`, also to a non-blocking socket: a full buffer is waited out, up to 30 s at a time.
+/// One write to socket `fd`; a peer that is gone is an error here, not a SIGPIPE that ends the process.
+priv fn send_raw(fd: i32, bytes: [u8]) -> Result<u64, i32> needs { std.os.Libc } {
+    let s: std.os.Fd = std.os.from_raw(fd)
+    let r: Result<u64, i32> = try { .Ok(std.os.send(s, bytes)?) } catch { std.os.Errno { code } => .Err(code) }
+    let _raw: i32 = std.os.into_raw(move s)
+    r
+}
+
+/// All of `bytes` to a socket, also a non-blocking one: a full buffer is waited out, up to 30 s at a time.
 pub fn write_all_waiting(fd: i32, bytes: [u8]) -> bool needs { std.os.Libc } {
     let at: u64 = 0
     while at < bytes.len() {
-        let n: i64 = std.os.Libc.write(fd, bytes[at..bytes.len()]) catch {
-            std.os.Errno { code } => {
+        let n: u64 = match send_raw(fd, bytes[at..bytes.len()]) {
+            .Ok(n) => n,
+            .Err(code) => {
                 // EINTR: again; EAGAIN: until the reader takes some.
                 if code == 4i32 { continue }
                 if code != 11i32 { return false }
@@ -104,8 +113,8 @@ pub fn write_all_waiting(fd: i32, bytes: [u8]) -> bool needs { std.os.Libc } {
                 continue
             },
         }
-        if n <= 0i64 { return false }
-        at += n.to_u64()
+        if n == 0 { return false }
+        at += n
     }
     true
 }

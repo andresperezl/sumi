@@ -1,0 +1,1 @@
+{"name": "script/rooting/JSON.stringify.replacer.array.toString", "from": "rooting entry: coerce:toString, blood/vendor/psychoscript/src/builtin/json.blood:3057", "result": {"exit": "0", "out": {"result": ["{\"c\":3}", "heap12"]}}}

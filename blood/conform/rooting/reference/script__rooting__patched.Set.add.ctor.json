@@ -1,0 +1,1 @@
+{"name": "script/rooting/patched.Set.add.ctor", "from": "rooting entry: callback, blood/vendor/psychoscript/src/builtin/collections.blood:124", "result": {"exit": "0", "out": {"result": [["aheap12"], "heap12"]}}}

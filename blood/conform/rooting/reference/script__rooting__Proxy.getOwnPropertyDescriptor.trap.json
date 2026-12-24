@@ -1,0 +1,1 @@
+{"name": "script/rooting/Proxy.getOwnPropertyDescriptor.trap", "from": "rooting entry: trap, absent", "result": {"exit": "0", "out": {"result": [{"value": 1, "writable": true, "enumerable": true, "configurable": true}, "heap12"]}}}

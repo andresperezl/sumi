@@ -1,0 +1,1 @@
+{"name": "script/rooting/URLSearchParams.append.toPrimitive", "from": "rooting entry: coerce:toPrimitive, blood/vendor/psychoscript/src/builtin/web.blood:2576", "result": {"exit": "0", "out": {"result": ["a=1&bheap12=bheap12", "heap12"]}}}

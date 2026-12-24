@@ -56,15 +56,41 @@ pub fn compare_fits(a: str) -> Result<(), SumiError> needs { std.sys.Fs } {
 
 priv fn png_is_16bit(b: Vec<u8>) -> bool { b.len() > 24 && b[24] == 16u8 }
 
-/// `save_png` for a round's own large pictures: a stop does not wait for the encode.
+/// `save_png` for a round's own large pictures: a stop does not wait for the encode, nor for more
+/// than one piece of the write.
 pub fn save_png_in_round(move img: image.Image, path: str) -> Result<(), SumiError> needs { std.sys.Fs, Tick } {
     let bytes: Vec<u8> = match Tick.encode_png(img) {
         .Ok(b) => b,
         .Err(e) => return .Err(if e.code == "STOPPED" { e } else { e_io("${path}: cannot encode PNG") }),
     }
-    std.sys.Fs.write(path, bytes) catch { std.sys.IoError { kind, path: p } => return .Err(e_io("${p}: ${io_kind_text(kind)}")) }
+    let fd: std.os.Fd = std.sys.Fs.open(path, std.sys.OpenHow.Truncate) catch { std.sys.IoError { kind, path: p } => return .Err(e_io("${p}: ${io_kind_text(kind)}")) }
+    let at: u64 = 0
+    while at < bytes.len() {
+        if heard_stop() is .Err(e) {
+            std.sys.Fs.close_quiet(move fd)
+            remove_quiet(path)
+            return .Err(e)
+        }
+        let end: u64 = std.num.min(at + WRITE_PIECE, bytes.len())
+        let n: u64 = std.sys.Fs.write_at(fd, at, bytes.view_of()[at..end]) catch { std.sys.IoError { kind, path: p } => {
+            std.sys.Fs.close_quiet(move fd)
+            remove_quiet(path)
+            return .Err(e_io("${p}: ${io_kind_text(kind)}"))
+        } }
+        if n == 0 {
+            std.sys.Fs.close_quiet(move fd)
+            remove_quiet(path)
+            return .Err(e_io("${path}: nothing written"))
+        }
+        at += n
+    }
+    std.sys.Fs.close(move fd) catch { std.sys.IoError { kind, path: p } => return .Err(e_io("${p}: ${io_kind_text(kind)}")) }
     .Ok(())
 }
+
+/// What one write of a picture may take before the round looks at its stop flag again: 4 MiB is
+/// a few ms on a fast disk and about 40 ms at 100 MB/s.
+priv const WRITE_PIECE: u64 = 4_194_304
 
 pub fn save_png(img: image.Image, path: str) -> Result<(), SumiError> needs { std.sys.Fs } {
     let bytes: Vec<u8> = image.png_encode(img) catch { _ => return .Err(e_io("${path}: cannot encode PNG")) }
@@ -89,9 +115,11 @@ pub fn region_bounds(r: std.json.Value, width: u64, height: u64) -> Result<(u64,
 /// Long native work stops between pieces once its round has been told to end; the round's
 /// answer then says why (run_job).
 pub fn heard_stop() -> Result<(), SumiError> needs { Tick } {
-    if Tick.stopped() != STOP_NONE { return .Err(err("STOPPED", "the round was told to stop")) }
+    if Tick.stopped() != STOP_NONE { return .Err(stopped_error()) }
     .Ok(())
 }
+
+pub fn stopped_error() -> SumiError { err("STOPPED", "the round was told to stop") }
 
 pub fn clamp_f(x: f64, lo: f64, hi: f64) -> f64 { if x < lo { lo } else if x > hi { hi } else { x } }
 

@@ -1,0 +1,1 @@
+{"name": "script/rooting/Iterator.flatMap", "from": "rooting entry: callback, blood/vendor/psychoscript/src/vm/iter.blood:232", "result": {"exit": "0", "out": {"result": [["v0heap12", 8, "v1heap12", 8, "v2heap12", 8, "v3heap12", 8], "heap12"]}}}

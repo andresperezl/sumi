@@ -1,0 +1,1 @@
+{"name": "script/rooting/Number.parseFloat.arg0.toString", "from": "rooting entry: coerce:toString, blood/vendor/psychoscript/src/builtin/core.blood:359", "result": {"exit": "0", "out": {"result": [{"number": "NaN"}, "heap12"]}}}

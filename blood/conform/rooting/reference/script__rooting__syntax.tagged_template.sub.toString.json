@@ -1,0 +1,1 @@
+{"name": "script/rooting/syntax.tagged_template.sub.toString", "from": "rooting entry: coerce:toString, blood/vendor/psychoscript/src/vm.blood:4482", "result": {"exit": "0", "out": {"result": ["a|boheap12", "heap12"]}}}

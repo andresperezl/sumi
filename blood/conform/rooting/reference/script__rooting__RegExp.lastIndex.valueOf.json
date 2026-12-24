@@ -1,0 +1,1 @@
+{"name": "script/rooting/RegExp.lastIndex.valueOf", "from": "rooting entry: coerce:valueOf, blood/vendor/psychoscript/src/builtin/regexp.blood:1724", "result": {"exit": "0", "out": {"result": ["a", 3, "heap12"]}}}

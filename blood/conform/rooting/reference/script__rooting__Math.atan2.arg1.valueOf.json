@@ -1,0 +1,1 @@
+{"name": "script/rooting/Math.atan2.arg1.valueOf", "from": "rooting entry: coerce:valueOf, blood/vendor/psychoscript/src/builtin/core.blood:390", "result": {"exit": "0", "out": {"result": [0.4636476090008061, "heap12"]}}}

@@ -1,0 +1,1 @@
+{"name": "script/rooting/String.match.arg0.toString", "from": "rooting entry: coerce:toString, blood/vendor/psychoscript/src/builtin/string.blood:2048", "result": {"exit": "0", "out": {"result": [null, "heap12"]}}}

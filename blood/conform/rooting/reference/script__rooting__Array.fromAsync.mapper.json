@@ -1,0 +1,1 @@
+{"name": "script/rooting/Array.fromAsync.mapper", "from": "rooting entry: callback, blood/vendor/psychoscript/src/builtin/array.blood:88", "result": {"exit": "0", "out": {"result": {"settled": [["x0heap12", "y1heap12"], "heap12"]}}}}

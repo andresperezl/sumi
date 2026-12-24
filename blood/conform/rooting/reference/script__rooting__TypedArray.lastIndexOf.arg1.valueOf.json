@@ -1,0 +1,1 @@
+{"name": "script/rooting/TypedArray.lastIndexOf.arg1.valueOf", "from": "rooting entry: coerce:valueOf, blood/vendor/psychoscript/src/builtin/typed.blood:4824", "result": {"exit": "0", "out": {"result": [1, [9, 7, 8], "heap12"]}}}

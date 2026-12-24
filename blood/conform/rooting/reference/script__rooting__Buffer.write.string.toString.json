@@ -1,0 +1,1 @@
+{"name": "script/rooting/Buffer.write.string.toString", "from": "rooting entry: coerce:toString, blood/vendor/psychoscript/src/builtin/typed.blood:4859", "result": {"exit": "0", "out": {"result": ["TypeError", "heap12"]}}}

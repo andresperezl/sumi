@@ -1,0 +1,1 @@
+{"name": "script/rooting/Buffer.writeFloatBE.value.valueOf", "from": "rooting entry: coerce:valueOf, blood/vendor/psychoscript/src/builtin/typed.blood:4906", "result": {"exit": "0", "out": {"result": [[1, 1, 64, 64, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], "heap12"]}}}

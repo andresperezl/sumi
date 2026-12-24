@@ -1,0 +1,1 @@
+{"name": "script/rooting/global.atob.arg0.toString", "from": "rooting entry: coerce:toString, blood/vendor/psychoscript/src/builtin/typed.blood:4983", "result": {"exit": "0", "out": {"result": ["hi", "heap12"]}}}

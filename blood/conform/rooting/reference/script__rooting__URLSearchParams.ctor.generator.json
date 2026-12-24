@@ -1,0 +1,1 @@
+{"name": "script/rooting/URLSearchParams.ctor.generator", "from": "rooting entry: generator, blood/vendor/psychoscript/src/builtin/web.blood:2594", "result": {"exit": "0", "out": {"result": ["k0=vheap12&k1=vheap12&k2=vheap12", "heap12"]}}}

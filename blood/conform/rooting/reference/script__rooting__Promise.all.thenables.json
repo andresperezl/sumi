@@ -1,0 +1,1 @@
+{"name": "script/rooting/Promise.all.thenables", "from": "rooting entry: callback, blood/vendor/psychoscript/src/vm/promise.blood:75", "result": {"exit": "0", "out": {"result": {"settled": [["t0heap12", "t1heap12", "pheap12"], "heap12"]}}}}

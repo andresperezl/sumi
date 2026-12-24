@@ -1,0 +1,1 @@
+{"name": "script/rooting/JSON.stringify.replacer.fn", "from": "rooting entry: callback, blood/vendor/psychoscript/src/builtin/json.blood:3057", "result": {"exit": "0", "out": {"result": ["{\"a\":\"XHEAP12\",\"b\":[1,{\"c\":\"HEAP12\"}]}", "heap12"]}}}

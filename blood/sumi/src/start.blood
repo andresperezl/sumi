@@ -76,7 +76,7 @@ pub struct Starter {
     pub xdg: str
 }
 
-pub fn Starter.read() -> Starter needs { std.sys.Env, std.sys.Fs, std.sys.Process, CSys, std.os.Libc, std.sys.ProcSys } {
+pub fn Starter.read() -> Starter needs { std.sys.Env, std.sys.Fs, std.sys.Process, CSys, std.os.Libc, std.sys.ProcSys, std.sys.Clock } {
     Starter { exe: daemon_exe(), policy: policy_from_env(), env: env_with([], []), xdg: std.sys.Env.var("XDG_RUNTIME_DIR") ?? "" }
 }
 
@@ -167,6 +167,6 @@ priv fn spawn_locked(l: Layout, session: str, timeout_ms: u64, give_up: u64, st:
 }
 
 /// Scopes are used where systemd-run works and no private cgroup cap holds this process.
-pub fn scopes_ok_here() -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process, CSys, std.os.Libc, std.sys.ProcSys } {
+pub fn scopes_ok_here() -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process, CSys, std.os.Libc, std.sys.ProcSys, std.sys.Clock } {
     policy_from_env().scoped()
 }

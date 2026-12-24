@@ -1,0 +1,1 @@
+{"name": "script/rooting/sumi.fs.write.toString", "from": "rooting entry: coerce:toString, blood/sumi/src/script.blood:218", "result": {"exit": "0", "out": {"result": {"threw": "TypeError"}}}}

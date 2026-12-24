@@ -1,0 +1,1 @@
+{"name": "script/rooting/RegExp.split.regex.limit", "from": "rooting entry: coerce:valueOf, blood/vendor/psychoscript/src/builtin/string.blood:2045", "result": {"exit": "0", "out": {"result": [["he", "a", "p12"], "heap12"]}}}

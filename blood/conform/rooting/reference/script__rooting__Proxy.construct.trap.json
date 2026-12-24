@@ -1,0 +1,1 @@
+{"name": "script/rooting/Proxy.construct.trap", "from": "rooting entry: trap, absent", "result": {"exit": "0", "out": {"result": ["aheap12", "heap12"]}}}

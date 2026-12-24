@@ -1,0 +1,1 @@
+{"name": "script/rooting/patched.String.iterator.spread", "from": "rooting entry: iterator, blood/vendor/psychoscript/src/vm/ops.blood:3425", "result": {"exit": "0", "out": {"result": [["xheap12"], "heap12"]}}}

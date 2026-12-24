@@ -1,0 +1,1 @@
+{"name": "script/rooting/Math.cos.arg0.valueOf", "from": "rooting entry: coerce:valueOf, blood/vendor/psychoscript/src/builtin/core.blood:395", "result": {"exit": "0", "out": {"result": [-0.4161468365471424, "heap12"]}}}

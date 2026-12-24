@@ -1,0 +1,1 @@
+{"name": "script/rooting/sumi.svg.wrap.text.toString", "from": "rooting entry: coerce:toString, blood/svgdom/js/svg_prelude.js:333", "result": {"exit": "0", "out": {"result": [["one two", "heap12"], "heap12"]}}}

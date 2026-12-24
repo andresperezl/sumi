@@ -1,0 +1,7 @@
+{
+ "#why": "known fault: blood/patches/psychoscript/README.md, open candidate \"An array's length is read once\"",
+ ".result.out.result": [
+  2,
+  "heap12"
+ ]
+}

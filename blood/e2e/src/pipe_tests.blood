@@ -1,0 +1,100 @@
+namespace e2e
+
+// Readers that go away: sumi ignores SIGPIPE, so a write to nobody is an error where it is made.
+
+/// Whether the SigIgn line of a /proc/PID/status names signal 13 (bit 0x1000, the fourth digit from the end).
+fn pipe_ignored(status: str) -> bool {
+    for l in status.lines() {
+        if l.starts_with("SigIgn:") {
+            let d: u8 = l.trim().byte(l.trim().len() - 4)
+            return d == '1' || d == '3' || d == '5' || d == '7' || d == '9' || d == 'b' || d == 'd' || d == 'f'
+        }
+    }
+    false
+}
+
+@tag("e2e")
+test "pipe_only_sumi_itself_ignores_sigpipe_not_its_hosts" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    // GIMP and Inkscape ignore SIGPIPE by their own doing once they run, so what they were given is
+    // read as they start.
+    for h in [("gimp", "SUMI_GIMP_BINARY", "/usr/bin/gimp-console"), ("inkscape", "SUMI_INKSCAPE_BINARY", "/usr/bin/inkscape")] {
+        let program: str = std.sys.Env.var_non_empty(h.1) ?? h.2
+        let given: str = env.path("given-${h.0}.txt")
+        let wrap: str = env.path("start-${h.0}")
+        write_file(wrap, "#!/bin/sh\ngrep SigIgn /proc/self/status >>${shq(given)}\nexec ${shq(program)} \"$@\"\n")?
+        let _m = sh("chmod 755 ${shq(wrap)}")?
+        env.clone().with_env(h.1, wrap).ok(h.0, "session.new", "{\"backend\":${q(h.0)},\"width\":16,\"height\":16}")?
+        let daemon: u64 = parse_opt(read_file("${env.rt_path()}/sessions/${h.0}/daemon.pid").trim()) ?? 0
+        check(daemon != 0 && pipe_ignored(read_file("/proc/${daemon}/status")), "${h.0}: the daemon ignores SIGPIPE")
+        let lines: Vec<str> = read_file(given).trim().lines()
+        check(lines.len() > 0 && lines[0].starts_with("SigIgn:"), "${h.0} was started through the wrapper: ${lines}")
+        for l in lines { check(!pipe_ignored(l), "${h.0} was given SIGPIPE's default: ${l}") }
+    }
+} }
+
+/// `sumi ARGS` started once its stdout's reader has gone: status, stderr and how long it took.
+/// `input` is a shell command whose output is its stdin.
+fn unread(env: Env, input: str, args: Vec<str>) -> (i64, str, u64) needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Stop } {
+    let c: (Vec<str>, Vec<str>) = env.command([])?
+    let line: str = ""
+    for a in c.0 { line = "${line} ${shq(a)}" }
+    for a in args { line = "${line} ${shq(a)}" }
+    let script: str = "${input} | { sleep 0.3; a=$$(date +%s%N); ${line} 2>err.txt; c=$$?; b=$$(date +%s%N); echo \"$$c $$(( (b - a) / 1000000 ))\" >end.txt; } | true"
+    let _o = run("/bin/sh", ["-c", script], env.work, .Some(c.1), 60)?
+    let end: Vec<str> = read_file(env.path("end.txt")).trim().split(" ")
+    check_len(end)?
+    ((parse_opt(end[0]) ?? 999).to_i64(), read_file(env.path("err.txt")), parse_opt(end[1]) ?? 999000)
+}
+
+fn check_len(v: Vec<str>) fails { Stop } { if v.len() != 2 { fail stop("the shell said ${v}") } }
+
+fn shq(s: str) -> str { "'${std.text.replace(s, "'", "'\\''")}'" }
+
+@tag("e2e")
+test "pipe_every_front_end_ends_quietly_when_nobody_reads_its_output" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    env.ok("s", "session.new", "{\"backend\":\"inkscape\",\"width\":16,\"height\":16}")?
+    let round: str = "{\"code\": ${q("svg.el('rect',{id:'unread',x:1,y:1,width:5,height:5}); return 1")}}"
+    let calls: Vec<Vec<str>> = [["guide"], ["describe"], ["--session", "s", "session.info"], ["--session", "s", "script.run", "--json", round.clone()], ["session.watch", "--all"]]
+    for a in calls {
+        let r: (i64, str, u64) = unread(env, "true", a)?
+        check(r.0 == 0 && r.1 == "" && r.2 < 5000, "sumi ${a}: exit ${r.0} after ${r.2} ms, stderr ${r.1}")
+    }
+    check(env.ok("s", "doc.inspect", "{}")?.encode().contains("unread"), "the round nobody read the answer of has landed")
+    // An error keeps its status and its words on stderr.
+    let e: (i64, str, u64) = unread(env, "true", ["--session", "none", "--no-spawn", "session.info"])?
+    check(e.0 == 3 && e.1.contains("NOT_FOUND"), "an error: exit ${e.0}, stderr ${e.1}")
+    // The MCP server's client is gone, but its end of stdin is still open.
+    let hello: str = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"x\",\"version\":\"1\"}}}"
+    let m: (i64, str, u64) = unread(env, "{ echo ${shq(hello)}; sleep 8; }", ["mcp"])?
+    check(m.0 == 0 && m.1 == "" && m.2 < 3000, "sumi mcp: exit ${m.0} after ${m.2} ms, stderr ${m.1}")
+} }
+
+/// A potrace that takes nothing of the bitmap (here 240 KB, more than a pipe holds) and ends.
+@tag("e2e")
+test "pipe_a_potrace_that_reads_nothing_is_an_error_and_the_session_goes_on" { provide { std.sys.Host } {
+    let env0: Env = Env.new()?
+    defer env0.cleanup()
+    let png: str = env0.path("big.png")
+    noise_png(png, 1600, 1200, 5, true)?
+    for status in [0u64, 7] {
+        let fake: str = env0.path("potrace${status}")
+        write_file(fake, "#!/bin/sh\ncase \"$*\" in *--version*) echo 'potrace 1.16. fake'; exit 0;; esac\ngrep SigIgn /proc/self/status >${shq(env0.path("sig.txt"))}\nexec 0<&-\necho 'no thanks' >&2\nexit ${status}\n")?
+        let _m = sh("chmod 755 ${shq(fake)}")?
+        let env: Env = env0.clone().with_env("SUMI_POTRACE_BINARY", fake)
+        let s: str = "t${status}"
+        env.ok(s, "session.new", "{\"backend\":\"inkscape\",\"width\":100,\"height\":100}")?
+        env.ok(s, "script.run", "{\"code\": ${q("svg.el('rect',{id:'kept',x:1,y:1,width:5,height:5}); return 1")}}")?
+        let pid: str = read_file("${env.rt_path()}/sessions/${s}/daemon.pid")
+        let o: Out = env.cmd(s, "inkscape.trace", "{\"path\": ${q(png)}, \"id\": \"ink\"}")?
+        check(!o.ok() && o.stdout.contains(if status == 0 { "before it had read the whole bitmap" } else { "potrace failed (exit status: 7): no thanks" }), "a potrace ending with ${status}: exit ${o.code} ${o.stdout}${o.stderr}")
+        let sig: str = read_file(env0.path("sig.txt")).trim()
+        check(sig.starts_with("SigIgn:") && !pipe_ignored(sig), "potrace has SIGPIPE's default: ${sig}")
+        let after = env.ok(s, "doc.inspect", "{}")?
+        check(after.encode().contains("kept") && !after.encode().contains("\"ink\""), "the document is as it was: ${after.encode()}")
+        check(read_file("${env.rt_path()}/sessions/${s}/daemon.pid") == pid, "the same daemon answers")
+    }
+} }

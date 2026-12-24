@@ -227,7 +227,10 @@ pub fn Session.handle(mut s: Session, req: Request) -> Result<std.json.Value, Su
     let spec: Option<std.json.Value> = if quiet { .None } else { s.reg.get(cmd) }
     s.running = match spec { .Some(sp) => [spec_name(sp)], .None => [] }
     if !quiet { guard_begin_work(mut s.guard) }
-    let r: Result<std.json.Value, SumiError> = s.attempt(req)
+    let r0: Result<std.json.Value, SumiError> = s.attempt(req)
+    // A round that did not commit on its own (rounds that change the document do) commits here;
+    // when a cancel came first, what it wrote is put back below and it answers CANCELLED.
+    let r: Result<std.json.Value, SumiError> = if !quiet && r0 is .Ok(_) && s.rev == rev_before && !Tick.commit() { .Err(stopped_error()) } else { r0 }
     if !quiet { guard_end_work(mut s.guard) }
     if r is .Ok(_) && s.rev != rev_before && s.has_doc { s.record_round(s.rev) }
     let unrecorded: Option<SumiError> = .None
@@ -377,6 +380,7 @@ priv fn Session.round_cmd(mut s: Session, spec: std.json.Value, params: std.json
     let restores: Option<str> = jget_str(params, "name")
     match s.exec(spec, params, mut cx) {
         .Ok(v) => {
+            if !Tick.commit() { return .Err(s.abort_round(pre, stopped_error())) }
             s.commit_round(pre, cx.mutated, true)
             if spec_name(spec) == "snapshot.restore" {
                 let of: Option<u64> = match restores { .Some(n) => match s.named_index(n) { .Some(i) => s.named[i].state, .None => .None }, .None => .None }
@@ -491,6 +495,7 @@ priv fn Session.backend_command(mut s: Session, spec: std.json.Value, params: st
 priv fn Session.session_new(mut s: Session, p: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
     let kind: str = jget_str(p, "backend") ?? ""
     if kind != "gimp" && kind != "inkscape" { return .Err(e_validation("backend must be gimp or inkscape")) }
+    s.commit_before_load()?
     let req: NewDocument = NewDocument {
         width: jget_f64(p, "width") ?? 0.0, height: jget_f64(p, "height") ?? 0.0, background: jget_str(p, "background"),
         resolution: .Some(jget_f64(p, "resolution") ?? 72.0), mode: .Some(jget_str(p, "mode") ?? "rgb"), units: .Some(jget_str(p, "units") ?? "px"),
@@ -540,6 +545,7 @@ priv fn Session.session_open(mut s: Session, p: std.json.Value) -> Result<std.js
         },
     }
     if !is_file(path) { return .Err(e_not_found("${path} is not a file")) }
+    s.commit_before_load()?
     let released: bool = s.set_reproducible(p, kind)? || (kind == "gimp" && s.release_large_document(false)?)
     let strict: bool = jflag(p, "strict", false)
     // Into the other program: the old document stays until the new one is loaded.
@@ -559,6 +565,13 @@ priv fn Session.session_open(mut s: Session, p: std.json.Value) -> Result<std.js
     s.weigh()
     s.origin = .Some(Origin.File { f: saved_file_new(path, 0, s.rev) })
     .Ok(info)
+}
+
+/// A host that has begun loading has dropped the old document, so session.new and session.open
+/// commit before they ask it: a cancel up to here changes nothing, and a later one answers
+/// cancelled: false while the load runs to its end.
+priv fn Session.commit_before_load(_s: Session) -> Result<(), SumiError> needs { Tick } {
+    if Tick.commit() { .Ok(()) } else { .Err(stopped_error()) }
 }
 
 priv fn Session.session_info(mut s: Session) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {

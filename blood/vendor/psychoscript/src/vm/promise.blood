@@ -123,6 +123,7 @@ priv fn prom_ctor_call(mut vm: Vm, this_val: Slot, args: Vec<Slot>, is_ctor: boo
     }
     let pid: u32 = prom_ctor_target(mut vm, this_val)
     if pid == PROM_BAD { return SLOT_UNDEF }
+    vm.stack.push(val_obj(pid))
     let (resolve_fn, reject_fn): (Slot, Slot) = prom_make_resolver_pair(mut vm, pid)
     let call_args: Vec<Slot> = []
     call_args.push(resolve_fn)
@@ -248,6 +249,8 @@ priv fn prom_combinator(mut vm: Vm, kind: u8, args: Vec<Slot>) -> Slot needs { p
     let iterable: Slot = if args.len() > 0u64 { args[0u64] } else { SLOT_UNDEF }
     let out: u32 = prom_new(mut vm)
     if out == PROM_BAD { return SLOT_UNDEF }
+    // Held while the input's iterator runs user code (sumi fix); the built-in's call truncates.
+    vm.stack.push(val_obj(out))
     let aux: u32 = heap_alloc_combinator(mut vm.heap, prom_comb_kind(kind), out)
     if !prom_collect_elements(mut vm, kind, aux, iterable, out) { return val_obj(out) }
     if vm.heap.combinators[aux.to_u64()].remaining == 0u32 {
@@ -359,6 +362,7 @@ priv fn prom_collect_elements(mut vm: Vm, kind: u8, aux: u32, iterable: Slot, ou
     let it: Slot = SLOT_UNDEF
     let have: bool = false
     if opened is .Some(found) { it = found; have = true }
+    vm.stack.push(it)
     if !have {
         let err: Slot = vm.exception
         vm.has_exception = false
@@ -618,6 +622,8 @@ priv fn prom_static_try(mut vm: Vm, args: Vec<Slot>) -> Slot needs { ps.Host, ps
     let callback: Slot = if args.len() > 0u64 { args[0u64] } else { SLOT_UNDEF }
     let pid: u32 = prom_new(mut vm)
     if pid == PROM_BAD { return SLOT_UNDEF }
+    // Held while the callback runs (sumi fix); the built-in's call truncates.
+    vm.stack.push(val_obj(pid))
     if !prom_supported_callback(vm, callback) {
         let described: str = ops_describe(vm, callback)
         let err: Slot = prom_type_error(mut vm, "Promise.try expects a function, received ${described}.")
@@ -833,6 +839,17 @@ priv fn prom_is_promise(vm: Vm, s: Slot) -> bool {
 
 /// Settles pid with val, adopting a promise, a thenable or a plain value as ECMAScript does.
 priv fn prom_resolve(mut vm: Vm, pid: u32, val: Slot) needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
+    // The promise and the value are held while a `then` getter runs user code (sumi fix): a new
+    // promise, or the value a callback answered, is held by nothing else yet.
+    let root_mark: u64 = vm.stack.len()
+    vm.stack.push(val_obj(pid))
+    vm.stack.push(val)
+    prom_resolve_held(mut vm, pid, val)
+    vm.stack.truncate(root_mark)
+}
+
+/// `prom_resolve` once its promise and value are held.
+priv fn prom_resolve_held(mut vm: Vm, pid: u32, val: Slot) needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
     let payload: u64 = prom_payload(vm, pid)
     if payload >= vm.heap.promises.len() { return }
     if vm.heap.promises[payload].state != PROM_PENDING { return }

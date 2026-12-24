@@ -1,0 +1,1 @@
+{"name": "script/rooting/Object.assign.target.setter", "from": "rooting entry: setter, blood/vendor/psychoscript/src/builtin/core.blood:252", "result": {"exit": "0", "out": {"result": [["xheap12"], "yheap12", "heap12"]}}}

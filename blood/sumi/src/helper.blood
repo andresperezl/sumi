@@ -1,5 +1,8 @@
 namespace sumi
 
+// sumi ignores SIGPIPE and an ignored signal stays ignored across exec, so every child is started
+// with `reset_sigpipe` (the Inkscape shell: POSIX_SPAWN_SETSIGDEF); `std.sys.Process.run` cannot.
+
 /// How a helper program (fc-list, fc-match) ended.
 pub enum HelperEnd {
     /// It exited; `cut` when its output passed the limit and it was killed for it.
@@ -9,12 +12,18 @@ pub enum HelperEnd {
     NotRun { why: str }
 }
 
-/// Runs a short helper with no input. It leads a process group of its own, and it and its group
-/// are killed when `timeout_ms` passes, when its output passes `max_out` or when the round is stopped.
+/// `run_helper_in` with exactly `env`, in the root directory.
 pub fn run_helper(program: str, args: Vec<str>, env: Vec<str>, timeout_ms: u64, max_out: u64) -> HelperEnd needs { std.sys.Process, std.sys.ProcSys, std.sys.Clock, Tick } {
+    run_helper_in("/", program, args, .Some(env.clone()), timeout_ms, max_out)
+}
+
+/// Runs a short helper with no input, in this process's environment when `env` is .None and its
+/// directory when `cwd` is empty. It leads a process group of its own, and it and its group are killed
+/// when `timeout_ms` passes, when its output passes `max_out` or when the round is stopped.
+pub fn run_helper_in(cwd: str, program: str, args: Vec<str>, env: Option<Vec<str>>, timeout_ms: u64, max_out: u64) -> HelperEnd needs { std.sys.Process, std.sys.ProcSys, std.sys.Clock, Tick } {
     let until: u64 = std.sys.Clock.now() + timeout_ms * 1_000_000
     let cmd = std.sys.Command {
-        program: program.clone(), args: args.clone(), cwd: "/", env: .Some(env.clone()),
+        program: program.clone(), args: args.clone(), cwd: cwd.clone(), env: env.clone(),
         stdout: std.sys.Stream.Capture, stderr: std.sys.Stream.Null, timeout_ns: 0,
     }
     let opts = std.sys.SpawnOptions { stdin: std.sys.StdinMode.Null, stdout: std.sys.Stream.Capture, stderr: std.sys.Stream.Null, own_group: true, reset_sigpipe: true }

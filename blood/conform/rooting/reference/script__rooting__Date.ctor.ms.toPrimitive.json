@@ -1,0 +1,1 @@
+{"name": "script/rooting/Date.ctor.ms.toPrimitive", "from": "rooting entry: coerce:toPrimitive, blood/vendor/psychoscript/src/builtin/date.blood:38", "result": {"exit": "0", "out": {"result": ["1970-01-02T00:00:00.000Z", "heap12"]}}}

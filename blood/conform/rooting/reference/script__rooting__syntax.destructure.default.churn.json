@@ -1,0 +1,1 @@
+{"name": "script/rooting/syntax.destructure.default.churn", "from": "rooting entry: callback, blood/vendor/psychoscript/src/vm/ops.blood:559", "result": {"exit": "0", "out": {"result": ["dheap12", "heap12", "heap12"]}}}

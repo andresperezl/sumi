@@ -1,0 +1,1 @@
+{"name": "script/rooting/Number.toLocaleString.arg0.toPrimitive", "from": "rooting entry: coerce:toPrimitive, blood/vendor/psychoscript/src/builtin/core.blood:366", "result": {"exit": "0", "out": {"result": ["18.375", "heap12"]}}}

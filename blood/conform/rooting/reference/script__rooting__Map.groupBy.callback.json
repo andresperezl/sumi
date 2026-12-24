@@ -1,0 +1,1 @@
+{"name": "script/rooting/Map.groupBy.callback", "from": "rooting entry: callback, blood/vendor/psychoscript/src/builtin/collections.blood:95", "result": {"exit": "0", "out": {"result": [[[7, ["aheap12"]], [2, ["bb"]], [1, ["c"]]], "heap12"]}}}

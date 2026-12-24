@@ -1,0 +1,1 @@
+{"name": "script/rooting/Object.prototype.toString.toStringTag", "from": "rooting entry: getter, blood/vendor/psychoscript/src/builtin/core.blood:272", "result": {"exit": "0", "out": {"result": ["[object Theap12]", "heap12"]}}}

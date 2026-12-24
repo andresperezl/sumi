@@ -1,0 +1,1 @@
+{"name": "script/rooting/Buffer.readUint16LE.offset.valueOf", "from": "rooting entry: coerce:valueOf, blood/vendor/psychoscript/src/builtin/typed.blood:4870", "result": {"exit": "0", "out": {"result": ["TypeError", "heap12"]}}}

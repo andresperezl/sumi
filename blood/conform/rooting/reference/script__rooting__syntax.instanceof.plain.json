@@ -1,0 +1,1 @@
+{"name": "script/rooting/syntax.instanceof.plain", "from": "rooting entry: callback, blood/vendor/psychoscript/src/vm/ops.blood:2971", "result": {"exit": "0", "out": {"result": [[true, false, false], "heap12"]}}}

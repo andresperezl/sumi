@@ -1,0 +1,1 @@
+{"name": "script/rooting/Headers.forEach.mutates", "from": "rooting entry: callback, blood/vendor/psychoscript/src/builtin/web.blood:2619", "result": {"exit": "0", "out": {"result": [["a1", "b2heap12", "cheap12"], [["a", "1"], ["b", "2heap12"], ["c", "heap12"]], "heap12"]}}}

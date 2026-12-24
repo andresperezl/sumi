@@ -1,0 +1,1 @@
+{"name": "script/rooting/Symbol.description.toString", "from": "rooting entry: coerce:toString, blood/vendor/psychoscript/src/builtin/core.blood:446", "result": {"exit": "0", "out": {"result": ["bheap12", "heap12"]}}}

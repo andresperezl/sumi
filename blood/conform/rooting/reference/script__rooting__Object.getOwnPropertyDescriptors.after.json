@@ -1,0 +1,1 @@
+{"name": "script/rooting/Object.getOwnPropertyDescriptors.after", "from": "rooting entry: getter, blood/vendor/psychoscript/src/builtin/core.blood:264", "result": {"exit": "0", "out": {"result": [["a", "b", "c"], "yheap12", "heap12"]}}}

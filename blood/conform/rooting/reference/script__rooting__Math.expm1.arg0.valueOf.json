@@ -1,0 +1,1 @@
+{"name": "script/rooting/Math.expm1.arg0.valueOf", "from": "rooting entry: coerce:valueOf, blood/vendor/psychoscript/src/builtin/core.blood:398", "result": {"exit": "0", "out": {"result": [6.38905609893065, "heap12"]}}}

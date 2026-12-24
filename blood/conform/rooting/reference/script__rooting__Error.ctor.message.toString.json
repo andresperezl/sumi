@@ -1,0 +1,1 @@
+{"name": "script/rooting/Error.ctor.message.toString", "from": "rooting entry: coerce:toString, blood/vendor/psychoscript/src/builtin/core.blood:468", "result": {"exit": "0", "out": {"result": ["bheap12", "bheap12", "heap12"]}}}

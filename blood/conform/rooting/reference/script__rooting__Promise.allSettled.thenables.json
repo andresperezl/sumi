@@ -1,0 +1,1 @@
+{"name": "script/rooting/Promise.allSettled.thenables", "from": "rooting entry: callback, blood/vendor/psychoscript/src/vm/promise.blood:76", "result": {"exit": "0", "out": {"result": {"settled": [[{"status": "fulfilled", "value": "t0heap12"}, {"status": "fulfilled", "value": "t1heap12"}, {"status": "fulfilled", "value": "pheap12"}], "heap12"]}}}}

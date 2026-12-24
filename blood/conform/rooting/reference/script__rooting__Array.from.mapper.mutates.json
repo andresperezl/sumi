@@ -1,0 +1,1 @@
+{"name": "script/rooting/Array.from.mapper.mutates", "from": "rooting entry: callback, blood/vendor/psychoscript/src/builtin/array.blood:87", "result": {"exit": "0", "out": {"result": [["xheap120", "y1", "z2", "pheap123"], "heap12"]}}}

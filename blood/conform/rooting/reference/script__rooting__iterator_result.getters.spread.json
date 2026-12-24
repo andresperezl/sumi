@@ -1,0 +1,1 @@
+{"name": "script/rooting/iterator_result.getters.spread", "from": "rooting entry: iterator, blood/vendor/psychoscript/src/vm/ops.blood:3425", "result": {"exit": "0", "out": {"result": [[["k0", "v0heap12"], ["k1", "v1heap12"], ["k2", "v2heap12"]], "heap12"]}}}

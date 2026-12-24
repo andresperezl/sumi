@@ -1,0 +1,1 @@
+{"name": "script/rooting/String.codePointAt.arg0.valueOf", "from": "rooting entry: coerce:valueOf, blood/vendor/psychoscript/src/builtin/string.blood:2018", "result": {"exit": "0", "out": {"result": [97, "heap12"]}}}

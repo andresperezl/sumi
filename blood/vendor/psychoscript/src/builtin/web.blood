@@ -484,9 +484,6 @@ priv fn bi_web_uri_fn(mut vm: Vm, kind: u64, args: Vec<Slot>) -> Slot needs { ps
     let raw_arg: Slot = bi_web_arg(args, 0u64)
     let id: u32 = if val_is_str(raw_arg) {
         val_as_id(raw_arg)
-    } else if val_is_obj(raw_arg) {
-        let km: str = ops_key_message_inner(mut vm, raw_arg, 0u32)
-        str_alloc(mut vm.strs, km)
     } else {
         let s: Option<u32> = ops_to_string(mut vm, raw_arg)
         if s is .None { return SLOT_UNDEF }

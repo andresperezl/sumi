@@ -1,0 +1,1 @@
+{"name": "script/rooting/TypedArray.includes.arg1.toPrimitive", "from": "rooting entry: coerce:toPrimitive, blood/vendor/psychoscript/src/builtin/typed.blood:4825", "result": {"exit": "0", "out": {"result": [false, [9, 7, 8], "heap12"]}}}

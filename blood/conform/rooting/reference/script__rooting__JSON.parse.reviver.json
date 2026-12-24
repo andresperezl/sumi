@@ -1,0 +1,1 @@
+{"name": "script/rooting/JSON.parse.reviver", "from": "rooting entry: callback, blood/vendor/psychoscript/src/builtin/json.blood:3056", "result": {"exit": "0", "out": {"result": [{"a": [1, "xheap12"], "b": {"c": "yheap12"}}, "heap12"]}}}

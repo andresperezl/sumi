@@ -1,0 +1,1 @@
+{"name": "script/rooting/JSON.stringify.toJSON", "from": "rooting entry: toJSON, blood/vendor/psychoscript/src/builtin/json.blood:3057", "result": {"exit": "0", "out": {"result": ["{\"a\":\"jaheap12\",\"b\":[\"heap12\"]}", "heap12"]}}}

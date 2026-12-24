@@ -1,0 +1,1 @@
+{"name": "script/rooting/Math.max.arg1.valueOf", "from": "rooting entry: coerce:valueOf, blood/vendor/psychoscript/src/builtin/core.blood:408", "result": {"exit": "0", "out": {"result": [3, "heap12"]}}}

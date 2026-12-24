@@ -688,7 +688,11 @@ priv fn bi_col_map_construct(mut vm: Vm, args: Vec<Slot>, is_ctor: bool) -> Slot
     let target: Slot = val_obj(oid)
     let src: Slot = bi_col_arg(args, 0u64)
     if !val_is_nullish(src) {
-        if !bi_col_fill_map(mut vm, target, src) { return SLOT_UNDEF }
+        let root_mark: u64 = vm.stack.len()
+        vm.stack.push(target)
+        let filled: bool = bi_col_fill_map(mut vm, target, src)
+        vm.stack.truncate(root_mark)
+        if !filled { return SLOT_UNDEF }
     }
     target
 }
@@ -699,6 +703,9 @@ priv fn bi_col_fill_map(mut vm: Vm, target: Slot, src: Slot) -> bool needs { ps.
     let got: Option<Slot> = iter_get(mut vm, src)
     if got is .None { return false }
     let it: Slot = if got is .Some(v) { v } else { SLOT_UNDEF }
+    // Held while the iteration runs user code (sumi fix); the constructor truncates.
+    vm.stack.push(it)
+    let held: u64 = vm.stack.len()
     let key0: u32 = str_intern(mut vm.strs, "0")
     let key1: u32 = str_intern(mut vm.strs, "1")
     let done: bool = false
@@ -716,11 +723,13 @@ priv fn bi_col_fill_map(mut vm: Vm, target: Slot, src: Slot) -> bool needs { ps.
             vm_throw_type(mut vm, "new Map(...) expects [key, value] pairs as entry objects.")
             return false
         } else {
+            vm.stack.push(item)
             let first: Option<Slot> = ops_get_prop(mut vm, item, key0, false)
             if first is .None {
                 iter_close(mut vm, it)
                 return false
             }
+            if first is .Some(f) { vm.stack.push(f) }
             let second: Option<Slot> = ops_get_prop(mut vm, item, key1, false)
             if second is .None {
                 iter_close(mut vm, it)
@@ -729,6 +738,7 @@ priv fn bi_col_fill_map(mut vm: Vm, target: Slot, src: Slot) -> bool needs { ps.
             let k: Slot = bi_col_canon(if first is .Some(v) { v } else { SLOT_UNDEF })
             let v: Slot = if second is .Some(x) { x } else { SLOT_UNDEF }
             omap_heap_set(mut vm.heap, mp, vm.strs, k, v)
+            vm.stack.truncate(held)
             if !vm_check_limits(mut vm, 8u64) {
                 iter_close(mut vm, it)
                 return false
@@ -935,10 +945,15 @@ priv fn bi_col_map_group_by(mut vm: Vm, args: Vec<Slot>) -> Slot needs { ps.Host
     let cb: Slot = bi_col_arg(args, 1u64)
     if !bi_col_check_cb(mut vm, cb, "Map.groupBy") { return SLOT_UNDEF }
     let oid: u32 = heap_alloc_map(mut vm.heap, vm.protos.map_proto.to_i32())
+    // The new Map, the iterator and the item being grouped are held while user code runs (sumi
+    // fix); the built-in's call truncates.
+    vm.stack.push(val_obj(oid))
     let mp: u32 = vm.heap.objs[oid.to_u64()].payload
     let got: Option<Slot> = iter_get(mut vm, items)
     if got is .None { return SLOT_UNDEF }
     let it: Slot = if got is .Some(v) { v } else { SLOT_UNDEF }
+    vm.stack.push(it)
+    let held: u64 = vm.stack.len()
     let index: u64 = 0u64
     // One 2-slot argument vector for the whole walk: the callback pair (item, index) only changes
     // in place, so the loop never allocates one per item.
@@ -956,6 +971,7 @@ priv fn bi_col_map_group_by(mut vm: Vm, args: Vec<Slot>) -> Slot needs { ps.Host
         } else {
             call_args[0] = item
             call_args[1] = val_num(index.to_f64())
+            vm.stack.push(item)
             let r: Option<Slot> = vm_call(mut vm, cb, SLOT_UNDEF, call_args)
             if r is .None {
                 iter_close(mut vm, it)
@@ -963,6 +979,7 @@ priv fn bi_col_map_group_by(mut vm: Vm, args: Vec<Slot>) -> Slot needs { ps.Host
             }
             let key: Slot = bi_col_canon(if r is .Some(x) { x } else { SLOT_UNDEF })
             bi_col_group_add(mut vm, mp, key, item)
+            vm.stack.truncate(held)
             index += 1u64
             if !vm_check_limits(mut vm, 8u64) {
                 iter_close(mut vm, it)
@@ -1003,7 +1020,11 @@ priv fn bi_col_set_construct(mut vm: Vm, args: Vec<Slot>, is_ctor: bool) -> Slot
     let target: Slot = val_obj(oid)
     let src: Slot = bi_col_arg(args, 0u64)
     if !val_is_nullish(src) {
-        if !bi_col_fill_set(mut vm, target, src) { return SLOT_UNDEF }
+        let root_mark: u64 = vm.stack.len()
+        vm.stack.push(target)
+        let filled: bool = bi_col_fill_set(mut vm, target, src)
+        vm.stack.truncate(root_mark)
+        if !filled { return SLOT_UNDEF }
     }
     target
 }
@@ -1014,6 +1035,8 @@ priv fn bi_col_fill_set(mut vm: Vm, target: Slot, src: Slot) -> bool needs { ps.
     let got: Option<Slot> = iter_get(mut vm, src)
     if got is .None { return false }
     let it: Slot = if got is .Some(v) { v } else { SLOT_UNDEF }
+    // Held while the iteration runs user code (sumi fix); the constructor truncates.
+    vm.stack.push(it)
     let done: bool = false
     while !done {
         let value: Option<Slot> = bi_col_step(mut vm, it)
@@ -1225,9 +1248,13 @@ priv fn bi_col_set_method(mut vm: Vm, op: u64, this_val: Slot, sp: u32, args: Ve
     let has_raw: Option<Slot> = ops_get_prop(mut vm, other, has_key, false)
     if has_raw is .None { return SLOT_UNDEF }
     let has_fn: Slot = if has_raw is .Some(v) { v } else { SLOT_UNDEF }
+    // What this walk holds stays on the stack while user code runs (sumi fix); the built-in's
+    // call truncates.
+    vm.stack.push(has_fn)
     let keys_raw: Option<Slot> = ops_get_prop(mut vm, other, keys_key, false)
     if keys_raw is .None { return SLOT_UNDEF }
     let keys_fn: Slot = if keys_raw is .Some(v) { v } else { SLOT_UNDEF }
+    vm.stack.push(keys_fn)
     if !ops_is_callable(vm, has_fn) || !ops_is_callable(vm, keys_fn) {
         vm_throw_type(mut vm, "Set.${short} expects callable 'has' and 'keys' methods.")
         return SLOT_UNDEF
@@ -1241,11 +1268,14 @@ priv fn bi_col_set_method(mut vm: Vm, op: u64, this_val: Slot, sp: u32, args: Ve
     } else if op == BI_SP_UNION || op == BI_SP_DIFFERENCE || op == BI_SP_SYMMETRIC_DIFFERENCE {
         res = bi_col_set_copy(mut vm, sp)
     }
+    if res != 0u32 { vm.stack.push(val_obj(res)) }
     let rp: u32 = if res == 0u32 { 0u32 } else { vm.heap.objs[res.to_u64()].payload }
     let asks: bool = op == BI_SP_IS_SUBSET_OF || ((op == BI_SP_INTERSECTION || op == BI_SP_DIFFERENCE || op == BI_SP_IS_DISJOINT_FROM) && own.to_f64() <= size)
     if asks {
         let src: Slot = if op == BI_SP_DIFFERENCE { val_obj(res) } else { this_val }
         let it: Slot = bi_col_make_iter(mut vm, src, ITER_SET, 0u8)
+        vm.stack.push(it)
+        let held: u64 = vm.stack.len()
         // One 1-slot argument vector for the whole walk: 'has' is called once per item.
         let call_args: Vec<Slot> = []
         call_args.push(SLOT_UNDEF)
@@ -1257,6 +1287,8 @@ priv fn bi_col_set_method(mut vm: Vm, op: u64, this_val: Slot, sp: u32, args: Ve
             } else {
                 let item: Slot = if item_opt is .Some(v) { v } else { SLOT_UNDEF }
                 call_args[0] = item
+                vm.stack.truncate(held)
+                vm.stack.push(item)
                 let found_opt: Option<Slot> = vm_call(mut vm, has_fn, other, call_args)
                 if found_opt is .None { return SLOT_UNDEF }
                 let found_slot: Slot = if found_opt is .Some(v) { v } else { SLOT_UNDEF }
@@ -1281,6 +1313,7 @@ priv fn bi_col_set_method(mut vm: Vm, op: u64, this_val: Slot, sp: u32, args: Ve
     let keys_got: Option<Slot> = vm_call(mut vm, keys_fn, other, keys_args)
     if keys_got is .None { return SLOT_UNDEF }
     let keys_val: Slot = if keys_got is .Some(v) { v } else { SLOT_UNDEF }
+    vm.stack.push(keys_val)
     if !val_is_obj(keys_val) {
         vm_throw_type(mut vm, "Set.${short} expects 'keys' to return an iterator object.")
         return SLOT_UNDEF
@@ -1292,17 +1325,21 @@ priv fn bi_col_set_method(mut vm: Vm, op: u64, this_val: Slot, sp: u32, args: Ve
         let wrapped: Option<Slot> = iter_get(mut vm, keys_val)
         if wrapped is .None { return SLOT_UNDEF }
         it = if wrapped is .Some(v) { v } else { SLOT_UNDEF }
+        vm.stack.push(it)
     } else {
         let nf: Option<Slot> = ops_get_prop(mut vm, keys_val, ATOM_NEXT, false)
         if nf is .None { return SLOT_UNDEF }
         cached_next = if nf is .Some(v) { v } else { SLOT_UNDEF }
+        vm.stack.push(cached_next)
         if !ops_is_callable(vm, cached_next) {
             vm_throw_type(mut vm, "The called value is not a function.")
             return SLOT_UNDEF
         }
     }
+    let walk: u64 = vm.stack.len()
     let done: bool = false
     while !done {
+        vm.stack.truncate(walk)
         let value: Option<Slot> = if is_arr_keys {
             bi_col_step(mut vm, it)
         } else {
@@ -1311,6 +1348,7 @@ priv fn bi_col_set_method(mut vm: Vm, op: u64, this_val: Slot, sp: u32, args: Ve
                 return SLOT_UNDEF
             }
             let r_obj: Slot = if called is .Some(x) { x } else { SLOT_UNDEF }
+            vm.stack.push(r_obj)
             if !val_is_obj(r_obj) {
                 vm_throw_type(mut vm, "Iterator next() result must be an object.")
                 return SLOT_UNDEF
@@ -1366,7 +1404,11 @@ priv fn bi_col_weakmap_construct(mut vm: Vm, args: Vec<Slot>, is_ctor: bool) -> 
     let target: Slot = val_obj(oid)
     let src: Slot = bi_col_arg(args, 0u64)
     if !val_is_nullish(src) {
-        if !bi_col_fill_weakmap(mut vm, target, src) { return SLOT_UNDEF }
+        let root_mark: u64 = vm.stack.len()
+        vm.stack.push(target)
+        let filled: bool = bi_col_fill_weakmap(mut vm, target, src)
+        vm.stack.truncate(root_mark)
+        if !filled { return SLOT_UNDEF }
     }
     target
 }
@@ -1377,6 +1419,9 @@ priv fn bi_col_fill_weakmap(mut vm: Vm, target: Slot, src: Slot) -> bool needs {
     let got: Option<Slot> = iter_get(mut vm, src)
     if got is .None { return false }
     let it: Slot = if got is .Some(v) { v } else { SLOT_UNDEF }
+    // Held while the iteration runs user code (sumi fix); the constructor truncates.
+    vm.stack.push(it)
+    let held: u64 = vm.stack.len()
     let key0: u32 = str_intern(mut vm.strs, "0")
     let key1: u32 = str_intern(mut vm.strs, "1")
     let done: bool = false
@@ -1394,11 +1439,13 @@ priv fn bi_col_fill_weakmap(mut vm: Vm, target: Slot, src: Slot) -> bool needs {
             vm_throw_type(mut vm, "new WeakMap(...) expects [key, value] pairs as entry objects.")
             return false
         } else {
+            vm.stack.push(item)
             let first: Option<Slot> = ops_get_prop(mut vm, item, key0, false)
             if first is .None {
                 iter_close(mut vm, it)
                 return false
             }
+            if first is .Some(f) { vm.stack.push(f) }
             let second: Option<Slot> = ops_get_prop(mut vm, item, key1, false)
             if second is .None {
                 iter_close(mut vm, it)
@@ -1413,6 +1460,7 @@ priv fn bi_col_fill_weakmap(mut vm: Vm, target: Slot, src: Slot) -> bool needs {
                 return false
             }
             omap_heap_set(mut vm.heap, mp, vm.strs, k, v)
+            vm.stack.truncate(held)
             if !vm_check_limits(mut vm, 8u64) {
                 iter_close(mut vm, it)
                 return false
@@ -1488,7 +1536,11 @@ priv fn bi_col_weakset_construct(mut vm: Vm, args: Vec<Slot>, is_ctor: bool) -> 
     let target: Slot = val_obj(oid)
     let src: Slot = bi_col_arg(args, 0u64)
     if !val_is_nullish(src) {
-        if !bi_col_fill_weakset(mut vm, target, src) { return SLOT_UNDEF }
+        let root_mark: u64 = vm.stack.len()
+        vm.stack.push(target)
+        let filled: bool = bi_col_fill_weakset(mut vm, target, src)
+        vm.stack.truncate(root_mark)
+        if !filled { return SLOT_UNDEF }
     }
     target
 }
@@ -1499,6 +1551,8 @@ priv fn bi_col_fill_weakset(mut vm: Vm, target: Slot, src: Slot) -> bool needs {
     let got: Option<Slot> = iter_get(mut vm, src)
     if got is .None { return false }
     let it: Slot = if got is .Some(v) { v } else { SLOT_UNDEF }
+    // Held while the iteration runs user code (sumi fix); the constructor truncates.
+    vm.stack.push(it)
     let done: bool = false
     while !done {
         let value: Option<Slot> = bi_col_step(mut vm, it)

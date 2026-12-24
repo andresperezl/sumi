@@ -1,0 +1,1 @@
+{"name": "script/rooting/generator.yield.delegate", "from": "rooting entry: generator, blood/vendor/psychoscript/src/vm/iter.blood:581", "result": {"exit": "0", "out": {"result": [["o", "i0heap12", "i1heap12", "i2heap12", "p"], "heap12"]}}}

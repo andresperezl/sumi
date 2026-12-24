@@ -1,0 +1,1 @@
+{"name": "script/rooting/BigInt.toString.radix.valueOf", "from": "rooting entry: coerce:valueOf, blood/vendor/psychoscript/src/builtin/bigint.blood:25", "result": {"exit": "0", "out": {"result": ["ff", "heap12"]}}}

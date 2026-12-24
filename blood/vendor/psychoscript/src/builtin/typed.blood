@@ -238,7 +238,10 @@ priv fn bi_typed_new_ta(mut vm: Vm, kind: u8, elem_len: u64, proto: u32) -> Opti
     let bytes: u64 = elem_len * obj_elem_size(kind)
     let ab: Option<(u32, u32)> = bi_typed_alloc_buffer(mut vm, bytes)
     if ab is .Some(p) {
-        return .Some(bi_typed_alloc_view(mut vm, proto, p.0, kind, elem_len, 0u64, bytes, p.1.to_i32()))
+        let id: u32 = bi_typed_alloc_view(mut vm, proto, p.0, kind, elem_len, 0u64, bytes, p.1.to_i32())
+        // Held until the method returns (sumi fix): filling it runs `valueOf`s and callbacks.
+        vm.stack.push(val_obj(id))
+        return .Some(id)
     }
     .None
 }
@@ -1286,6 +1289,15 @@ priv fn bi_typed_ta_over_buffer(mut vm: Vm, kind: u8, proto: u32, bobj: u32, arg
 
 /// `TA.from(source, mapFn, thisArg)`.
 priv fn bi_typed_ta_from(mut vm: Vm, kind: u8, args: Vec<Slot>) -> Slot needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
+    let root_mark: u64 = vm.stack.len()
+    let out: Slot = bi_typed_ta_from_held(mut vm, kind, args)
+    vm.stack.truncate(root_mark)
+    out
+}
+
+/// `TA.from` with the collected items and the new array on the VM stack (sumi fix): the mapper runs
+/// user code that can collect, and they are held by nothing else.
+priv fn bi_typed_ta_from_held(mut vm: Vm, kind: u8, args: Vec<Slot>) -> Slot needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
     let name: str = bi_typed_kind_name(kind)
     let proto: u32 = bi_typed_proto_of(vm, kind)
     let src_from: Slot = if args.len() > 0u64 { args[0] } else { SLOT_UNDEF }
@@ -1296,6 +1308,7 @@ priv fn bi_typed_ta_from(mut vm: Vm, kind: u8, args: Vec<Slot>) -> Slot needs { 
     }
     let items: Option<Vec<Slot>> = bi_typed_collect(mut vm, src_from)
     if items is .Some(got) {
+        for v in got { vm.stack.push(v) }
         let mapper: Slot = if args.len() > 1u64 { args[1] } else { SLOT_UNDEF }
         let this_arg: Slot = if args.len() > 2u64 { args[2] } else { SLOT_UNDEF }
         let has_map: bool = !val_is_undef(mapper)
@@ -1308,6 +1321,7 @@ priv fn bi_typed_ta_from(mut vm: Vm, kind: u8, args: Vec<Slot>) -> Slot needs { 
         }
         let made: Option<u32> = bi_typed_new_ta(mut vm, kind, got.len(), proto)
         if made is .Some(dest) {
+            vm.stack.push(val_obj(dest))
             let i: u64 = 0
             let n: u64 = got.len()
             while i < n {
@@ -5011,6 +5025,14 @@ priv fn bi_typed_buf_construct(mut vm: Vm, args: Vec<Slot>) -> Slot needs { ps.H
 /// TextDecoder, 690-693 the base64/hex globals): the hottest families reach their branch in one
 /// range test, not by walking every id from the top of a fifty-link chain.
 priv fn bi_typed_dispatch(mut vm: Vm, native_id: u32, data: i64, this_val: Slot, args: Vec<Slot>, is_ctor: bool) -> Slot needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
+    let root_mark: u64 = vm.stack.len()
+    let out: Slot = bi_typed_dispatch_held(mut vm, native_id, data, this_val, args, is_ctor)
+    vm.stack.truncate(root_mark)
+    out
+}
+
+/// `bi_typed_dispatch` before the arrays its method made are let go.
+priv fn bi_typed_dispatch_held(mut vm: Vm, native_id: u32, data: i64, this_val: Slot, args: Vec<Slot>, is_ctor: bool) -> Slot needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
     if native_id >= 600u32 && native_id <= 604u32 {
         if native_id == BI_TYPED_AB_CTOR {
             return bi_typed_ab_construct(mut vm, args, is_ctor)

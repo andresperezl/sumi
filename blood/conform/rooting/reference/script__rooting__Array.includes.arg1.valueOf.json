@@ -1,0 +1,1 @@
+{"name": "script/rooting/Array.includes.arg1.valueOf", "from": "rooting entry: coerce:valueOf, blood/vendor/psychoscript/src/builtin/array.blood:107", "result": {"exit": "0", "out": {"result": [false, "heap12"]}}}

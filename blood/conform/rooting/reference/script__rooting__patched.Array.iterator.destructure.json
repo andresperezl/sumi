@@ -1,0 +1,1 @@
+{"name": "script/rooting/patched.Array.iterator.destructure", "from": "rooting entry: iterator, blood/vendor/psychoscript/src/vm/iter.blood:581", "result": {"exit": "0", "out": {"result": ["pheap12", "q", "heap12"]}}}

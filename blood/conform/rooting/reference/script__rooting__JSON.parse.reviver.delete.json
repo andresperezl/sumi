@@ -1,0 +1,1 @@
+{"name": "script/rooting/JSON.parse.reviver.delete", "from": "rooting entry: callback, blood/vendor/psychoscript/src/builtin/json.blood:3056", "result": {"exit": "0", "out": {"result": [[1, {"undefined": true}, 3, 4], "heap12"]}}}

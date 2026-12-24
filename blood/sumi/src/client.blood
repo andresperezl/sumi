@@ -29,7 +29,7 @@ pub fn ClientEnv.read() -> ClientEnv needs { std.sys.Env } {
 }
 
 /// The environment's settings and what starting a daemon takes.
-pub fn ClientEnv.read_with_starter() -> ClientEnv needs { std.sys.Env, std.sys.Fs, std.sys.Process, CSys, std.os.Libc, std.sys.ProcSys } {
+pub fn ClientEnv.read_with_starter() -> ClientEnv needs { std.sys.Env, std.sys.Fs, std.sys.Process, CSys, std.os.Libc, std.sys.ProcSys, std.sys.Clock } {
     ClientEnv { starter: .Some(Starter.read()), ..ClientEnv.read() }
 }
 

@@ -408,8 +408,9 @@ priv fn potrace_run(pt: Potrace, o: TraceOpts, bitmap: Vec<u8>, until: u64, cwd:
         std.sys.IoError { kind, .. } => return .Err(e_host_unavailable("cannot start ${pt.binary} (through ${host.program}): ${io_kind_text(kind)}").hint("Check SUMI_POTRACE_BINARY and `sumi doctor`."))
     }
     let pid: u64 = c.pid().to_u64()
-    // potrace reads the whole bitmap before it writes anything; one that exits early breaks the pipe
-    c.write_all(bitmap.view_of()) catch { std.sys.IoError { .. } => {} }
+    // potrace reads the whole bitmap before it writes anything; one that exits early breaks the pipe,
+    // and its status and stderr below say why.
+    let fed: bool = try { c.write_all(bitmap.view_of())?; true } catch { std.sys.IoError { .. } => false }
     c.close_stdin()
     let out = std.bytes.Bytes.new()
     let err = std.bytes.Bytes.new()
@@ -464,6 +465,7 @@ priv fn potrace_run(pt: Potrace, o: TraceOpts, bitmap: Vec<u8>, until: u64, cwd:
         let why: str = if said.trim().len() > 0 { ": ${said.trim()}" } else { "" }
         return .Err(e_host("potrace failed (${exit_text(x)})${why}").detail("host_message", jstr(said)))
     }
+    if !fed { return .Err(e_host("potrace ended before it had read the whole bitmap (the document is unchanged)").hint("Check SUMI_POTRACE_BINARY and `sumi doctor`.")) }
     .Ok(std.text.from_utf8_lossy(out.view_of()))
 }
 

@@ -1,0 +1,4 @@
+{
+ "#why": "DIFFERENCES.md \"Locale functions use locale order for ASCII and UTC, and ignore their options\": dates are formatted in UTC whatever the host zone or timeZone, without zero padding (0.4.1 formats in the host's zone, TZ=UTC for this case, and pads)",
+ ".result.out.result": "1/1/1970"
+}

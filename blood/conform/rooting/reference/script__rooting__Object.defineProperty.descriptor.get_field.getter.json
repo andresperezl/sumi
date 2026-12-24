@@ -1,0 +1,1 @@
+{"name": "script/rooting/Object.defineProperty.descriptor.get_field.getter", "from": "rooting entry: getter, blood/vendor/psychoscript/src/builtin/core.blood:261", "result": {"exit": "0", "out": {"result": ["gheap12", "heap12"]}}}

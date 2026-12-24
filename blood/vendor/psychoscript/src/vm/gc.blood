@@ -715,7 +715,15 @@ priv fn gc_trace_kind(mut gc: GcState, heap: Heap, mut grey: Vec<u32>, mut big_m
         return
     }
     if kind == KIND_NATIVE {
-        if p < heap.natives.len() { gc_mark_str(mut gc, heap.natives[p].name) }
+        if p < heap.natives.len() {
+            gc_mark_str(mut gc, heap.natives[p].name)
+            // An unclaimed resolve function settles the promise its `data` names (sumi fix): that
+            // promise may be reachable through nothing else, and its reactions must still run.
+            let nat: NativeObj = heap.natives[p]
+            if !nat.is_host && nat.native_id == PROM_NATIVE_RESOLVER && (nat.data & 1i64) == 0i64 {
+                gc_mark_obj(mut gc, mut grey, ((nat.data >> 1i64) & 0xffff_ffffi64).to_u32())
+            }
+        }
         return
     }
     if kind == KIND_URL {

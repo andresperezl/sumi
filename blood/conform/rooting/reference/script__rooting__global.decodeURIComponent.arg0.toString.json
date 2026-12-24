@@ -1,0 +1,1 @@
+{"name": "script/rooting/global.decodeURIComponent.arg0.toString", "from": "rooting entry: coerce:toString, blood/vendor/psychoscript/src/builtin/web.blood:2526", "result": {"exit": "0", "out": {"result": ["bheap12", "heap12"]}}}

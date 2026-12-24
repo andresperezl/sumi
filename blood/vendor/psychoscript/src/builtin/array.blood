@@ -977,6 +977,9 @@ priv fn bi_arr_from_like(mut vm: Vm, items: Slot, mapper: Slot, has_map: bool, t
 priv fn bi_arr_static_from_async(mut vm: Vm, args: Vec<Slot>) -> Slot needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
     let pid: u32 = prom_new(mut vm)
     let promise: Slot = val_obj(pid)
+    // The promise, the iterator and each value on its way in are held while awaiting and mapping
+    // run user code (sumi fix); the built-in's call truncates.
+    vm.stack.push(promise)
     let items: Slot = bi_arr_arg(args, 0u64)
     let mapper: Slot = bi_arr_arg(args, 1u64)
     let this_arg: Slot = bi_arr_arg(args, 2u64)
@@ -1020,8 +1023,11 @@ priv fn bi_arr_from_async_into(mut vm: Vm, items: Slot, mapper: Slot, has_map: b
             return false
         }
         let it: Slot = if got is .Some(v) { v } else { SLOT_UNDEF }
+        vm.stack.push(it)
+        let held: u64 = vm.stack.len()
         let done: bool = false
         while !done {
+            vm.stack.truncate(held)
             let step: Option<(Slot, bool)> = iter_next(mut vm, it, SLOT_UNDEF)
             if !(step is .Some(_)) {
                 bi_arr_fail_promise(mut vm, pid)
@@ -1051,8 +1057,10 @@ priv fn bi_arr_from_async_into(mut vm: Vm, items: Slot, mapper: Slot, has_map: b
         return false
     }
     let len: u64 = if len_opt is .Some(x) { x } else { 0u64 }
+    let held_al: u64 = vm.stack.len()
     let i: u64 = 0
     while i < len {
+        vm.stack.truncate(held_al)
         let v: Slot = bi_arr_get(mut vm, items, i)
         if !bi_arr_async_take(mut vm, v, i, mapper, has_map, this_arg, items, op, pid) { return false }
         i += 1u64
@@ -1067,7 +1075,9 @@ priv fn bi_arr_from_async_into(mut vm: Vm, items: Slot, mapper: Slot, has_map: b
 /// Awaits `value`, maps it, awaits the mapped value and appends it. `false` when the promise was
 /// rejected (the promise `pid` is then already rejected).
 priv fn bi_arr_async_take(mut vm: Vm, value: Slot, index: u64, mapper: Slot, has_map: bool, this_arg: Slot, array: Slot, op: u64, pid: u32) -> bool needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
+    vm.stack.push(value)
     let (awaited, kind): (Slot, u8) = bi_arr_settle(mut vm, value)
+    vm.stack.push(awaited)
     if kind == 1u8 {
         prom_reject(mut vm, pid, awaited)
         return false
@@ -1084,6 +1094,7 @@ priv fn bi_arr_async_take(mut vm: Vm, value: Slot, index: u64, mapper: Slot, has
             return false
         }
         mapped = if res is .Some(x) { x } else { SLOT_UNDEF }
+        vm.stack.push(mapped)
     }
     let (final_v, kind2): (Slot, u8) = bi_arr_settle(mut vm, mapped)
     if kind2 == 1u8 {
@@ -1228,6 +1239,8 @@ priv fn bi_arr_pop(mut vm: Vm, this_val: Slot, args: Vec<Slot>) -> Slot needs { 
         return SLOT_UNDEF
     }
     let v: Slot = bi_arr_get(mut vm, this_val, len - 1u64)
+    // Held once deleted, while the length setter runs (sumi fix); the built-in's call truncates.
+    vm.stack.push(v)
     if !bi_arr_del(mut vm, this_val, len - 1u64) { return SLOT_UNDEF }
     if !bi_arr_set_len(mut vm, this_val, len - 1u64) { return SLOT_UNDEF }
     if val_is_uninit(v) { return SLOT_UNDEF }
@@ -1256,6 +1269,7 @@ priv fn bi_arr_shift(mut vm: Vm, this_val: Slot, args: Vec<Slot>) -> Slot needs 
         return SLOT_UNDEF
     }
     let first: Slot = bi_arr_get(mut vm, this_val, 0u64)
+    vm.stack.push(first)
     if bi_arr_is_dense(vm, this_val) {
         let p: u64 = bi_arr_payload(vm, this_val)
         let i: u64 = 0
@@ -3129,6 +3143,9 @@ priv fn bi_arr_sort(mut vm: Vm, this_val: Slot, args: Vec<Slot>, copy: bool) -> 
         if !val_is_uninit(v) {
             if val_is_undef(v) { undefs += 1u64 } else { vals.push(v) }
         }
+        // Every gathered value is held, strings included, while getters and the comparator run
+        // (sumi fix): the receiver can drop it. The built-in's call truncates.
+        if val_is_str(v) || val_is_obj(v) { vm.stack.push(v) }
         i += 1u64
     }
     if !bi_arr_charge(mut vm, bi_arr_bytes(len)) {

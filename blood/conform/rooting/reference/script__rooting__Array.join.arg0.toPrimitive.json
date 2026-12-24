@@ -1,0 +1,1 @@
+{"name": "script/rooting/Array.join.arg0.toPrimitive", "from": "rooting entry: coerce:toPrimitive, blood/vendor/psychoscript/src/builtin/array.blood:110", "result": {"exit": "0", "out": {"result": ["pheap12bheap12qheap12bheap12rheap12", "heap12"]}}}

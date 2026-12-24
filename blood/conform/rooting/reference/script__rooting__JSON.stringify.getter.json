@@ -1,0 +1,1 @@
+{"name": "script/rooting/JSON.stringify.getter", "from": "rooting entry: getter, blood/vendor/psychoscript/src/builtin/json.blood:3057", "result": {"exit": "0", "out": {"result": ["{\"a\":\"xheap12\",\"b\":\"yheap12\",\"c\":\"z\"}", "[{\"a\":\"xheap12\",\"b\":\"yheap12\",\"c\":\"z\"},{\"a\":\"xheap12\",\"b\":\"yheap12\",\"c\":\"z\"}]", "heap12"]}}}

@@ -1,0 +1,7 @@
+{
+ "#why": "known fault: blood/patches/psychoscript/README.md, open candidate \"Index and count arguments read an object as 0\"",
+ ".result.out.result": [
+  true,
+  "heap12"
+ ]
+}

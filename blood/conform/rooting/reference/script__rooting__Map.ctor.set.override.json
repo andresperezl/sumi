@@ -1,0 +1,1 @@
+{"name": "script/rooting/Map.ctor.set.override", "from": "rooting entry: callback, blood/vendor/psychoscript/src/builtin/collections.blood:94", "result": {"exit": "0", "out": {"result": [[["a", "xheap12"]], "heap12"]}}}

@@ -1,0 +1,1 @@
+{"name": "script/rooting/TypedArray.every.callback", "from": "rooting entry: callback, blood/vendor/psychoscript/src/builtin/typed.blood:4835", "result": {"exit": "0", "out": {"result": [true, "heap12"]}}}

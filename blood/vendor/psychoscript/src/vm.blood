@@ -3687,6 +3687,14 @@ priv fn vm_collect_roots(vm: Vm) -> Vec<Slot> {
         roots.push(val_str(vm.program.const_strs[i]))
         i += 1u64
     }
+    // Regex sources and template parts are the same kind of pool entry (sumi fix).
+    for s in vm.program.regex_pats { roots.push(val_str(s)) }
+    for site in vm.program.templates {
+        for s in site.raw { roots.push(val_str(s)) }
+        for c in site.cooked {
+            if c >= 0i32 { roots.push(val_str(c.to_u32())) }
+        }
+    }
     let mc_vals: Vec<Slot> = vm.module_cache.values()
     i = 0u64
     n = mc_vals.len()
@@ -9706,11 +9714,16 @@ priv fn vm_exec_cold(mut vm: Vm, ins: Inst, fi: u64, base: u64) -> u8 needs { ps
             }
         }
     } else if op == OP_CONCAT {
-        let rhs: Slot = vm_pop(mut vm)
-        let lhs: Slot = vm_pop(mut vm)
+        // The operands, and the left side's text, stay on the stack while the right side's
+        // ToString runs program code that can collect (sumi fix).
+        let base: u64 = vm.stack.len() - 2u64
+        let rhs: Slot = vm.stack[base + 1u64]
+        let lhs: Slot = vm.stack[base]
         let left: Option<u32> = ops_to_string(mut vm, lhs)
+        if left is .Some(lid) { vm.stack.push(val_str(lid)) }
+        let right: Option<u32> = if left is .Some(_) { ops_to_string(mut vm, rhs) } else { .None }
+        vm.stack.truncate(base)
         if left is .Some(lid) {
-            let right: Option<u32> = ops_to_string(mut vm, rhs)
             if right is .Some(rid) {
                 let joined_opt: Option<u32> = vm_str_concat_checked(mut vm, lid, rid)
                 if joined_opt is .None { return 0u8 }

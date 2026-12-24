@@ -1,0 +1,1 @@
+{"name": "script/rooting/syntax.yield.star.iterator", "from": "rooting entry: iterator, blood/vendor/psychoscript/src/vm/iter.blood:581", "result": {"exit": "0", "out": {"result": [["0heap12", "1heap12"], "heap12"]}}}

@@ -300,7 +300,9 @@ fn ended_itself(how: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.
     let env: Env = Env.new()?
     defer env.cleanup()
     let s: str = "end-${how}"
-    let extra: Vec<str> = if how == "deadline" { ["SUMI_TEST_DEAF_SCRIPT=1"] } else { [] }
+    // The guard stops the round at its own 512 MiB ceiling whatever cgroup the runner is in; left
+    // to run, the work peaks near 900 MiB, so the 5 s until the daemon ends it fit a 2 GiB slot.
+    let extra: Vec<str> = if how == "deadline" { ["SUMI_TEST_DEAF_SCRIPT=1"] } else { ["SUMI_MEMORY=512M"] }
     let _c = env.run_raw(["--session", s.clone(), "session.close"], 60, extra)?
     let o: Out = env.run_raw(["--session", s.clone(), "session.new", "--json", gimp64()], 120, extra)?
     check(o.ok(), "[${s}] session.new: ${first_chars(o.stdout, 200)} ${first_chars(o.stderr, 200)}")
@@ -308,7 +310,7 @@ fn ended_itself(how: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.
     check(k.ok(), "a finished round first: ${first_chars(k.stdout, 120)}")
     let root: str = root_with_keep(env, s)?
     let pid: u64 = pid_of_daemon(env, s)
-    let work: str = if how == "deadline" { "for (;;) {}" } else { "let t = ''; for (let i = 0; i < 1000; i++) t = t.concat('z' + 'y'.repeat(4000)); return t.length" }
+    let work: str = if how == "deadline" { "for (;;) {}" } else { "let t = ''; for (let i = 0; i < 450; i++) t = t.concat('z' + 'y'.repeat(4000)); return t.length" }
     let code: str = "fs.write('keep.txt', 'changed'); fs.write('new.txt', 'x'); gimp.layer.new({name: 'gone'}); ${work}"
     let params: str = if how == "deadline" { "{\"code\": ${q(code)}, \"root\": ${q(root)}, \"timeout_ms\": 2000}" } else { "{\"code\": ${q(code)}, \"root\": ${q(root)}}" }
     let t0: u64 = now_ms()
@@ -414,7 +416,8 @@ test "conc_cancel_ends_long_native_steps_and_script_loops_within_500_ms" { provi
     let full: u64 = since(sc.1, fc.t)
     let _d = dbg("image.compare uncancelled: ${full} ms, ${got(fc.v)}")
     let jobs: Vec<(str, str, u64, str)> = []
-    for at in [200u64, 800, 1500, 2500, 3500] { if at < full { jobs.push(("image.compare", cmp.clone(), at, "image.compare")) } }
+    // Early, middle and late in the run as measured here, so a slow machine reaches the late phases too.
+    for pct in [10u64, 40, 70] { jobs.push(("image.compare", cmp.clone(), full * pct / 100, "image.compare at ${pct}%")) }
     let scripts: Vec<(str, str)> = [
         ("const s = 'x'.repeat(2 ** 23); let t; for (;;) t = s + s", "16M-character joins"),
         ("const a = []; for (let i = 0; i < 4000000; i++) a.push(i); a.sort((x, y) => y - x); return a.length", "a 4M sort"),
@@ -434,9 +437,120 @@ test "conc_cancel_ends_long_native_steps_and_script_loops_within_500_ms" { provi
         let fa: Frame = h.answer(a, sa.0, 300000)
         let took: u64 = if fa.t != 0 { since(t_ask, fa.t) } else { 999000 }
         check(took < 500 || (bool_at(fa.v, "ok") && since(sa.1, fa.t) < j.2 + 500), "${j.3}, cancelled at ${j.2} ms: ended ${took} ms after, with ${got(fa.v)}")
+        // A cancel that says it reached the round ends it as cancelled; one that came too late says so.
+        let told: bool = bool_at(at(cr.1, "result"), "cancelled")
+        check(told == (str_at(fa.v, "error/code") == "CANCELLED"), "${j.3}: cancel answered cancelled: ${told}, the round ${got(fa.v)}")
         h.close(a)
         h.close(qk)
     }
+    h.close_all()
+} }
+
+/// Once session.open has asked its host to load, a cancel cannot put the old document back: it
+/// answers cancelled: false and the open lands.
+@tag("e2e", "heavy")
+test "conc_a_cancel_after_session_open_began_loading_answers_false_and_the_open_lands" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let s: str = "openload"
+    fresh(env, s, true)?
+    let big: str = env.path("openload.png")
+    noise_png(big, 3800, 4000, 3, false)?
+    let h: Hub = Hub.new()
+    let c: u64 = h.open(env, s)?
+    let open: str = "{\"path\": ${q(big)}}"
+    let so: (str, u64) = h.send(c, "session.open", open)?
+    let fo: Frame = h.answer(c, so.0, 120000)
+    check(bool_at(fo.v, "ok"), "the first open: ${got(fo.v)}")
+    let full: u64 = since(so.1, fo.t)
+    let _d = dbg("session.open uncancelled: ${full} ms")
+    let _n = env.cmd(s, "session.new", gimp64())?
+    let a: u64 = h.open(env, s)?
+    let qk: u64 = h.open(env, s)?
+    let sa: (str, u64) = h.send(a, "session.open", open)?
+    h.pump(full / 2)
+    let cr: (u64, std.json.Value) = h.call(qk, "session.cancel", cancel_params(sa.0), 5000)?
+    let fa: Frame = h.answer(a, sa.0, 120000)
+    let cv: std.json.Value = at(cr.1, "result")
+    check(!bool_at(cv, "cancelled") && str_at(cv, "reason") == "loading" && str_at(cv, "message").contains("cannot be cancelled") && str_at(cv, "fix_hint").contains("session.close"), "a cancel halfway through the load: ${first_chars(cv.encode(), 300)}")
+    check(bool_at(fa.v, "ok") && at_path(fa.v, "result/width").encode().starts_with("3800"), "the open landed: ${got(fa.v)}")
+    let info: (u64, std.json.Value) = h.call(qk, "session.info", "{}", 120000)?
+    check(info.1.encode().contains("openload.png"), "session.info shows the opened file: ${first_chars(info.1.encode(), 300)}")
+    h.close_all()
+} }
+
+/// A load its host never answers (GIMP stopped with SIGSTOP) cannot be cancelled; session.close and
+/// session.stop_all still stop that host, and the load answers CANCELLED saying the session closed.
+fn stop_a_stuck_load(how: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.os.Libc, std.test.Asserts } fails { Stop } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let s: str = "stuck-${how}"
+    fresh(env, s, true)?
+    let _k = env.script_ok(s, "gimp.layer.new({name: 'kept'}); return 1;", "")?
+    let png: str = env.path("stuck.png")
+    noise_png(png, 3800, 4000, 4, false)?
+    let h: Hub = Hub.new()
+    let qk: u64 = h.open(env, s)?
+    let info: (u64, std.json.Value) = h.call(qk, "session.info", "{}", 120000)?
+    let host: u64 = u64_at(info.1, "result/host/pid")
+    check(host != 0, "the host's pid: ${first_chars(info.1.encode(), 200)}")
+    let a: u64 = h.open(env, s)?
+    let sa: (str, u64) = h.send(a, "session.open", "{\"path\": ${q(png)}}")?
+    // Into the load (about 400 ms here), past the check every round makes of its host first.
+    h.pump(200)
+    let _st = run("/usr/bin/kill", ["-STOP", "${host}"], "/", .None, 10)?
+    h.pump(800)
+    let cr: (u64, std.json.Value) = h.call(qk, "session.cancel", cancel_params(sa.0), 5000)?
+    let c: std.json.Value = at(cr.1, "result")
+    check(!bool_at(c, "cancelled") && str_at(c, "reason") == "loading" && str_at(c, "fix_hint").contains("session.close"), "a cancel of the load: ${first_chars(c.encode(), 300)}")
+    let t_ask: u64 = now_ms()
+    let other: Running = if how == "close" { env.start(s, "session.close", "{}")? } else { env.start("other", "session.stop_all", "{}")? }
+    let fa: Frame = h.answer(a, sa.0, 20000)
+    let o: Out = other.finish()
+    let took: u64 = if fa.t != 0 { since(t_ask, fa.t) } else { 99000 }
+    let _d = dbg("[${s}] the open answered ${took} ms after ${how}: ${got(fa.v)}; ${how} answered ${first_chars(o.stdout, 200)}")
+    check(took < 2000, "the stuck load ended ${took} ms after ${how} (< 2000): ${got(fa.v)}")
+    check(str_at(fa.v, "error/code") == "CANCELLED" && str_at(fa.v, "error/message") == "session.close or session.stop_all stopped its host: the session is closed and session.open did not land"
+        && str_at(fa.v, "error/fix_hint").contains("session.open") && str_at(fa.v, "error/details/was") == "HOST_CRASHED", "the open answers CANCELLED, closed: ${first_chars(fa.v.encode(), 400)}")
+    check(o.ok(), "${how} answered ${first_chars(o.stdout, 200)} ${first_chars(o.stderr, 200)}")
+    check(wait_dead(host, 2000), "the stopped host ${host} is gone")
+    h.pump(1000)
+    let m: std.json.Value = jparse(read_file("${env.rt_path()}/sessions/${s}/manifest.json"))
+    check(str_at(m, "state") != "running", "${how} closed the session: manifest state ${str_at(m, "state")}")
+    check(pid_of_daemon(env, s) == 0 || wait_dead(pid_of_daemon(env, s), 3000), "its daemon has ended")
+    h.close_all()
+}
+
+@tag("e2e")
+test "conc_session_close_stops_a_load_whose_host_never_answers" { provide { std.sys.Host, std.os.Libc } {
+    stop_a_stuck_load("close")?
+} }
+
+@tag("e2e")
+test "conc_session_stop_all_stops_a_load_whose_host_never_answers" { provide { std.sys.Host, std.os.Libc } {
+    stop_a_stuck_load("stop_all")?
+} }
+
+/// A client may leave before its answer (Ctrl-C, a caller's own time limit): the answer has nobody to
+/// read it, and the session goes on.
+@tag("e2e")
+test "conc_clients_that_leave_before_their_answer_do_not_end_the_session" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let s: str = "leavers"
+    fresh(env, s, true)?
+    let _k = env.script_ok(s, "gimp.layer.new({name: 'kept'}); return 1;", "")?
+    let pid: u64 = pid_of_daemon(env, s)
+    let h: Hub = Hub.new()
+    for _i in 0..200 {
+        let c: u64 = h.open(env, s)?
+        // A ping is answered as soon as it is read, which is after this end has closed.
+        let _s: (str, u64) = h.send(c, "session.ping", "{}")?
+        h.close(c)
+    }
+    let o: Out = env.cmd(s, "doc.inspect", "{}")?
+    check(o.ok() && o.stdout.contains("kept"), "the next command: exit ${o.code} ${first_chars(o.stdout, 200)}")
+    check(pid_of_daemon(env, s) == pid && exists("/proc/${pid}"), "the daemon ${pid} is still the one that answers")
     h.close_all()
 } }
 

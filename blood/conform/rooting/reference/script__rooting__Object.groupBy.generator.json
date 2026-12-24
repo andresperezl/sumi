@@ -1,0 +1,1 @@
+{"name": "script/rooting/Object.groupBy.generator", "from": "rooting entry: generator, blood/vendor/psychoscript/src/builtin/core.blood:267", "result": {"exit": "0", "out": {"result": [{"0": ["0heap12"], "1": ["1heap12"], "2": ["2heap12"]}, "heap12"]}}}

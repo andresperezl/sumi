@@ -1,0 +1,1 @@
+{"name": "script/rooting/Array.forEach.callback", "from": "rooting entry: callback, blood/vendor/psychoscript/src/builtin/array.blood:113", "result": {"exit": "0", "out": {"result": [["pheap120", "qheap121", "rheap122"], "heap12"]}}}

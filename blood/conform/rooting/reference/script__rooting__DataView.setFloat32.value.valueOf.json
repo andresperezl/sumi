@@ -1,0 +1,1 @@
+{"name": "script/rooting/DataView.setFloat32.value.valueOf", "from": "rooting entry: coerce:valueOf, blood/vendor/psychoscript/src/builtin/typed.blood:4745", "result": {"exit": "0", "out": {"result": [[0, 0, 64, 64, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "heap12"]}}}

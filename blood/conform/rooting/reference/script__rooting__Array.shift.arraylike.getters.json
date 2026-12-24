@@ -1,0 +1,1 @@
+{"name": "script/rooting/Array.shift.arraylike.getters", "from": "rooting entry: getter, blood/vendor/psychoscript/src/builtin/array.blood:91", "result": {"exit": "0", "out": {"result": ["aheap12", ["0", "1", "length"], {"len": 2, "one": "cheap12heap12"}, "heap12"]}}}

@@ -72,11 +72,20 @@ jobs:
         working-directory: blood
         run: blood test --skip-tag e2e --skip-tag release
 
-      # Both versions answer on this machine, with its GIMP, Inkscape and fonts: only what changed shows.
-      - name: The corpus answers as 0.4.1 did, or as DIFFERENCES.md says
+      - name: The rooting cases are generated from their entries
+        run: python3 -I scripts/gen-rooting-corpus.py --check
+
+      # Both versions answer on this machine, with its GIMP, Inkscape and fonts: only what changed shows. The rooting
+      # cases are compared with Node's answers instead.
+      - name: The corpus answers as 0.4.1 did and the rooting cases as Node does, or as DIFFERENCES.md says
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 60
         run: scripts/conform-pair.sh target/sumi target/conform "$RUNNER_TEMP/conform"
+
+      - name: The rooting cases answer the same when every allocation collects
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 30
+        run: sh scripts/rooting-stress.sh target/sumi target/conform "$RUNNER_TEMP/rooting-stress"
 
       - name: End-to-end tests
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}

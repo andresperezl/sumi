@@ -27,7 +27,7 @@ priv fn env_plus(extra: Vec<str>) -> Vec<str> needs { std.sys.Env } {
 }
 
 /// The first line `bin --version` prints, run so that it leaves nothing behind.
-priv fn version_of(bin: str) -> Result<str, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.os.Libc } {
+priv fn version_of(bin: str) -> Result<str, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.os.Libc, std.sys.Clock } {
     // Inkscape writes a profile even for --version; one of its own keeps the check from leaving anything.
     let scratch: str = "${std.sys.Env.var("TMPDIR") ?? "/tmp"}/sumi-doctor-${current_pid()}"
     let found: Result<str, str> = version_in(bin, scratch)
@@ -35,22 +35,14 @@ priv fn version_of(bin: str) -> Result<str, str> needs { std.sys.Env, std.sys.Fs
     found
 }
 
-priv fn version_in(bin: str, scratch: str) -> Result<str, str> needs { std.sys.Env, std.sys.Process, std.sys.ProcSys } {
-    let cmd = std.sys.Command {
-        program: bin.clone(), args: ["--version"], cwd: "",
-        env: .Some(env_plus(["INKSCAPE_PROFILE_DIR=${scratch}/profile", "XDG_DATA_HOME=${scratch}/data", "DBUS_SESSION_BUS_ADDRESS=disabled:"])),
-        stdout: std.sys.Stream.Capture, stderr: std.sys.Stream.Null,
-        timeout_ns: 1_000_000_000,
-    }
-    let out: str = try {
-        let o: std.sys.Output = std.sys.Process.run(cmd)?
-        o.stdout.clone()
-    } catch {
-        std.sys.Nonzero { output, .. } => output.stdout.clone(),
-        std.sys.IoError { kind, .. } => {
-            if kind is std.sys.IoKind.TimedOut { return .Err("${bin} --version did not answer within 1 s") }
-            return .Err("${bin}: ${io_kind_text(kind)}")
-        },
+priv fn version_in(bin: str, scratch: str) -> Result<str, str> needs { std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Clock } {
+    let env: Vec<str> = env_plus(["INKSCAPE_PROFILE_DIR=${scratch}/profile", "XDG_DATA_HOME=${scratch}/data", "DBUS_SESSION_BUS_ADDRESS=disabled:"])
+    let end: HelperEnd = provide { Tick = Tick.Quiet } { run_helper_in("", bin, ["--version"], .Some(env), 1000, 65536) }
+    let out: str = match end {
+        .Done { stdout, .. } => stdout,
+        .TimedOut => return .Err("${bin} --version did not answer within 1 s"),
+        .NotRun { why } => return .Err("${bin}: ${why}"),
+        .Stopped { .. } => return .Err("${bin} --version was stopped"),
     }
     let lines: Vec<str> = out.lines()
     if lines.len() == 0 || lines[0].len() == 0 { return .Err("${bin} printed no version") }
@@ -74,7 +66,7 @@ priv fn optional_check(name: str, ok: bool, detail: str) -> std.json.Value {
     o.finish()
 }
 
-priv fn host_check(name: str, bin: str, expect: str) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.os.Libc } {
+priv fn host_check(name: str, bin: str, expect: str) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.os.Libc, std.sys.Clock } {
     match version_of(bin) {
         .Ok(line) => {
             let ver: str = ""
@@ -88,7 +80,7 @@ priv fn host_check(name: str, bin: str, expect: str) -> std.json.Value needs { s
     }
 }
 
-priv fn potrace_check(bin: str) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.os.Libc } {
+priv fn potrace_check(bin: str) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.os.Libc, std.sys.Clock } {
     match version_of(bin) {
         .Ok(line) if line.starts_with("potrace 1.") => optional_check("potrace", true, "${bin} - ${line} (inkscape.trace available)"),
         .Ok(line) => optional_check("potrace", false, "${bin} is not potrace 1.x (${line}); inkscape.trace is unavailable"),

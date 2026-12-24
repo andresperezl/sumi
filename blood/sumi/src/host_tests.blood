@@ -11,6 +11,8 @@ priv layer Tick.Counting(): Tick {
     fn look_in_ns() -> u64 { 250_000_000 }
     fn io_look() {}
     fn stop(_why: u8) {}
+    fn cancel(_why: u8) -> bool { false }
+    fn commit() -> bool { true }
     fn take_cancel() -> bool { false }
     fn stopped() -> u8 { STOP_NONE }
     fn encode_png(move img: image.Image) -> Result<Vec<u8>, SumiError> {

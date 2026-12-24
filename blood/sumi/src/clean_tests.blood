@@ -194,6 +194,8 @@ priv layer Tick.Cancelled: Tick {
     fn look_in_ns() -> u64 { 250_000_000 }
     fn io_look() {}
     fn stop(_why: u8) {}
+    fn cancel(_why: u8) -> bool { true }
+    fn commit() -> bool { false }
     fn take_cancel() -> bool { false }
     fn stopped() -> u8 { STOP_CANCEL }
     fn encode_png(move _img: image.Image) -> Result<Vec<u8>, SumiError> { .Err(e_stopped(STOP_CANCEL)) }

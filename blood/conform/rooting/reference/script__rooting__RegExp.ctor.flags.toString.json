@@ -1,0 +1,1 @@
+{"name": "script/rooting/RegExp.ctor.flags.toString", "from": "rooting entry: coerce:toString, blood/vendor/psychoscript/src/builtin/regexp.blood:1733", "result": {"exit": "0", "out": {"result": ["gi", "heAp12", "heap12"]}}}

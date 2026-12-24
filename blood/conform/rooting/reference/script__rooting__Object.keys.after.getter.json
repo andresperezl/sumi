@@ -1,0 +1,1 @@
+{"name": "script/rooting/Object.keys.after.getter", "from": "rooting entry: getter, blood/vendor/psychoscript/src/builtin/core.blood:247", "result": {"exit": "0", "out": {"result": [["axheap12", "byheap12", "cz"], "heap12"]}}}

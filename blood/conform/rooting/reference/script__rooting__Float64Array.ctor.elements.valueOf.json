@@ -1,0 +1,1 @@
+{"name": "script/rooting/Float64Array.ctor.elements.valueOf", "from": "rooting entry: coerce:valueOf, blood/vendor/psychoscript/src/builtin/typed.blood:4790", "result": {"exit": "0", "out": {"result": [["1", "2"], "heap12"]}}}

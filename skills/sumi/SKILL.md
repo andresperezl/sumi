@@ -83,6 +83,14 @@ For bulk work, build in the document with the `svg.*` helpers, or with strings a
 objects: building small objects is about 1.5 times slower than in 0.4.1.
 A default `sort()` of numbers is numeric here (`[10, 9, 1].sort()` is `[1, 9, 10]`), and of plain objects a
 `TypeError`; pass a comparator when the order matters, as in any JavaScript.
+There is no `Proxy`, `WeakRef`, `FinalizationRegistry`, `SharedArrayBuffer`, `Atomics` or `eval`, and `Symbol.species`,
+`Symbol.hasInstance`, `Symbol.isConcatSpreadable`, `Symbol.unscopables` and the matcher symbols (`Symbol.match`,
+`Symbol.replace`, …) are `undefined`, so an object passed to `replace` or `split` is read as its text.
+`toLocale*String` always formats en-US in UTC and `localeCompare` ignores its options, so format dates yourself from
+`getUTC*` when the zone matters.
+`normalize` returns its string unchanged, and `new String`/`Number`/`Boolean` throw: use the primitives (`new` works
+only on classes, and `Symbol()` and `Symbol.for` are not available). Collect an async iterable with `for await`, not `Array.fromAsync` (it gives `[]`),
+and clone plain data only: `structuredClone` breaks own getters (spread the object first).
 
 ```js
 inkscape.object.align({ids: ["sun", "box"], v: "vcenter"});
@@ -188,7 +196,8 @@ and `sumi session.stop_all` closes every running session, leaving parked ones. D
 `session.close` on a stopped session is `NOT_FOUND`. A close (also `session.stop_all`) cancels a running round first:
 close a session only when that round's result is no longer wanted. To stop a mistaken round without closing the
 session, run `sumi --session NAME session.cancel` from another shell; another agent on the same MCP server can call
-`session_cancel`. An agent cannot cancel its own blocked call. A client that goes away (a killed `sumi`) does not
+`session_cancel`. An agent cannot cancel its own blocked call. A `session.new` or `session.open` that is loading
+cannot be cancelled (the answer is `cancelled: false`, reason `loading`); `session.close` stops it. A client that goes away (a killed `sumi`) does not
 cancel: its round finishes and lands, and the next command waits for it. Only a cancel cancels. Over MCP an interrupted
 or timed-out call is cancelled: its round is rolled back and never lands. During a round `session.ping` answers at once, with
 `busy: {cmd, ms}`; other commands wait for the round and see its result. A session parks after 10 idle minutes and wakes on the next

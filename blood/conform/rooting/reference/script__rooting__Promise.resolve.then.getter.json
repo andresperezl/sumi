@@ -1,0 +1,1 @@
+{"name": "script/rooting/Promise.resolve.then.getter", "from": "rooting entry: getter, blood/vendor/psychoscript/src/vm/promise.blood:73", "result": {"exit": "0", "out": {"result": {"settled": ["gheap12", "heap12"]}}}}

@@ -1,0 +1,1 @@
+{"name": "script/rooting/sumi.doc.setAttribute.toString", "from": "rooting entry: coerce:toString, blood/svgdom/js/dom2.js:239", "result": {"exit": "0", "out": {"result": ["vheap12", "heap12"]}}}

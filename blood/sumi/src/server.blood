@@ -70,6 +70,8 @@ pub struct Hub {
     closing: Vec<i32> = []
     /// A request asked to cancel the running round.
     cancel: bool = false
+    /// A close or SIGTERM stopped the running round's host (STOP_CANCEL, STOP_SHUTDOWN), also past its commit.
+    stopped_by: u8 = STOP_NONE
     jobs_came: bool = false
 }
 
@@ -79,6 +81,13 @@ pub fn e_session_stopping() -> SumiError { err("SESSION_STOPPING", "the session 
 
 pub fn e_cancelled(why: str) -> SumiError {
     err("CANCELLED", "the round was cancelled (${why}); the document is as it was before it").hint("Run it again if it is still wanted.")
+}
+
+/// A round that session.close or session.stop_all ended: the session closed with it.
+pub fn e_closed_round(cmd: str, host_stopped: bool) -> SumiError {
+    let how: str = if host_stopped { "stopped its host" } else { "stopped it" }
+    err("CANCELLED", "session.close or session.stop_all ${how}: the session is closed and ${cmd} did not land")
+        .hint("Open the file again with session.open; what was not saved to a file closed with the session.")
 }
 
 priv fn send_frame(fd: i32, v: std.json.Value) -> bool needs { std.os.Libc } {
@@ -159,7 +168,7 @@ priv fn pong(busy: Option<Running>) -> std.json.Value needs { std.sys.Clock } {
 }
 
 /// What a request that needs no session is answered at once; .None queues it for the executor.
-priv fn Hub.at_once(mut h: Hub, i: u64, req: Request) -> Option<Result<std.json.Value, SumiError>> needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
+priv fn Hub.at_once(mut h: Hub, i: u64, req: Request) -> Option<Result<std.json.Value, SumiError>> needs { std.sys.Fs, std.sys.Clock, std.os.Libc, Tick } {
     match req.cmd {
         // A ping with params goes to the executor, which says what is wrong with them.
         "session.ping" => if jkeys(req.params).len() == 0 { .Some(.Ok(pong(h.running.clone()))) } else { .None },
@@ -169,10 +178,17 @@ priv fn Hub.at_once(mut h: Hub, i: u64, req: Request) -> Option<Result<std.json.
                 .Some(r) => match want { .Some(w) => r.id == .Some(w.clone()), .None => true },
                 .None => false,
             }
-            if hit { h.cancel = true }
+            // A round that has committed is not stopped; it answers as it would have.
+            let told: bool = hit && Tick.cancel(STOP_CANCEL)
+            if told { h.cancel = true }
             let o = std.json.object()
-            o.push("cancelled", jbool(hit))
-            if hit && h.running is .Some(r) {
+            o.push("cancelled", jbool(told))
+            if hit && !told && h.running is .Some(r) && (r.cmd == "session.new" || r.cmd == "session.open") {
+                o.push("reason", jstr("loading"))
+                o.push("message", jstr("${r.cmd} is loading the document and cannot be cancelled"))
+                o.push("fix_hint", jstr("Wait for it, or run session.close, which stops it."))
+            }
+            if told && h.running is .Some(r) {
                 o.push("cmd", jstr(r.cmd))
                 o.push("ms", ju((std.sys.Clock.now() - r.started_ns) / 1000000))
                 if r.id is .Some(x) { o.push("id", jstr(x)) }
@@ -181,7 +197,10 @@ priv fn Hub.at_once(mut h: Hub, i: u64, req: Request) -> Option<Result<std.json.
         },
         "session.close" => {
             // A round that runs is cancelled first; the close then waits its turn.
-            if h.running is .Some(_) { h.cancel = true }
+            if h.running is .Some(_) {
+                h.cancel = true
+                if h.stopped_by == STOP_NONE { h.stopped_by = STOP_CANCEL }
+            }
             .None
         },
         _ => .None,
@@ -209,7 +228,7 @@ priv fn Hub.start_watch(mut h: Hub, i: u64, req: Request) -> bool needs { std.sy
 }
 
 /// Read what connection `i` sent; false when it is gone.
-priv fn Hub.read_conn(mut h: Hub, i: u64) -> bool needs { std.os.Libc, std.sys.Clock, std.sys.Fs } {
+priv fn Hub.read_conn(mut h: Hub, i: u64) -> bool needs { std.os.Libc, std.sys.Clock, std.sys.Fs, Tick } {
     let fd: i32 = h.conns[i].fd
     let n: u64 = std.sys.read_fd_within(fd, "sumi socket", mut h.conns[i].pending, 0, false) catch {
         std.sys.IoError { kind, .. } => {
@@ -324,7 +343,7 @@ priv struct Turn {
     wait_ns: u64 = IO_WAIT_NS
 }
 
-priv fn Hub.turn(mut h: Hub, events: Vec<std.sys.PollEvent>) -> Turn needs { std.os.Libc, std.sys.Clock, std.sys.Net, std.sys.Fs } {
+priv fn Hub.turn(mut h: Hub, events: Vec<std.sys.PollEvent>) -> Turn needs { std.os.Libc, std.sys.Clock, std.sys.Net, std.sys.Fs, Tick } {
     let t: Turn = Turn {}
     for ev in events {
         let tok: u64 = ev.token.raw
@@ -334,7 +353,10 @@ priv fn Hub.turn(mut h: Hub, events: Vec<std.sys.PollEvent>) -> Turn needs { std
             if !h.term {
                 h.term = true
                 t.term = true
-                if h.running is .Some(_) { h.cancel = true }
+                if h.running is .Some(_) {
+                    h.cancel = true
+                    h.stopped_by = STOP_SHUTDOWN
+                }
             }
         } else if tok >= CONN_TOKEN {
             let fd: i32 = (tok - CONN_TOKEN).to_i32()
@@ -577,7 +599,7 @@ pub layer Tick.Serve(deaf: bool, enc_jobs: std.sync.Channel<EncodeJob>, enc_done
     }
     fn wait_ns() -> u64 { 100_000_000 }
     fn script_clock() -> u64 {
-        if !deaf && (flag.with { a => a.load(std.sync.Ordering.Relaxed) }) != STOP_NONE { SCRIPT_STOP_JUMP_NS } else { 0 }
+        if !deaf && stop_of(flag.with { a => a.load(std.sync.Ordering.Relaxed) }) != STOP_NONE { SCRIPT_STOP_JUMP_NS } else { 0 }
     }
     fn look_in_ns() -> u64 {
         let now: u64 = std.sys.Clock.now()
@@ -597,12 +619,21 @@ pub layer Tick.Serve(deaf: bool, enc_jobs: std.sync.Channel<EncodeJob>, enc_done
     fn stop(why: u8) {
         let _r: (u8, bool) = flag.with { a => a.compare_exchange(STOP_NONE, why, std.sync.Ordering.SeqCst, std.sync.Ordering.SeqCst) }
     }
+    // One exchange decides whether a cancel or the round's commit came first.
+    fn cancel(why: u8) -> bool {
+        let r: (u8, bool) = flag.with { a => a.compare_exchange(STOP_NONE, why, std.sync.Ordering.SeqCst, std.sync.Ordering.SeqCst) }
+        r.1 || r.0 != STOP_COMMITTED
+    }
+    fn commit() -> bool {
+        let r: (u8, bool) = flag.with { a => a.compare_exchange(STOP_NONE, STOP_COMMITTED, std.sync.Ordering.SeqCst, std.sync.Ordering.SeqCst) }
+        r.1 || r.0 == STOP_COMMITTED
+    }
     fn take_cancel() -> bool {
         let was: u8 = flag.with { a => a.load(std.sync.Ordering.SeqCst) }
         flag.with { a => a.store(STOP_NONE, std.sync.Ordering.SeqCst) }
-        was != STOP_NONE
+        stop_of(was) != STOP_NONE
     }
-    fn stopped() -> u8 { flag.with { a => a.load(std.sync.Ordering.Relaxed) } }
+    fn stopped() -> u8 { stop_of(flag.with { a => a.load(std.sync.Ordering.Relaxed) }) }
     fn round_facts(deadline_ns: u64, timeout_ms: u64, ctx: MemoryCtx) {
         std.sync.Shared.with_mutex<Watch, ()>(st, |mut w: Watch| {
             w.deadline_ns = deadline_ns
@@ -635,10 +666,12 @@ pub layer Tick.Serve(deaf: bool, enc_jobs: std.sync.Channel<EncodeJob>, enc_done
                 .Ok(r) => if r.id == id { return if r.failed { .Err(png_failed()) } else { .Ok(r.bytes) } },
                 _ => {},
             }
-            if (flag.with { a => a.load(std.sync.Ordering.SeqCst) }) != STOP_NONE { return .Err(err("STOPPED", "the round was told to stop")) }
+            if stop_of(flag.with { a => a.load(std.sync.Ordering.SeqCst) }) != STOP_NONE { return .Err(err("STOPPED", "the round was told to stop")) }
         }
     }
 }
+
+priv fn stop_of(flag: u8) -> u8 { if flag == STOP_COMMITTED { STOP_NONE } else { flag } }
 
 /// How often a round waiting on the encoder looks at the stop flag.
 priv const ENCODE_SLICE_NS: u64 = 20_000_000
@@ -797,11 +830,16 @@ priv fn run_job(mut s: Session, hub: std.sync.Shared<std.sync.Mutex<Hub>>, wake:
     // A cancel meant for an earlier round does not reach this one.
     let _stale: bool = Tick.take_cancel()
     let r0: Result<std.json.Value, SumiError> = s.handle(job.req)
-    let why: u8 = Tick.stopped()
+    let by: u8 = std.sync.Shared.with_mutex<Hub, u8>(hub, |mut h: Hub| -> u8 { std.mem.replace(mut h.stopped_by, STOP_NONE) })
+    // A load past its commit does not hear a stop, but a close still stops its host: it answers as before.
+    let crashed: bool = match r0 { .Err(e) => e.code == "HOST_CRASHED", .Ok(_) => false }
+    let why: u8 = if Tick.stopped() != STOP_NONE { Tick.stopped() } else if crashed { by } else { STOP_NONE }
     let _clear: bool = Tick.take_cancel()
     // A guard stop already reads as the guard's RESOURCE_LIMIT: `handle` turns it into that.
     let r: Result<std.json.Value, SumiError> = if why == STOP_CANCEL || why == STOP_SHUTDOWN {
         match r0 {
+            // A close also ends the session, so nothing is left as it was.
+            .Err(e) if by == STOP_CANCEL && why == STOP_CANCEL => .Err(e_closed_round(job.req.cmd, e.code == "HOST_CRASHED").with_details(e.details).detail("was", jstr(e.code))),
             .Err(e) => .Err(e_cancelled(if e.code == "HOST_CRASHED" { "its host was stopped" } else if why == STOP_SHUTDOWN { "sumi was told to shut down" } else { "session.cancel or a close" }).with_details(e.details).detail("was", jstr(e.code))),
             ok => ok,
         }

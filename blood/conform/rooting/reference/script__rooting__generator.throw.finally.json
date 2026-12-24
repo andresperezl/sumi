@@ -1,0 +1,1 @@
+{"name": "script/rooting/generator.throw.finally", "from": "rooting entry: generator, blood/vendor/psychoscript/src/vm/iter.blood:256", "result": {"exit": "0", "out": {"result": [{"value": "caughtxheap12", "done": false}, "heap12"]}}}

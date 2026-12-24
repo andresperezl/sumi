@@ -1,0 +1,1 @@
+{"name": "script/rooting/Array.flatMap.callback", "from": "rooting entry: callback, blood/vendor/psychoscript/src/builtin/array.blood:101", "result": {"exit": "0", "out": {"result": [["pheap12", "0heap12", "qheap12", "1heap12", "rheap12", "2heap12"], "heap12"]}}}

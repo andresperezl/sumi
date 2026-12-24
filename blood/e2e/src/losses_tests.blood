@@ -60,7 +60,7 @@ fn told(o: Out) -> u64 fails { Stop } {
     let e = o.err()?
     // A successor killed before it could take the request ran nothing; the next one tells.
     if str_at(e, "code") == "HOST_UNAVAILABLE" && str_at(e, "message").contains("exited at startup") { return 0 }
-    if str_at(e, "code") != "HOST_CRASHED" { fail stop("not HOST_CRASHED: ${o.stdout}${o.stderr}") }
+    if str_at(e, "code") != "HOST_CRASHED" { fail stop("not HOST_CRASHED (exit ${o.code} after ${o.ms} ms): stdout ${q(o.stdout)}, stderr ${q(o.stderr)}") }
     let d = at(e, "details")
     if str_at(d, "reason") == "daemon" && at(d, "executed").as_bool() is .Some(_) && at(d, "recovered_round") is std.json.Value.Null && at(d, "checkpoint") is std.json.Value.Null { return 0 }
     match at(d, "lost_rounds").as_u64() { .Some(n) => n, .None => fail stop("no count: ${o.stdout}") }

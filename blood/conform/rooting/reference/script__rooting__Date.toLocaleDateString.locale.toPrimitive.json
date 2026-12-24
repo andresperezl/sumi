@@ -1,0 +1,1 @@
+{"name": "script/rooting/Date.toLocaleDateString.locale.toPrimitive", "from": "rooting entry: coerce:toPrimitive, blood/vendor/psychoscript/src/builtin/date.blood:52", "result": {"exit": "0", "out": {"result": ["string", "heap12"]}}}

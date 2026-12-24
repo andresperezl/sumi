@@ -1,0 +1,1 @@
+{"name": "script/rooting/Array.toLocaleString.elements", "from": "rooting entry: callback, blood/vendor/psychoscript/src/builtin/array.blood:112", "result": {"exit": "0", "out": {"result": ["a,Lheap12", "heap12"]}}}

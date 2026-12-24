@@ -1,0 +1,1 @@
+{"name": "script/rooting/Symbol.species.Array.map", "from": "rooting entry: hook, blood/vendor/psychoscript/src/builtin/array.blood:114", "result": {"exit": "0", "out": {"result": [false, "heap12"]}}}

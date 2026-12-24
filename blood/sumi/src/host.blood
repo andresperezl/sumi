@@ -20,6 +20,11 @@ pub shareable service Tick {
     /// The I/O task tells the round to stop (STOP_CANCEL, STOP_GUARD, STOP_SHUTDOWN); the first
     /// reason wins and the script's clock then passes every deadline.
     fn stop(why: u8)
+    /// session.cancel tells the round to stop, unless it has passed `commit`; whether it was told.
+    fn cancel(why: u8) -> bool
+    /// The round is past rolling back: false when a stop came first, and the round must roll back;
+    /// once true, later stops do not reach it (cancel answers false).
+    fn commit() -> bool
     /// Clears the flag at a round's start and end; whether a stop had come.
     fn take_cancel() -> bool
     /// Why the running round was told to stop, or STOP_NONE; does not clear it.
@@ -67,6 +72,8 @@ pub const STOP_CANCEL: u8 = 1
 pub const STOP_GUARD: u8 = 2
 /// SIGTERM.
 pub const STOP_SHUTDOWN: u8 = 3
+/// Not a stop: the round has committed, so no stop can reach it any more (`Tick.commit`).
+pub const STOP_COMMITTED: u8 = 4
 
 /// How often a running script lets the daemon serve its connections and look at memory.
 pub const SCRIPT_TICK_NS: u64 = 50_000_000
@@ -81,6 +88,8 @@ pub layer Tick.Quiet: Tick {
     fn look_in_ns() -> u64 { 250_000_000 }
     fn io_look() {}
     fn stop(_why: u8) {}
+    fn cancel(_why: u8) -> bool { false }
+    fn commit() -> bool { true }
     fn take_cancel() -> bool { false }
     fn stopped() -> u8 { STOP_NONE }
     fn encode_png(move img: image.Image) -> Result<Vec<u8>, SumiError> {
@@ -493,7 +502,7 @@ pub fn Host.request(mut h: Host, mut g: GuardState, op: str, params: std.json.Va
     let line: str = "${o.finish().encode()}\n"
     let deadline: u64 = std.sys.Clock.now() + timeout_ms * 1000000
     if h.fd < 0 { return .Err(e_host_crashed("GIMP is not running")) }
-    let wrote: bool = try { std.os.write_raw_all(h.fd, std.bytes.of_str(line))?; true } catch { std.os.Errno { .. } => false }
+    let wrote: bool = write_all_waiting(h.fd, std.bytes.of_str(line).view_of())
     if !wrote { return .Err(h.crashed(mut g, op, .None, "write failed: Broken pipe (os error 32)")) }
     // Every wait on the host is watched, not only those of a script.
     let watched: bool = g.policy is .Some(_)

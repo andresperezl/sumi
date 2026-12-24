@@ -1,0 +1,1 @@
+{"name": "script/rooting/async_generator.for_await", "from": "rooting entry: generator, blood/vendor/psychoscript/src/vm/iter.blood:261", "result": {"exit": "0", "out": {"result": {"settled": [["v0heap12", "v1heap12", "v2heap12"], "heap12"]}}}}

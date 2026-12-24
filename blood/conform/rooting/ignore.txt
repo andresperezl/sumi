@@ -1,0 +1,13 @@
+# Ignored when our record of corpus/54-script-rooting.json is compared with reference/: the reference holds only each
+# case's answer, so the parts of a record that are not the answer are not compared.
+.setup
+.result.stderr
+.result.out.logs
+.result.out.logs_truncated
+.result.out.round
+.result.out.mutated
+.result.out.elapsed_ms
+.result.out.files_written
+.result.out.host_calls
+.result.out.previews
+.result.out.memory

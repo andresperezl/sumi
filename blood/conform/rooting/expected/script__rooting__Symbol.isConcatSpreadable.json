@@ -1,0 +1,15 @@
+{
+ "#why": "DIFFERENCES.md \"Proxy, WeakRef, Symbol.for and other built-ins of 0.4.1 are not available\"",
+ ".result.out.result": [
+  [
+   "x",
+   {
+    "0": "aheap12",
+    "1": "b",
+    "length": 2,
+    "undefined": true
+   }
+  ],
+  "heap12"
+ ]
+}

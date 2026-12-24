@@ -1,0 +1,12 @@
+{
+ "#why": "known fault: blood/patches/psychoscript/README.md, open candidate \"URLSearchParams.prototype.forEach and Headers.prototype.forEach walk a copy\"",
+ ".result.out.result": [
+  [
+   "a1",
+   "b2",
+   "cheap12"
+  ],
+  "a=1&c=heap12",
+  "heap12"
+ ]
+}

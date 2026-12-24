@@ -1,0 +1,1 @@
+{"name": "script/rooting/TextEncoder.encodeInto.toString", "from": "rooting entry: coerce:toString, blood/vendor/psychoscript/src/builtin/typed.blood:4959", "result": {"exit": "0", "out": {"result": [6, [104, 101, 97, 112, 49, 50, 0, 0], "heap12"]}}}

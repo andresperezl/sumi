@@ -1,0 +1,1 @@
+{"name": "script/rooting/RegExp.exec.arg.toPrimitive", "from": "rooting entry: coerce:toPrimitive, blood/vendor/psychoscript/src/builtin/regexp.blood:1719", "result": {"exit": "0", "out": {"result": [["bh", "h"], "heap12"]}}}

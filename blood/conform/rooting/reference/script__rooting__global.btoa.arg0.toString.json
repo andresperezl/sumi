@@ -1,0 +1,1 @@
+{"name": "script/rooting/global.btoa.arg0.toString", "from": "rooting entry: coerce:toString, blood/vendor/psychoscript/src/builtin/typed.blood:4986", "result": {"exit": "0", "out": {"result": ["YmhlYXAxMg==", "heap12"]}}}

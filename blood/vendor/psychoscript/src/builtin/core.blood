@@ -1248,6 +1248,9 @@ priv fn bi_core_list_from_iterable(mut vm: Vm, s: Slot) -> Option<Vec<Slot>> nee
     let got: Option<Slot> = iter_get(mut vm, s)
     if got is .None { return .None }
     let cur: Slot = if got is .Some(inner) { inner } else { SLOT_UNDEF }
+    // The iterator and the values so far are held while stepping runs user code (sumi fix); every
+    // caller is a built-in, whose call truncates the stack when it returns.
+    vm.stack.push(cur)
     let out: Vec<Slot> = Vec.new<Slot>()
     let running: bool = true
     while running {
@@ -1258,6 +1261,7 @@ priv fn bi_core_list_from_iterable(mut vm: Vm, s: Slot) -> Option<Vec<Slot>> nee
                 running = false
             } else {
                 out.push(val)
+                vm.stack.push(val)
                 if !vm_check_limits(mut vm, 4u64) { return .None }
                 if out.len() > vm.limits.max_array_length {
                     vm_throw_range(mut vm, "Too many entries in the iterable.")
@@ -1986,6 +1990,8 @@ priv fn bi_core_object_create(mut vm: Vm, args: Vec<Slot>) -> Slot needs { ps.Ho
         return SLOT_UNDEF
     }
     let oid: u32 = bi_core_new_object(mut vm, proto_id)
+    // Held while the descriptors' getters run (sumi fix); the built-in's call truncates.
+    vm.stack.push(val_obj(oid))
     let props: Slot = bi_core_arg(args, 1u64)
     if val_is_undef(props) { return val_obj(oid) }
     bi_core_define_properties(mut vm, val_obj(oid), props)
@@ -1996,11 +2002,15 @@ priv fn bi_core_define_properties(mut vm: Vm, target: Slot, props: Slot) -> Slot
     let list: Option<Vec<PropKey>> = bi_core_own_keys_vec(mut vm, props, false, true)
     if list is .None { return SLOT_UNDEF }
     let keys: Vec<PropKey> = if list is .Some(k) { k } else { Vec.new<PropKey>() }
+    for k in keys {
+        if !k.is_sym { vm.stack.push(val_str(k.key)) }
+    }
     let i: u64 = 0u64
     while i < keys.len() {
         let k: PropKey = keys[i]
         let d: Option<Slot> = bi_core_read_key(mut vm, props, k)
         if d is .Some(desc) {
+            vm.stack.push(desc)
             let ok: bool = bi_core_apply_descriptor(mut vm, target, k.key, k.is_sym, desc)
             if ok == false { return SLOT_UNDEF }
         } else {
@@ -2021,6 +2031,7 @@ priv fn bi_core_define_property(mut vm: Vm, args: Vec<Slot>) -> Slot needs { ps.
     let k: Option<PropKey> = bi_core_to_key(mut vm, bi_core_arg(args, 1u64))
     if k is .None { return SLOT_UNDEF }
     let key: PropKey = if k is .Some(x) { x } else { PropKey { key: ATOM_EMPTY, is_sym: false } }
+    if !key.is_sym { vm.stack.push(val_str(key.key)) }
     let ok: bool = bi_core_apply_descriptor(mut vm, target, key.key, key.is_sym, bi_core_arg(args, 2u64))
     if ok { target } else { SLOT_UNDEF }
 }
@@ -2090,7 +2101,9 @@ priv fn bi_core_apply_descriptor(mut vm: Vm, target: Slot, key: u32, is_sym: boo
         let ex_get: Slot = if ex_is_acc { vm.heap.accessors[val_as_id(ex_prop.val).to_u64()].get } else { SLOT_UNDEF }
         let ex_set: Slot = if ex_is_acc { vm.heap.accessors[val_as_id(ex_prop.val).to_u64()].set } else { SLOT_UNDEF }
         let getter: Slot = if has_get { bi_core_desc_attr(mut vm, desc, ATOM_GET, own_only) } else { ex_get }
+        vm.stack.push(getter)
         let setter: Slot = if has_set { bi_core_desc_attr(mut vm, desc, ATOM_SET, own_only) } else { ex_set }
+        vm.stack.push(setter)
         if !val_is_undef(getter) && !ops_is_callable(vm, getter) {
             let gd: str = ops_describe(vm, getter)
             vm_throw_type(mut vm, "Getter must be a function: ${gd}")
@@ -2111,6 +2124,8 @@ priv fn bi_core_apply_descriptor(mut vm: Vm, target: Slot, key: u32, is_sym: boo
     } else {
         SLOT_UNDEF
     }
+    // The `writable` getter can collect while only this local holds the value (sumi fix).
+    vm.stack.push(value)
     let writable: bool = if has_writable {
         bi_core_desc_bool(mut vm, desc, ATOM_WRITABLE, own_only)
     } else if has_ex && !ex_is_acc {
@@ -2585,6 +2600,7 @@ priv fn bi_core_group_by(mut vm: Vm, args: Vec<Slot>) -> Slot needs { ps.Host, p
             return SLOT_UNDEF
         }
         let k: PropKey = if ko is .Some(v) { v } else { PropKey { key: ATOM_EMPTY, is_sym: false } }
+        if !k.is_sym && bi_core_find_group(group_keys, k) < 0i64 { vm.stack.push(val_str(k.key)) }
         let found: i64 = bi_core_find_group(group_keys, k)
         if found < 0i64 {
             let arr: u32 = bi_core_new_array(mut vm)
@@ -3898,6 +3914,8 @@ priv fn bi_core_make_error(mut vm: Vm, name: str, proto: u32, args: Vec<Slot>) -
 /// Copies an `options.cause` onto an error when the option object has one.
 priv fn bi_core_apply_cause(mut vm: Vm, oid: u32, options: Slot) needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
     if !val_is_obj(options) { return }
+    // The error is held while the `cause` getter runs (sumi fix); the built-in's call truncates.
+    vm.stack.push(val_obj(oid))
     if bi_core_has_prop(mut vm, options, ATOM_CAUSE) == false { return }
     let c: Option<Slot> = ops_get_prop(mut vm, options, ATOM_CAUSE, false)
     if c is .Some(v) {
@@ -4040,6 +4058,7 @@ priv fn bi_core_reflect(mut vm: Vm, op: u64, args: Vec<Slot>) -> Slot needs { ps
         }
         let k: Option<PropKey> = bi_core_to_key(mut vm, bi_core_arg(args, 1u64))
         if k is .Some(key) {
+            if !key.is_sym { vm.stack.push(val_str(key.key)) }
             let oid: u32 = val_as_id(target)
             let exists: bool = bi_core_has_own(vm, target, key.key, key.is_sym)
             if (vm.heap.objs[oid.to_u64()].flags & OBJ_NON_EXTENSIBLE) != 0u8 && exists == false {

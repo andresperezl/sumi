@@ -1,0 +1,1 @@
+{"name": "script/rooting/String.concat.arg0.toString", "from": "rooting entry: coerce:toString, blood/vendor/psychoscript/src/builtin/string.blood:2020", "result": {"exit": "0", "out": {"result": ["heap12bheap12c", "heap12"]}}}

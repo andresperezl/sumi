@@ -1,0 +1,200 @@
+[
+ {
+  "name": "script/rooting/concat_arguments_converted_before_a_collecting_toString",
+  "from": "fix/rooting (patch 0012): a value native code holds while user code collects; upstream psychoscript #456/#460, #467/#469",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "env": [
+   "TZ=UTC"
+  ],
+  "params": {
+   "code": "function churn(){ let g=[]; for(let j=0;j<2000;j++) g.push({j, s:\"ü\"+j}); return g.length }\nconst a={toString(){return 'é'.repeat(2)}}; const b={toString(){churn(); return 'b'}};\nlet out; for(let i=0;i<20;i++){ out='x'.concat(a,b); if(out!=='xééb') return 'bad '+JSON.stringify(out) } return out"
+  }
+ },
+ {
+  "name": "script/rooting/object_rest_with_a_collecting_getter",
+  "from": "fix/rooting (patch 0012): a value native code holds while user code collects; upstream psychoscript #456/#460, #467/#469",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "env": [
+   "TZ=UTC"
+  ],
+  "params": {
+   "code": "function churn(){ let g=[]; for(let j=0;j<2000;j++) g.push({j, s:\"ü\"+j}); return g.length }\nlet o; for(let i=0;i<20;i++){ const src={get a(){churn(); return 1}, b:{z:2}, c:3}; const {x,...rest}=src; o=JSON.stringify(rest) } return o"
+  }
+ },
+ {
+  "name": "script/rooting/new_map_from_a_generator_that_collects",
+  "from": "fix/rooting (patch 0012): a value native code holds while user code collects; upstream psychoscript #456/#460, #467/#469",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "env": [
+   "TZ=UTC"
+  ],
+  "params": {
+   "code": "function churn(){ let g=[]; for(let j=0;j<2000;j++) g.push({j, s:\"ü\"+j}); return g.length }\nfunction* gen(){ for(let i=0;i<20;i++){ churn(); yield ['k'+i, {v:i}] } }\nconst m=new Map(gen()); return m.size+':'+m.get('k7').v"
+  }
+ },
+ {
+  "name": "script/rooting/typed_array_from_with_a_collecting_mapper",
+  "from": "fix/rooting (patch 0012): a value native code holds while user code collects; upstream psychoscript #456/#460, #467/#469",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "env": [
+   "TZ=UTC"
+  ],
+  "params": {
+   "code": "function churn(){ let g=[]; for(let j=0;j<2000;j++) g.push({j, s:\"ü\"+j}); return g.length }\nlet t; for(let i=0;i<10;i++){ t=Float64Array.from([1,2,3], v=>{churn(); return v*2}).join() } return t"
+  }
+ },
+ {
+  "name": "script/rooting/regexp_literal_beyond_ascii_after_collections",
+  "from": "fix/rooting (patch 0012): a value native code holds while user code collects; upstream psychoscript #456/#460, #467/#469",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "env": [
+   "TZ=UTC"
+  ],
+  "params": {
+   "code": "function churn(){ let g=[]; for(let j=0;j<2000;j++) g.push({j, s:\"ü\"+j}); return g.length }\nlet r=0; for(let i=0;i<20;i++){ churn(); const re=/é+x/; if(re.source==='é+x' && re.test('ééx')) r++ } return r"
+  }
+ },
+ {
+  "name": "script/rooting/template_literal_beyond_ascii_after_collections",
+  "from": "fix/rooting (patch 0012): a value native code holds while user code collects; upstream psychoscript #456/#460, #467/#469",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "env": [
+   "TZ=UTC"
+  ],
+  "params": {
+   "code": "function churn(){ let g=[]; for(let j=0;j<2000;j++) g.push({j, s:\"ü\"+j}); return g.length }\nlet s=''; for(let i=0;i<20;i++){ churn(); s=`é${i%10}ü`; if(s!=='é'+(i%10)+'ü') return 'bad '+i+' '+JSON.stringify(s) } return s"
+  }
+ },
+ {
+  "name": "script/rooting/json_parse_reviver_that_collects",
+  "from": "fix/rooting (patch 0012): a value native code holds while user code collects; upstream psychoscript #456/#460, #467/#469",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "env": [
+   "TZ=UTC"
+  ],
+  "params": {
+   "code": "function churn(){ let g=[]; for(let j=0;j<2000;j++) g.push({j, s:\"ü\"+j}); return g.length }\nlet o; for(let i=0;i<5;i++){ o=JSON.stringify(JSON.parse('{\"a\":{\"b\":[1,2]},\"c\":\"é\"}', function(k,v){ churn(); return v })) } return o"
+  }
+ },
+ {
+  "name": "script/rooting/object_from_entries_of_a_generator_that_collects",
+  "from": "fix/rooting (patch 0012): a value native code holds while user code collects; upstream psychoscript #456/#460, #467/#469",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "env": [
+   "TZ=UTC"
+  ],
+  "params": {
+   "code": "function churn(){ let g=[]; for(let j=0;j<2000;j++) g.push({j, s:\"ü\"+j}); return g.length }\nlet o; for(let i=0;i<5;i++){ o=JSON.stringify(Object.fromEntries((function*(){ for(let j=0;j<5;j++){ churn(); yield ['é'+j, {j}] } })())) } return o"
+  }
+ },
+ {
+  "name": "script/rooting/a_promise_held_only_by_its_resolver",
+  "from": "fix/rooting (patch 0012): a value native code holds while user code collects; upstream psychoscript #456/#460, #467/#469",
+  "session": "g",
+  "setup": [
+   [
+    "session.new",
+    {
+     "backend": "gimp",
+     "width": 64,
+     "height": 64
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "env": [
+   "TZ=UTC"
+  ],
+  "params": {
+   "code": "function churn(){ let g=[]; for(let j=0;j<2000;j++) g.push({j, s:\"ü\"+j}); return g.length }\nlet got=[]; for(let i=0;i<5;i++){ let res; new Promise(r=>{ res=r }).then(v=>got.push(v)); churn(); res(i); churn(); await 0; await 0 } return got.join()"
+  }
+ }
+]

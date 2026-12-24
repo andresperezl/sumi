@@ -1,0 +1,1 @@
+{"name": "script/rooting/Number.toExponential.arg0.valueOf", "from": "rooting entry: coerce:valueOf, blood/vendor/psychoscript/src/builtin/core.blood:363", "result": {"exit": "0", "out": {"result": ["1.84e+1", "heap12"]}}}

@@ -1,0 +1,1 @@
+{"name": "script/rooting/RegExp.ctor.pattern.toString", "from": "rooting entry: coerce:toString, blood/vendor/psychoscript/src/builtin/regexp.blood:1733", "result": {"exit": "0", "out": {"result": ["bheap12", "xbheap12b", "heap12"]}}}
