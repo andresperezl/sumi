@@ -1,0 +1,4 @@
+{
+ "#why": "sumi search finds the command for what one wants to do: the text says what the command is for (CHANGELOG.md, 0.6.2)",
+ ".result.text": "gimp.draw.clone layer:str points:[[num]] source:[num] source_layer?:str hardness?:num brush?:str size=20 opacity=100 heal=false -> {layer}\nClone or heal: paint pixels taken from another spot, to cover a blemish or remove an object\ne.g. {\"layer\":\"photo\",\"source\":[420,310],\"points\":[[515,300],[540,305]],\"size\":40,\"hardness\":0.5,\"heal\":true}  (Heal a blemish from clean skin beside it)\nMore: sumi describe gimp.draw.clone --full; sumi guide\n"
+}

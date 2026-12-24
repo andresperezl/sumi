@@ -1,0 +1,4 @@
+{
+ "#why": "sumi search finds the command for what one wants to do: the text says what the command is for (CHANGELOG.md, 0.6.2)",
+ ".result.text": "gimp.filter.apply layer:str op:str props={} opacity=100 mode=\"normal\" target=\"layer\" -> {layer,op,x,y,width,height,...}\nApply a GEGL operation (blur, shadow, sharpen, noise, ...) to a layer and merge it\ne.g. {\"layer\":\"Background\",\"op\":\"gegl:gaussian-blur\",\"props\":{\"std-dev-x\":6,\"std-dev-y\":6}}  (Blur)\nMore: sumi describe gimp.filter.apply --full; sumi guide\n"
+}

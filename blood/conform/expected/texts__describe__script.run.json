@@ -1,0 +1,44 @@
+{
+ "#why": "sumi search finds the command for what one wants to do: an example for text on a path (CHANGELOG.md, 0.6.2)",
+ ".result.out.examples": [
+  {
+   "params": {
+    "code": "gimp.layer.new({name:'glow', fill:'transparent'}); gimp.filter.apply({layer:'glow', op:'gegl:gaussian-blur', props:{'std-dev-x':8,'std-dev-y':8}}); return sumi.doc.inspect({}).layers.length",
+    "post": {
+     "preview": {}
+    }
+   },
+   "note": "One GIMP round with a preview"
+  },
+  {
+   "params": {
+    "code": "const r = svg.el('rect', {x:10, y:10, width:80, height:40, fill:'#e33'}); return r.id",
+    "post": {
+     "preview": {
+      "max_size": 512
+     }
+    }
+   },
+   "note": "Add a rectangle in an Inkscape session"
+  },
+  {
+   "params": {
+    "path": "/work/round3.js",
+    "root": "/work",
+    "params": {
+     "n": 3
+    }
+   },
+   "note": "Run a file with fs access under /work"
+  },
+  {
+   "params": {
+    "code": "svg.el('path', {id:'arc', d:'M10,80 Q100,0 190,80', fill:'none'}); const t = svg.el('text', {'font-size':16}); svg.el('textPath', {href:'#arc'}, t).textContent = 'Along the curve'; return svg.bbox(t)",
+    "post": {
+     "preview": {}
+    }
+   },
+   "note": "Text on a path, in an Inkscape session"
+  }
+ ]
+}
