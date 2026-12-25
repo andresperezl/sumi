@@ -1,0 +1,102 @@
+namespace e2e
+
+// CSS animations seen through `render.preview`: one moment, a strip, and what a still cannot show.
+
+const DRAWN: str = """
+<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100">
+<style>#line { stroke-dasharray: 1; stroke-dashoffset: 1; animation: draw 1s linear forwards } #box { transform-origin: 150px 50px; animation: turn 1s linear .5s both }
+@keyframes draw { to { stroke-dashoffset: 0 } } @keyframes turn { from { opacity: 0; fill: #ff0000 } to { opacity: 1; fill: #0000ff; transform: rotate(90deg) } }
+@media (prefers-color-scheme: dark) { #box { stroke: #fff } }</style>
+<path id="line" pathLength="1" d="M10 50H60V90" fill="none" stroke="#000" stroke-width="6"/><rect id="box" x="130" y="40" width="40" height="20"/>
+</svg>
+"""
+
+/// The same at 0.75 s, written without an animation: 67.5 of the line's 90 px, and the box a quarter of the way.
+const DRAWN_AT: str = """
+<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100">
+<path d="M10 50H60V67.5" fill="none" stroke="#000" stroke-width="6"/><rect x="130" y="40" width="40" height="20" opacity=".25" fill="#bf0040" transform="rotate(22.5 150 50)"/>
+</svg>
+"""
+
+const ODD: str = """
+<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><style>#a { animation: glow 1s infinite } @keyframes glow { to { filter: blur(3px) } } #b { transition: fill .3s }</style>
+<rect id="a" width="50" height="50"/><rect id="b" x="50" width="50" height="50"><animate attributeName="x" to="0" dur="1s"/></rect></svg>
+"""
+
+fn motion_open(env: Env, s: str, text: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    let p: str = env.path("${s}.svg")
+    write_file(p, std.text.trim(text))?
+    let _o = env.ok(s, "session.open", "{\"path\": ${q(p)}}")?
+}
+
+fn motion_told(v: std.json.Value) -> str { let out: Vec<str> = []; for w in items_at(v, "warnings") { out.push("${str_at(w, "code")}:${str_at(w, "property")}") }; std.text.join(out, " ") }
+
+fn motion_state(env: Env, s: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    "${env.ok(s, "doc.inspect", "{}")?.encode()}${env.ok(s, "snapshot.list", "{}")?.encode()}${str_at(env.script_ok(s, "return svg.toString();", "")?, "result")}"
+}
+
+@tag("e2e")
+test "an_animation_is_seen_at_a_moment_and_as_a_strip" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    motion_open(env, "m", DRAWN)?
+    motion_open(env, "still", DRAWN_AT)?
+    let before: str = motion_state(env, "m")?
+    let want: str = str_at(env.ok("still", "render.preview", "{\"max_size\": 400}")?, "path")
+    let one = env.ok("m", "render.preview", "{\"time\": 0.75, \"max_size\": 400, \"reference\": ${q(want)}}")?
+    check(f64_at(one, "reference/rmse") >= 0.0 && f64_at(one, "reference/rmse") < 1.5, one.encode())
+    check(je(one, "times", "[0.75]") && je(one, "animation", "{\"ends\":true,\"duration\":1.5}") && !has(one, "warnings"), one.encode())
+
+    let strip = env.ok("m", "render.preview", "{\"frames\": 4}")?
+    check(je(strip, "times", "[0,0.5,1,1.5]"), strip.encode())
+    check(u64_at(strip, "width") <= 1024 && u64_at(strip, "height") <= 1024, strip.encode())
+    let own = env.ok("m", "render.preview", "{\"times\": [0.2, 1.5], \"region\": {\"x\": 100, \"y\": 0, \"width\": 100, \"height\": 100}, \"background\": \"#ffffff\", \"max_size\": 300}")?
+    check(je(own, "times", "[0.2,1.5]"), own.encode())
+    let plain = env.ok("m", "render.preview", "{}")?
+    check(str_at(plain, "animation/note").contains("frames: 8") && !has(plain, "times"), plain.encode())
+    // Looking leaves no trace.
+    let after: str = motion_state(env, "m")?
+    check(after == before, after)
+
+    let round = env.script_ok("m", "svg.byId('box').setAttribute('width', '50'); return 1;", "{\"preview\": {\"frames\": 3}}")?
+    check(je(round, "post/preview/times", "[0,0.75,1.5]"), round.encode())
+} }
+
+@tag("e2e")
+test "what_a_still_cannot_show_is_named" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    motion_open(env, "o", ODD)?
+    let r = env.ok("o", "render.preview", "{\"time\": 0.5}")?
+    check(motion_told(r).contains("animation_not_shown:filter") && motion_told(r).contains("animation_not_shown:x") && motion_told(r).contains("animation_not_shown:transition"), r.encode())
+    // A drawing nobody looks at moving is no worse for it: only its own code refuses the round.
+    let _all = env.script_ok("o", "svg.byId('a').setAttribute('height', '40');", "")?
+    let refused = env.cmd("o", "script.run", "{\"code\": \"svg.byId('a').setAttribute('height', '30');\", \"fail_on\": [\"animation_not_shown\"]}")?
+    check(!refused.ok() && refused.err()?.encode().contains("glow"), refused.err()?.encode())
+    let kept = env.ok("o", "script.run", "{\"code\": \"svg.byId('a').setAttribute('height', '20');\", \"fail_on\": [\"all\"]}")?
+    check(bool_at(kept, "mutated"), kept.encode())
+    check(env.cmd("o", "render.preview", "{\"time\": 1, \"frames\": 2}")?.err_code()? == "VALIDATION_ERROR", "time and frames")
+    check(env.cmd("o", "render.preview", "{\"frames\": 60, \"max_size\": 100}")?.err_code()? == "VALIDATION_ERROR", "tiny frames")
+
+    let _n = env.ok("n", "session.new", "{\"backend\": \"inkscape\", \"width\": 50, \"height\": 50}")?
+    check(motion_told(env.ok("n", "render.preview", "{\"frames\": 3}")?).contains("not_animated"), "not animated")
+    let _g = env.ok("g", "session.new", "{\"backend\": \"gimp\", \"width\": 20, \"height\": 20}")?
+    check(env.cmd("g", "render.preview", "{\"time\": 1}")?.err_code()? == "VALIDATION_ERROR", "gimp")
+} }
+
+@tag("e2e")
+test "a_long_dash_goes_around_corners_in_previews_and_png" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let zig: str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\"><path d=\"M10 90L60 10L110 90L160 10\" fill=\"none\" stroke=\"#000\" stroke-width=\"8\"DASH/></svg>"
+    motion_open(env, "whole", std.text.replace(zig, "DASH", ""))?
+    motion_open(env, "dash", std.text.replace(zig, "DASH", " stroke-dasharray=\"1000\""))?
+    let want: str = str_at(env.ok("whole", "render.preview", "{\"max_size\": 200}")?, "path")
+    let r = env.ok("dash", "render.preview", "{\"max_size\": 200, \"reference\": ${q(want)}}")?
+    check(f64_at(r, "reference/rmse") >= 0.0 && f64_at(r, "reference/rmse") < 1.0, r.encode())
+    let (a, b): (str, str) = (env.path("a.png"), env.path("b.png"))
+    let _a = env.ok("whole", "doc.export", "{\"path\": ${q(a)}}")?
+    let _b = env.ok("dash", "doc.export", "{\"path\": ${q(b)}}")?
+    let c = env.ok("dash", "image.compare", "{\"a\": ${q(a)}, \"b\": ${q(b)}}")?
+    check(f64_at(c, "rmse") >= 0.0 && f64_at(c, "rmse") < 1.0, c.encode())
+} }

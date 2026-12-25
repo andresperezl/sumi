@@ -14,7 +14,7 @@ snapshot.restore: revert, roll back, go back to a version, return, reset, load a
 snapshot.list: versions, checkpoints, saved states, backups
 snapshot.delete: remove a checkpoint, forget a version, discard, backup
 snapshot.undo: revert, roll back, go back, step back, take back, mistake, previous state, ctrl z
-render.preview: screenshot, see, view, show the picture, look at the result, thumbnail, zoom in, draft
+render.preview: screenshot, see, view, show the picture, look at the result, thumbnail, zoom in, draft, animation, keyframes, css animation, frames, strip, storyboard, moment, motion
 doc.export: save as png, jpg, jpeg, pdf, convert the file format, output, print, save for web, compress, smaller file, reduce file size, rasterize, animation, exif metadata
 doc.inspect: list the elements, list the layers, objects, contents, tree, hierarchy, outline, what is in the file, document size, dimensions, ids
 image.stats: dimensions of a file, width and height, image info, average brightness, transparency, is it blank, properties

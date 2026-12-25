@@ -524,6 +524,15 @@ increasing), asks the backend for the PNG, then computes its stats; with `refere
 bilinear filter when the sizes differ), writing `<stem>.diff.png` and `<stem>.cmp.png`. `post.preview` in
 script.run does the same after commit and lists every preview in `previews`.
 
+**Motion** (`time`, `times`, `frames`; Inkscape only). Inkscape knows no CSS animation, so sumi works out each moment
+(`animation.blood`: rules through `placecss.blood`, `@media` in `cssmedia.blood`, easing and mixing in `motion.blood`) and has Inkscape draw a
+copy of the document with the values written in. The session's text, undo history and checkpoint are not touched; the next command
+loads the document again. Frames are drawn one after the other and pasted into the strip (`strip.blood`), so ids never meet and memory is
+that of one frame and the strip. What cannot be worked out stands still and is named, never guessed. `motion_browser_tests.blood` holds the
+values Chromium computes for every property and easing.
+Inkscape also loses pieces of a dash that runs over a corner, so stills carry the dashes as cut paths (`outline.blood`); ordinary previews and
+PNG exports do so only for the shapes it gets wrong. PDF, EPS and PS are as Inkscape writes them.
+
 MCP (`sumi mcp`, stdio JSON-RPC 2.0, newline-delimited): `initialize` (server info, short
 instructions from the guide's Model section), `tools/list`, `tools/call`, `ping`. Tools: every spec
 with `mcp_tool: true` (name with `_`), plus `sumi_exec {session?, command, params}` for any other

@@ -1,0 +1,438 @@
+namespace sumi
+
+// What a browser (Chromium 136, headless) computes for each property, easing and timing sumi shows,
+// read with getComputedStyle and getScreenCTM while the animations stood at a time.
+
+priv const BROWSER_SVG: str = r###"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="160" viewBox="0 0 200 160" stroke="#000"><style>@keyframes e_lin{from{opacity:.1}to{opacity:.9}} #e_lin{animation:e_lin 1s linear both;}
+@keyframes e_ease{from{opacity:.1}to{opacity:.9}} #e_ease{animation:e_ease 1s ease both;}
+@keyframes e_ein{from{opacity:.1}to{opacity:.9}} #e_ein{animation:e_ein 1s ease-in both;}
+@keyframes e_eout{from{opacity:.1}to{opacity:.9}} #e_eout{animation:e_eout 1s ease-out both;}
+@keyframes e_eio{from{opacity:.1}to{opacity:.9}} #e_eio{animation:e_eio 1s ease-in-out both;}
+@keyframes e_cb{from{opacity:.1}to{opacity:.9}} #e_cb{animation:e_cb 1s cubic-bezier(.17,.67,.83,.67) both;}
+@keyframes e_cbo{from{opacity:.1}to{opacity:.9}} #e_cbo{animation:e_cbo 1s cubic-bezier(.68,-0.55,.27,1.55) both;}
+@keyframes e_s4{from{opacity:.1}to{opacity:.9}} #e_s4{animation:e_s4 1s steps(4) both;}
+@keyframes e_s4s{from{opacity:.1}to{opacity:.9}} #e_s4s{animation:e_s4s 1s steps(4,start) both;}
+@keyframes e_s3n{from{opacity:.1}to{opacity:.9}} #e_s3n{animation:e_s3n 1s steps(3,jump-none) both;}
+@keyframes e_s3b{from{opacity:.1}to{opacity:.9}} #e_s3b{animation:e_s3b 1s steps(3, jump-both) both;}
+@keyframes e_ss{from{opacity:.1}to{opacity:.9}} #e_ss{animation:e_ss 1s step-start both;}
+@keyframes e_se{from{opacity:.1}to{opacity:.9}} #e_se{animation:e_se 1s step-end both;}
+@keyframes e_key{0%{opacity:0;animation-timing-function:ease-in}40%{opacity:1;animation-timing-function:steps(2)}100%{opacity:.2}} #e_key{animation:e_key 1s linear both;}
+@keyframes e_over{from{transform:translateX(0)}to{transform:translateX(50px)}} #e_over{animation:e_over 1s cubic-bezier(.68,-0.55,.27,1.55) both;}
+@keyframes t_delay{from{opacity:.1}to{opacity:.9}} #t_delay{animation:t_delay 1s linear .3s;}
+@keyframes t_neg{from{opacity:.1}to{opacity:.9}} #t_neg{animation:t_neg 1s linear -.4s infinite;}
+@keyframes t_back{from{opacity:.1}to{opacity:.9}} #t_back{animation:t_back 1s linear .5s backwards;}
+@keyframes t_fwd{from{opacity:.1}to{opacity:.9}} #t_fwd{animation:t_fwd .4s linear forwards;}
+@keyframes t_none{from{opacity:.1}to{opacity:.9}} #t_none{animation:t_none .4s linear;}
+@keyframes t_n25{from{opacity:.1}to{opacity:.9}} #t_n25{animation:t_n25 .4s linear 2.5 both;}
+@keyframes t_rev{from{opacity:.1}to{opacity:.9}} #t_rev{animation:t_rev 1s linear reverse both;}
+@keyframes t_alt{from{opacity:.1}to{opacity:.9}} #t_alt{animation:t_alt .5s linear infinite alternate;}
+@keyframes t_altr{from{opacity:.1}to{opacity:.9}} #t_altr{animation:t_altr .5s linear 3 alternate-reverse both;}
+@keyframes t_ms{from{opacity:.1}to{opacity:.9}} #t_ms{animation:t_ms 700ms linear 100ms both;}
+@keyframes t_paused{from{opacity:.1}to{opacity:.9}} #t_paused{animation:t_paused 1s linear -.3s paused both;}
+@keyframes t_zero{from{opacity:.1}to{opacity:.9}} #t_zero{animation:t_zero 0s linear .4s both;}
+@keyframes t_implicit{50%{opacity:1}} #t_implicit{animation:t_implicit 1s linear both;}
+@keyframes t_two1{from{opacity:0}to{opacity:1}}@keyframes t_two2{from{transform:translateX(0)}to{transform:translateX(20px)}}@keyframes t_two3{50%{opacity:.3}}#t_two{animation:t_two1 1s linear both,t_two2 .5s ease-in infinite,t_two3 .8s linear}
+@keyframes p_fop{from{fill-opacity:0}to{fill-opacity:70%}} #p_fop{animation:p_fop 1s linear both;}
+@keyframes p_sop{from{stroke-opacity:1}to{stroke-opacity:0}} #p_sop{animation:p_sop 1s linear both;}
+@keyframes p_fill{from{fill:#f00}50%{fill:rgb(0 128 255)}to{fill:hsl(120,60%,40%)}} #p_fill{animation:p_fill 1s linear both;}
+@keyframes p_filla{from{fill:rgba(255,0,0,.2)}to{fill:#00f}} #p_filla{animation:p_filla 1s linear both;}
+@keyframes p_fillnone{from{fill:none}to{fill:blue}} #p_fillnone{animation:p_fillnone 1s linear both;}
+@keyframes p_stroke{from{stroke:gold}to{stroke:teal}} #p_stroke{animation:p_stroke 1s ease both;}
+@keyframes p_cur{from{fill:currentColor}to{fill:white}} #p_cur{animation:p_cur 1s linear both;}
+@keyframes p_sw{from{stroke-width:1}to{stroke-width:9px}} #p_sw{animation:p_sw 1s linear both;}
+@keyframes p_do{from{stroke-dashoffset:200}to{stroke-dashoffset:0}} #p_do{animation:p_do 1s linear both;}
+@keyframes p_da{from{stroke-dasharray:1 150}to{stroke-dasharray:90 50}} #p_da{animation:p_da 1s linear both;}
+@keyframes p_da3{from{stroke-dasharray:10}to{stroke-dasharray:4 8 12}} #p_da3{animation:p_da3 1s linear both;}
+@keyframes p_vis{from{visibility:hidden}to{visibility:visible}} #p_vis{animation:p_vis 1s linear both;}
+@keyframes p_cap{from{stroke-linecap:butt}to{stroke-linecap:round}} #p_cap{animation:p_cap 1s linear both;}
+@keyframes g_r{from{r:4px}to{r:20px}} #g_r{animation:g_r 1s linear both;}
+@keyframes g_cx{from{cx:10px}to{cx:60px}} #g_cx{animation:g_cx 1s linear both;}
+@keyframes g_cy{from{cy:10px}to{cy:60px}} #g_cy{animation:g_cy 1s linear both;}
+@keyframes g_x{from{x:5px}to{x:25px}} #g_x{animation:g_x 1s linear both;}
+@keyframes g_y{from{y:5px}to{y:25px}} #g_y{animation:g_y 1s linear both;}
+@keyframes g_width{from{width:5px}to{width:25px}} #g_width{animation:g_width 1s linear both;}
+@keyframes g_height{from{height:5px}to{height:25px}} #g_height{animation:g_height 1s linear both;}
+@keyframes g_rx{from{rx:5px}to{rx:25px}} #g_rx{animation:g_rx 1s linear both;}
+@keyframes g_ry{from{ry:5px}to{ry:25px}} #g_ry{animation:g_ry 1s linear both;}
+@keyframes f_tr{from{transform:translate(0,0)}to{transform:translate(40px,20px)}} #f_tr{animation:f_tr 1s linear both;}
+@keyframes f_trp{from{transform:translate(0)}to{transform:translate(50%,-10%)}} #f_trp{animation:f_trp 1s linear both;}
+@keyframes f_trx{from{transform:translateX(5px)}to{transform:translateY(9px)}} #f_trx{animation:f_trx 1s linear both;}
+@keyframes f_rot{from{transform:rotate(0)}to{transform:rotate(1turn)}} #f_rot{animation:f_rot 1s linear both;}
+@keyframes f_rot2{from{transform:rotate(-30deg)}to{transform:rotate(200grad)}} #f_rot2{animation:f_rot2 1s linear both;}
+@keyframes f_sc{from{transform:scale(1)}to{transform:scale(1.5,.5)}} #f_sc{animation:f_sc 1s linear both;}
+@keyframes f_scx{from{transform:scaleX(0)}to{transform:scaleX(2)}} #f_scx{animation:f_scx 1s linear both;}
+@keyframes f_sk{from{transform:skewX(0)}to{transform:skewX(30deg)}} #f_sk{animation:f_sk 1s linear both;}
+@keyframes f_sky{from{transform:skewY(0)}to{transform:skewY(20deg)}} #f_sky{animation:f_sky 1s linear both;}
+@keyframes f_skb{from{transform:skew(10deg,5deg)}to{transform:skew(-10deg,20deg)}} #f_skb{animation:f_skb 1s linear both;}
+@keyframes f_list{from{transform:translate(10px,0) rotate(0deg) scale(1)}to{transform:translate(30px,5px) rotate(90deg) scale(2)}} #f_list{animation:f_list 1s linear both;}
+@keyframes f_short{from{transform:none}to{transform:translateY(20px) rotate(45deg)}} #f_short{animation:f_short 1s linear both;}
+@keyframes f_mix{from{transform:translate(10px) scale(2)}to{transform:rotate(120deg) translate(5px)}} #f_mix{animation:f_mix 1s linear both;}
+@keyframes f_mat{from{transform:matrix(1,0,0,1,0,0)}to{transform:matrix(.5,.5,-.5,.5,30,10)}} #f_mat{animation:f_mat 1s linear both;}
+@keyframes f_matneg{from{transform:matrix(1,0,0,1,0,0)}to{transform:matrix(-1,0,0,1,30,10)}} #f_matneg{animation:f_matneg 1s linear both;}
+@keyframes f_t3d{from{transform:translate3d(0,0,0)}to{transform:translate3d(20px,10px,0)}} #f_t3d{animation:f_t3d 1s linear both;}
+@keyframes f_ry{from{transform:rotateY(0deg)}to{transform:rotateY(180deg)}} #f_ry{animation:f_ry 1s linear both;}
+@keyframes f_rx{from{transform:rotateX(0deg)}to{transform:rotateX(70deg)}} #f_rx{animation:f_rx 1s linear both;}
+@keyframes f_calc{from{transform:translateX(calc(10px + 2px*3))}to{transform:translateX(calc((100px - 20px)/2))}} #f_calc{animation:f_calc 1s linear both;}
+@keyframes o_px{from{transform:rotate(0)}to{transform:rotate(90deg)}} #o_px{animation:o_px 1s linear both;transform-origin:50px 50px}
+@keyframes o_pc{from{transform:rotate(0)}to{transform:rotate(90deg)}} #o_pc{animation:o_pc 1s linear both;transform-origin:50% 50%}
+@keyframes o_ctr{from{transform:rotate(0)}to{transform:rotate(90deg)}} #o_ctr{animation:o_ctr 1s linear both;transform-origin:center}
+@keyframes o_rb{from{transform:rotate(0)}to{transform:rotate(90deg)}} #o_rb{animation:o_rb 1s linear both;transform-origin:right bottom}
+@keyframes o_top{from{transform:rotate(0)}to{transform:rotate(90deg)}} #o_top{animation:o_top 1s linear both;transform-origin:top}
+@keyframes o_fb{from{transform:rotate(0)}to{transform:rotate(90deg)}} #o_fb{animation:o_fb 1s linear both;transform-box:fill-box;transform-origin:center}
+@keyframes o_fb0{from{transform:rotate(0)}to{transform:rotate(90deg)}} #o_fb0{animation:o_fb0 1s linear both;transform-box:fill-box}
+@keyframes o_fbp{from{transform:rotate(0)}to{transform:rotate(90deg)}} #o_fbp{animation:o_fbp 1s linear both;transform-box:fill-box;transform-origin:25% 10px}
+@keyframes o_vb{from{transform:rotate(0)}to{transform:rotate(90deg)}} #o_vb{animation:o_vb 1s linear both;transform-box:view-box;transform-origin:center}
+@keyframes b_circ{from{transform:rotate(10deg)}to{transform:rotate(90deg) translate(20%,10%)}} #b_circ{animation:b_circ 1s linear both;transform-box:fill-box;transform-origin:center}
+@keyframes b_ell{from{transform:rotate(10deg)}to{transform:rotate(90deg) translate(20%,10%)}} #b_ell{animation:b_ell 1s linear both;transform-box:fill-box;transform-origin:center}
+@keyframes b_path{from{transform:rotate(10deg)}to{transform:rotate(90deg) translate(20%,10%)}} #b_path{animation:b_path 1s linear both;transform-box:fill-box;transform-origin:center}
+@keyframes b_poly{from{transform:rotate(10deg)}to{transform:rotate(90deg) translate(20%,10%)}} #b_poly{animation:b_poly 1s linear both;transform-box:fill-box;transform-origin:center}
+@keyframes b_g{from{transform:rotate(10deg)}to{transform:rotate(90deg) translate(20%,10%)}} #b_g{animation:b_g 1s linear both;transform-box:fill-box;transform-origin:center}
+@keyframes b_line{from{transform:rotate(10deg)}to{transform:rotate(90deg) translate(20%,10%)}} #b_line{animation:b_line 1s linear both;transform-box:fill-box;transform-origin:center}
+@keyframes i_attr{to{transform:rotate(80deg)}} #i_attr{animation:i_attr 1s linear both;}
+@keyframes i_tr{from{translate:0 0}to{translate:30px 10px}} #i_tr{animation:i_tr 1s linear both;}
+@keyframes i_ro{from{rotate:0deg}to{rotate:90deg}} #i_ro{animation:i_ro 1s linear both;}
+@keyframes i_sc{from{scale:1}to{scale:1.5 2}} #i_sc{animation:i_sc 1s linear both;}
+@keyframes i_all{from{rotate:0deg}to{rotate:90deg;scale:2}} #i_all{animation:i_all 1s linear both;translate:10px 5px;transform:skewX(10deg);transform-origin:50px 50px}
+@keyframes v_var{from{transform:translateX(0)}to{transform:translateX(var(--x))}} #v_var{animation:v_var 1s linear var(--d) both;--d:.2s;--x:40px}
+.n{animation:nth 1s linear both}.n:nth-child(2){animation-delay:.2s}.n:nth-child(odd){animation-delay:-.1s}.n:nth-last-child(1){animation-delay:.4s}@keyframes nth{from{opacity:0}to{opacity:1}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}@media (min-width:150px){#m1{animation:nth 1s linear both}}@media (max-width:150px){#m2{animation:nth 1s linear both}}</style>
+<rect id="e_lin" x="20" y="30" width="60" height="40"/>
+<rect id="e_ease" x="20" y="30" width="60" height="40"/>
+<rect id="e_ein" x="20" y="30" width="60" height="40"/>
+<rect id="e_eout" x="20" y="30" width="60" height="40"/>
+<rect id="e_eio" x="20" y="30" width="60" height="40"/>
+<rect id="e_cb" x="20" y="30" width="60" height="40"/>
+<rect id="e_cbo" x="20" y="30" width="60" height="40"/>
+<rect id="e_s4" x="20" y="30" width="60" height="40"/>
+<rect id="e_s4s" x="20" y="30" width="60" height="40"/>
+<rect id="e_s3n" x="20" y="30" width="60" height="40"/>
+<rect id="e_s3b" x="20" y="30" width="60" height="40"/>
+<rect id="e_ss" x="20" y="30" width="60" height="40"/>
+<rect id="e_se" x="20" y="30" width="60" height="40"/>
+<rect id="e_key" x="20" y="30" width="60" height="40"/>
+<rect id="e_over" x="20" y="30" width="60" height="40"/>
+<rect id="t_delay" x="20" y="30" width="60" height="40"/>
+<rect id="t_neg" x="20" y="30" width="60" height="40"/>
+<rect id="t_back" x="20" y="30" width="60" height="40"/>
+<rect id="t_fwd" x="20" y="30" width="60" height="40"/>
+<rect id="t_none" x="20" y="30" width="60" height="40"/>
+<rect id="t_n25" x="20" y="30" width="60" height="40"/>
+<rect id="t_rev" x="20" y="30" width="60" height="40"/>
+<rect id="t_alt" x="20" y="30" width="60" height="40"/>
+<rect id="t_altr" x="20" y="30" width="60" height="40"/>
+<rect id="t_ms" x="20" y="30" width="60" height="40"/>
+<rect id="t_paused" x="20" y="30" width="60" height="40"/>
+<rect id="t_zero" x="20" y="30" width="60" height="40"/>
+<rect id="t_implicit" x="20" y="30" width="60" height="40" opacity=".5"/>
+<rect id="t_two" x="20" y="30" width="60" height="40"/>
+<rect id="p_fop" x="20" y="30" width="60" height="40"/>
+<rect id="p_sop" x="20" y="30" width="60" height="40"/>
+<rect id="p_fill" x="20" y="30" width="60" height="40"/>
+<rect id="p_filla" x="20" y="30" width="60" height="40"/>
+<rect id="p_fillnone" x="20" y="30" width="60" height="40"/>
+<rect id="p_stroke" x="20" y="30" width="60" height="40"/>
+<rect id="p_cur" x="20" y="30" width="60" height="40" color="#0a0"/>
+<rect id="p_sw" x="20" y="30" width="60" height="40"/>
+<path id="p_do" d="M10 10H90V90" fill="none" stroke="#000"/>
+<rect id="p_da" x="20" y="30" width="60" height="40"/>
+<rect id="p_da3" x="20" y="30" width="60" height="40"/>
+<rect id="p_vis" x="20" y="30" width="60" height="40"/>
+<rect id="p_cap" x="20" y="30" width="60" height="40"/>
+<circle id="g_r" cx="30" cy="30" r="10"/>
+<circle id="g_cx" cx="30" cy="30" r="10"/>
+<circle id="g_cy" cx="30" cy="30" r="10"/>
+<rect id="g_x" x="20" y="30" width="60" height="40"/>
+<rect id="g_y" x="20" y="30" width="60" height="40"/>
+<rect id="g_width" x="20" y="30" width="60" height="40"/>
+<rect id="g_height" x="20" y="30" width="60" height="40"/>
+<rect id="g_rx" x="20" y="30" width="60" height="40"/>
+<rect id="g_ry" x="20" y="30" width="60" height="40"/>
+<rect id="f_tr" x="20" y="30" width="60" height="40"/>
+<rect id="f_trp" x="20" y="30" width="60" height="40"/>
+<rect id="f_trx" x="20" y="30" width="60" height="40"/>
+<rect id="f_rot" x="20" y="30" width="60" height="40"/>
+<rect id="f_rot2" x="20" y="30" width="60" height="40"/>
+<rect id="f_sc" x="20" y="30" width="60" height="40"/>
+<rect id="f_scx" x="20" y="30" width="60" height="40"/>
+<rect id="f_sk" x="20" y="30" width="60" height="40"/>
+<rect id="f_sky" x="20" y="30" width="60" height="40"/>
+<rect id="f_skb" x="20" y="30" width="60" height="40"/>
+<rect id="f_list" x="20" y="30" width="60" height="40"/>
+<rect id="f_short" x="20" y="30" width="60" height="40"/>
+<rect id="f_mix" x="20" y="30" width="60" height="40"/>
+<rect id="f_mat" x="20" y="30" width="60" height="40"/>
+<rect id="f_matneg" x="20" y="30" width="60" height="40"/>
+<rect id="f_t3d" x="20" y="30" width="60" height="40"/>
+<rect id="f_ry" x="20" y="30" width="60" height="40"/>
+<rect id="f_rx" x="20" y="30" width="60" height="40"/>
+<rect id="f_calc" x="20" y="30" width="60" height="40"/>
+<rect id="o_px" x="20" y="30" width="60" height="40"/>
+<rect id="o_pc" x="20" y="30" width="60" height="40"/>
+<rect id="o_ctr" x="20" y="30" width="60" height="40"/>
+<rect id="o_rb" x="20" y="30" width="60" height="40"/>
+<rect id="o_top" x="20" y="30" width="60" height="40"/>
+<rect id="o_fb" x="20" y="30" width="60" height="40"/>
+<rect id="o_fb0" x="20" y="30" width="60" height="40"/>
+<rect id="o_fbp" x="20" y="30" width="60" height="40"/>
+<rect id="o_vb" x="20" y="30" width="60" height="40"/>
+<circle id="b_circ" cx="30" cy="40" r="10"/>
+<ellipse id="b_ell" cx="30" cy="40" rx="10" ry="25"/>
+<path id="b_path" d="M10 80C40 10 65 10 95 80S150 150 180 80Q10 5 50 50A20 30 30 1 0 90 90Z"/>
+<polygon id="b_poly" points="10,10 60,20 30,70"/>
+<g id="b_g"><rect x="5" y="5" width="20" height="10" transform="rotate(30)"/><circle cx="60" cy="50" r="9"/></g>
+<line id="b_line" x1="10" y1="20" x2="70" y2="90"/>
+<rect id="i_attr" x="20" y="30" width="60" height="40" transform="rotate(20 50 50)"/>
+<rect id="i_tr" x="20" y="30" width="60" height="40"/>
+<rect id="i_ro" x="20" y="30" width="60" height="40"/>
+<rect id="i_sc" x="20" y="30" width="60" height="40"/>
+<rect id="i_all" x="20" y="30" width="60" height="40"/>
+<rect id="v_var" x="20" y="30" width="60" height="40"/>
+<g><rect class="n" id="n1" width="5" height="5"/><rect class="n" id="n2" width="5" height="5"/><rect class="n" id="n3" width="5" height="5"/><rect class="n" id="n4" width="5" height="5"/></g><rect id="m1" width="5" height="5"/><rect id="m2" width="5" height="5"/></svg>"###
+
+/// Time, id, property, value; `tf` is the whole transform as a matrix.
+priv const BROWSER_VALUES: str = r###"0|e_s4|opacity|0.1
+0|e_s4s|opacity|0.3
+0|e_s3n|opacity|0.1
+0|e_s3b|opacity|0.3
+0|e_ss|opacity|0.9
+0|e_se|opacity|0.1
+0|t_delay|opacity|1
+0|t_neg|opacity|0.42
+0|t_back|opacity|0.1
+0|t_fwd|opacity|0.1
+0|t_none|opacity|0.1
+0|t_n25|opacity|0.1
+0|t_rev|opacity|0.9
+0|t_alt|opacity|0.1
+0|t_altr|opacity|0.9
+0|t_ms|opacity|0.1
+0|t_paused|opacity|0.34
+0|t_zero|opacity|0.1
+0|t_implicit|opacity|0.5
+0|t_two|opacity|0
+0|t_two|tf|1 0 0 1 0 0
+0|n1|opacity|0.1
+0|n2|opacity|0
+0|n3|opacity|0.1
+0|n4|opacity|0
+0.2|e_s4|opacity|0.1
+0.2|e_s4s|opacity|0.3
+0.2|e_s3n|opacity|0.1
+0.2|e_s3b|opacity|0.3
+0.2|e_ss|opacity|0.9
+0.2|e_se|opacity|0.1
+0.2|t_delay|opacity|1
+0.2|t_neg|opacity|0.58
+0.2|t_back|opacity|0.1
+0.2|t_fwd|opacity|0.5
+0.2|t_none|opacity|0.5
+0.2|t_n25|opacity|0.5
+0.2|t_rev|opacity|0.74
+0.2|t_alt|opacity|0.42
+0.2|t_altr|opacity|0.58
+0.2|t_ms|opacity|0.214286
+0.2|t_paused|opacity|0.34
+0.2|t_zero|opacity|0.1
+0.2|t_implicit|opacity|0.7
+0.2|t_two|opacity|0.25
+0.2|t_two|tf|1 0 0 1 4.29722 0
+0.2|n1|opacity|0.3
+0.2|n2|opacity|0
+0.2|n3|opacity|0.3
+0.2|n4|opacity|0
+0.37|e_lin|opacity|0.396
+0.37|e_ease|opacity|0.609989
+0.37|e_ein|opacity|0.250057
+0.37|e_eout|opacity|0.527502
+0.37|e_eio|opacity|0.328127
+0.37|e_cb|opacity|0.533335
+0.37|e_cbo|opacity|0.146872
+0.37|e_s4|opacity|0.3
+0.37|e_s4s|opacity|0.5
+0.37|e_s3n|opacity|0.5
+0.37|e_s3b|opacity|0.5
+0.37|e_ss|opacity|0.9
+0.37|e_se|opacity|0.1
+0.37|e_key|opacity|0.878188
+0.37|e_over|tf|1 0 0 1 2.92953 0
+0.37|t_delay|opacity|0.156
+0.37|t_neg|opacity|0.716
+0.37|t_back|opacity|0.1
+0.37|t_fwd|opacity|0.84
+0.37|t_none|opacity|0.84
+0.37|t_n25|opacity|0.84
+0.37|t_rev|opacity|0.604
+0.37|t_alt|opacity|0.692
+0.37|t_altr|opacity|0.308
+0.37|t_ms|opacity|0.408571
+0.37|t_paused|opacity|0.34
+0.37|t_zero|opacity|0.1
+0.37|t_implicit|opacity|0.87
+0.37|t_two|opacity|0.30525
+0.37|t_two|tf|1 0 0 1 12.1647 0
+0.37|p_fop|fill-opacity|0.259
+0.37|p_sop|stroke-opacity|0.63
+0.37|p_fill|fill|rgb(66, 95, 189)
+0.37|p_filla|fill|rgba(65, 0, 190, 0.494)
+0.37|p_fillnone|fill|none
+0.37|p_stroke|stroke|rgb(92, 160, 82)
+0.37|p_cur|fill|rgb(94, 201, 94)
+0.37|p_sw|stroke-width|3.96px
+0.37|p_do|stroke-dashoffset|126px
+0.37|p_da|stroke-dasharray|33.93px, 113px
+0.37|p_da3|stroke-dasharray|7.78px, 9.26px, 10.74px
+0.37|p_vis|visibility|visible
+0.37|p_cap|stroke-linecap|butt
+0.37|g_r|r|9.92px
+0.37|g_cx|cx|28.5px
+0.37|g_cy|cy|28.5px
+0.37|g_x|x|12.4px
+0.37|g_y|y|12.4px
+0.37|g_width|width|12.4px
+0.37|g_height|height|12.4px
+0.37|g_rx|rx|12.4px
+0.37|g_ry|ry|12.4px
+0.37|f_tr|tf|1 0 0 1 14.8 7.4
+0.37|f_trp|tf|1 0 0 1 37 -5.92
+0.37|f_trx|tf|1 0 0 1 3.15 3.33
+0.37|f_rot|tf|-0.684547 0.728969 -0.728969 -0.684547 0 0
+0.37|f_rot2|tf|0.673013 0.739631 -0.739631 0.673013 0 0
+0.37|f_sc|tf|1.185 0 0 0.815 0 0
+0.37|f_scx|tf|0.74 0 0 1 0 0
+0.37|f_sk|tf|1 0 0.196192 1 0 0
+0.37|f_sky|tf|1 0.129877 0 1 0 0
+0.37|f_skb|tf|1 0.186242 0.0454097 1 0 0
+0.37|f_list|tf|1.14506 0.752161 -0.752161 1.14506 17.4 1.85
+0.37|f_short|tf|0.958073 0.286525 -0.286525 0.958073 0 7.4
+0.37|f_mix|tf|1.16459 1.14045 -1.14045 1.16459 5.375 1.60215
+0.37|f_mat|tf|0.854246 0.255474 -0.255474 0.854246 11.1 3.7
+0.37|f_matneg|tf|0.26 0 0 1 11.1 3.7
+0.37|f_t3d|tf|1 0 0 1 7.4 3.7
+0.37|f_ry|tf|0.397148 0 0 1 0 0
+0.37|f_rx|tf|1 0 0 0.899558 0 0
+0.37|f_calc|tf|1 0 0 1 24.88 0
+0.37|o_px|tf|0.835807 0.549023 -0.549023 0.835807 35.6608 -19.2415
+0.37|o_pc|tf|0.835807 0.549023 -0.549023 0.835807 60.3411 -41.7669
+0.37|o_ctr|tf|0.835807 0.549023 -0.549023 0.835807 60.3411 -41.7669
+0.37|o_rb|tf|0.835807 0.549023 -0.549023 0.835807 120.682 -83.5337
+0.37|o_top|tf|0.835807 0.549023 -0.549023 0.835807 16.4193 -54.9023
+0.37|o_fb|tf|0.835807 0.549023 -0.549023 0.835807 35.6608 -19.2415
+0.37|o_fb0|tf|0.835807 0.549023 -0.549023 0.835807 19.7545 -6.05468
+0.37|o_fbp|tf|0.835807 0.549023 -0.549023 0.835807 27.7077 -12.6481
+0.37|o_vb|tf|0.835807 0.549023 -0.549023 0.835807 60.3411 -41.7669
+0.37|b_circ|tf|0.770513 0.637424 -0.637424 0.770513 33.0502 -8.42968
+0.37|b_ell|tf|0.770513 0.637424 -0.637424 0.770513 32.3427 -7.57441
+0.37|b_path|tf|0.770513 0.637424 -0.637424 0.770513 80.0118 -31.1841
+0.37|b_poly|tf|0.770513 0.637424 -0.637424 0.770513 34.9648 -9.06136
+0.37|b_g|tf|0.770513 0.637424 -0.637424 0.770513 31.419 -8.53576
+0.37|b_line|tf|0.770513 0.637424 -0.637424 0.770513 46.0079 -8.0494
+0.37|i_attr|tf|0.740805 0.671721 -0.671721 0.740805 12.6733 -8.87395
+0.37|i_tr|tf|1 0 0 1 11.1 3.7
+0.37|i_ro|tf|0.835807 0.549023 -0.549023 0.835807 0 0
+0.37|i_sc|tf|1.185 0 0 1.37 0 0
+0.37|i_all|tf|1.14506 0.752161 -0.550257 1.27768 30.26 -46.4922
+0.37|v_var|tf|1 0 0 1 6.8 0
+0.37|n1|opacity|0.47
+0.37|n2|opacity|0.17
+0.37|n3|opacity|0.47
+0.37|n4|opacity|0
+0.37|m1|opacity|0.37
+0.37|m2|opacity|1
+0.8|e_lin|opacity|0.74
+0.8|e_ease|opacity|0.8805
+0.8|e_ein|opacity|0.653307
+0.8|e_eout|opacity|0.850174
+0.8|e_eio|opacity|0.834672
+0.8|e_cb|opacity|0.741099
+0.8|e_cbo|opacity|0.973752
+0.8|e_s4|opacity|0.7
+0.8|e_s4s|opacity|0.9
+0.8|e_s3n|opacity|0.9
+0.8|e_s3b|opacity|0.7
+0.8|e_ss|opacity|0.9
+0.8|e_se|opacity|0.1
+0.8|e_key|opacity|0.6
+0.8|e_over|tf|1 0 0 1 54.6095 0
+0.8|t_delay|opacity|0.5
+0.8|t_neg|opacity|0.26
+0.8|t_back|opacity|0.34
+0.8|t_fwd|opacity|0.9
+0.8|t_none|opacity|1
+0.8|t_n25|opacity|0.1
+0.8|t_rev|opacity|0.26
+0.8|t_alt|opacity|0.42
+0.8|t_altr|opacity|0.58
+0.8|t_ms|opacity|0.9
+0.8|t_paused|opacity|0.34
+0.8|t_zero|opacity|0.9
+0.8|t_implicit|opacity|0.7
+0.8|t_two|opacity|0.8
+0.8|t_two|tf|1 0 0 1 8.5824 0
+0.8|n1|opacity|0.9
+0.8|n2|opacity|0.6
+0.8|n3|opacity|0.9
+0.8|n4|opacity|0.4
+0.8|m1|opacity|0.8
+0.8|m2|opacity|1
+1|e_s4|opacity|0.9
+1|e_s4s|opacity|0.9
+1|e_s3n|opacity|0.9
+1|e_s3b|opacity|0.9
+1|e_ss|opacity|0.9
+1|e_se|opacity|0.9
+1|t_delay|opacity|0.66
+1|t_neg|opacity|0.42
+1|t_back|opacity|0.5
+1|t_fwd|opacity|0.9
+1|t_none|opacity|1
+1|t_n25|opacity|0.5
+1|t_rev|opacity|0.1
+1|t_alt|opacity|0.1
+1|t_altr|opacity|0.9
+1|t_ms|opacity|0.9
+1|t_paused|opacity|0.34
+1|t_zero|opacity|0.9
+1|t_implicit|opacity|0.5
+1|t_two|opacity|1
+1|t_two|tf|1 0 0 1 0 0
+1|n1|opacity|1
+1|n2|opacity|0.8
+1|n3|opacity|1
+1|n4|opacity|0.6"###
+
+priv fn t_numbers(s: str) -> Vec<f64> {
+    let plain: str = s.clone()
+    for c in ["matrix", "rgba", "rgb", "px", "(", ")", ","] { plain = std.text.replace(plain, c, " ") }
+    let out: Vec<f64> = []
+    for w in std.text.split_whitespace(plain) { if num_opt(w) is .Some(n) { out.push(n) } }
+    out
+}
+
+test "every property, easing and timing has the value a browser gives it" { provide { Tick.Quiet } {
+    let m: Motion = match read_motion(BROWSER_SVG) { .Ok(x) => x, .Err(_) => { assert(false); return } }
+    let now: Now = Now {}
+    let at: str = ""
+    let (n, bad): (u64, u64) = (0, 0)
+    for row in std.text.split(BROWSER_VALUES, "\n") {
+        let c: Vec<str> = std.text.split(row, "|")
+        if c[0] != at { at = c[0].clone(); now = m.at(num_opt(at) ?? 0.0) }
+        let e: u64 = svgdom.NONE
+        for x in svgdom.elements(m.d) { if svgdom.attr(m.d, x, "id") == .Some(c[1].clone()) { e = x } }
+        let (got, by): (Vec<f64>, f64) = if c[2] == "tf" { (t_numbers(matrix_text(m.transform(now, e) ?? svg.tf_identity())), 2e-4) }
+            else if c[2] == "fill" || c[2] == "stroke" {
+                let v: Val = m.read_value(now, e, c[2], m.value(now, e, c[2])) ?? Val { kind: V_WORD }
+                let l: Vec<f64> = if v.kind == V_COLOR { v.nums[0..3].to_vec() } else { [] }
+                if now.vals.get_cloned(at_key(e, "alpha of ${c[2]}-opacity")) is .Some(a) { l.push(num_opt(a) ?? 0.0) }
+                (l, 1.01)
+            } else { (t_numbers(m.value(now, e, c[2])), 2e-4) }
+        let want: Vec<f64> = t_numbers(c[3])
+        let same: bool = got.len() == want.len()
+        if same { for i in 0..got.len() { if (got[i] - want[i]).abs() > (if i == 3 && by > 1.0 { 0.005 } else { by }) { same = false } } }
+        if want.len() == 0 && c[3] != "none" { same = m.value(now, e, c[2]) == c[3] }
+        n += 1
+        if !same { bad += 1 }
+    }
+    assert(n == 209)
+    assert(bad == 0)
+    assert(m.unshown.len() == 0)
+} }

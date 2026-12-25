@@ -1,0 +1,811 @@
+namespace sumi
+
+// The CSS animations of a document: what moves, for how long, and the document as it stands at a moment.
+// Inkscape knows no animation, so a still is an ordinary SVG with the values of that moment written in.
+
+/// Something a still does not show as a browser would: which elements, which property, what to do instead.
+pub struct Unshown {
+    pub ids: Vec<str>
+    pub property: str
+    pub message: str
+}
+
+priv struct Key {
+    at: f64
+    ease: Option<Easing>
+    decls: Vec<CssDecl>
+}
+
+priv struct Anim {
+    e: u64
+    name: str
+    time: Timing
+    ease: Easing
+}
+
+pub struct Motion {
+    text: str
+    d: svgdom.Dom
+    meta: svgdom.Meta
+    root: u64
+    /// The rules that hold in an ordinary viewer.
+    styles: Styles = Styles {}
+    frames: Map<str, Vec<Key>> = Map.new()
+    anims: Vec<Anim> = []
+    /// The declarations on an element that count, weakest first, once asked for.
+    decls: Map<u64, Vec<CssDecl>> = Map.new()
+    /// Whether to look for transforms, dashes: something in the document sets them in CSS or at all.
+    css_transforms: bool = false
+    dashed: bool = false
+    sheets: bool = false
+    pub unshown: Vec<Unshown> = []
+}
+
+/// A document that may hold an animation; only then is it read.
+pub fn may_move(text: str) -> bool {
+    text.contains("keyframes") || text.contains("<animate") || text.contains(":animate") || text.contains("<set ") || text.contains("transition")
+}
+
+priv const DRAWN_SHAPES: [str; 7] = ["path", "line", "polyline", "polygon", "rect", "circle", "ellipse"]
+priv fn is_shape(tag: str) -> bool { for s in DRAWN_SHAPES { if s == tag { return true } }; false }
+
+/// `-webkit-animation` and so on are the same properties.
+priv fn plain_prop(p: str) -> str { if p.starts_with("-webkit-") { p[8..p.len()].clone() } else { p.clone() } }
+
+priv fn moving_decl(p0: str) -> bool {
+    let p: str = plain_prop(p0)
+    p.starts_with("animation") || p.starts_with("transform") || p.starts_with("transition") || p == "translate" || p == "rotate" || p == "scale" || p.starts_with("stroke-dash")
+}
+
+priv fn Motion.tell(mut m: Motion, e: u64, property: str, message: str) {
+    let id: Option<str> = if e == svgdom.NONE { .None } else { svgdom.attr(m.d, e, "id") }
+    let msg: str = if e == svgdom.NONE || id is .Some(_) { message.clone() } else {
+        let c: str = match svgdom.attr(m.d, e, "class") { .Some(k) => " class=\"${k}\"", .None => "" }
+        "<${svgdom.local_name(m.d, e)}${c}> without id: ${message}"
+    }
+    for i in 0..m.unshown.len() {
+        if m.unshown[i].property == property && m.unshown[i].message == msg {
+            if id is .Some(x) { if !m.unshown[i].ids.contains(x) { m.unshown[i].ids.push(x) } }
+            return
+        }
+    }
+    m.unshown.push(Unshown { ids: match id { .Some(x) => [x], .None => [] }, property: property.clone(), message: msg })
+}
+
+// ---- reading
+
+pub fn read_motion(text: str) -> Result<Motion, SumiError> needs { Tick } {
+    let d: svgdom.Dom = parse_checked(text)?
+    let meta: svgdom.Meta = svgdom.dom_meta(d)
+    let root: u64 = svgdom.NONE
+    for e in svgdom.elements(d) { root = e; break }
+    let m: Motion = Motion { text: text.clone(), d, meta, root }
+    m.dashed = text.contains("stroke-dasharray")
+    let css_on: bool = false
+    let css = std.text.Builder.new()
+    let moving: Vec<str> = []
+    for e in svgdom.elements(m.d) {
+        heard_stop()?
+        let tag: str = svgdom.local_name(m.d, e)
+        if tag == "style" {
+            m.sheets = true
+            m.read_items(css_items(without_comments(sheet_chars(m.d, e))), mut css, mut moving)
+        } else if tag == "script" {
+            m.tell(svgdom.NONE, "script", "The file has a script, which only a browser runs. Write what it moves as CSS @keyframes.")
+        } else if tag == "animate" || tag == "animateTransform" || tag == "animateMotion" || tag == "animateColor" || tag == "set" {
+            let what: str = svgdom.attr(m.d, e, "attributeName") ?? (if tag == "animateMotion" { "transform" } else { tag.clone() })
+            let on: u64 = m.d.nodes[e].parent
+            let href: str = svgdom.attr(m.d, e, "href") ?? (svgdom.attr(m.d, e, "xlink:href") ?? "")
+            if href.len() > 1 { for x in svgdom.elements(m.d) { if svgdom.attr(m.d, x, "id") == .Some(href[1..href.len()].clone()) { on = x } } }
+            m.tell(on, what, "<${tag}> (SMIL) moves '${what}' and is not shown. Write it as CSS: @keyframes and an animation on the element.")
+        }
+        if svgdom.attr(m.d, e, "style") is .Some(s) { for x in css_decls(s) { if css_transform_prop(x.prop) { css_on = true } } }
+    }
+    let sheet: svgdom.Dom = parse_checked("<svg><style>${escaped_text(css.finish())}</style></svg>")?
+    m.styles = read_styles(sheet, svgdom.NONE)
+    m.tell_unread(moving)
+    for r in m.styles.rules { for x in r.decls { if css_transform_prop(x.prop) { css_on = true } } }
+    m.css_transforms = css_on
+    if m.styles.rules.len() > 0 || text.contains("animation") || text.contains("transition") {
+        for e in svgdom.elements(m.d) {
+            heard_stop()?
+            m.read_anims(e)
+        }
+    }
+    .Ok(m)
+}
+
+priv fn css_transform_prop(p0: str) -> bool {
+    let p: str = plain_prop(p0)
+    p.starts_with("transform") || p == "translate" || p == "rotate" || p == "scale"
+}
+
+priv fn holds_motion(items: Vec<CssItem>) -> bool {
+    for it in items {
+        if it.kind == CSS_BLOCK && at_name(it.head).ends_with("keyframes") { return true }
+        if it.kind == CSS_GROUP && holds_motion(it.kids) { return true }
+        if it.kind == CSS_RULE { for x in css_decls(it.body) { if moving_decl(x.prop) { return true } } }
+    }
+    false
+}
+
+/// Reads the at-rules; the rules that hold go to `css`, the selectors of those that move something to `moving`.
+priv fn Motion.read_items(mut m: Motion, items: Vec<CssItem>, mut css: std.text.Builder, mut moving: Vec<str>) {
+    for it in items {
+        if it.kind == CSS_GROUP {
+            let n: str = at_name(it.head)
+            let cond: str = std.text.trim(it.head[n.len()..it.head.len()])
+            if n == "@media" {
+                match media_applies(cond, m.meta.width_px, m.meta.height_px) {
+                    .Some(true) => m.read_items(it.kids, mut css, mut moving),
+                    .Some(false) => {},
+                    .None => m.tell(svgdom.NONE, "@media", "sumi cannot tell whether '@media ${cond}' holds and leaves its rules out. Put rules that must show outside it."),
+                }
+            } else if n == "@supports" && !ascii_lower(cond).contains("not") {
+                m.read_items(it.kids, mut css, mut moving)
+            } else if holds_motion(it.kids) {
+                m.tell(svgdom.NONE, n, "The rules in '${it.head}' are left out. Put animations outside it.")
+            }
+            continue
+        }
+        if it.kind == CSS_BLOCK {
+            let n: str = at_name(it.head)
+            if n == "@keyframes" || n == "@-webkit-keyframes" {
+                m.frames.insert(trim_quotes(std.text.trim(it.head[n.len()..it.head.len()])), read_keys(it.body))
+            } else if n == "@starting-style" {
+                m.tell(svgdom.NONE, n, "@starting-style starts a transition, which is not shown. Use @keyframes.")
+            }
+            continue
+        }
+        if it.kind != CSS_RULE { continue }
+        if css_nested(it.body) { m.tell(svgdom.NONE, "nesting", "Rules nested in '${it.head}' are left out. Write them as rules of their own.") }
+        css.push_str("${it.head}{${it.body}}\n")
+        if holds_motion([it.clone()]) { for one in css_split(it.head, [',']) { moving.push(one.clone()) } }
+    }
+}
+
+/// Names the selectors with an animation that `read_styles` could not read.
+priv fn Motion.tell_unread(mut m: Motion, moving: Vec<str>) {
+    for u in m.styles.unread.clone() {
+        let one: str = u.0.clone()
+        if !moving.contains(one) { continue }
+        let l: str = ascii_lower(one)
+        if l.contains(":hover") || l.contains(":focus") || l.contains(":active") || l.contains(":checked") || l.contains(":target") {
+            m.tell(svgdom.NONE, one, "'${one}' only holds while somebody uses the drawing; it is shown at rest. To see it move, give the same animation to the plain selector for a moment.")
+        } else { m.tell(svgdom.NONE, one, "sumi does not read the selector '${one}' and leaves its rule out. Use a class or an id.") }
+    }
+}
+
+priv fn read_keys(body: str) -> Vec<Key> {
+    let out: Vec<Key> = []
+    for it in css_items(body) {
+        if it.kind != CSS_RULE { continue }
+        let decls: Vec<CssDecl> = []
+        let ease: Option<Easing> = .None
+        for x in css_decls(it.body) {
+            if x.important { continue }
+            let p: str = plain_prop(x.prop)
+            if p == "animation-timing-function" { ease = parse_easing(x.value) } else { decls.push(CssDecl { prop: p, value: x.value.clone() }) }
+        }
+        for s in css_split(it.head, [',']) {
+            let l: str = ascii_lower(s)
+            let at: f64 = if l == "from" { 0.0 } else if l == "to" { 100.0 } else if l.ends_with("%") { match num_opt(l[0..l.len() - 1]) { .Some(n) => n, .None => continue } } else { continue }
+            if at < 0.0 || at > 100.0 { continue }
+            out.push(Key { at: at / 100.0, ease: ease.clone(), decls: decls.clone() })
+        }
+    }
+    out.sort_by({ a, b => if a.at < b.at { std.Ordering.Less } else if a.at > b.at { std.Ordering.Greater } else { std.Ordering.Equal } })
+    out
+}
+
+/// What rules and `style` declare on `e`, weakest first.
+priv fn Motion.declared(mut m: Motion, e: u64) -> Vec<CssDecl> {
+    if m.decls.get_cloned(e) is .Some(l) { return l }
+    let hits: Vec<StyleHit> = m.styles.hits(m.d, e, true)
+    hits.sort_by({ a, b => if a.beats(b) { std.Ordering.Greater } else if b.beats(a) { std.Ordering.Less } else { std.Ordering.Equal } })
+    let out: Vec<CssDecl> = []
+    for h in hits { out.push(give(h.decl, plain_prop(h.decl.prop), h.decl.value)) }
+    m.decls.insert(e, out.clone())
+    out
+}
+
+/// The strongest declaration of `prop` on `e`, with `var()` filled in.
+priv fn Motion.own(mut m: Motion, e: u64, prop: str) -> Option<CssDecl> {
+    let l: Vec<CssDecl> = m.declared(e)
+    let i: u64 = l.len()
+    while i > 0 {
+        i -= 1
+        if l[i].prop == prop { return .Some(CssDecl { prop: prop.clone(), value: m.filled(e, l[i].value), important: l[i].important }) }
+    }
+    .None
+}
+
+/// `s` with each `var(--x, other)` replaced by what it stands for on `e`.
+priv fn Motion.filled(mut m: Motion, e: u64, s: str) -> str {
+    let t: str = s.clone()
+    for _k in 0..20 {
+        let .Some(at) = (try t.find("var(")).ok() else { return t }
+        let v: [u8] = t
+        let end: u64 = css_until(v, at + 4, [')'])
+        let inside: str = t[at + 4..end].clone()
+        let comma: u64 = css_until(inside, 0, [','])
+        let name: str = std.text.trim(inside[0..comma])
+        let value: Option<str> = .None
+        for a in svgdom.ancestors(m.d, e) {
+            if value is .Some(_) { break }
+            for x in m.declared(a) { if x.prop == name { value = .Some(x.value.clone()) } }
+        }
+        let with: str = value ?? (if comma < inside.len() { std.text.trim(inside[comma + 1..inside.len()]) } else { "" })
+        t = "${t[0..at]}${with}${t[std.num.min(end + 1, t.len())..t.len()]}"
+    }
+    t
+}
+
+priv const PARTS: [str; 8] = ["name", "duration", "timing-function", "delay", "iteration-count", "direction", "fill-mode", "play-state"]
+
+/// The eight parts of one `animation` in the order of `PARTS`.
+priv fn shorthand(s: str) -> [str; 8] {
+    let p: [str; 8] = ["none", "0s", "ease", "0s", "1", "normal", "none", "running"]
+    let (timed, named): (bool, bool) = (false, false)
+    let seen: [bool; 8] = [false, false, false, false, false, false, false, false]
+    for w in css_split(s, [' ', '\t', '\n', '\r']) {
+        if w.len() == 0 { continue }
+        let l: str = ascii_lower(w)
+        let to: u64 = if css_time(l) is .Some(_) { if timed { 3 } else { timed = true; 1 } }
+            else if !seen[2] && parse_easing(l) is .Some(_) { 2 }
+            else if !seen[4] && (l == "infinite" || css_number(l) is .Some(_)) { 4 }
+            else if !seen[5] && (l == "normal" || l == "reverse" || l == "alternate" || l == "alternate-reverse") { 5 }
+            else if !seen[6] && (l == "none" || l == "forwards" || l == "backwards" || l == "both") { 6 }
+            else if !seen[7] && (l == "running" || l == "paused") { 7 }
+            else if !named { named = true; 0 }
+            else { 2 }
+        seen[to] = true
+        p[to] = if to == 0 { trim_quotes(w) } else { w.clone() }
+    }
+    p
+}
+
+/// Entry `k` of a list that starts over when it is short.
+priv fn turn_of(l: Vec<str>, k: u64, start: str) -> str { if l.len() == 0 { start.clone() } else { ascii_lower(l[k % l.len()]) } }
+
+priv fn Motion.read_anims(mut m: Motion, e: u64) {
+    let lists: Vec<Vec<str>> = []
+    for _p in PARTS { lists.push([]) }
+    let extra: Option<CssDecl> = .None
+    let still: Option<str> = .None
+    for x in m.declared(e) {
+        if x.prop.starts_with("transition") && !(x.prop == "transition" && (x.value == "none" || x.value == "")) { still = .Some(x.value.clone()) }
+        if !x.prop.starts_with("animation") { continue }
+        let v: str = m.filled(e, x.value)
+        if x.prop == "animation" {
+            for i in 0..8 { lists[i] = [] }
+            for one in css_split(v, [',']) { let p: [str; 8] = shorthand(one); for i in 0..8 { lists[i].push(p[i].clone()) } }
+            continue
+        }
+        let part: str = if x.prop.len() > 10 { x.prop[10..x.prop.len()].clone() } else { "" }
+        let known: bool = false
+        for i in 0..8 { if PARTS[i] == part { known = true; lists[i] = css_split(v, [',']); if i == 0 { for k in 0..lists[0].len() { lists[0][k] = trim_quotes(lists[0][k]) } } } }
+        if !known && !(v == "replace" || v == "auto" || v == "normal" || v == "none") { extra = .Some(x.clone()) }
+    }
+    if still is .Some(_) { m.tell(e, "transition", "A transition runs only when something changes, such as on hover; the drawing is shown at rest. Use @keyframes for what should move by itself.") }
+    let any: bool = false
+    for k in 0..lists[0].len() {
+        let name: str = lists[0][k].clone()
+        if name == "none" || name == "" { continue }
+        if !m.frames.contains(name) {
+            m.tell(e, "animation-name", "There are no @keyframes '${name}', so nothing moves.")
+            continue
+        }
+        let (dir, fill, count): (str, str, str) = (turn_of(lists[5], k, "normal"), turn_of(lists[6], k, "none"), turn_of(lists[4], k, "1"))
+        let ease: Option<Easing> = parse_easing(turn_of(lists[2], k, "ease"))
+        let (dur, delay): (Option<f64>, Option<f64>) = (css_time(turn_of(lists[1], k, "0s")), css_time(turn_of(lists[3], k, "0s")))
+        let runs: Option<f64> = if count == "infinite" { .Some(FOREVER) } else { css_number(count) }
+        if ease is .None { m.tell(e, "animation-timing-function", "'${turn_of(lists[2], k, "ease")}' is not read; the animation is shown with 'ease'. Use linear, ease…, cubic-bezier() or steps().") }
+        if dur is .None || delay is .None || runs is .None {
+            m.tell(e, "animation", "The times of '${name}' are not read, so it stands still. Give duration and delay in s or ms and the count as a number or infinite.")
+            continue
+        }
+        any = true
+        m.anims.push(Anim { e, name, ease: ease ?? Easing { kind: EASE_BEZIER, p: [0.25, 0.1, 0.25, 1.0] }, time: Timing {
+            dur: std.num.max(dur ?? 0.0, 0.0), delay: delay ?? 0.0, count: std.num.max(runs ?? 1.0, 0.0), reverse: dir.ends_with("reverse"), alternate: dir.starts_with("alternate"),
+            back: fill == "backwards" || fill == "both", forward: fill == "forwards" || fill == "both", paused: turn_of(lists[7], k, "running") == "paused",
+        } })
+    }
+    if any { if extra is .Some(x) { m.tell(e, x.prop, "'${x.prop}: ${x.value}' is left out: the animation is shown running by the clock. Leave it out, or time it with animation-delay.") } }
+}
+
+// ---- how long
+
+pub struct Span {
+    pub moves: bool = false
+    pub ends: bool = true
+    /// Until the last state, or of one cycle.
+    pub duration: f64 = 0.0
+    /// When everything is in its cycle.
+    pub from: f64 = 0.0
+    /// The cycles have no common length sumi would show.
+    pub uneven: bool = false
+}
+
+pub fn Motion.span(m: Motion) -> Span {
+    let (last, cycle, uneven): (f64, u64, bool) = (0.0, 0, false)
+    let longest: u64 = 0
+    for a in m.anims {
+        if a.time.paused || a.time.dur <= 0.0 { last = std.num.max(last, a.time.end()); continue }
+        if a.time.count < FOREVER { last = std.num.max(last, a.time.end()); continue }
+        last = std.num.max(last, a.time.delay)
+        let us: u64 = std.num.max((a.time.dur * 1e6).round().to_u64(), 1) * (if a.time.alternate { 2 } else { 1 })
+        longest = std.num.max(longest, us)
+        if cycle == 0 { cycle = us; continue }
+        let (x, y): (u64, u64) = (cycle, us)
+        while y != 0 { let r: u64 = x % y; x = y; y = r }
+        cycle = cycle / x * us
+        if cycle > 60_000_000 && cycle > longest { uneven = true; cycle = longest }
+    }
+    if longest == 0 { return Span { moves: m.anims.len() > 0, duration: last } }
+    Span { moves: true, ends: false, duration: (if uneven { longest } else { cycle }).to_f64() / 1e6, from: last, uneven }
+}
+
+priv fn ms(t: f64) -> f64 { (t * 1000.0).round() / 1000.0 }
+
+/// `n` moments: up to the last state, or through the start and one cycle without its end, which is its start.
+pub fn Span.times(s: Span, n: u64) -> Vec<f64> {
+    let whole: f64 = if s.ends { s.duration } else { s.from + s.duration }
+    if whole == 0.0 { return [0.0] }
+    let gaps: f64 = if s.ends { std.num.max(n, 2) - 1 } else { n }.to_f64()
+    let out: Vec<f64> = []
+    for i in 0..n { out.push(ms(if n == 1 && s.ends { whole } else { whole * i.to_f64() / gaps })) }
+    out
+}
+
+pub fn Span.to_json(s: Span) -> std.json.Value {
+    let o = std.json.object()
+    o.push("ends", jbool(s.ends))
+    o.push("duration", jnum(ms(s.duration)))
+    if !s.ends && s.from > 0.0 { o.push("loops_from", jnum(ms(s.from))) }
+    if s.uneven { o.push("note", jstr("the animations have no common cycle under 60 s; duration is the longest one's")) }
+    o.finish()
+}
+
+// ---- a moment
+
+/// The values of a moment: element and property.
+priv struct Now {
+    vals: Map<str, str> = Map.new()
+}
+
+pub fn at_key(e: u64, prop: str) -> str { "${e} ${prop}" }
+
+/// The value `prop` has on `e` now: animated, declared, attribute, inherited, or the one CSS starts with.
+pub fn Motion.value(mut m: Motion, now: Now, e: u64, prop: str) -> str {
+    let n: u64 = e
+    let (inherits, start): (bool, str) = css_start(prop) ?? (false, "")
+    while n != svgdom.NONE && m.d.nodes[n].kind == svgdom.ELEMENT {
+        let v: Option<str> = match now.vals.get_cloned(at_key(n, prop)) {
+            .Some(x) => .Some(x),
+            .None => match m.own(n, prop) { .Some(x) => .Some(x.value), .None => svgdom.attr(m.d, n, prop) },
+        }
+        if v is .Some(x) { if x != "inherit" && !(x == "unset" && inherits) { return if x == "initial" || x == "unset" { start } else { x } } }
+        else if !inherits { return start }
+        n = m.d.nodes[n].parent
+    }
+    start
+}
+
+priv fn instead_of(prop: str) -> str {
+    match prop {
+        "filter" | "backdrop-filter" => "Animate the opacity of a copy that has the filter.",
+        "d" => "Fade between two paths with opacity, or draw the line with stroke-dashoffset.",
+        "clip-path" | "mask" => "Animate the transform of the shape inside the clipPath or mask.",
+        "display" => "Animate opacity or visibility.",
+        "offset-distance" | "offset-path" | "offset-rotate" | "offset" | "motion-path" => "Move it with transform: translate() keyframes along the way.",
+        "font-size" | "letter-spacing" | "font-weight" => "Animate transform: scale() or opacity.",
+        "transform-origin" | "transform-box" => "Keep it fixed and animate transform.",
+        "stroke" | "fill" | "stop-color" | "color" => "Use hex, rgb(), hsl() or a colour name.",
+        "transform" | "translate" | "rotate" | "scale" => "Use translate, rotate, scale, skew or matrix with px, % and deg.",
+        _ => if prop.starts_with("--") { "Animate the property that uses it." } else if css_start(prop) is .None { "It does nothing in SVG; use transform, opacity, colours or stroke-*." } else { "Use transform, opacity, colours or stroke-*." },
+    }
+}
+
+priv fn Motion.whole_for(m: Motion, prop: str) -> f64 {
+    let (w, h): (f64, f64) = m.meta.user_size()
+    match length_axis_of(prop) { 'x' => w, 'y' => h, _ => ((w * w + h * h) / 2.0).sqrt() }
+}
+
+priv fn length_axis_of(prop: str) -> u8 {
+    if prop == "x" || prop == "cx" || prop == "width" || prop == "rx" { 'x' } else if prop == "y" || prop == "cy" || prop == "height" || prop == "ry" { 'y' } else { 'd' }
+}
+
+/// The attribute's `rotate(a x y)` and plain numbers read as CSS does.
+pub fn Motion.read_value(mut m: Motion, now: Now, e: u64, prop: str, text: str) -> Option<Val> {
+    let t: str = m.filled(e, text)
+    if ascii_lower(t) == "initial" { t = (css_start(prop) ?? (false, "")).1.clone() }
+    if ascii_lower(t) == "currentcolor" && prop != "color" { t = m.value(now, e, "color") }
+    let b: BoxSize = BoxSize { w: 0.0, h: 0.0 }
+    if css_transform_prop(prop) && t.contains("%") && prop != "scale" {
+        let .Some(x) = m.box_of(now, e) else { return .None }
+        b = BoxSize { w: x[2] - x[0], h: x[3] - x[1] }
+    }
+    parse_value(prop, t, m.whole_for(prop), b)
+}
+
+priv fn takes(tag: str, prop: str) -> bool {
+    match prop {
+        "cx" | "cy" => tag == "circle" || tag == "ellipse",
+        "r" => tag == "circle",
+        "rx" | "ry" => tag == "rect" || tag == "ellipse",
+        "x" | "y" | "width" | "height" => tag == "rect" || tag == "image",
+        _ => true,
+    }
+}
+
+priv fn is_geometry(prop: str) -> bool { prop == "cx" || prop == "cy" || prop == "r" || prop == "rx" || prop == "ry" || prop == "x" || prop == "y" || prop == "width" || prop == "height" }
+
+/// Everything that is animated at `t`, worked out from the outermost element in.
+pub fn Motion.at(mut m: Motion, t: f64) -> Now {
+    let now: Now = Now {}
+    for i in 0..m.anims.len() {
+        let a: Anim = m.anims[i].clone()
+        let keys: Vec<Key> = m.frames.get_cloned(a.name) ?? []
+        let tag: str = svgdom.local_name(m.d, a.e)
+        let props: Vec<str> = []
+        for k in keys { for x in k.decls { if !props.contains(x.prop) { props.push(x.prop.clone()) } } }
+        for prop in props {
+            if prop == "animation-composition" { continue }
+            if shown_kind(prop) is .None || !takes(tag, prop) {
+                m.tell(a.e, prop, "'${prop}' is animated by @keyframes ${a.name} and stands still here. ${instead_of(prop)}")
+                continue
+            }
+            if css_transform_prop(prop) && (tag == "tspan" || tag == "textPath" || tag == "svg" && a.e != m.root || tag == "stop") {
+                m.tell(a.e, prop, "'${prop}' of a <${tag}> is not shown. Put the animation on a <g> around it.")
+                continue
+            }
+            let own: Option<CssDecl> = m.own(a.e, prop)
+            // An !important declaration is stronger than an animation.
+            if own is .Some(x) { if x.important { continue } }
+            let where: Option<(f64, bool)> = a.time.progress(t)
+            let points: Vec<(f64, Option<Easing>, str)> = []
+            for k in keys {
+                let v: Option<str> = .None
+                for x in k.decls { if x.prop == prop { v = .Some(x.value.clone()) } }
+                let .Some(s) = v else { continue }
+                if points.len() > 0 && points[points.len() - 1].0 == k.at { points.truncate(points.len() - 1) }
+                points.push((k.at, k.ease.clone(), s))
+            }
+            let base: str = m.value(now, a.e, prop)
+            if points[0].0 > 0.0 { let rest: Vec<(f64, Option<Easing>, str)> = std.mem.replace(mut points, [(0.0, .None, base.clone())]); for q in rest { points.push(q.clone()) } }
+            if points[points.len() - 1].0 < 1.0 { points.push((1.0, .None, base.clone())) }
+            let vals: Vec<Val> = []
+            for q in points { if m.read_value(now, a.e, prop, q.2) is .Some(v) { vals.push(v) } }
+            if vals.len() != points.len() {
+                let bad: str = ""
+                for q in points { if bad == "" && m.read_value(now, a.e, prop, q.2) is .None { bad = q.2.clone() } }
+                m.tell(a.e, prop, "sumi cannot work out '${prop}: ${bad}' in @keyframes ${a.name}, so ${prop} stands still here. ${instead_of(prop)}")
+                continue
+            }
+            let .Some((p, before)) = where else { continue }
+            let j: u64 = 0
+            while j + 2 < points.len() && points[j + 1].0 <= p { j += 1 }
+            let part: f64 = (p - points[j].0) / (points[j + 1].0 - points[j].0)
+            let x: f64 = (points[j].1 ?? a.ease.clone()).at(part, before)
+            let v: Val = mix_values(vals[j], vals[j + 1], x)
+            if v.kind == V_NUMBER && prop != "stroke-miterlimit" { v.nums[0] = clamp(v.nums[0], 0.0, 1.0) }
+            if (v.kind == V_LENGTH && prop != "stroke-dashoffset" && prop != "x" && prop != "y" && prop != "cx" && prop != "cy") || v.kind == V_LENGTHS { for k in 0..v.nums.len() { v.nums[k] = std.num.max(v.nums[k], 0.0) } }
+            now.vals.insert(at_key(a.e, prop), v.text())
+            if v.kind == V_COLOR {
+                let with: str = if prop == "stop-color" { "stop-opacity" } else { "${prop}-opacity" }
+                if v.nums[3] < 1.0 && prop != "color" { now.vals.insert(at_key(a.e, "alpha of ${with}"), pnum9(v.nums[3])) } else { let _gone = now.vals.remove(at_key(a.e, "alpha of ${with}")) }
+            }
+        }
+    }
+    now
+}
+
+// ---- boxes and transforms
+
+priv fn Motion.length_of(mut m: Motion, now: Now, e: u64, name: str) -> Option<f64> {
+    let v: str = m.value(now, e, name)
+    if v == "" || v == "auto" { .None } else { css_length(v, m.whole_for(name)) }
+}
+
+priv fn Motion.outlines(mut m: Motion, now: Now, e: u64) -> Option<Vec<Outline>> {
+    let tag: str = svgdom.local_name(m.d, e)
+    if tag == "path" { return path_outlines(svgdom.attr(m.d, e, "d") ?? "") }
+    let got: Map<str, f64> = Map.new()
+    for k in ["cx", "cy", "r", "x", "y", "width", "height"] { got.insert(k.clone(), m.length_of(now, e, k) ?? 0.0) }
+    for k in ["x1", "y1", "x2", "y2"] { got.insert(k.clone(), css_length(svgdom.attr(m.d, e, k) ?? "0", m.whole_for(if k.starts_with("x") { "x" } else { "y" })) ?? 0.0) }
+    let (rx, ry): (Option<f64>, Option<f64>) = (m.length_of(now, e, "rx"), m.length_of(now, e, "ry"))
+    path_outlines(shape_path(tag, svgdom.attr(m.d, e, "points") ?? "", { k => got.get_cloned(k) ?? 0.0 }, rx, ry)?)
+}
+
+/// The box of what `e` draws in its own coordinates, without strokes; .None when sumi cannot tell (text, use).
+priv fn Motion.fill_box(mut m: Motion, now: Now, e: u64, by: svg.Transform) -> Option<Option<[f64; 4]>> {
+    let tag: str = svgdom.local_name(m.d, e)
+    if is_shape(tag) { return .Some(outline_box(m.outlines(now, e) ?? [], by)) }
+    if tag == "image" {
+        let (x, y, w, h): (f64, f64, f64, f64) = (m.length_of(now, e, "x") ?? 0.0, m.length_of(now, e, "y") ?? 0.0, m.length_of(now, e, "width")?, m.length_of(now, e, "height")?)
+        return .Some(outline_box([Outline { start: [x, y], pieces: [line_piece(x, y, x + w, y), line_piece(x + w, y, x + w, y + h), line_piece(x + w, y + h, x, y + h)] }], by))
+    }
+    if tag == "g" || tag == "a" {
+        let b: Option<[f64; 4]> = .None
+        for k in m.d.nodes[e].kids.clone() {
+            if m.d.nodes[k].kind != svgdom.ELEMENT || m.value(now, k, "display") == "none" { continue }
+            b = join_box(b, m.fill_box(now, k, svg.tf_mul(by, m.transform(now, k) ?? svg.tf_identity()))?)
+        }
+        return .Some(b)
+    }
+    for t in ["text", "use", "svg", "switch", "foreignObject", "flowRoot"] { if t == tag { return .None } }
+    .Some(.None)
+}
+
+/// What percentages in `transform` and `transform-origin` are of: x0, y0, x1, y1.
+priv fn Motion.box_of(mut m: Motion, now: Now, e: u64) -> Option<[f64; 4]> {
+    let (w, h): (f64, f64) = m.meta.user_size()
+    if e == m.root { return .Some([0.0, 0.0, m.meta.width_px, m.meta.height_px]) }
+    let how: str = ascii_lower(m.value(now, e, "transform-box"))
+    if how == "view-box" || how == "" {
+        for a in svgdom.ancestors(m.d, m.d.nodes[e].parent) {
+            if svgdom.local_name(m.d, a) != "svg" || a == m.root { continue }
+            let v: Option<Vec<f64>> = match svgdom.attr(m.d, a, "viewBox") { .Some(s) => clean_numbers(s), .None => .None }
+            if v is .Some(n) { if n.len() == 4 { return .Some([0.0, 0.0, n[2], n[3]]) } }
+            return .Some([0.0, 0.0, m.length_of(now, a, "width")?, m.length_of(now, a, "height")?])
+        }
+        return .Some([0.0, 0.0, w, h])
+    }
+    if how != "fill-box" && how != "content-box" {
+        m.tell(e, "transform-box", "'transform-box: ${how}' is not worked out. Use fill-box, or transform-origin in px.")
+        return .Some([0.0, 0.0, w, h])
+    }
+    match m.fill_box(now, e, svg.tf_identity()) {
+        .Some(b) => .Some(b ?? [0.0, 0.0, 0.0, 0.0]),
+        .None => {
+            m.tell(e, "transform-box", "The box of a <${svgdom.local_name(m.d, e)}>, or of a group with text or <use> in it, is not worked out for 'transform-box: fill-box'. Leave transform-box out and give transform-origin in px.")
+            .Some([0.0, 0.0, w, h])
+        },
+    }
+}
+
+priv fn origin_at(w: str, from: f64, size: f64) -> Option<f64> {
+    if w == "center" { .Some(from + size / 2.0) } else if w == "left" || w == "top" { .Some(from) } else if w == "right" || w == "bottom" { .Some(from + size) }
+    else { .Some(from + css_length(w, size)?) }
+}
+
+priv fn Motion.origin(mut m: Motion, now: Now, e: u64) -> (f64, f64) {
+    let v: str = ascii_lower(match m.own(e, "transform-origin") { .Some(x) => x.value, .None => svgdom.attr(m.d, e, "transform-origin") ?? (if e == m.root { "50% 50%" } else { "0 0" }) })
+    let ws: Vec<str> = fn_args(v)
+    if ws.len() == 0 { return (0.0, 0.0) }
+    let (a, b): (str, str) = (ws[0].clone(), if ws.len() > 1 { ws[1].clone() } else { "center" })
+    if a == "top" || a == "bottom" || b == "left" || b == "right" { let t: str = a; a = b; b = t }
+    let named: bool = false
+    for w in [a.clone(), b.clone()] { if w.contains("%") || css_quantity(w) is .None { named = true } }
+    // The box starts at 0 for px, and only its size counts for the view box.
+    let x: [f64; 4] = if named || m.own(e, "transform-box") is .Some(_) { m.box_of(now, e) ?? [0.0, 0.0, 0.0, 0.0] } else { [0.0, 0.0, 0.0, 0.0] }
+    match (origin_at(a, x[0], x[2] - x[0]), origin_at(b, x[1], x[3] - x[1])) {
+        (.Some(p), .Some(q)) => (p, q),
+        _ => { m.tell(e, "transform-origin", "'transform-origin: ${v}' is not worked out. Give it in px or %."); (0.0, 0.0) },
+    }
+}
+
+/// The transform of `e` now as one matrix; .None when it has none.
+pub fn Motion.transform(mut m: Motion, now: Now, e: u64) -> Option<svg.Transform> {
+    let t: svg.Transform = svg.tf_identity()
+    let any: bool = false
+    for prop in ["translate", "rotate", "scale", "transform"] {
+        let v: str = m.value(now, e, prop)
+        if v == "" || v == "none" { continue }
+        match m.read_value(now, e, prop, v) {
+            .Some(x) => { t = svg.tf_mul(t, fns_matrix(x.fns)); any = true },
+            .None => m.tell(e, prop, "sumi cannot work out '${prop}: ${v}' and leaves it out. ${instead_of(prop)}"),
+        }
+    }
+    if !any { return .None }
+    let (x, y): (f64, f64) = m.origin(now, e)
+    .Some(svg.tf_mul(svg.tf_mul(svg.tf_translate(x, y), t), svg.tf_translate(-x, -y)))
+}
+
+// ---- the still
+
+priv fn escaped_text(s: str) -> str { std.text.replace(std.text.replace(std.text.replace(s, "&", "&amp;"), "<", "&lt;"), ">", "&gt;") }
+
+/// The rules that count, without the at-rules Inkscape would misread.
+priv fn Motion.sheet(m: Motion, items: Vec<CssItem>, mut out: std.text.Builder) {
+    for it in items {
+        if it.kind == CSS_GROUP {
+            let n: str = at_name(it.head)
+            let cond: str = std.text.trim(it.head[n.len()..it.head.len()])
+            let holds: bool = if n == "@media" { media_applies(cond, m.meta.width_px, m.meta.height_px) == .Some(true) } else { n == "@supports" && !ascii_lower(cond).contains("not") }
+            if holds { m.sheet(it.kids, mut out) }
+        } else if it.kind == CSS_RULE { out.push_str("${it.head}{${it.body}}\n") }
+        else if it.kind == CSS_STATEMENT { out.push_str("${it.head};\n") }
+        else if !at_name(it.head).ends_with("keyframes") { out.push_str("${it.head}{${it.body}}\n") }
+    }
+}
+
+/// Taken over from the shape by each part of a shape whose dashes are cut.
+priv const PAINT: [str; 14] = ["fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "paint-order", "color", "visibility", "color-interpolation", "shape-rendering"]
+/// Properties of the shape as a whole.
+priv const AROUND: [str; 6] = ["opacity", "filter", "clip-path", "mask", "mix-blend-mode", "display"]
+
+/// Which dashes to cut: every one, or only those Inkscape gets wrong.
+priv fn Motion.cut_of(mut m: Motion, now: Now, e: u64, all: bool) -> Option<(str, Vec<Outline>)> {
+    let dash: str = m.value(now, e, "stroke-dasharray")
+    if dash == "none" || dash == "" || m.value(now, e, "stroke") == "none" { return .None }
+    for a in svgdom.ancestors(m.d, e) { if svgdom.local_name(m.d, a) == "clipPath" { return .None } }
+    let pattern: Vec<f64> = []
+    for w in fn_args(dash) {
+        match css_length(w, m.whole_for("stroke-dasharray")) {
+            .Some(n) => pattern.push(n),
+            .None => { if all { m.tell(e, "stroke-dasharray", "'${dash}' is not worked out. Use px or plain numbers.") }; return .None },
+        }
+    }
+    let length: Option<f64> = match svgdom.attr(m.d, e, "pathLength") { .Some(s) => css_number(s), .None => .None }
+    let l: Vec<Outline> = m.outlines(now, e)?
+    if !all && length is .None {
+        let long: f64 = 0.0
+        for x in pattern { long = std.num.max(long, x) }
+        let runs_over: bool = false
+        for o in l { if o.pieces.len() > 1 { for q in o.pieces { if q.line { let n: Vec<f64> = run_lengths(q); if n[1] < long { runs_over = true } } } } }
+        if !runs_over { return .None }
+    }
+    if m.value(now, e, "vector-effect") == "non-scaling-stroke" {
+        if all { m.tell(e, "vector-effect", "Dashes with 'vector-effect: non-scaling-stroke' are not worked out as a browser does. Leave it out and set stroke-width to the size wanted.") }
+        return .None
+    }
+    let offset: f64 = css_length(m.value(now, e, "stroke-dashoffset"), m.whole_for("stroke-dashoffset")) ?? 0.0
+    let d: str = cut_dashes(l, pattern, offset, length, m.value(now, e, "stroke").contains("url("))?
+    .Some((d, l))
+}
+
+priv fn outline_data(l: Vec<Outline>) -> str {
+    let out = std.text.Builder.new()
+    for o in l {
+        out.push_str("M${pn(o.start[0])} ${pn(o.start[1])}")
+        for q in o.pieces { if q.line { out.push_str("L${pn(q.p[6])} ${pn(q.p[7])}") } else { out.push_str("C${pn(q.p[2])} ${pn(q.p[3])} ${pn(q.p[4])} ${pn(q.p[5])} ${pn(q.p[6])} ${pn(q.p[7])}") } }
+        if o.closed { out.push_str("Z") }
+    }
+    out.finish()
+}
+
+/// The document as it stands at `t`; without a time, as it is but with the dashes Inkscape would lose. .None: nothing to change.
+pub fn Motion.still(mut m: Motion, t: Option<f64>) -> Result<Option<str>, SumiError> needs { Tick } {
+    let now: Now = match t { .Some(x) => m.at(x), .None => Now {} }
+    let edits: Vec<svgdom.Edit> = []
+    let all: bool = t is .Some(_)
+    let text: str = m.text.clone()
+    // A property the document never names has its starting value everywhere.
+    let (around_used, paint_used, plain, marks_used): (Vec<str>, Vec<str>, str, bool) = ([], [], "stroke-dasharray:none!important", text.contains("marker"))
+    for p in AROUND { if text.contains(p) { around_used.push(p.clone()) } }
+    for p in PAINT { if text.contains(p) || p.ends_with("-opacity") { paint_used.push(p.clone()) } }
+    for p in ["opacity:1", "filter:none", "clip-path:none", "mask:none"] { if around_used.contains(std.text.split(p, ":")[0]) { plain = "${plain};${p}!important" } }
+    let root_way: Option<svg.Transform> = if all && (m.css_transforms || now.vals.len() > 0) { m.root_transform(now) } else { .None }
+    for e in svgdom.elements(m.d) {
+        heard_stop()?
+        let tag: str = svgdom.local_name(m.d, e)
+        if tag == "style" && all {
+            let (from, to): (u64, u64) = (m.d.nodes[e].tag_end, m.d.nodes[e].elem_end)
+            let close: u64 = match (try std.text.rfind(text[from..to], "</")).ok() { .Some(k) => from + k, .None => continue }
+            let css: str = without_comments(sheet_chars(m.d, e))
+            if !css.contains("@") { continue }
+            let out = std.text.Builder.new()
+            m.sheet(css_items(css), mut out)
+            edits.push(svgdom.Edit { start: from, end: close, with: escaped_text(out.finish()) })
+            continue
+        }
+        let cut: Option<(str, Vec<Outline>)> = if m.dashed_now(now) && is_shape(tag) { m.cut_of(now, e, all) } else { .None }
+        let (attrs, style): (Vec<(str, str)>, Vec<str>) = ([], [])
+        if all {
+            for p in SHOWN {
+                let .Some(v) = now.vals.get_cloned(at_key(e, p.0)) else { continue }
+                if is_geometry(p.0) { attrs.push((p.0.clone(), v)) } else if !css_transform_prop(p.0) { style.push("${p.0}:${v}") }
+            }
+            for p in ["fill-opacity", "stroke-opacity", "stop-opacity"] {
+                if now.vals.get_cloned(at_key(e, "alpha of ${p}")) is .Some(a) { style.push("${p}:${pnum9((css_number(a) ?? 1.0) * (css_number(m.value(now, e, p)) ?? 1.0))}") }
+            }
+            let to_root: bool = root_way is .Some(_) && m.d.nodes[e].parent == m.root && in_list16(tag, DRAWN)
+            if e != m.root && (m.css_transforms || to_root || now.vals.contains(at_key(e, "transform")) || now.vals.contains(at_key(e, "translate")) || now.vals.contains(at_key(e, "rotate")) || now.vals.contains(at_key(e, "scale"))) && tag != "stop" {
+                let own: Option<svg.Transform> = m.transform(now, e)
+                let x: Option<svg.Transform> = if to_root { .Some(svg.tf_mul(root_way ?? svg.tf_identity(), own ?? svg.tf_identity())) } else { own }
+                match x { .Some(w) => attrs.push(("transform", matrix_text(w))), .None => { if svgdom.attr(m.d, e, "transform") is .Some(_) { attrs.push(("transform", "")) } } }
+            }
+        }
+        if cut is .None && attrs.len() == 0 && style.len() == 0 { continue }
+        let spans: Vec<svgdom.AttrSpan> = svgdom.attr_spans(text, m.d, e)
+        let had: str = svgdom.attr(m.d, e, "style") ?? ""
+        for i in 0..style.len() { style[i] = "${style[i]}!important" }
+        if cut is .Some((path, shape)) {
+            let at_transform: Option<str> = .None
+            for a in attrs { if a.0 == "transform" { at_transform = .Some(a.1.clone()) } }
+            let kept = std.text.Builder.new()
+            for s in spans {
+                let n: str = s.name.clone()
+                if n == "style" || n == "d" || n == "points" || n == "pathLength" || is_geometry(n) || n == "x1" || n == "x2" || n == "y1" || n == "y2" || n.contains(":") && !n.starts_with("xml") || (n == "transform" && at_transform is .Some(_)) { continue }
+                kept.push_str(" ${text[s.start..s.end]}")
+            }
+            if at_transform is .Some(w) { if w != "" { kept.push_str(" transform=\"${w}\"") } }
+            let around: Vec<str> = []
+            for p in around_used { let v: str = m.value(now, e, p); if v != "" { around.push("${p}:${v}!important") } }
+            let paint: Vec<str> = []
+            for p in paint_used {
+                let v: str = m.value(now, e, p)
+                if now.vals.get_cloned(at_key(e, "alpha of ${p}")) is .Some(a) { v = pnum9((css_number(a) ?? 1.0) * (css_number(v) ?? 1.0)) }
+                if v != "" && !(v == "1" && !text.contains(p)) { paint.push("${p}:${v}!important") }
+            }
+            let body: str = std.text.join(paint, ";")
+            let filled: bool = m.value(now, e, "fill") != "none" || marks_used && (m.value(now, e, "marker-start") != "none" || m.value(now, e, "marker-mid") != "none" || m.value(now, e, "marker-end") != "none")
+            let out = std.text.Builder.new()
+            out.push_str("<g${kept.finish()}${if around.len() > 0 { " style=\"${svgdom.xml_escape(std.text.join(around, ";"))}\"" } else { "" }}>")
+            if filled {
+                let marks: Vec<str> = []
+                if marks_used { for p in ["marker-start", "marker-mid", "marker-end"] { marks.push("${p}:${m.value(now, e, p)}!important") } }
+                out.push_str("<path d=\"${outline_data(shape)}\" style=\"${svgdom.xml_escape("${body};${plain};${std.text.join(marks, ";")}${if marks_used { ";" } else { "" }}")}stroke:none!important\"/>")
+            }
+            if path != "" { out.push_str("<path d=\"${path}\" style=\"${svgdom.xml_escape(body)};${plain};fill:none!important${if marks_used { ";marker:none!important" } else { "" }}\"/>") }
+            out.push_str("</g>")
+            let (from, to): (u64, u64) = svgdom.elem_range(m.d, e)
+            edits.push(svgdom.Edit { start: from, end: to, with: prefixed(m.d.nodes[e].name, out.finish()) })
+            continue
+        }
+        if style.len() > 0 { attrs.push(("style", "${had}${if had == "" || had.trim().ends_with(";") { "" } else { ";" }}${std.text.join(style, ";")}")) }
+        let fresh = std.text.Builder.new()
+        for a in attrs {
+            let at: Option<svgdom.AttrSpan> = .None
+            for s in spans { if s.name == a.0 { at = .Some(s.clone()) } }
+            let written: str = if a.1 == "" { "" } else { "${a.0}=\"${svgdom.xml_escape(a.1)}\"" }
+            match at { .Some(s) => edits.push(svgdom.Edit { start: s.start, end: s.end, with: written }), .None => { if written != "" { fresh.push_str(" ${written}") } } }
+        }
+        let add: str = fresh.finish()
+        if add != "" {
+            let name_to: u64 = m.d.nodes[e].at + 1 + m.d.nodes[e].name.len()
+            edits.push(svgdom.Edit { start: name_to, end: name_to, with: add })
+        }
+    }
+    if edits.len() == 0 { return .Ok(.None) }
+    .Ok(.Some(svgdom.apply_edits(text, edits)))
+}
+
+/// The document with those dashes cut that Inkscape would lose pieces of; .None when it has none.
+pub fn whole_dashes(text: str) -> Result<Option<str>, SumiError> needs { Tick } {
+    if !text.contains("stroke-dasharray") { return .Ok(.None) }
+    let m: Motion = read_motion(text)?
+    m.still(.None)
+}
+
+/// `<g>` and `<path>` under the prefix the document gives SVG elements.
+priv fn prefixed(name: str, s: str) -> str {
+    let parts: Vec<str> = std.text.split(name, ":")
+    if parts.len() != 2 { return s.clone() }
+    std.text.replace(std.text.replace(std.text.replace(s, "<g", "<${parts[0]}:g"), "</g", "</${parts[0]}:g"), "<path", "<${parts[0]}:path")
+}
+
+priv fn Motion.dashed_now(m: Motion, now: Now) -> bool {
+    if m.dashed { return true }
+    for a in m.anims { if now.vals.contains(at_key(a.e, "stroke-dasharray")) { return true } }
+    false
+}
+
+/// A transform on the root element turns the drawing on the page; as one for the elements in it.
+priv fn Motion.root_transform(mut m: Motion, now: Now) -> Option<svg.Transform> {
+    let moves: bool = false
+    for p in ["transform", "translate", "rotate", "scale"] { if now.vals.contains(at_key(m.root, p)) || m.own(m.root, p) is .Some(_) { moves = true } }
+    if !moves { return .None }
+    let t: svg.Transform = m.transform(now, m.root)?
+    let v: [f64; 4] = m.meta.view_box
+    let (sx, sy): (f64, f64) = (m.meta.width_px / v[2], m.meta.height_px / v[3])
+    let s: f64 = std.num.min(sx, sy)
+    let (x, y): (f64, f64) = ((m.meta.width_px - v[2] * s) / 2.0 - v[0] * s, (m.meta.height_px - v[3] * s) / 2.0 - v[1] * s)
+    .Some(svg.tf_mul(svg.tf_mul(svg.Transform { a: 1.0 / s, b: 0.0, c: 0.0, d: 1.0 / s, e: -x / s, f: -y / s }, t), svg.Transform { a: s, b: 0.0, c: 0.0, d: s, e: x, f: y }))
+}
+
+/// What the picture of a moment leaves out, as warnings.
+pub fn Motion.warnings(m: Motion) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    for u in m.unshown {
+        let o = std.json.object()
+        o.push("code", jstr("animation_not_shown"))
+        o.push("ids", jstrs(u.ids))
+        o.push("property", jstr(u.property))
+        o.push("message", jstr(u.message))
+        out.push(o.finish())
+    }
+    out
+}

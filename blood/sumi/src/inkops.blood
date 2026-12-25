@@ -436,7 +436,7 @@ priv fn bg_of(c: Option<str>) -> Result<Option<(str, f64)>, SumiError> {
     }
 }
 
-priv struct Exp {
+pub struct Exp {
     ty: str
     out: str
     area: Option<[f64; 4]> = .None
@@ -468,7 +468,7 @@ priv fn export_line(e: Exp) -> str {
     l.finish()
 }
 
-priv fn Inkscape.run_export(mut b: Inkscape, e: Exp, deadline_ns: Option<u64>) -> Result<ShellOutput, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+pub fn Inkscape.run_export(mut b: Inkscape, e: Exp, deadline_ns: Option<u64>) -> Result<ShellOutput, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
     remove_quiet(e.out)
     let out: ShellOutput = b.run_line(export_line(e), deadline_ns)?
     if e.id_only || e.text_to_path || e.plain { b.loaded_gen = .None }
@@ -508,9 +508,12 @@ pub struct PreviewOut {
     pub height: u64
     /// `{code, ids, message}`: content the image does not show as written.
     pub warnings: Vec<std.json.Value> = []
+    /// Whether and how long the drawing moves, and the moments shown.
+    pub animation: Option<std.json.Value> = .None
+    pub times: Vec<f64> = []
 }
 
-pub fn Inkscape.preview(mut b: Inkscape, mut _g: GuardState, path: str, max_size: u64, area_in: Option<std.json.Value>, page: Option<u64>, background: Option<str>, apart: bool) -> Result<PreviewOut, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+pub fn Inkscape.preview(mut b: Inkscape, mut _g: GuardState, path: str, max_size: u64, area_in: Option<std.json.Value>, page: Option<u64>, background: Option<str>, apart: bool, ask: Option<FrameAsk>) -> Result<PreviewOut, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
     let m: svgdom.Meta = b.meta()?
     let (ux, uy): (f64, f64) = m.units_per_px()
     let (ox, oy): (f64, f64) = m.user_origin()
@@ -536,13 +539,29 @@ pub fn Inkscape.preview(mut b: Inkscape, mut _g: GuardState, path: str, max_size
     if !apart { for w in b.image_warnings_for([])? { warnings.push(w.clone()) } }
     let out: str = b.scratch_file("png")?
     let e = Exp { ty: "png", out: out.clone(), area: .Some(area), width: if wide { .Some(size) } else { .None }, height: if wide { .None } else { .Some(size) }, bg, compression: 1 }
-    match b.run_export(e, .None) {
-        .Ok(_) => {},
-        .Err(x) => { remove_quiet(out); return .Err(x) },
+    if ask is .Some(a) {
+        let mo: Motion = read_motion(b.text)?
+        let span: Span = mo.span()
+        let times: Vec<f64> = match a.spread { .Some(n) => span.times(n), .None => a.times.clone() }
+        let drawn: Result<(u64, u64), SumiError> = b.draw_frames(mut mo, a, times, e, area, size, path)
+        remove_quiet(out)
+        b.loaded_gen = .None
+        let (w, h): (u64, u64) = drawn?
+        for x in mo.warnings() { warnings.push(x.clone()) }
+        if !span.moves && mo.unshown.len() == 0 { warnings.push(mwarning("not_animated", [], "Nothing in the document moves by CSS @keyframes, so every moment looks the same.")) }
+        return .Ok(PreviewOut { width: w, height: h, warnings, animation: if span.moves { .Some(span.to_json()) } else { .None }, times })
     }
+    let animation: Option<std.json.Value> = if apart { .None } else { b.motion_note()? }
+    let whole: Option<str> = whole_dashes(b.text)?
+    let drawn: Result<ShellOutput, SumiError> = match whole {
+        .Some(t) => match b.load_scratch(t) { .Ok(_) => b.run_export(e, .None), .Err(x) => .Err(x) },
+        .None => b.run_export(e, .None),
+    }
+    if whole is .Some(_) { b.loaded_gen = .None }
+    if drawn is .Err(x) { remove_quiet(out); return .Err(x) }
     let .Some((w, h)) = png_size(out) else { remove_quiet(out); return .Err(e_host("Inkscape wrote an invalid PNG")) }
     place_file(out, path)?
-    .Ok(PreviewOut { width: w, height: h, warnings })
+    .Ok(PreviewOut { width: w, height: h, warnings, animation })
 }
 
 priv fn Inkscape.image_warnings_for(b: Inkscape, only: Vec<str>) -> Result<Vec<std.json.Value>, SumiError> needs { std.sys.Fs , Tick} {
@@ -677,6 +696,12 @@ priv fn Inkscape.export_doc(mut b: Inkscape, path: str, fmt: str, o: std.json.Va
         }
         let scratch: Option<str> = match fixed.text { .Some(t) => .Some(t.clone()), .None => if text_to_path { .Some(source.clone()) } else { .None } }
         if scratch is .Some(t) {
+            b.loaded_gen = .None
+            b.load_scratch(t)?
+        }
+    }
+    if fmt == "png" {
+        if whole_dashes(source)? is .Some(t) {
             b.loaded_gen = .None
             b.load_scratch(t)?
         }

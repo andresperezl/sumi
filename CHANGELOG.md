@@ -7,9 +7,14 @@
 - **`inkscape.place` puts a logo or icon into a document, and it looks as it does alone.** The SVG becomes one group, at a position and
   size, and stays editable. Ids, classes, gradients and animations with names the document also uses are renamed, and the document's
   style rules no longer repaint it. The answer lists the new names and what had to change. In a script it is `svg.place`.
+- **CSS animations can be seen.** `render.preview` and `post.preview` on an Inkscape document take `time: 0.4` for one moment, and
+  `frames: 8` or `times: [...]` for a strip with the time above each frame. Colours, opacity, line drawing, moving, turning and scaling are
+  shown with their easing as a browser shows them; `warnings` names what is not, such as `<animate>`, and what to write instead.
 
 ### Fixed
 
+- **Long dashes go around corners.** Inkscape lost pieces of a dash that ran over a corner, and ignored `pathLength`. Previews and PNG
+  exports now show the whole dash. PDF, EPS and PS exports still have the fault.
 - **An SVG placed with `fit` is sharp.** `gimp.layer.from_file` with `fit: "contain"` or `"cover"` drew the file at its own size and
   then enlarged the pixels, so a 24 px icon on a 600 px canvas was blurred. It is now drawn at the size it ends up with, as is a PDF
   with one page. Size and position are as before. EPS, PS and WMF files, PDFs with several pages and layers wider or higher than GIMP's

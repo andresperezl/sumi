@@ -1,0 +1,500 @@
+namespace sumi
+
+// What a CSS animation makes of a value at a moment: time to progress, progress through the easing,
+// and the value between two keyframes.
+
+pub const FOREVER: f64 = 1e300
+
+priv const PI: f64 = 3.141592653589793
+
+// ---- numbers with units
+
+/// A number with its unit; `calc()` with one kind of unit is worked out.
+pub fn css_quantity(s: str) -> Option<(f64, str)> {
+    let t: str = std.text.trim(s)
+    let l: str = ascii_lower(t)
+    if l.starts_with("calc(") && css_until(l, 5, [')']) + 1 == l.len() { return calc_sum(l[5..l.len() - 1].clone()) }
+    if l.starts_with("(") && css_until(l, 1, [')']) + 1 == l.len() { return calc_sum(l[1..l.len() - 1].clone()) }
+    svgdom.parse_length(l)
+}
+
+/// The places of `ops` outside brackets, where an operator stands between spaces for `+` and `-`.
+priv fn calc_split(s: str, ops: [u8], spaced: bool) -> (Vec<str>, Vec<u8>) {
+    let v: [u8] = s
+    let (parts, signs): (Vec<str>, Vec<u8>) = ([], [])
+    let from: u64 = 0
+    let i: u64 = 0
+    loop {
+        let k: u64 = css_until(v, i, ops)
+        if k >= v.len() { break }
+        i = k + 1
+        if spaced && (k == 0 || !css_space(v[k - 1]) || k + 1 >= v.len() || !css_space(v[k + 1])) { continue }
+        parts.push(s[from..k].clone())
+        signs.push(v[k])
+        from = k + 1
+    }
+    parts.push(s[from..s.len()].clone())
+    (parts, signs)
+}
+
+priv fn calc_sum(s: str) -> Option<(f64, str)> {
+    let (parts, signs): (Vec<str>, Vec<u8>) = calc_split(s, ['+', '-'], true)
+    let r: (f64, str) = calc_product(parts[0])?
+    for i in 1..parts.len() {
+        let x: (f64, str) = calc_product(parts[i])?
+        let scale: f64 = if x.1 == r.1 { 1.0 } else { unit_ratio(x.1, r.1)? }
+        r = (if signs[i - 1] == '+' { r.0 + x.0 * scale } else { r.0 - x.0 * scale }, r.1.clone())
+    }
+    .Some(r)
+}
+
+priv fn calc_product(s: str) -> Option<(f64, str)> {
+    let (parts, signs): (Vec<str>, Vec<u8>) = calc_split(s, ['*', '/'], false)
+    let r: (f64, str) = css_quantity(parts[0])?
+    for i in 1..parts.len() {
+        let x: (f64, str) = css_quantity(parts[i])?
+        if signs[i - 1] == '/' { if x.1 != "" || x.0 == 0.0 { return .None }; r = (r.0 / x.0, r.1.clone()) }
+        else if x.1 == "" { r = (r.0 * x.0, r.1.clone()) }
+        else if r.1 == "" { r = (r.0 * x.0, x.1.clone()) }
+        else { return .None }
+    }
+    .Some(r)
+}
+
+priv fn unit_ratio(from: str, to: str) -> Option<f64> {
+    match (length_px(1.0, from), length_px(1.0, to)) { (.Some(a), .Some(b)) => return .Some(a / b), _ => {} }
+    match (angle_deg(1.0, from), angle_deg(1.0, to)) { (.Some(a), .Some(b)) => return .Some(a / b), _ => {} }
+    .Some(time_s(1.0, from)? / time_s(1.0, to)?)
+}
+
+/// `em` and the like depend on fonts and are not worked out.
+priv fn length_px(n: f64, unit: str) -> Option<f64> {
+    if unit == "em" || unit == "ex" || unit == "" { return .None }
+    .Some(n * svgdom.unit_to_px(unit)?)
+}
+
+priv fn angle_deg(n: f64, unit: str) -> Option<f64> {
+    match unit { "deg" => .Some(n), "turn" => .Some(n * 360.0), "rad" => .Some(n * 180.0 / PI), "grad" => .Some(n * 0.9), _ => .None }
+}
+
+priv fn time_s(n: f64, unit: str) -> Option<f64> { match unit { "s" => .Some(n), "ms" => .Some(n / 1000.0), _ => .None } }
+
+pub fn css_time(s: str) -> Option<f64> { let (n, u): (f64, str) = css_quantity(s)?; time_s(n, u) }
+
+/// In user units: `px`, no unit, or a percentage of `whole`.
+pub fn css_length(s: str, whole: f64) -> Option<f64> {
+    let (n, u): (f64, str) = css_quantity(s)?
+    if u == "" { .Some(n) } else if u == "%" { .Some(n * whole / 100.0) } else { length_px(n, u) }
+}
+
+pub fn css_number(s: str) -> Option<f64> {
+    let (n, u): (f64, str) = css_quantity(s)?
+    if u == "" { .Some(n) } else if u == "%" { .Some(n / 100.0) } else { .None }
+}
+
+// ---- easing
+
+priv const EASE_LINEAR: u8 = 0
+priv const EASE_BEZIER: u8 = 1
+priv const EASE_STEPS: u8 = 2
+
+pub struct Easing {
+    kind: u8 = 0
+    p: [f64; 4] = [0.0, 0.0, 1.0, 1.0]
+    steps: f64 = 1.0
+    /// Steps rise at the start, at the end.
+    start: bool = false
+    end: bool = true
+}
+
+priv fn bezier(a: f64, b: f64, c: f64, d: f64) -> Option<Easing> { .Some(Easing { kind: EASE_BEZIER, p: [a, b, c, d] }) }
+
+pub fn parse_easing(s: str) -> Option<Easing> {
+    let t: str = ascii_lower(std.text.trim(s))
+    match t {
+        "linear" => return .Some(Easing {}),
+        "ease" => return bezier(0.25, 0.1, 0.25, 1.0),
+        "ease-in" => return bezier(0.42, 0.0, 1.0, 1.0),
+        "ease-out" => return bezier(0.0, 0.0, 0.58, 1.0),
+        "ease-in-out" => return bezier(0.42, 0.0, 0.58, 1.0),
+        "step-start" => return .Some(Easing { kind: EASE_STEPS, start: true, end: false }),
+        "step-end" => return .Some(Easing { kind: EASE_STEPS }),
+        _ => {},
+    }
+    if !t.ends_with(")") { return .None }
+    if t.starts_with("cubic-bezier(") {
+        let a: Vec<str> = css_split(t[13..t.len() - 1], [','])
+        if a.len() != 4 { return .None }
+        let (x1, y1, x2, y2): (f64, f64, f64, f64) = (css_number(a[0])?, css_number(a[1])?, css_number(a[2])?, css_number(a[3])?)
+        if x1 < 0.0 || x1 > 1.0 || x2 < 0.0 || x2 > 1.0 { return .None }
+        return bezier(x1, y1, x2, y2)
+    }
+    if t.starts_with("steps(") {
+        let a: Vec<str> = css_split(t[6..t.len() - 1], [','])
+        let n: f64 = css_number(a[0])?
+        let how: str = if a.len() > 1 { a[1].clone() } else { "end" }
+        let (start, end): (bool, bool) = match how {
+            "end" | "jump-end" => (false, true),
+            "start" | "jump-start" => (true, false),
+            "jump-both" => (true, true),
+            "jump-none" => (false, false),
+            _ => return .None,
+        }
+        if n < 1.0 || n != n.trunc() || (!start && !end && n < 2.0) || a.len() > 2 { return .None }
+        return .Some(Easing { kind: EASE_STEPS, steps: n, start, end })
+    }
+    .None
+}
+
+priv fn bezier_at(a: f64, b: f64, u: f64) -> f64 { ((1.0 - 3.0 * b + 3.0 * a) * u + (3.0 * b - 6.0 * a)) * u * u + 3.0 * a * u }
+
+/// `before`: not started yet, which matters where a step starts.
+pub fn Easing.at(e: Easing, x: f64, before: bool) -> f64 {
+    if e.kind == EASE_LINEAR { return x }
+    if e.kind == EASE_BEZIER {
+        if x <= 0.0 || x >= 1.0 { return x }
+        let (lo, hi): (f64, f64) = (0.0, 1.0)
+        for _k in 0..60 {
+            let mid: f64 = (lo + hi) / 2.0
+            if bezier_at(e.p[0], e.p[2], mid) < x { lo = mid } else { hi = mid }
+        }
+        return bezier_at(e.p[1], e.p[3], (lo + hi) / 2.0)
+    }
+    // Times such as 0.3 of 0.6 s come out a hair below the step they mean.
+    let k: f64 = (x * e.steps + 1e-9).floor()
+    let on_step: bool = (x * e.steps - (x * e.steps).round()).abs() < 1e-9
+    if e.start { k += 1.0 }
+    if before && on_step { k -= 1.0 }
+    let jumps: f64 = e.steps + (if e.start { 1.0 } else { 0.0 }) + (if e.end { 1.0 } else { 0.0 }) - 1.0
+    if x >= 0.0 && k < 0.0 { k = 0.0 }
+    if x <= 1.0 && k > jumps { k = jumps }
+    k / jumps
+}
+
+// ---- time
+
+pub struct Timing {
+    pub dur: f64 = 0.0
+    pub delay: f64 = 0.0
+    pub count: f64 = 1.0
+    pub reverse: bool = false
+    pub alternate: bool = false
+    pub back: bool = false
+    pub forward: bool = false
+    pub paused: bool = false
+}
+
+/// When the last run is over; `FOREVER` if it never is.
+pub fn Timing.end(m: Timing) -> f64 {
+    if m.paused || m.dur == 0.0 { return std.num.max(m.delay, 0.0) }
+    if m.count >= FOREVER { FOREVER } else { std.num.max(m.delay + m.dur * m.count, 0.0) }
+}
+
+/// How far through its keyframes the animation is at `t`, and whether it has not started; .None when it has no effect then.
+pub fn Timing.progress(m: Timing, t: f64) -> Option<(f64, bool)> {
+    let local: f64 = (if m.paused { 0.0 } else { t }) - m.delay
+    let whole: f64 = if m.count >= FOREVER && m.dur > 0.0 { FOREVER } else { m.dur * m.count }
+    // A sum such as 0.8 + 1.8 reaches the end a hair late.
+    if whole < FOREVER && (local - whole).abs() < 1e-9 { local = whole }
+    let before: bool = local < 0.0
+    let after: bool = !before && local >= whole
+    if before && !m.back || after && !m.forward { return .None }
+    let runs: f64 = if before { 0.0 } else if m.dur == 0.0 { m.count } else if after { m.count } else { local / m.dur }
+    let turn: f64 = runs.floor()
+    let p: f64 = runs - turn
+    if runs >= FOREVER { turn = 0.0; p = 1.0 }
+    else if p == 0.0 && after && m.count > 0.0 { p = 1.0; turn -= 1.0 }
+    let odd: bool = turn - 2.0 * (turn / 2.0).floor() >= 1.0
+    .Some((if m.reverse != (m.alternate && odd) { 1.0 - p } else { p }, before))
+}
+
+// ---- values
+
+pub const V_NUMBER: u8 = 0
+pub const V_LENGTH: u8 = 1
+pub const V_LENGTHS: u8 = 2
+pub const V_COLOR: u8 = 3
+pub const V_TRANSFORM: u8 = 4
+/// Changes at once: halfway, or for `visibility` as soon as one side is visible.
+pub const V_WORD: u8 = 5
+
+/// The properties that can be shown moving, and what their values are.
+priv const SHOWN: [(str, u8); 29] = [("opacity", 0), ("fill-opacity", 0), ("stroke-opacity", 0), ("stop-opacity", 0), ("fill", 3), ("stroke", 3), ("stop-color", 3), ("color", 3),
+    ("stroke-width", 1), ("stroke-dashoffset", 1), ("stroke-dasharray", 2), ("transform", 4), ("translate", 4), ("rotate", 4), ("scale", 4), ("visibility", 5),
+    ("x", 1), ("y", 1), ("width", 1), ("height", 1), ("cx", 1), ("cy", 1), ("r", 1), ("rx", 1), ("ry", 1), ("stroke-linecap", 5), ("stroke-linejoin", 5), ("stroke-miterlimit", 0), ("fill-rule", 5)]
+
+pub fn shown_kind(prop: str) -> Option<u8> {
+    for p in SHOWN { if p.0 == prop { return .Some(p.1) } }
+    .None
+}
+
+/// One function of a transform; X and Y are turns out of the plane, seen from the front.
+pub struct Fn1 {
+    pub f: u8
+    pub a: Vec<f64>
+}
+
+pub struct Val {
+    pub kind: u8
+    pub nums: Vec<f64> = []
+    pub fns: Vec<Fn1> = []
+    pub word: str = ""
+}
+
+/// What percentages in a transform stand for.
+pub struct BoxSize {
+    pub w: f64
+    pub h: f64
+}
+
+priv fn angle_of(s: str) -> Option<f64> {
+    let (n, u): (f64, str) = css_quantity(s)?
+    if u == "" { .Some(n) } else { angle_deg(n, u) }
+}
+
+priv fn fn_args(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for a in css_split(s, [',', ' ', '\t', '\n', '\r']) { if a.len() > 0 { out.push(a.clone()) } }
+    out
+}
+
+/// The functions of a `transform`; .None for what is not flat or not read.
+pub fn parse_fns(s: str, b: BoxSize) -> Option<Vec<Fn1>> {
+    let out: Vec<Fn1> = []
+    let rest: str = std.text.trim(s)
+    if rest == "none" || rest == "" { return .Some(out) }
+    let tilted: u64 = 0
+    while rest.len() > 0 {
+        let v: [u8] = rest
+        let open: u64 = css_until(v, 0, ['('])
+        let end: u64 = css_until(v, std.num.min(open + 1, v.len()), [')'])
+        if end >= v.len() { return .None }
+        let name: str = ascii_lower(std.text.trim(rest[0..open]))
+        while name.starts_with(",") { name = std.text.trim(name[1..name.len()]) }
+        let a: Vec<str> = fn_args(rest[open + 1..end])
+        rest = std.text.trim(rest[end + 1..rest.len()])
+        let n: u64 = a.len()
+        let fits: bool = match name {
+            "translate" | "scale" | "skew" => n == 1 || n == 2,
+            "rotate" => n == 1 || n == 3,
+            "matrix" => n == 6,
+            "translate3d" | "scale3d" => n == 3,
+            "rotate3d" => n == 4,
+            _ => n == 1,
+        }
+        if !fits { return .None }
+        let f: Fn1 = match name {
+            "translate" | "translate3d" => Fn1 { f: 'T', a: [css_length(a[0], b.w)?, if n > 1 { css_length(a[1], b.h)? } else { 0.0 }] },
+            "translatex" => Fn1 { f: 'T', a: [css_length(a[0], b.w)?, 0.0] },
+            "translatey" => Fn1 { f: 'T', a: [0.0, css_length(a[0], b.h)?] },
+            "translatez" => Fn1 { f: 'T', a: [0.0, 0.0] },
+            "scale" | "scale3d" => Fn1 { f: 'S', a: [css_number(a[0])?, css_number(if n > 1 { a[1] } else { a[0] })?] },
+            "scalex" => Fn1 { f: 'S', a: [css_number(a[0])?, 1.0] },
+            "scaley" => Fn1 { f: 'S', a: [1.0, css_number(a[0])?] },
+            "scalez" => Fn1 { f: 'S', a: [1.0, 1.0] },
+            "rotate" | "rotatez" => {
+                if n == 3 {
+                    let (x, y): (f64, f64) = (css_length(a[1], b.w)?, css_length(a[2], b.h)?)
+                    out.push(Fn1 { f: 'T', a: [x, y] })
+                    out.push(Fn1 { f: 'R', a: [angle_of(a[0])?] })
+                    Fn1 { f: 'T', a: [-x, -y] }
+                } else { Fn1 { f: 'R', a: [angle_of(a[0])?] } }
+            },
+            "rotate3d" => {
+                let (x, y, z): (f64, f64, f64) = (css_number(a[0])?, css_number(a[1])?, css_number(a[2])?)
+                let on: u64 = (if x != 0.0 { 1 } else { 0 }) + (if y != 0.0 { 1 } else { 0 }) + (if z != 0.0 { 1 } else { 0 })
+                if on != 1 { return .None }
+                let way: f64 = if x + y + z < 0.0 { -1.0 } else { 1.0 }
+                Fn1 { f: if x != 0.0 { 'X' } else if y != 0.0 { 'Y' } else { 'R' }, a: [way * angle_of(a[3])?] }
+            },
+            "rotatex" => Fn1 { f: 'X', a: [angle_of(a[0])?] },
+            "rotatey" => Fn1 { f: 'Y', a: [angle_of(a[0])?] },
+            "skewx" => Fn1 { f: 'K', a: [angle_of(a[0])?, 0.0] },
+            "skewy" => Fn1 { f: 'L', a: [angle_of(a[0])?] },
+            "skew" => Fn1 { f: 'K', a: [angle_of(a[0])?, if n > 1 { angle_of(a[1])? } else { 0.0 }] },
+            "matrix" => Fn1 { f: 'M', a: [css_number(a[0])?, css_number(a[1])?, css_number(a[2])?, css_number(a[3])?, css_length(a[4], 0.0)?, css_length(a[5], 0.0)?] },
+            _ => return .None,
+        }
+        if f.f == 'X' || f.f == 'Y' { tilted += 1 }
+        out.push(f)
+    }
+    // Two turns out of the plane do not combine as flat pictures do.
+    if tilted > 1 { .None } else { .Some(out) }
+}
+
+priv fn rad(d: f64) -> f64 { d * PI / 180.0 }
+
+pub fn fns_matrix(l: Vec<Fn1>) -> svg.Transform {
+    let m: svg.Transform = svg.tf_identity()
+    for f in l {
+        let a: Vec<f64> = f.a.clone()
+        m = svg.tf_mul(m, if f.f == 'T' { svg.tf_translate(a[0], a[1]) } else if f.f == 'S' { svg.tf_scale(a[0], a[1]) } else if f.f == 'R' { svg.tf_rotate_deg(a[0]) }
+            else if f.f == 'X' { svg.tf_scale(1.0, rad(a[0]).cos()) } else if f.f == 'Y' { svg.tf_scale(rad(a[0]).cos(), 1.0) }
+            else if f.f == 'K' { svg.Transform { a: 1.0, b: rad(a[1]).tan(), c: rad(a[0]).tan(), d: 1.0, e: 0.0, f: 0.0 } }
+            else if f.f == 'L' { svg.tf_skew_y_deg(a[0]) }
+            else { svg.Transform { a: a[0], b: a[1], c: a[2], d: a[3], e: a[4], f: a[5] } })
+    }
+    m
+}
+
+priv fn fn_neutral(f: u8) -> Vec<f64> {
+    if f == 'S' { [1.0, 1.0] } else if f == 'T' || f == 'K' { [0.0, 0.0] } else if f == 'M' { [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] } else { [0.0] }
+}
+
+priv fn lerp(a: f64, b: f64, p: f64) -> f64 { a + (b - a) * p }
+
+priv struct Pieces { tx: f64, ty: f64, sx: f64, sy: f64, angle: f64, m: [f64; 4] }
+
+/// A flat matrix as CSS takes it apart to go between two of them.
+priv fn take_apart(m: svg.Transform) -> Option<Pieces> {
+    if (m.a * m.d - m.b * m.c).abs() < 1e-300 { return .None }
+    let (sx, sy): (f64, f64) = ((m.a * m.a + m.b * m.b).sqrt(), (m.c * m.c + m.d * m.d).sqrt())
+    if m.a * m.d - m.b * m.c < 0.0 { if m.a < m.d { sx = -sx } else { sy = -sy } }
+    let (a, b, c, d): (f64, f64, f64, f64) = (m.a / sx, m.b / sx, m.c / sy, m.d / sy)
+    let angle: f64 = b.atan2(a)
+    let (s, k): (f64, f64) = (-b, a)
+    .Some(Pieces { tx: m.e, ty: m.f, sx, sy, angle: angle * 180.0 / PI, m: [k * a + s * c, k * b + s * d, k * c - s * a, k * d - s * b] })
+}
+
+/// .None: one of them cannot be taken apart, so the value jumps halfway.
+priv fn mix_matrix(x: svg.Transform, y: svg.Transform, p: f64) -> Option<svg.Transform> {
+    let a: Pieces = take_apart(x)?
+    let b: Pieces = take_apart(y)?
+    if a.sx < 0.0 && b.sy < 0.0 || a.sy < 0.0 && b.sx < 0.0 { a.sx = -a.sx; a.sy = -a.sy; a.angle += if a.angle < 0.0 { 180.0 } else { -180.0 } }
+    if a.angle == 0.0 { a.angle = 360.0 }
+    if b.angle == 0.0 { b.angle = 360.0 }
+    if (a.angle - b.angle).abs() > 180.0 { if a.angle > b.angle { a.angle -= 360.0 } else { b.angle -= 360.0 } }
+    let t: f64 = rad(lerp(a.angle, b.angle, p))
+    let (c, s): (f64, f64) = (t.cos(), t.sin())
+    let (sx, sy): (f64, f64) = (lerp(a.sx, b.sx, p), lerp(a.sy, b.sy, p))
+    let r: svg.Transform = svg.tf_mul(svg.Transform { a: c, b: s, c: -s, d: c, e: 0.0, f: 0.0 }, svg.Transform { a: lerp(a.m[0], b.m[0], p), b: lerp(a.m[1], b.m[1], p), c: lerp(a.m[2], b.m[2], p), d: lerp(a.m[3], b.m[3], p), e: 0.0, f: 0.0 })
+    .Some(svg.Transform { a: r.a * sx, b: r.b * sx, c: r.c * sy, d: r.d * sy, e: lerp(a.tx, b.tx, p), f: lerp(a.ty, b.ty, p) })
+}
+
+priv fn mix_fns(a: Vec<Fn1>, b: Vec<Fn1>, p: f64) -> Vec<Fn1> {
+    let out: Vec<Fn1> = []
+    let n: u64 = std.num.max(a.len(), b.len())
+    for i in 0..n {
+        let f: u8 = if i < a.len() { a[i].f } else { b[i].f }
+        if i < b.len() && b[i].f != f || f == 'M' {
+            let (x, y): (svg.Transform, svg.Transform) = (fns_matrix(a[std.num.min(i, a.len())..a.len()].to_vec()), fns_matrix(b[std.num.min(i, b.len())..b.len()].to_vec()))
+            let m: svg.Transform = mix_matrix(x, y, p) ?? (if p < 0.5 { x } else { y })
+            out.push(Fn1 { f: 'M', a: [m.a, m.b, m.c, m.d, m.e, m.f] })
+            return out
+        }
+        let (x, y): (Vec<f64>, Vec<f64>) = (if i < a.len() { a[i].a.clone() } else { fn_neutral(f) }, if i < b.len() { b[i].a.clone() } else { fn_neutral(f) })
+        let v: Vec<f64> = []
+        for k in 0..x.len() { v.push(lerp(x[k], y[k], p)) }
+        out.push(Fn1 { f, a: v })
+    }
+    out
+}
+
+priv fn repeated_to(a: Vec<f64>, n: u64) -> Vec<f64> { let out: Vec<f64> = []; for i in 0..n { out.push(a[i % a.len()]) }; out }
+
+/// The value `p` of the way from `a` to `b`; easing may take `p` past 0 and 1.
+pub fn mix_values(a: Val, b: Val, p: f64) -> Val {
+    if p == 0.0 { return a.clone() }
+    if p == 1.0 { return b.clone() }
+    if a.kind == V_TRANSFORM && b.kind == V_TRANSFORM { return Val { kind: V_TRANSFORM, fns: mix_fns(a.fns, b.fns, p) } }
+    if a.kind != b.kind || a.kind == V_WORD {
+        if a.word == "visible" || b.word == "visible" { return if p <= 0.0 { a.clone() } else if p >= 1.0 { b.clone() } else { Val { kind: V_WORD, word: "visible" } } }
+        return if p < 0.5 { a.clone() } else { b.clone() }
+    }
+    if a.kind == V_COLOR {
+        // As CSS mixes rgb(): each side weighed by its opacity.
+        let alpha: f64 = clamp(lerp(a.nums[3], b.nums[3], p), 0.0, 1.0)
+        let v: Vec<f64> = []
+        for i in 0..3 { v.push(if alpha == 0.0 { 0.0 } else { clamp(lerp(a.nums[i] * a.nums[3], b.nums[i] * b.nums[3], p) / alpha, 0.0, 255.0) }) }
+        v.push(alpha)
+        return Val { kind: V_COLOR, nums: v }
+    }
+    let (x, y): (Vec<f64>, Vec<f64>) = (a.nums.clone(), b.nums.clone())
+    if a.kind == V_LENGTHS && x.len() != y.len() {
+        let n: u64 = x.len()
+        while n % y.len() != 0 { n += x.len() }
+        if n > 1000 { return if p < 0.5 { a.clone() } else { b.clone() } }
+        x = repeated_to(x, n)
+        y = repeated_to(y, n)
+    }
+    let v: Vec<f64> = []
+    for i in 0..x.len() { v.push(lerp(x[i], y[i], p)) }
+    Val { kind: a.kind, nums: v }
+}
+
+/// `s` as a value of `prop`; `whole` is what a percentage of a length is of. .None: not read.
+pub fn parse_value(prop: str, s: str, whole: f64, b: BoxSize) -> Option<Val> {
+    let t: str = std.text.trim(s)
+    let l: str = ascii_lower(t)
+    let kind: u8 = shown_kind(prop)?
+    if kind == V_WORD { return .Some(Val { kind, word: l }) }
+    if kind == V_NUMBER { return .Some(Val { kind, nums: [css_number(t)?] }) }
+    if kind == V_LENGTH {
+        if l == "auto" { return .Some(Val { kind: V_WORD, word: l }) }
+        return .Some(Val { kind, nums: [css_length(t, whole)?] })
+    }
+    if kind == V_LENGTHS {
+        if l == "none" { return .Some(Val { kind: V_WORD, word: l }) }
+        let v: Vec<f64> = []
+        for x in fn_args(t) { v.push(css_length(x, whole)?) }
+        return if v.len() == 0 { .None } else { .Some(Val { kind, nums: v }) }
+    }
+    if kind == V_COLOR {
+        if l == "none" || l.starts_with("url(") || l.starts_with("context-") { return .Some(Val { kind: V_WORD, word: t }) }
+        if l.starts_with("hsl") { return .Some(Val { kind, nums: hsl_nums(l)? }) }
+        let (hex, alpha): (str, f64) = parse_color(t)?
+        let v: Vec<f64> = []
+        for i in 0..3 { v.push((std.num.parse_u64_radix(hex[1 + 2 * i..3 + 2 * i], 16) catch { _ => return .None }).to_f64()) }
+        v.push(if l == "transparent" { 0.0 } else { alpha })
+        return .Some(Val { kind, nums: v })
+    }
+    if l == "none" { return .Some(Val { kind }) }
+    if prop == "transform" || l.starts_with("matrix(") { return .Some(Val { kind, fns: parse_fns(t, b)? }) }
+    let a: Vec<str> = fn_args(t)
+    if prop == "translate" { return if a.len() > 3 { .None } else { .Some(Val { kind, fns: [Fn1 { f: 'T', a: [css_length(a[0], b.w)?, if a.len() > 1 { css_length(a[1], b.h)? } else { 0.0 }] }] }) } }
+    if prop == "scale" { return if a.len() > 3 { .None } else { .Some(Val { kind, fns: [Fn1 { f: 'S', a: [css_number(a[0])?, css_number(if a.len() > 1 { a[1] } else { a[0] })?] }] }) } }
+    if a.len() == 2 {
+        let axis: str = ascii_lower(a[0])
+        return .Some(Val { kind, fns: [Fn1 { f: if axis == "x" { 'X' } else if axis == "y" { 'Y' } else if axis == "z" { 'R' } else { return .None }, a: [angle_of(a[1])?] }] })
+    }
+    if a.len() != 1 { return .None }
+    .Some(Val { kind, fns: [Fn1 { f: 'R', a: [angle_of(a[0])?] }] })
+}
+
+/// `hsl()` with commas or without, as red, green, blue to 255 and opacity.
+priv fn hsl_nums(l: str) -> Option<Vec<f64>> {
+    let open: u64 = (try l.find("(")).ok()?
+    let inner: str = l[open + 1..std.num.max(l.len(), open + 2) - 1].clone()
+    let a: Vec<str> = fn_args(std.text.replace(inner, "/", " "))
+    if a.len() != 3 && a.len() != 4 { return .None }
+    let turn: f64 = angle_of(a[0])? / 360.0
+    let h: f64 = (turn - turn.floor()) * 12.0
+    let (sat, light): (f64, f64) = (clamp(hsl_part(a[1])?, 0.0, 1.0), clamp(hsl_part(a[2])?, 0.0, 1.0))
+    let k: f64 = sat * std.num.min(light, 1.0 - light)
+    let out: Vec<f64> = []
+    for n in [0.0f64, 8.0, 4.0] {
+        let at: f64 = n + h
+        if at >= 12.0 { at -= 12.0 }
+        out.push(((light - k * clamp(std.num.min(at - 3.0, 9.0 - at), -1.0, 1.0)) * 255.0).round())
+    }
+    out.push(if a.len() == 4 { clamp(css_number(a[3])?, 0.0, 1.0) } else { 1.0 })
+    .Some(out)
+}
+
+priv fn hsl_part(s: str) -> Option<f64> { let (n, u): (f64, str) = css_quantity(s)?; if u == "%" || u == "" { .Some(n / 100.0) } else { .None } }
+
+priv fn hex2(v: f64) -> str { let n: u64 = clamp(v.round(), 0.0, 255.0).to_u64(); let d: str = "0123456789abcdef"; "${d[n / 16..n / 16 + 1]}${d[n % 16..n % 16 + 1]}" }
+
+pub fn matrix_text(m: svg.Transform) -> str { "matrix(${pnum9(m.a)} ${pnum9(m.b)} ${pnum9(m.c)} ${pnum9(m.d)} ${pnum9(m.e)} ${pnum9(m.f)})" }
+
+priv fn pnum9(v: f64) -> str { let r: f64 = (v * 1e9).round() / 1e9; svgdom.fmt_num(if r == 0.0 { 0.0 } else { r }) }
+
+/// The value as CSS text, a colour without its opacity.
+pub fn Val.text(v: Val) -> str {
+    if v.kind == V_WORD { return v.word.clone() }
+    if v.kind == V_COLOR { return "#${hex2(v.nums[0])}${hex2(v.nums[1])}${hex2(v.nums[2])}" }
+    if v.kind == V_TRANSFORM { return matrix_text(fns_matrix(v.fns)) }
+    let out: Vec<str> = []
+    for n in v.nums { out.push(pnum9(n)) }
+    std.text.join(out, " ")
+}

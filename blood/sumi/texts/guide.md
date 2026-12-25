@@ -298,6 +298,7 @@ sumi --session guide-g snapshot.list
 - `max_size` is the longest side, default 1024, up to 4096 (for 1:1 pixels pass the document's longest side). GIMP
   previews never upscale; Inkscape previews render at `max_size`. An explicit `path` must be new unless `overwrite: true`. `region: {x, y, width, height}` crops
   (document units, also inside `post.preview`); `background` sets what shows through transparency.
+- Inkscape: `time: 0.4` shows the CSS animation at that moment, `frames: 8` or `times: [...]` as a strip with its times.
 - `reference: PATH` compares against an image and adds `rmse`, `psnr`, `changed_pct`, a diff PNG and a side-by-side
   PNG. Over MCP `attach: "small"` sends at most 768 px, `"full"` the size you asked for (up to 2000 px) and the comparison,
   `"none"` nothing; to read small text ask for a `region`. `image.stats` and `image.compare` work on any PNG/JPEG.

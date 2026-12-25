@@ -110,3 +110,18 @@ test "element ranges cover the end tag" {
 test "xml_escape keeps text that is not ASCII" {
     assert(xml_escape("春 <a> & \"é\" 'x'") == "春 &lt;a&gt; &amp; &quot;é&quot; &apos;x&apos;")
 }
+
+priv fn t_places(sel: str) -> str {
+    let d: Dom = dom_parse("<svg><a n='1'/><b n='2'/><a n='3'/><b n='4'/><a n='5'/></svg>") catch { _ => dom_new() }
+    let out: str = ""
+    for e in select(d, parse_selector(sel) catch { _ => return "bad" }) { out = "${out}${attr(d, e, "n") ?? "r"}" }
+    out
+}
+
+test "positions among siblings choose elements" {
+    assert(t_places("svg > :nth-child(2)") == "2" && t_places("svg > :nth-child(odd)") == "135" && t_places("svg > :nth-child(even)") == "24")
+    assert(t_places("a:nth-of-type(2)") == "3" && t_places("b:nth-last-of-type(1)") == "4" && t_places("svg > :nth-last-child(2)") == "4")
+    assert(t_places("svg > :nth-child(3n+1)") == "14" && t_places("svg > :nth-child( -n + 2 )") == "12" && t_places("svg > :nth-child(n+4)") == "45")
+    assert(t_places("a:first-of-type") == "1" && t_places("a:last-of-type") == "5" && t_places("svg:only-child") == "r")
+    assert(t_places(":nth-child()") == "bad" && t_places(":nth-child(2n+)") == "bad" && t_places(":nth-child(x)") == "bad" && t_places(":nth-child(2") == "bad")
+}

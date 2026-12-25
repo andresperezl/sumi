@@ -1,0 +1,149 @@
+namespace sumi
+
+// Which `@media` blocks count: those of an ordinary viewer, light, on a screen as large as the drawing.
+
+/// .None: sumi cannot tell.
+pub fn media_applies(query: str, w: f64, h: f64) -> Option<bool> {
+    let unknown: bool = false
+    for one in css_split(ascii_lower(query), [',']) {
+        match media_one(one, w, h) { .Some(true) => return .Some(true), .Some(false) => {}, .None => { unknown = true } }
+    }
+    if unknown { .None } else { .Some(false) }
+}
+
+priv fn media_words(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let v: [u8] = s
+    let i: u64 = 0
+    while i < v.len() {
+        if css_space(v[i]) { i += 1; continue }
+        let j: u64 = if v[i] == '(' { std.num.min(css_until(v, i + 1, [')']) + 1, v.len()) } else { css_until(v, i, [' ', '\t', '\n', '\r', '(']) }
+        out.push(s[i..j].clone())
+        i = j
+    }
+    out
+}
+
+priv fn opt_not(x: Option<bool>) -> Option<bool> { match x { .Some(b) => .Some(!b), .None => .None } }
+
+priv fn media_one(q: str, w: f64, h: f64) -> Option<bool> {
+    let words: Vec<str> = media_words(q)
+    if words.len() == 0 { return .Some(true) }
+    let i: u64 = 0
+    let turned: bool = false
+    if words[0] == "only" { i = 1 } else if words[0] == "not" && words.len() > 1 && !words[1].starts_with("(") { turned = true; i = 1 }
+    let r: Option<bool> = .Some(true)
+    if i < words.len() && !words[i].starts_with("(") && words[i] != "not" {
+        r = .Some(words[i] == "all" || words[i] == "screen")
+        i += 1
+    } else {
+        r = media_term(words, mut i, w, h)
+    }
+    while i < words.len() {
+        let join: str = words[i].clone()
+        i += 1
+        if join != "and" && join != "or" { return .None }
+        let x: Option<bool> = media_term(words, mut i, w, h)
+        r = if join == "and" { if r == .Some(false) || x == .Some(false) { .Some(false) } else if r is .None || x is .None { .None } else { .Some(true) } }
+            else if r == .Some(true) || x == .Some(true) { .Some(true) } else if r is .None || x is .None { .None } else { .Some(false) }
+    }
+    if turned { opt_not(r) } else { r }
+}
+
+priv fn media_term(words: Vec<str>, mut i: u64, w: f64, h: f64) -> Option<bool> {
+    if i >= words.len() { return .None }
+    let t: str = words[i].clone()
+    i += 1
+    if t == "not" { return opt_not(media_term(words, mut i, w, h)) }
+    if !t.starts_with("(") || !t.ends_with(")") { return .None }
+    let inner: str = std.text.trim(t[1..t.len() - 1])
+    if inner.starts_with("(") || inner.starts_with("not ") { return media_one(inner, w, h) }
+    media_feature(inner, w, h)
+}
+
+/// What an ordinary viewer answers.
+priv const MEDIA_IS: [(str, str); 21] = [("prefers-reduced-motion", "no-preference"), ("prefers-color-scheme", "light"), ("prefers-contrast", "no-preference"),
+    ("prefers-reduced-transparency", "no-preference"), ("prefers-reduced-data", "no-preference"), ("forced-colors", "none"), ("inverted-colors", "none"),
+    ("hover", "hover"), ("any-hover", "hover"), ("pointer", "fine"), ("any-pointer", "fine"), ("update", "fast"), ("display-mode", "browser"),
+    ("color-gamut", "srgb"), ("dynamic-range", "standard"), ("video-dynamic-range", "standard"), ("scan", "progressive"), ("grid", "0"), ("monochrome", "0"),
+    ("overflow-block", "scroll"), ("overflow-inline", "scroll")]
+
+priv fn media_number(s: str) -> Option<f64> {
+    if s.contains("/") {
+        let p: Vec<str> = std.text.split(s, "/")
+        if p.len() != 2 { return .None }
+        return .Some(num_opt(p[0])? / num_opt(p[1])?)
+    }
+    let (n, u): (f64, str) = svgdom.parse_length(s)?
+    if u == "dppx" || u == "x" { return .Some(n) }
+    if u == "dpi" { return .Some(n / 96.0) }
+    if u == "rem" { return .Some(n * 16.0) }
+    .Some(n * svgdom.unit_to_px(u)?)
+}
+
+priv fn media_measure(name: str, w: f64, h: f64) -> Option<f64> {
+    match name {
+        "width" | "device-width" => .Some(w),
+        "height" | "device-height" => .Some(h),
+        "aspect-ratio" | "device-aspect-ratio" => .Some(w / h),
+        "resolution" | "-webkit-device-pixel-ratio" => .Some(1.0),
+        "color" => .Some(8.0),
+        _ => .None,
+    }
+}
+
+priv fn compare_as(a: f64, op: str, b: f64) -> Option<bool> {
+    match op {
+        "<" => .Some(a < b),
+        "<=" => .Some(a <= b),
+        ">" => .Some(a > b),
+        ">=" => .Some(a >= b),
+        "=" => .Some(a == b),
+        _ => .None,
+    }
+}
+
+priv fn media_side(s: str, w: f64, h: f64) -> Option<f64> { match media_measure(s, w, h) { .Some(x) => .Some(x), .None => media_number(s) } }
+
+priv fn media_feature(f: str, w: f64, h: f64) -> Option<bool> {
+    let parts: Vec<str> = std.text.split(f, ":")
+    if parts.len() == 2 {
+        let name: str = std.text.trim(parts[0])
+        let value: str = std.text.trim(parts[1])
+        if name == "orientation" { return .Some(value == (if w > h { "landscape" } else { "portrait" })) }
+        for m in MEDIA_IS { if m.0 == name { return .Some(m.1 == value) } }
+        for p in [("min-", ">="), ("max-", "<="), ("-webkit-min-", ">="), ("-webkit-max-", "<=")] {
+            if name.starts_with(p.0) {
+                let base: str = name[p.0.len()..name.len()].clone()
+                return compare_as(media_measure(if base == "device-pixel-ratio" { "resolution" } else { base }, w, h)?, p.1, media_number(value)?)
+            }
+        }
+        return compare_as(media_measure(name, w, h)?, "=", media_number(value)?)
+    }
+    if parts.len() != 1 { return .None }
+    // `width >= 400px`, `400px <= width < 700px`, or the name alone.
+    let spaced: str = f.clone()
+    for op in ["<", ">", "="] { spaced = std.text.replace(spaced, op, " ${op} ") }
+    spaced = std.text.replace(std.text.replace(spaced, "<  =", "<="), ">  =", ">=")
+    let ws: Vec<str> = std.text.split_whitespace(spaced)
+    if ws.len() == 1 {
+        for m in MEDIA_IS { if m.0 == ws[0] { return .Some(!(m.1 == "none" || m.1 == "no-preference" || m.1 == "0")) } }
+        return .Some(media_measure(ws[0], w, h)? != 0.0)
+    }
+    if ws.len() != 3 && ws.len() != 5 { return .None }
+    let first: bool = compare_as(media_side(ws[0], w, h)?, ws[1], media_side(ws[2], w, h)?)?
+    if ws.len() == 3 { return .Some(first) }
+    .Some(first && compare_as(media_side(ws[2], w, h)?, ws[3], media_side(ws[4], w, h)?)?)
+}
+
+priv fn t_media(q: str) -> Option<bool> { media_applies(q, 400.0, 200.0) }
+
+test "media queries are those of an ordinary light screen as large as the drawing" {
+    for q in ["screen", "all", "", "only screen", "(prefers-reduced-motion: no-preference)", "(prefers-color-scheme: light)", "screen and (min-width: 400px)",
+        "(width >= 400px)", "(300px < width <= 400px)", "not print", "not (prefers-reduced-motion: reduce)", "print, screen", "(orientation: landscape)",
+        "(max-width: 25em)", "(hover)", "(min-aspect-ratio: 2/1)", "(max-width:10px) or (min-width:10px)"] { assert(t_media(q) == .Some(true)) }
+    for q in ["print", "(prefers-reduced-motion: reduce)", "(prefers-reduced-motion)", "(prefers-color-scheme: dark)", "screen and (max-width: 399px)", "not all",
+        "(width < 400px)", "speech", "(monochrome)", "(max-height: 100px) and (min-width: 10px)"] { assert(t_media(q) == .Some(false)) }
+    for q in ["(shape: round)", "screen and (shape: round)", "(min-width: 3vw)", "(width >= 1px) and"] { assert(t_media(q) is .None) }
+    assert(t_media("(shape: round), screen") == .Some(true) && t_media("print and (shape: round)") == .Some(false))
+}

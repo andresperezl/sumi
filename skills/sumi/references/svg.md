@@ -519,6 +519,45 @@ sumi --session ref-print doc.export --path card-back.svg --page 2 --overwrite
 sumi --session ref-print session.close
 ```
 
+## See an animation
+
+`render.preview` (and `post.preview`) shows the CSS animation of an Inkscape document. The document does not change.
+
+| Parameter | Shows |
+|---|---|
+| `time: 0.4` | the drawing 0.4 s in |
+| `frames: 8` | a strip of 8 moments with their times: up to and with the last state when it ends, else one cycle |
+| `times: [0, 0.3, 1.2]` | a strip of these moments |
+
+Give one of the three; `region`, `page`, `background` and `max_size` (the whole strip, up to 4096) work with it. The answer has `times` and
+`animation: {ends, duration}`. An ordinary preview shows the drawing without its animation and says so in `animation.note`.
+
+- Shown: `@keyframes` with `opacity`, colours, `stroke-width`, `stroke-dasharray`, `stroke-dashoffset`, `transform`, `translate`, `rotate`,
+  `scale` and the position and size of basic shapes; every easing but `linear()`; delay, repeat, direction, fill mode, `transform-origin`, `transform-box`.
+- What is not shown is named in `warnings` as `animation_not_shown {ids, property, message}`, with what to write instead: SMIL
+  (`<animate>`), transitions and `:hover`, `filter`, `d`, `em` lengths, `transform-box: fill-box` on text or `<use>`.
+- `@media` counts as in an ordinary browser window: screen, light, no reduced motion, the document's size.
+- Turn a shape around its own middle with `transform-box: fill-box; transform-origin: center`, and draw a line with `pathLength="1"`:
+
+```sh
+cat > draw.svg <<'EOF'
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 60" width="480" height="240">
+  <style>
+    .line { stroke-dasharray: 1; stroke-dashoffset: 1; animation: draw .8s ease-out forwards }
+    .dot { transform-box: fill-box; transform-origin: center; animation: pop .4s .7s cubic-bezier(.3, 1.6, .6, 1) both }
+    @keyframes draw { to { stroke-dashoffset: 0 } }
+    @keyframes pop { from { transform: scale(0); opacity: 0 } }
+  </style>
+  <path class="line" pathLength="1" d="M10 45L35 15L60 45L85 15" fill="none" stroke="#1d3557" stroke-width="6" stroke-linejoin="round"/>
+  <circle class="dot" cx="102" cy="15" r="7" fill="#e63946"/>
+</svg>
+EOF
+sumi --session ref-move session.open --path draw.svg
+sumi --session ref-move render.preview --frames 6
+sumi --session ref-move render.preview --time 0.9 --max_size 480
+sumi --session ref-move session.close
+```
+
 ## Where browsers differ
 
 - Inkscape does not clip a `<symbol>` to its viewport; browsers do. Keep the drawing inside the symbol's `viewBox`, or clip

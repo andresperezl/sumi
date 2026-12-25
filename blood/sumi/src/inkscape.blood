@@ -39,6 +39,9 @@ pub struct Inkscape {
     /// Text check findings and the generation they are for.
     pub findings: TextFindings = TextFindings {}
     pub findings_gen: Option<u64> = .None
+    /// What `motion_note` said and the generation it is for.
+    pub motion_seen: Option<std.json.Value> = .None
+    pub motion_gen: Option<u64> = .None
     /// The round warnings reported last, encoded.
     pub reported: str = "[]"
     /// Directories references may reach besides the document's (`SUMI_SVG_ALLOWED_DIRS`).

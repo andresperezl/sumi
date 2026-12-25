@@ -1,0 +1,64 @@
+namespace sumi
+
+priv fn t_svg(css: str, body: str) -> str { "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><style>${css}</style>${body}</svg>" }
+
+priv fn t_motion(css: str, body: str) -> Motion needs { Tick } {
+    match read_motion(t_svg(css, body)) { .Ok(m) => m, .Err(_) => Motion { text: "", d: svgdom.dom_new(), meta: svgdom.dom_meta(svgdom.dom_new()), root: svgdom.NONE } }
+}
+
+priv fn t_still(css: str, body: str, t: f64) -> str needs { Tick } {
+    let m: Motion = t_motion(css, body)
+    match m.still(.Some(t)) { .Ok(.Some(s)) => s, .Ok(.None) => "nothing", .Err(e) => e.message.clone() }
+}
+
+test "a drawing that ends is shown up to its last state, an endless one through one cycle" { provide { Tick.Quiet } {
+    let kf: str = "@keyframes a{to{opacity:0}}"
+    let ends: Span = t_motion("${kf}#x{animation:a 1s .5s}#y{animation:a 2s 2 .1s}", "<g id=\"x\"/><g id=\"y\"/>").span()
+    assert(ends.ends && ends.duration == 4.1 && ends.times(3) == [0.0, 2.05, 4.1] && ends.times(1) == [4.1])
+    let loops: Span = t_motion("${kf}#x{animation:a .4s infinite}#y{animation:a .3s infinite alternate}", "<g id=\"x\"/><g id=\"y\"/>").span()
+    assert(!loops.ends && loops.duration == 1.2 && loops.times(4) == [0.0, 0.3, 0.6, 0.9])
+    // What an endless drawing does once at its start is seen too.
+    let led: Span = t_motion("${kf}#x{animation:a 1s infinite .5s}#y{animation:a 1s}", "<g id=\"x\"/><g id=\"y\"/>").span()
+    assert(led.from == 1.0 && led.duration == 1.0 && led.times(4) == [0.0, 0.5, 1.0, 1.5])
+    let odd: Span = t_motion("${kf}#x{animation:a 7.001s infinite}#y{animation:a 11.003s infinite}", "<g id=\"x\"/><g id=\"y\"/>").span()
+    assert(odd.uneven && odd.duration == 11.003)
+    assert(!t_motion(kf, "<g id=\"x\"/>").span().moves)
+    assert(t_motion("", "<g/>").span().times(3) == [0.0])
+} }
+
+test "a still has the values written in and no at-rules left" { provide { Tick.Quiet } {
+    let s: str = t_still("@keyframes a{from{opacity:0;fill:#000}to{opacity:1;fill:#fff}}#x{animation:a 1s linear}@media print{#x{fill:red}}@media screen{#x{stroke:blue}}", "<rect id=\"x\" style=\"stroke-width:2\" width=\"9\" height=\"9\"/>", 0.5)
+    assert(s.contains("stroke-width:2;opacity:0.5!important;fill:#808080!important"))
+    assert(!s.contains("@") && !s.contains("red") && s.contains("stroke:blue"))
+} }
+
+test "a dash is cut and the shape keeps its fill, group effects and gradient box" { provide { Tick.Quiet } {
+    let css: str = "@keyframes d{to{stroke-dashoffset:0}}#p{fill:gold;stroke:url(#g);opacity:.5;stroke-dasharray:1;stroke-dashoffset:1;animation:d 1s linear forwards}"
+    let s: str = t_still(css, "<path id=\"p\" class=\"k\" pathLength=\"1\" d=\"M0 0H100V100\"/>", 0.75)
+    assert(s.contains("<g id=\"p\" class=\"k\" style=\"opacity:0.5!important") || s.contains("<g id=\"p\" class=\"k\" style=\"opacity:.5!important"))
+    assert(s.contains("d=\"M0 0L100 0L100 100\"") && s.contains("d=\"M0 0L100 0L100 50M0 0M100 100\""))
+    assert(s.contains("fill:gold!important") && s.contains("stroke:none!important") && !s.contains("pathLength"))
+} }
+
+test "what a still cannot show is named, with what to do instead" { provide { Tick.Quiet } {
+    let m: Motion = t_motion("@keyframes a{to{filter:blur(3px)}}@keyframes b{to{transform:translateX(2em)}}.a{animation:a 1s}#b{animation:b 1s}#c{transition:fill 1s}#c:hover{animation:a 1s}@media (shape:round){#c{fill:red}}",
+        "<g id=\"a1\" class=\"a\"/><g id=\"a2\" class=\"a\"/><g class=\"a\"/><g id=\"b\"/><g id=\"c\"><animate attributeName=\"x\"/></g>")
+    let _s: Result<Option<str>, SumiError> = m.still(.Some(0.5))
+    let told: Vec<str> = []
+    for u in m.unshown { told.push("${std.text.join(u.ids, "+")}/${u.property}"); assert(u.message.len() > 40) }
+    for want in ["#c:hover", "@media", "x", "transition", "filter", "transform"] {
+        let seen: bool = false
+        for t in told { if t.ends_with("/${want}") { seen = true } }
+        assert(seen)
+    }
+    assert(told.contains("a1+a2/filter") && told.contains("/filter") && told.contains("b/transform") && told.contains("c/x"))
+} }
+
+test "a document without an animation is left alone" { provide { Tick.Quiet } {
+    assert(!may_move("<svg><rect/></svg>"))
+    let plain: Result<Option<str>, SumiError> = whole_dashes(t_svg("", "<path d=\"M0 0H9V9\" stroke=\"red\" stroke-dasharray=\"2 1\"/>"))
+    assert(plain is .Ok(.None))
+    // A dash over a corner is what Inkscape loses pieces of.
+    let long: Result<Option<str>, SumiError> = whole_dashes(t_svg("", "<path d=\"M0 0L9 9L20 0\" stroke=\"red\" stroke-dasharray=\"50\"/>"))
+    assert(long is .Ok(.Some(_)))
+} }

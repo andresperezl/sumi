@@ -1,0 +1,334 @@
+namespace sumi
+
+// The outline of a shape: its box, and its dashes as paths of their own. Inkscape draws dashes itself,
+// but on a large picture it leaves out pieces of a dash that runs over a corner, and it does not know `pathLength`.
+
+/// A straight line (`line`) or a cubic curve from `p[0..2]` to `p[6..8]`.
+pub struct Curve {
+    pub p: [f64; 8]
+    pub line: bool
+}
+
+pub struct Outline {
+    pub pieces: Vec<Curve> = []
+    pub start: [f64; 2]
+    pub closed: bool = false
+}
+
+priv fn line_piece(x0: f64, y0: f64, x1: f64, y1: f64) -> Curve { Curve { p: [x0, y0, x0, y0, x1, y1, x1, y1], line: true } }
+
+priv fn seen_through(m: svg.Transform, x: f64, y: f64) -> (f64, f64) { (m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f) }
+
+/// An SVG arc as curves of at most a quarter turn.
+priv fn arc_pieces(x0: f64, y0: f64, a: Vec<f64>, x1: f64, y1: f64) -> Vec<Curve> {
+    let (rx, ry): (f64, f64) = (a[0].abs(), a[1].abs())
+    if x0 == x1 && y0 == y1 { return [] }
+    if rx == 0.0 || ry == 0.0 { return [line_piece(x0, y0, x1, y1)] }
+    let (s, c): (f64, f64) = (rad(a[2]).sin(), rad(a[2]).cos())
+    let (hx, hy): (f64, f64) = ((x0 - x1) / 2.0, (y0 - y1) / 2.0)
+    let (u, v): (f64, f64) = (c * hx + s * hy, c * hy - s * hx)
+    let grow: f64 = (u * u) / (rx * rx) + (v * v) / (ry * ry)
+    if grow > 1.0 { rx *= grow.sqrt(); ry *= grow.sqrt() }
+    let q: f64 = rx * rx * v * v + ry * ry * u * u
+    let k: f64 = (std.num.max(rx * rx * ry * ry - q, 0.0) / q).sqrt() * (if a[3] == a[4] { -1.0 } else { 1.0 })
+    let (cu, cv): (f64, f64) = (k * rx * v / ry, -k * ry * u / rx)
+    let (cx, cy): (f64, f64) = (c * cu - s * cv + (x0 + x1) / 2.0, s * cu + c * cv + (y0 + y1) / 2.0)
+    let from: f64 = ((v - cv) / ry).atan2((u - cu) / rx)
+    let turn: f64 = ((-v - cv) / ry).atan2((-u - cu) / rx) - from
+    if a[4] == 0.0 && turn > 0.0 { turn -= 2.0 * PI }
+    if a[4] != 0.0 && turn < 0.0 { turn += 2.0 * PI }
+    let n: u64 = std.num.max((turn.abs() / (PI / 2.0) - 1e-9).ceil(), 1.0).to_u64()
+    let step: f64 = turn / n.to_f64()
+    let h: f64 = 4.0 / 3.0 * (step / 4.0).tan()
+    let out: Vec<Curve> = []
+    let on: svg.Transform = svg.Transform { a: c * rx, b: s * rx, c: -s * ry, d: c * ry, e: cx, f: cy }
+    for i in 0..n {
+        let (t0, t1): (f64, f64) = (from + step * i.to_f64(), from + step * (i + 1).to_f64())
+        let p0: (f64, f64) = if i == 0 { (x0, y0) } else { seen_through(on, t0.cos(), t0.sin()) }
+        let p1: (f64, f64) = seen_through(on, t0.cos() - h * t0.sin(), t0.sin() + h * t0.cos())
+        let p2: (f64, f64) = seen_through(on, t1.cos() + h * t1.sin(), t1.sin() - h * t1.cos())
+        let p3: (f64, f64) = if i + 1 == n { (x1, y1) } else { seen_through(on, t1.cos(), t1.sin()) }
+        out.push(Curve { p: [p0.0, p0.1, p1.0, p1.1, p2.0, p2.1, p3.0, p3.1], line: false })
+    }
+    out
+}
+
+pub fn path_outlines(d: str) -> Option<Vec<Outline>> {
+    let out: Vec<Outline> = []
+    let (x, y): (f64, f64) = (0.0, 0.0)
+    // The last control point, for S and T.
+    let (qx, qy, last): (f64, f64, u8) = (0.0, 0.0, 0)
+    for g in parse_path(d)? {
+        let c: u8 = lower(g.cmd)
+        let a: Vec<f64> = g.args.clone()
+        let (ox, oy): (f64, f64) = if c == g.cmd { (x, y) } else { (0.0, 0.0) }
+        if c == 'm' {
+            x = a[0] + ox; y = a[1] + oy
+            out.push(Outline { start: [x, y] })
+            last = c
+            continue
+        }
+        let n: u64 = out.len() - 1
+        if c == 'z' {
+            let s: [f64; 2] = out[n].start
+            if x != s[0] || y != s[1] { out[n].pieces.push(line_piece(x, y, s[0], s[1])) }
+            out[n].closed = true
+            x = s[0]; y = s[1]
+            last = c
+            continue
+        }
+        // Drawing on after Z starts a new outline at the same point.
+        if out[n].closed { out.push(Outline { start: [x, y] }); n += 1 }
+        let k: u64 = a.len()
+        let (nx, ny): (f64, f64) = if c == 'h' { (a[0] + ox, y) } else if c == 'v' { (x, a[0] + oy) } else { (a[k - 2] + ox, a[k - 1] + oy) }
+        if c == 'l' || c == 'h' || c == 'v' { out[n].pieces.push(line_piece(x, y, nx, ny)) }
+        else if c == 'a' { for p in arc_pieces(x, y, a, nx, ny) { out[n].pieces.push(p.clone()) } }
+        else if c == 'c' || c == 's' {
+            let smooth: bool = c == 's'
+            let (ax, ay): (f64, f64) = if !smooth { (a[0] + ox, a[1] + oy) } else if last == 'c' || last == 's' { (2.0 * x - qx, 2.0 * y - qy) } else { (x, y) }
+            qx = a[k - 4] + ox; qy = a[k - 3] + oy
+            out[n].pieces.push(Curve { p: [x, y, ax, ay, qx, qy, nx, ny], line: false })
+        } else {
+            let (bx, by): (f64, f64) = if c == 'q' { (a[0] + ox, a[1] + oy) } else if last == 'q' || last == 't' { (2.0 * x - qx, 2.0 * y - qy) } else { (x, y) }
+            qx = bx; qy = by
+            out[n].pieces.push(Curve { p: [x, y, x + (bx - x) * 2.0 / 3.0, y + (by - y) * 2.0 / 3.0, nx + (bx - nx) * 2.0 / 3.0, ny + (by - ny) * 2.0 / 3.0, nx, ny], line: false })
+        }
+        x = nx; y = ny
+        last = c
+    }
+    .Some(out)
+}
+
+priv fn fnum(v: f64) -> str { svgdom.fmt_num(v) }
+
+/// `rect`, `circle` and so on as path data with the starting point and direction SVG gives them.
+/// `at` answers a length attribute.
+pub fn shape_path(tag: str, points: str, at: (str) -> f64, rx: Option<f64>, ry: Option<f64>) -> Option<str> {
+    match tag {
+        "line" => .Some("M${fnum(at("x1"))} ${fnum(at("y1"))}L${fnum(at("x2"))} ${fnum(at("y2"))}"),
+        "polyline" | "polygon" => {
+            let v: Vec<f64> = clean_numbers(points)?
+            if v.len() < 4 { return .None }
+            let out = std.text.Builder.new()
+            for i in 0..v.len() / 2 { out.push_str("${if i == 0 { "M" } else { "L" }}${fnum(v[2 * i])} ${fnum(v[2 * i + 1])}") }
+            if tag == "polygon" { out.push_str("Z") }
+            .Some(out.finish())
+        },
+        "circle" | "ellipse" => {
+            let (cx, cy): (f64, f64) = (at("cx"), at("cy"))
+            let (a, b): (f64, f64) = if tag == "circle" { (at("r"), at("r")) } else { (rx ?? (ry ?? 0.0), ry ?? (rx ?? 0.0)) }
+            if !(a > 0.0 && b > 0.0) { return .None }
+            let r: str = "A${fnum(a)} ${fnum(b)} 0 0 1 "
+            .Some("M${fnum(cx + a)} ${fnum(cy)}${r}${fnum(cx)} ${fnum(cy + b)}${r}${fnum(cx - a)} ${fnum(cy)}${r}${fnum(cx)} ${fnum(cy - b)}${r}${fnum(cx + a)} ${fnum(cy)}Z")
+        },
+        "rect" => {
+            let (x, y, w, h): (f64, f64, f64, f64) = (at("x"), at("y"), at("width"), at("height"))
+            if !(w > 0.0 && h > 0.0) { return .None }
+            let a: f64 = std.num.min(rx ?? (ry ?? 0.0), w / 2.0)
+            let b: f64 = std.num.min(ry ?? (rx ?? 0.0), h / 2.0)
+            if !(a > 0.0 && b > 0.0) { return .Some("M${fnum(x)} ${fnum(y)}H${fnum(x + w)}V${fnum(y + h)}H${fnum(x)}Z") }
+            let r: str = "A${fnum(a)} ${fnum(b)} 0 0 1 "
+            .Some("M${fnum(x + a)} ${fnum(y)}H${fnum(x + w - a)}${r}${fnum(x + w)} ${fnum(y + b)}V${fnum(y + h - b)}${r}${fnum(x + w - a)} ${fnum(y + h)}H${fnum(x + a)}${r}${fnum(x)} ${fnum(y + h - b)}V${fnum(y + b)}${r}${fnum(x + a)} ${fnum(y)}Z")
+        },
+        _ => .None,
+    }
+}
+
+priv fn cubic(a: f64, b: f64, c: f64, d: f64, t: f64) -> f64 { let u: f64 = 1.0 - t; u * u * u * a + 3.0 * u * u * t * b + 3.0 * u * t * t * c + t * t * t * d }
+
+/// x0, y0, x1, y1 of everything in `l` seen through `m`.
+pub fn outline_box(l: Vec<Outline>, m: svg.Transform) -> Option<[f64; 4]> {
+    let b: Option<[f64; 4]> = .None
+    for o in l {
+        for q in o.pieces {
+            let p: [f64; 8] = q.p
+            for i in 0..4 { let (x, y): (f64, f64) = (q.p[2 * i], q.p[2 * i + 1]); p[2 * i] = m.a * x + m.c * y + m.e; p[2 * i + 1] = m.b * x + m.d * y + m.f }
+            let ts: Vec<f64> = [0.0, 1.0]
+            if !q.line {
+                for k in 0..2 {
+                    let (a, c, d, e): (f64, f64, f64, f64) = (p[k], p[k + 2], p[k + 4], p[k + 6])
+                    let (qa, qb, qc): (f64, f64, f64) = (e - 3.0 * d + 3.0 * c - a, 2.0 * (d - 2.0 * c + a), c - a)
+                    if qa.abs() < 1e-12 { if qb != 0.0 { ts.push(-qc / qb) } }
+                    else { let w: f64 = qb * qb - 4.0 * qa * qc; if w >= 0.0 { ts.push((-qb + w.sqrt()) / (2.0 * qa)); ts.push((-qb - w.sqrt()) / (2.0 * qa)) } }
+                }
+            }
+            for t in ts {
+                if !(t >= 0.0 && t <= 1.0) { continue }
+                b = join_box(b, .Some([cubic(p[0], p[2], p[4], p[6], t), cubic(p[1], p[3], p[5], p[7], t), cubic(p[0], p[2], p[4], p[6], t), cubic(p[1], p[3], p[5], p[7], t)]))
+            }
+        }
+    }
+    b
+}
+
+pub fn join_box(a: Option<[f64; 4]>, b: Option<[f64; 4]>) -> Option<[f64; 4]> {
+    match (a, b) {
+        (.Some(x), .Some(y)) => .Some([std.num.min(x[0], y[0]), std.num.min(x[1], y[1]), std.num.max(x[2], y[2]), std.num.max(x[3], y[3])]),
+        (.Some(x), .None) => .Some(x),
+        (.None, y) => y,
+    }
+}
+
+// ---- dashes
+
+priv const SAMPLES: u64 = 64
+
+/// How long the piece is up to each of `SAMPLES` steps.
+priv fn run_lengths(q: Curve) -> Vec<f64> {
+    let p: [f64; 8] = q.p
+    if q.line { return [0.0, ((p[6] - p[0]) * (p[6] - p[0]) + (p[7] - p[1]) * (p[7] - p[1])).sqrt()] }
+    let out: Vec<f64> = [0.0]
+    let (x, y, l): (f64, f64, f64) = (p[0], p[1], 0.0)
+    for i in 1..SAMPLES + 1 {
+        let t: f64 = i.to_f64() / SAMPLES.to_f64()
+        let (nx, ny): (f64, f64) = (cubic(p[0], p[2], p[4], p[6], t), cubic(p[1], p[3], p[5], p[7], t))
+        l += ((nx - x) * (nx - x) + (ny - y) * (ny - y)).sqrt()
+        out.push(l)
+        x = nx; y = ny
+    }
+    out
+}
+
+/// Where along the piece `s` of its length is reached.
+priv fn param_at(l: Vec<f64>, s: f64) -> f64 {
+    let n: u64 = l.len() - 1
+    if s <= 0.0 { return 0.0 }
+    if s >= l[n] { return 1.0 }
+    let (lo, hi): (u64, u64) = (0, n)
+    while hi - lo > 1 { let mid: u64 = (lo + hi) / 2; if l[mid] <= s { lo = mid } else { hi = mid } }
+    (lo.to_f64() + (s - l[lo]) / (l[hi] - l[lo])) / n.to_f64()
+}
+
+priv fn slope(a: f64, b: f64, c: f64, d: f64, t: f64) -> f64 { let u: f64 = 1.0 - t; 3.0 * (u * u * (b - a) + 2.0 * u * t * (c - b) + t * t * (d - c)) }
+
+priv fn piece_part(q: Curve, t0: f64, t1: f64) -> Curve {
+    let p: [f64; 8] = q.p
+    if t0 <= 0.0 && t1 >= 1.0 { return q.clone() }
+    if q.line { return line_piece(lerp(p[0], p[6], t0), lerp(p[1], p[7], t0), lerp(p[0], p[6], t1), lerp(p[1], p[7], t1)) }
+    let out: [f64; 8] = p
+    for k in 0..2 {
+        let (a, b, c, d): (f64, f64, f64, f64) = (p[k], p[k + 2], p[k + 4], p[k + 6])
+        let (s, e): (f64, f64) = (cubic(a, b, c, d, t0), cubic(a, b, c, d, t1))
+        out[k] = s
+        out[k + 2] = s + slope(a, b, c, d, t0) * (t1 - t0) / 3.0
+        out[k + 4] = e - slope(a, b, c, d, t1) * (t1 - t0) / 3.0
+        out[k + 6] = e
+    }
+    Curve { p: out, line: false }
+}
+
+/// More dashes than this stay Inkscape's.
+priv const MAX_DASHES: f64 = 4000.0
+
+priv struct Run { from: f64, to: f64 }
+
+priv fn dash_runs(len: f64, pattern: Vec<f64>, offset: f64) -> Vec<Run> {
+    let whole: f64 = 0.0
+    for x in pattern { whole += x }
+    let at: f64 = offset - (offset / whole).floor() * whole
+    let i: u64 = 0
+    while at >= pattern[i] && at > 0.0 { at -= pattern[i]; i = (i + 1) % pattern.len(); if at <= 0.0 { break } }
+    let out: Vec<Run> = []
+    let s: f64 = -at
+    let tiny: f64 = len * 1e-7
+    while s < len - tiny {
+        let e: f64 = s + pattern[i]
+        if i % 2 == 0 && (e > tiny || pattern[i] == 0.0 && e >= 0.0) { out.push(Run { from: std.num.max(s, 0.0), to: std.num.min(e, len) }) }
+        s = e
+        i = (i + 1) % pattern.len()
+    }
+    out
+}
+
+priv fn pn(v: f64) -> str { let r: f64 = (v * 1e5).round() / 1e5; svgdom.fmt_num(if r == 0.0 { 0.0 } else { r }) }
+
+/// The dashes of `l` as path data; .None when they are not cut (no pattern, or too many dashes).
+/// With `keep_box` the path has the box of the whole outline, which a gradient on the stroke is measured by.
+pub fn cut_dashes(l: Vec<Outline>, pattern0: Vec<f64>, offset0: f64, path_length: Option<f64>, keep_box: bool) -> Option<str> {
+    let sum: f64 = 0.0
+    for x in pattern0 { if x < 0.0 { return .None }; sum += x }
+    if pattern0.len() == 0 || sum <= 0.0 { return .None }
+    let measured: Vec<Vec<Vec<f64>>> = []
+    let total: f64 = 0.0
+    for o in l {
+        let m: Vec<Vec<f64>> = []
+        for q in o.pieces { let x: Vec<f64> = run_lengths(q); total += x[x.len() - 1]; m.push(x) }
+        measured.push(m)
+    }
+    let scale: f64 = match path_length { .Some(n) if n > 0.0 => total / n, _ => 1.0 }
+    let pattern: Vec<f64> = []
+    let again: u64 = if pattern0.len() % 2 == 1 { 2 } else { 1 }
+    for _k in 0..again { for x in pattern0 { pattern.push(x * scale) } }
+    if total / (sum * scale) * pattern0.len().to_f64() > MAX_DASHES { return .None }
+    let out = std.text.Builder.new()
+    for n in 0..l.len() {
+        let len: f64 = 0.0
+        for x in measured[n] { len += x[x.len() - 1] }
+        if len <= 0.0 { continue }
+        let runs: Vec<Run> = dash_runs(len, pattern, offset0 * scale)
+        if runs.len() == 0 { continue }
+        let near: f64 = len * 1e-7
+        if l[n].closed && runs.len() == 1 && runs[0].from <= near && runs[0].to >= len - near {
+            push_run(mut out, l[n], measured[n], 0.0, len, true)
+            out.push_str("Z")
+            continue
+        }
+        // On a closed outline the dash that runs into the start goes on in the first one.
+        let wraps: bool = l[n].closed && runs.len() > 1 && runs[0].from <= near && runs[runs.len() - 1].to >= len - near
+        for i in 0..runs.len() {
+            if wraps && i == 0 { continue }
+            push_run(mut out, l[n], measured[n], runs[i].from, runs[i].to, true)
+            if wraps && i + 1 == runs.len() { push_run(mut out, l[n], measured[n], 0.0, runs[0].to, false) }
+        }
+    }
+    if keep_box { if outline_box(l, svg.tf_identity()) is .Some(b) { out.push_str("M${pn(b[0])} ${pn(b[1])}M${pn(b[2])} ${pn(b[3])}") } }
+    .Some(out.finish())
+}
+
+priv fn push_run(mut out: std.text.Builder, o: Outline, m: Vec<Vec<f64>>, from: f64, to: f64, start: bool) {
+    let at: f64 = 0.0
+    let begun: bool = !start
+    for i in 0..o.pieces.len() {
+        let len: f64 = m[i][m[i].len() - 1]
+        let (a, b): (f64, f64) = (from - at, to - at)
+        at += len
+        if len <= 0.0 || a >= len && i + 1 < o.pieces.len() || b < 0.0 || (b <= 0.0 && to > from) { continue }
+        let q: Curve = piece_part(o.pieces[i], param_at(m[i], a), param_at(m[i], b))
+        let p: [f64; 8] = q.p
+        if !begun { out.push_str("M${pn(p[0])} ${pn(p[1])}"); begun = true }
+        if q.line { out.push_str("L${pn(p[6])} ${pn(p[7])}") } else { out.push_str("C${pn(p[2])} ${pn(p[3])} ${pn(p[4])} ${pn(p[5])} ${pn(p[6])} ${pn(p[7])}") }
+        if to <= from { return }
+    }
+}
+
+priv fn t_len(d: str) -> f64 { let t: f64 = 0.0; for o in path_outlines(d) ?? [] { for q in o.pieces { let l: Vec<f64> = run_lengths(q); t += l[l.len() - 1] } }; t }
+priv fn t_near(a: f64, b: f64, by: f64) -> bool { (a - b).abs() <= by }
+priv fn t_cut(d: str, p: Vec<f64>, off: f64, n: Option<f64>) -> str { cut_dashes(path_outlines(d) ?? [], p, off, n, false) ?? "-" }
+
+test "outlines have the boxes and lengths they are drawn with" {
+    assert(t_near(t_len("M0 0H30V40Z"), 120.0, 1e-9))
+    assert(t_near(t_len("M10 0A10 10 0 1 1 -10 0A10 10 0 1 1 10 0"), 62.8318, 0.02))
+    let b: [f64; 4] = outline_box(path_outlines("M0 0C0 40 100 40 100 0") ?? [], svg.tf_identity()) ?? [9.0, 9.0, 9.0, 9.0]
+    assert(t_near(b[0], 0.0, 1e-9) && t_near(b[1], 0.0, 1e-9) && t_near(b[2], 100.0, 1e-9) && t_near(b[3], 30.0, 1e-9))
+    let c: str = shape_path("circle", "", { k => if k == "r" { 10.0 } else { 50.0 } }, .None, .None) ?? ""
+    let cb: [f64; 4] = outline_box(path_outlines(c) ?? [], svg.tf_scale(2.0, 1.0)) ?? [0.0, 0.0, 0.0, 0.0]
+    assert(t_near(cb[0], 80.0, 0.02) && t_near(cb[1], 40.0, 0.02) && t_near(cb[2], 120.0, 0.02) && t_near(cb[3], 60.0, 0.02))
+    assert((path_outlines("M0 0L10 0Zl5 5") ?? []).len() == 2)
+    assert(path_outlines("M0 0 X") is .None)
+}
+
+test "dashes are cut to what the pattern shows" {
+    assert(t_cut("M0 0H100V50", [150.0], 0.0, .None) == "M0 0L100 0L100 50")
+    assert(t_cut("M0 0H100V50", [150.0], 150.0, .None) == "")
+    assert(t_cut("M0 0H100V50", [150.0], 30.0, .None) == "M0 0L100 0L100 20")
+    assert(t_cut("M0 0H100V50", [150.0], -30.0, .None) == "M30 0L100 0L100 50")
+    assert(t_cut("M0 0H100", [20.0, 30.0], 0.0, .None) == "M0 0L20 0M50 0L70 0")
+    assert(t_cut("M0 0H100", [40.0], 10.0, .None) == "M0 0L30 0M70 0L100 0")
+    assert(t_cut("M0 0H100V100", [1.0], 0.25, .Some(1.0)) == "M0 0L100 0L100 50")
+    // A closed outline: whole, and the first dash joined to the last.
+    assert(t_cut("M0 0H10V10H0Z", [40.0], 0.0, .None) == "M0 0L10 0L10 10L0 10L0 0Z")
+    assert(t_cut("M0 0H10V10H0Z", [20.0, 10.0], 10.0, .None) == "M10 10L0 10L0 0L10 0")
+    assert(t_cut("M0 0H10", [0.0, 5.0], 0.0, .None) == "M0 0L0 0M5 0L5 0")
+    assert(t_cut("M0 0H100", [0.001], 0.0, .None) == "-" && t_cut("M0 0H100", [0.0], 0.0, .None) == "-")
+    assert((cut_dashes(path_outlines("M0 0H100V50") ?? [], [150.0], 100.0, .None, true) ?? "") == "M0 0L50 0M0 0M100 50")
+}

@@ -1030,6 +1030,13 @@ pub fn Session.script_round(mut s: Session, params: std.json.Value) -> Result<st
                 .Ok(ws) => { for w in ws { add_warning_once(mut found, w) } },
                 .Err(e) => return .Err(s.abort_round(pre, e)),
             }
+            // Only by name: a hover transition is no fault of a drawing that is not looked at moving.
+            if fail_on.contains("animation_not_shown") {
+                match s.bk.unshown_motion() {
+                    .Ok(ws) => { for w in ws { add_warning_once(mut found, w) } },
+                    .Err(e) => return .Err(s.abort_round(pre, e)),
+                }
+            }
         }
         let kept: Vec<std.json.Value> = []
         for w in found {
