@@ -155,3 +155,19 @@ test "a_placed_animation_keeps_its_names_together" { provide { std.sys.Host } {
     // The poster's !important stops one of them, and the answer says so.
     check(warned(r).contains("place_animation"), r.encode())
 } }
+
+@tag("e2e")
+test "rules_that_go_by_position_hit_the_same_elements_once_placed" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let _n = env.ok("p", "session.new", "{\"backend\":\"inkscape\",\"width\":100,\"height\":100}")?
+    // The circle sticks out, so the group is clipped; the script is left out. Neither may move the count.
+    let shapes: str = "<rect width='40' height='40'/><circle cx='90' cy='90' r='30' fill='blue'/>"
+    for c in [("svg > :nth-child(2)", "", 1u64), ("svg > :nth-child(3)", "<script>1</script>", 1), ("svg > :not(:nth-child(3))", "", 1), ("svg:first-child rect", "", 1), ("svg > rect:nth-of-type(2)", "", 0)] {
+        let file: str = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'>${c.1}<style>${c.0} { fill: red }</style>${shapes}</svg>"
+        let r = env.ok("p", "inkscape.place", "{\"svg\": ${q(file)}, \"id\": \"m\"}")?
+        let red = env.script_ok("p", "const s = svg.byId('m').querySelector('style').textContent; const sel = s.slice(0, s.indexOf('{')).trim(); return {clip: !!svg.byId('m-clip'), hit: svg.byId('m').querySelector('rect[width=\"40\"]').matches(sel) ? 1 : 0, sel};", "")?
+        check(bool_at(red, "result/clip") && u64_at(red, "result/hit") == c.2, "${c.0}: ${red.encode()} ${r.encode()}")
+        let _u = env.ok("p", "snapshot.undo", "{}")?
+    }
+} }

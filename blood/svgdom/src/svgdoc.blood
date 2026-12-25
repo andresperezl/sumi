@@ -570,6 +570,7 @@ priv fn P.compound(mut p: P) -> Compound fails { DomError } {
             else if name == "only-child" { c.first_child = true; c.last_child = true }
             else if name == "first-of-type" { c.nth.push(Nth { a: 0, b: 1, of_type: true, from_end: false }) }
             else if name == "last-of-type" { c.nth.push(Nth { a: 0, b: 1, of_type: true, from_end: true }) }
+            else if name == "only-of-type" { for from_end in [false, true] { c.nth.push(Nth { a: 0, b: 1, of_type: true, from_end }) } }
             else if name == "nth-child" || name == "nth-last-child" || name == "nth-of-type" || name == "nth-last-of-type" {
                 let (a, b): (i64, i64) = p.nth()?
                 c.nth.push(Nth { a, b, of_type: name.ends_with("type"), from_end: name.contains("last") })
@@ -763,11 +764,23 @@ pub fn Selector.specificity(s: Selector) -> (u64, u64, u64) {
     t
 }
 
+/// Counts the siblings of what it matches; `:not()` is looked into.
+priv fn Compound.counts(c: Compound) -> bool {
+    if c.first_child || c.last_child || c.nth.len() > 0 { return true }
+    for n in c.not { if n.counts() { return true } }
+    false
+}
+
+/// Depends on the siblings of what it matches, so an element more or less beside it can change it.
+pub fn Selector.by_order(s: Selector) -> bool {
+    for i in 0..s.parts.len() { if s.parts[i].counts() || (i > 0 && s.combs[i] != COMB_DESCENDANT && s.combs[i] != COMB_CHILD) { return true } }
+    false
+}
+
 /// Depends on the parent or siblings of what it matches.
 pub fn Selector.positional(s: Selector) -> bool {
-    for i in 0..s.parts.len() {
-        if (i > 0 && s.combs[i] != COMB_DESCENDANT) || s.parts[i].first_child || s.parts[i].last_child || s.parts[i].nth.len() > 0 { return true }
-    }
+    if s.by_order() { return true }
+    for i in 1..s.combs.len() { if s.combs[i] == COMB_CHILD { return true } }
     false
 }
 

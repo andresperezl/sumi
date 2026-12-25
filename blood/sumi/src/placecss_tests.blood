@@ -28,3 +28,19 @@ test "placecss: at-rules, strings and !important are read" {
     assert(ds.len() == 2)
     assert(ds[1].prop == "fill" && ds[1].value == "blue" && ds[1].important)
 }
+
+test "placecss: every selector that counts siblings is known to" {
+    for t in [":first-child", ":last-child", ":only-child", ":nth-child(2)", ":nth-last-child(2n+1)", ":nth-of-type(2)", ":nth-last-of-type(1)", ":first-of-type", ":last-of-type", ":only-of-type", ":not(:nth-child(2))", ":not(rect:first-child)"] {
+        for sel in ["svg > ${t}", "g${t} path"] { match read_selector(sel) { .Some(l) => assert(l[0].by_order() && l[0].positional()), .None => assert(sel == "read") } }
+        assert(root_order(".a${t}[x=\":first-child\"]") == ".a[id][x=\":first-child\"]")
+    }
+    for sel in ["a + b", "a ~ b"] { match read_selector(sel) { .Some(l) => assert(l[0].by_order()), .None => assert(false) } }
+    match read_selector("svg > rect:not(.a)") { .Some(l) => assert(!l[0].by_order() && l[0].positional()), .None => assert(false) }
+    // One that is not read is judged by its text.
+    for c in [("svg > :nth-child(2 of rect)", true), ("rect:hover", false)] {
+        let st: Styles = Styles {}
+        st.add(css_items("${c.0} { fill: red }"), true)
+        assert(st.unread.len() == 1 && st.by_order() == c.1)
+    }
+    match read_selector("svg rect") { .Some(l) => assert(!l[0].positional()), .None => assert(false) }
+}

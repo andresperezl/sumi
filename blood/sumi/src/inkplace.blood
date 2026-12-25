@@ -158,8 +158,7 @@ priv fn Guest.strip(mut g: Guest) {
     let scripts: u64 = 0
     let events: Vec<str> = []
     for k in g.d.nodes[0].kids { if g.d.nodes[k].kind == svgdom.PI && g.d.nodes[k].name == "xml-stylesheet" { note(mut g.changes.dropped, "the stylesheet it links (${first_chars(g.d.nodes[k].clone().data, 80)})") } }
-    let positional: bool = false
-    for r in g.styles.rules { if by_position(r.sel) { positional = true } }
+    let positional: bool = g.styles.by_order()
     for e in svgdom.subtree_elements(g.d, g.root) {
         let name: str = svgdom.local_name(g.d, e)
         if name == "script" || name == "namedview" {
@@ -182,11 +181,6 @@ priv fn Guest.strip(mut g: Guest) {
     }
     if scripts > 0 { g.changes.dropped.push(counted(scripts, "script")) }
     if events.len() > 0 { g.changes.dropped.push("what runs on events (${some_of(events)})") }
-}
-
-priv fn by_position(s: svgdom.Selector) -> bool {
-    for i in 0..s.parts.len() { if (i > 0 && s.combs[i] >= 2) || s.parts[i].first_child || s.parts[i].last_child { return true } }
-    false
 }
 
 // ---- size
@@ -440,6 +434,33 @@ priv fn Guest.rename(mut g: Guest) {
 // ---- stylesheets
 
 /// One selector of the file, limited to the placed group; the group stands for its `<svg>`.
+/// Whether a rule counts siblings, or may: one that is not read is judged by its text.
+pub fn Styles.by_order(st: Styles) -> bool {
+    for r in st.rules { if r.sel.by_order() { return true } }
+    for u in st.unread { for t in ["-child", "-of-type", "+", "~"] { if u.0.contains(t) { return true } } }
+    false
+}
+
+/// The file's `<svg>` has no siblings, the group that stands for it may: what counts them holds for it already.
+priv fn root_order(s: str) -> str {
+    let v: [u8] = s
+    let out = std.text.Builder.new()
+    let i: u64 = 0
+    while i < v.len() {
+        let end: u64 = i + 1
+        if v[i] == '\\' { end = std.num.min(i + 2, v.len()) }
+        else if v[i] == '[' { end = std.num.min(css_until(v, i + 1, [']']) + 1, v.len()) }
+        else if v[i] == ':' {
+            end = css_name_end(v, i + 1)
+            if end < v.len() && v[end] == '(' { end = std.num.min(css_until(v, end + 1, [')']) + 1, v.len()) }
+            if read_selector(s[i..end].clone()) is .Some(l) { if l[0].by_order() { out.push_str("[id]"); i = end; continue } }
+        }
+        out.push_str(s[i..end])
+        i = end
+    }
+    out.finish()
+}
+
 priv fn Guest.scoped(mut g: Guest, sel: str) -> Vec<str> {
     let v: [u8] = sel
     let end: u64 = 0
@@ -461,7 +482,7 @@ priv fn Guest.scoped(mut g: Guest, sel: str) -> Vec<str> {
     let hits: bool = is_root
     if read_selector(first) is .Some(l) { hits = svgdom.selector_matches(l[0], g.d, g.root) }
     if hits {
-        let more: str = map_selector(std.text.replace(first[tag..first.len()].clone(), ":root", if g.strong_root { "[id]" } else { "" }), g.names, mut seen)
+        let more: str = map_selector(std.text.replace(root_order(first[tag..first.len()].clone()), ":root", if g.strong_root { "[id]" } else { "" }), g.names, mut seen)
         let me: str = "#${g.root_id}"
         out.insert(0, "${if more.starts_with(me) { "" } else { me }}${more}${rest}") ?? ()
     }
@@ -575,7 +596,7 @@ priv fn Guest.root_acts(mut g: Guest) -> bool {
     g.origin = g.styles.value(g.d, g.root, "transform-origin") is .Some(_)
     for p in ["transform", "animation-name", "rotate", "scale", "translate", "clip-path"] { if (g.styles.value(g.d, g.root, p) ?? "none") != "none" { acts = true; if p != "clip-path" { g.turns = true } } }
     g.edge_turns = (g.styles.value(g.d, g.root, "clip-path") ?? "none") == "none"
-    for r in g.styles.rules { if by_position(r.sel) { acts = true } }
+    if g.styles.by_order() { acts = true }
     for e in svgdom.subtree_elements(g.d, g.root) {
         let n: str = svgdom.local_name(g.d, e)
         if !(n.starts_with("animate") || n == "set") { continue }
