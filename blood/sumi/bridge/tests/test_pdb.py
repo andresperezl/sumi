@@ -244,6 +244,19 @@ class PdbTest(unittest.TestCase):
         self.run_pdb("gimp-drawable-curves-spline", {"drawable": "Background", "channel": "value", "points": [0, 1, 1, 0]})
         self.assertLess(self.pixel(3, 3)[0], 4)
 
+    def test_run_rasterizable_procedures(self):
+        self.b.call("gimp.text.new", {"name": "t", "text": "Hello", "size": 20, "x": 2, "y": 2})
+        item = {"item": "t"}
+        raster = lambda: self.run_pdb("gimp-rasterizable-is-rasterized", item)["values"]
+        self.assertEqual(raster(), [False])
+        self.assertEqual(self.run_pdb("gimp-rasterizable-rasterize", item), {"values": []})
+        self.assertEqual(raster(), [True])
+        self.assertEqual(self.run_pdb("gimp-rasterizable-restore", item), {"values": []})
+        self.assertEqual(raster(), [False])
+        for args in ({}, {"item": "Background"}, {"item": 3}):
+            e = self.b.error("gimp.pdb.run", {"procedure": "gimp-rasterizable-rasterize", "args": args})
+            self.assertEqual(e["code"], "VALIDATION_ERROR", args)
+
     def test_run_returns_are_strict_json(self):
         self.b.call("_doc.new", {"width": 8, "height": 8, "background": "transparent"})
         r = self.run_pdb("gimp-drawable-histogram", {"drawable": "Background", "channel": "value",

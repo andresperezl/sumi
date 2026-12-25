@@ -4109,6 +4109,7 @@ import re
 from gi.repository import GObject
 
 from .ops_color import css_color as color
+from .ops_text import need_fonts
 from .util import (Gegl, Gimp, OpError, all_layers, color_hex, find_layer, find_path, op,
                    reads_only, require_image, settle_empty_groups)
 
@@ -4544,6 +4545,33 @@ def _return_value(res, i, tname):
         return None
 
 
+# libgimp leaves an argument of type GimpRasterizable out of a procedure's config: these run as methods.
+_METHODS = {
+    "gimp-rasterizable-is-rasterized": "is_rasterized",
+    "gimp-rasterizable-rasterize": "rasterize",
+    "gimp-rasterizable-restore": "restore",
+}
+
+
+def _run_method(canon, given):
+    if "item" not in given:
+        raise OpError("VALIDATION_ERROR", "missing required argument(s): item",
+                      {"missing": ["item"], "fix": f"gimp.pdb.describe {{procedure: \"{canon}\"}} lists them"})
+    layer = _item("GimpRasterizable", "item", given["item"])
+    if canon == "gimp-rasterizable-restore" and layer.is_rasterized():
+        try:
+            need_fonts([layer])
+        except OpError as e:   # gimp.text.set does nothing to rasterized text
+            e.details["fix"] = "Install the font and open the file again, or write the text anew with gimp.text.new."
+            raise
+    done = getattr(layer, _METHODS[canon])()
+    if reads_only(canon):
+        return {"values": [bool(done)], "_mutated": False}
+    if not done:
+        raise OpError("HOST_ERROR", f"{canon} failed: {_pdb().get_last_error() or 'GIMP gives no reason'}", {"procedure": canon})
+    return {"values": []}
+
+
 @op("gimp.pdb.run", mutating=True)
 def pdb_run(p):
     canon, (pr, pr_args, pr_rets), ok, why = _lookup(p["procedure"])
@@ -4564,6 +4592,8 @@ def pdb_run(p):
             raise OpError("VALIDATION_ERROR", "run-mode is always non-interactive and cannot be set")
         given[k] = value
     require_image()
+    if canon in _METHODS:
+        return _run_method(canon, given)
     cfg = pr.create_config()
     missing = []
     for name, ps in specs.items():

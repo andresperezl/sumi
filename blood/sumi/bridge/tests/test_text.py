@@ -114,6 +114,23 @@ class TextTest(unittest.TestCase):
             self.b.call(op, args)
             self.b.call("gimp.image.convert", {"mode": "gray"})
 
+    def test_rasterized_text_is_not_restored_in_another_font(self):
+        def pdb(name):
+            return {"procedure": f"gimp-rasterizable-{name}", "args": {"item": "brand"}}
+        self.b.call("gimp.text.new", {"text": "Brand", "name": "brand", "size": 40, "font": "Serif"})
+        here, lost = self.lose_font("restore")
+        self.b.call("_doc.open", {"path": lost})
+        self.b.call("gimp.pdb.run", pdb("rasterize"))
+        before = self.b.call("_debug.state")
+        e = self.b.error("gimp.pdb.run", pdb("restore"))
+        self.assertEqual(e["code"], "INVALID_STATE")
+        self.assertIn("gimp.text.new", e["details"]["fix"])
+        self.assertEqual(self.b.call("_debug.state"), before)
+        self.assertEqual(self.b.call("gimp.pdb.run", pdb("is-rasterized"))["values"], [True])
+        self.b.call("_doc.open", {"path": here})
+        self.b.call("gimp.pdb.run", pdb("rasterize"))
+        self.b.call("gimp.pdb.run", pdb("restore"))
+
     def test_a_font_in_markup_that_is_not_here(self):
         self.b.call("gimp.text.new", {"text": "Two fonts", "name": "t"})
         # So GIMP loads it.
