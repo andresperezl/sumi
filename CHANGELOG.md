@@ -24,6 +24,8 @@
 - **A document survives a GIMP that does not start again.** When `session.open` or `session.new` restarted GIMP (`reproducible`, or to make
   room beside a large document) and it died while starting, every later command answered `HOST_UNAVAILABLE` until the session was parked.
   Now the previous document and its named snapshots are loaded again, and the error says so.
+- **`font: 800 46px "Open Sans"` no longer warns `missing_font` about a font that is there.** Weights as numbers, sizes as words, `/line-height`
+  and `font: caption` are now read as CSS says. A missing font after a size such as `large` is now reported; it was not.
 
 ## 0.7.0
 
