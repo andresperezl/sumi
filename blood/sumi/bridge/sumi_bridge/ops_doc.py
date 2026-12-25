@@ -7,6 +7,7 @@ from .ops_text import keep_lost_text, shown_layers, text_warnings
 from .util import (KEPT_LIMIT, STATE, Gegl, Gimp, OpError, all_layers, canvas_cost, changed_bytes, check_image_file, color, copy_image,
                    doc_info, document_bytes, enum_value, gfile, group_bytes, keep_canvas, note_filtered, op, require_image,
                    require_layers, require_room, set_image, upright)
+from .whole import is_whole
 
 
 @op("_ping", mutating=False)
@@ -268,6 +269,11 @@ def _ext_format(path):
     if low.endswith(".xcf.gz"):
         return "xcf.gz"
     return low.rsplit(".", 1)[-1] if "." in os.path.basename(low) else ""
+
+
+def require_whole(path, fmt):
+    if not is_whole(path, fmt):
+        raise OpError("HOST_ERROR", f"GIMP wrote only part of '{path}' and reported no error")
 
 
 def _file_size(path):
@@ -692,6 +698,7 @@ def doc_export(p):
             meta = _write_metadata(img, path, opts)
         if linear:
             _tag_linear(path)
+        require_whole(path, fmt)
     except OpError:
         raise
     except Exception as e:

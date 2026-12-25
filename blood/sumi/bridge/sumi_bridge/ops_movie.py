@@ -5,6 +5,7 @@ import gi
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import GdkPixbuf  # noqa: E402
 
+from .ops_doc import require_whole  # noqa: E402
 from .util import Gegl, Gimp, OpError, gfile, op, require_room  # noqa: E402
 
 _PROCS = {"gif": "file-gif-export", "webp": "file-webp-export"}
@@ -52,6 +53,7 @@ def movie_write(p):
         status = Gimp.get_pdb().lookup_procedure(_PROCS[fmt]).run(cfg).index(0)
         if status != Gimp.PDBStatusType.SUCCESS:
             raise OpError("HOST_ERROR", f"GIMP export to '{path}' failed: {status.value_nick}")
+        require_whole(path, fmt)
     finally:
         img.delete()
     return {}

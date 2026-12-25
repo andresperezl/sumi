@@ -9,6 +9,9 @@
   that makes it text again, without those changes. If the font is missing, it points to `gimp.text.new`.
 - **`gimp.pdb.run` runs `gimp-rasterizable-rasterize`, `gimp-rasterizable-restore` and `gimp-rasterizable-is-rasterized`,** which failed
   with `HOST_ERROR`.
+- **An export cut off by a full disk no longer counts as a success.** When only the last bytes of a PNG, JPEG, WebP, TIFF or BMP did not
+  fit, GIMP reported no error, and with `overwrite` the cut-off or empty file replaced the good one. Now the export fails, says that the disk
+  is full, and the old file stays. `session.save` was not affected.
 
 ## 0.7.0
 
