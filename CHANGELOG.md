@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **An SVG placed with `fit` is sharp.** `gimp.layer.from_file` with `fit: "contain"` or `"cover"` drew the file at its own size and
+  then enlarged the pixels, so a 24 px icon on a 600 px canvas was blurred. It is now drawn at the size it ends up with, as is a PDF
+  with one page. Size and position are as before. EPS, PS and WMF files, PDFs with several pages and layers wider or higher than GIMP's
+  SVG loader draws are still scaled.
+
 ## 0.6.2
 
 Close your 0.6.1 sessions before updating: 0.6.2 does not carry them on, and the installer refuses to switch while one runs or

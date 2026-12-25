@@ -2090,6 +2090,43 @@ def layer_new_group(p):
     return _mode_note(group, layer_out(group))
 
 
+# GIMP's own limit, for a side of an image and for the loaders' width and height.
+_MAX_SIDE = 524288
+
+
+def _sized_loader(path):
+    """The GIMP procedure that draws this vector file at a given size, or None. EPS and PS have one too, but it moves the drawing."""
+    with open(path, "rb") as f:
+        head = f.read(4096)
+    if head.startswith(b"%PDF-"):
+        return "file-pdf-load"
+    if path.lower().endswith((".svg", ".svgz")) or b"<svg" in head:
+        return "file-svg-load"
+    return None
+
+
+def _draw_at(path, w, h):
+    """A vector file drawn at w x h: an image with one layer of that size, or None if GIMP cannot."""
+    name = _sized_loader(path)
+    proc = Gimp.get_pdb().lookup_procedure(name) if name and max(w, h) <= _MAX_SIDE else None
+    if proc is None:
+        return None
+    require_room(w, h, os.path.basename(path))
+    cfg = proc.create_config()
+    # From the file itself: relative links in an SVG are resolved, and refused, by where it lies.
+    for key, value in (("file", gfile(path)), ("width", w), ("height", h), ("keep-ratio", False)):
+        cfg.set_property(key, value)
+    res = proc.run(cfg)
+    if res.index(0) != Gimp.PDBStatusType.SUCCESS:
+        return None
+    drawn = res.index(1)
+    layers = drawn.get_layers()
+    if len(layers) == 1 and (layers[0].get_width(), layers[0].get_height()) == (w, h):
+        return drawn
+    drawn.delete()
+    return None
+
+
 @op("gimp.layer.from_file", mutating=True)
 def layer_from_file(p):
     img = require_image()
@@ -2114,7 +2151,7 @@ def layer_from_file(p):
             note_filtered(img, STATE.filtered[src.get_id()])
         srcs = list(src.get_layers())
         dx, dy = int(p.get("x", 0)), int(p.get("y", 0))
-        k = 1.0
+        k, drawn = 1.0, None
         if fit != "none":
             pick = min if fit == "contain" else max
             k = pick(img.get_width() / src.get_width(), img.get_height() / src.get_height())
@@ -2122,6 +2159,12 @@ def layer_from_file(p):
             dy += round((img.get_height() - src.get_height() * k) / 2)
             Gimp.context_set_interpolation(Gimp.InterpolationType.CUBIC)
         single = len(srcs) == 1 and not srcs[0].is_group()
+        if single and k != 1:
+            size = [max(1, round(n * k)) for n in (srcs[0].get_width(), srcs[0].get_height())]
+            drawn = _draw_at(path, *size)
+            if drawn is not None:
+                src.delete()
+                src, srcs = drawn, list(drawn.get_layers())
         names, groups = [], []
 
         def copy(items, into, pos):
@@ -2142,7 +2185,7 @@ def layer_from_file(p):
                 ox, oy = 0, 0
                 if not single:
                     _, ox, oy = sl.get_offsets()
-                if fit != "none":
+                if fit != "none" and drawn is None:
                     nl.scale(max(1, round(nl.get_width() * k)), max(1, round(nl.get_height() * k)), False)
                 nl.set_offsets(round(ox * k) + dx, round(oy * k) + dy)
                 names.append(nl.get_name())

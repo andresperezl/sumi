@@ -206,6 +206,72 @@ class FoundInUseTest(unittest.TestCase):
             l = next(l for l in self.b.call("_debug.layers")["layers"] if l["name"] == name)
             self.assertEqual((l["x"], l["y"], l["width"], l["height"]), want, fit)
 
+    def fitted(self, path, fit, w, h):
+        """The one layer `path` becomes on a w x h canvas, and its error code if there is none."""
+        self.new(w, h, "#ffffff")
+        r = self.b.raw("gimp.layer.from_file", {"path": path, "fit": fit})
+        if not r["ok"]:
+            return r["error"]["code"]
+        l = next(l for l in self.b.call("_debug.layers")["layers"] if l["name"] == r["result"]["layers"][0])
+        return l["name"], (l["x"], l["y"], l["width"], l["height"])
+
+    def svg(self, name, attrs, body='<rect width="50%" height="100%" fill="#c00000"/>'):
+        path = self.tmp(name)
+        with open(path, "w") as f:
+            f.write(f'<svg xmlns="http://www.w3.org/2000/svg" {attrs}>{body}</svg>')
+        return path
+
+    def test_from_file_draws_an_svg_at_its_fitted_size(self):
+        # Red on the left, nothing on the right: enlarged pixels would mix the two around the middle.
+        for attrs, fit, want in (
+                ('width="20" height="10"', "contain", (0, 50, 200, 100)),
+                ('width="20" height="10"', "cover", (-100, 0, 400, 200)),
+                ('viewBox="0 0 20 10"', "contain", (0, 50, 200, 100)),
+                ('width="100%" height="100%" viewBox="0 0 20 10"', "contain", (0, 50, 200, 100)),
+                ('width="800" height="400"', "contain", (0, 50, 200, 100)),
+                ('width="2" height="400"', "contain", (100, 0, 1, 200)),
+                ('width="1in" height="0.5in" viewBox="0 0 2 1"', "cover", (-100, 0, 400, 200))):
+            name, box = self.fitted(self.svg("fit.svg", attrs), fit, 200, 200)
+            self.assertEqual(box, want, (attrs, fit))
+            if box[2] > 1:
+                left, right = (self.px(box[0] + box[2] // 2 + d, 100, name) for d in (-1, 0))
+                self.assertEqual((left, right[3]), ([192, 0, 0, 255], 0), (attrs, fit))
+
+    def test_from_file_draws_a_pdf_page_at_its_fitted_size(self):
+        path = self.tmp("page.pdf")
+        draw = b"0.75 0 0 rg 0 0 36 72 re f"
+        with open(path, "wb") as f:
+            f.write(b"%%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n"
+                    b"3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 72 72]/Contents 4 0 R>>endobj\n"
+                    b"4 0 obj<</Length %d>>stream\n%s\nendstream endobj\ntrailer<</Root 1 0 R>>\n" % (len(draw), draw))
+        name, box = self.fitted(path, "contain", 1000, 1200)
+        self.assertEqual(box, (0, 100, 1000, 1000))
+        self.assertEqual([self.px(x, 600, name)[:3] for x in (499, 500)], [[191, 0, 0], [255, 255, 255]])
+
+    def test_from_file_fitted_svg_keeps_transparency_and_the_rule_for_links(self):
+        half = self.svg("half.svg", 'width="10" height="10"', '<rect width="10" height="10" fill="#00c000" opacity="0.5"/>')
+        name, _box = self.fitted(half, "contain", 100, 100)
+        green, alpha = self.px(50, 50, name)[1::2]
+        self.assertAlmostEqual(green, 192, delta=3)
+        self.assertAlmostEqual(alpha, 128, delta=1)
+        self.new(8, 8, "#0000ff")
+        self.b.call("_doc.export", {"path": self.tmp("blue.png"), "format": "png", "options": {}})
+        os.makedirs(self.tmp("below"), exist_ok=True)
+        body = '<rect width="8" height="8" fill="#c00000"/><image href="{}blue.png" width="8" height="8"/>'
+        for name, link, want in (("beside.svg", "", [0, 0, 255]), ("below/up.svg", "../", [192, 0, 0])):
+            layer, _box = self.fitted(self.svg(name, 'width="8" height="8"', body.format(link)), "contain", 100, 100)
+            self.assertEqual(self.px(50, 50, layer)[:3], want, name)
+
+    def test_from_file_scales_what_cannot_be_drawn_at_a_size(self):
+        png = self.tmp("real.png")
+        self.new(8, 8, "#0000ff")
+        self.b.call("_doc.export", {"path": png, "format": "png", "options": {}})
+        os.replace(png, self.tmp("picture.svg"))
+        self.assertEqual(self.fitted(self.tmp("picture.svg"), "contain", 100, 60)[1], (20, 0, 60, 60))
+        # Wider than the SVG loader draws.
+        self.assertEqual(self.fitted(self.svg("long.svg", 'width="4000" height="4"'), "cover", 40, 40)[1], (-19980, 0, 40000, 40))
+        self.assertEqual(self.fitted(self.svg("sizeless.svg", ""), "contain", 40, 40), "HOST_ERROR")
+
     def test_no_layers_is_an_invalid_state_not_a_crash(self):
         self.new()
         self.b.call("gimp.layer.delete", {"layer": "Background"})

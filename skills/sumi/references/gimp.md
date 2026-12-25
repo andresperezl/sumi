@@ -32,7 +32,8 @@ sumi --session ref-g doc.inspect
 - `gimp.layer.from_file {path, name?}` loads an image as layers under the file's own layer names and returns them
   in `layers` (a clash with an existing name becomes `name #1`, e.g. `Background #1`); groups in the file are
   recreated and listed in `groups`. Layers arrive at the file's own size; `fit: "contain"|"cover"` scales them to the canvas
-  and centres them. `name` renames the layer when the file has exactly one. Inside a script every path param, this one and
+  and centres them; an SVG or a one-page PDF is drawn at that size, so it stays sharp. `name` renames the layer when the file has
+  exactly one. Inside a script every path param, this one and
   `doc.export` and `session.save` included, must lie under the script `root`; at top level any absolute path works.
 
 ```sh

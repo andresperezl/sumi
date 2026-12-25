@@ -43,6 +43,15 @@ class MemoryTest(unittest.TestCase):
         # GIMP would render a 34 MB composite for each of the eight, 275 MB in all.
         self.assertLess(grown, 130 * MIB)
 
+    def test_an_svg_is_not_drawn_larger_than_there_is_room_for(self):
+        path = os.path.join(self.b.tmp, "wide.svg")
+        with open(path, "w") as f:
+            f.write('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="4"><rect width="20" height="4"/></svg>')
+        self.b.call("_doc.new", {"width": 100, "height": 6000})
+        e = self.b.error("gimp.layer.from_file", {"path": path, "fit": "cover"})
+        self.assertEqual((e["code"], "60000x6000" in e["message"]), ("RESOURCE_LIMIT", True))
+        self.assertEqual(len(self.b.call("_debug.layers")["layers"]), 1)
+
     def test_gimp_keeps_no_undo_of_its_own(self):
         b = self.b
         b.call("_doc.new", {"width": 3000, "height": 3000})
