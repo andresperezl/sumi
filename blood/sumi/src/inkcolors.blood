@@ -212,8 +212,10 @@ priv fn style_edit(text: str, d: svgdom.Dom, e: u64, more: str) -> svgdom.Edit {
 }
 
 /// `text` with colours Inkscape reads; None when it reads them all.
-pub fn drawn_colors(text: str) -> Result<Option<str>, SumiError> needs { Tick } {
-    if !maybe_odd(text) { return .Ok(.None) }
+pub fn drawn_colors(text0: str) -> Result<Option<str>, SumiError> needs { Tick } {
+    let filled: Option<str> = filled_variables(text0, true)?.0
+    let text: str = filled ?? text0.clone()
+    if !maybe_odd(text) { return .Ok(filled) }
     let d: svgdom.Dom = parse_checked(text)?
     let edits: Vec<svgdom.Edit> = []
     let sheer: bool = false
@@ -222,7 +224,7 @@ pub fn drawn_colors(text: str) -> Result<Option<str>, SumiError> needs { Tick } 
         edits.push(svgdom.Edit { start: o.start, end: o.end, with: hex })
         if alpha < 1.0 { sheer = true }
     }
-    if edits.len() == 0 { return .Ok(.None) }
+    if edits.len() == 0 { return .Ok(filled) }
     if sheer { sheen_edits(text, d, mut edits)? }
     .Ok(.Some(svgdom.apply_edits(text, edits)))
 }
@@ -238,6 +240,8 @@ pub struct Mark {
     /// The element's own declarations that must come back with the mark.
     pub e: u64 = 0
     pub css: Vec<str> = []
+    /// Its variables that are in the way.
+    pub vars: Vec<VarUse> = []
 }
 
 pub struct Marks {
@@ -470,23 +474,21 @@ priv fn colours_back(text: str, marks: Vec<Mark>) -> str {
 }
 
 /// A warning for each value that neither Inkscape nor sumi reads.
-pub fn color_warnings(text: str) -> Result<Vec<std.json.Value>, SumiError> needs { Tick } {
-    let out: Vec<std.json.Value> = []
+pub fn color_warnings(text0: str) -> Result<Vec<std.json.Value>, SumiError> needs { Tick } {
+    let (filled, out): (Option<str>, Vec<std.json.Value>) = filled_variables(text0, true)?
+    let text: str = filled ?? text0.clone()
     if !maybe_odd(text) { return .Ok(out) }
     let d: svgdom.Dom = parse_checked(text)?
     let (said, ids): (Vec<str>, Vec<Vec<str>>) = ([], [])
     for o in odd_values(text, d, false)? {
-        if read_colour(o.value) is .Some(_) { continue }
+        // The value of a variable is in the element's `style`.
+        if read_colour(o.value) is .Some(_) || var_at(o.value) is .Some(_) { continue }
         let what: str = "${o.prop}: ${o.value}"
         let k: u64 = 0
         while k < said.len() && said[k] != what { k += 1 }
         if k == said.len() { said.push(what); ids.push([]) }
         if svgdom.attr(d, o.e, "id") is .Some(i) { if svgdom.local_name(d, o.e) != "style" && !ids[k].contains(i) { ids[k].push(i) } }
     }
-    for k in 0..said.len() {
-        let variable: bool = ascii_lower(said[k]).contains("var(")
-        out.push(mwarning(if variable { "css_variable" } else { "color_not_read" }, ids[k], if variable { "'${said[k]}' is not filled in: previews, PNG, PDF and other pictures show black or nothing there. Write the colour itself for those; an SVG keeps the variable." }
-            else { "'${said[k]}' is not read: it is drawn black or not at all. Write it as #rrggbb, rgb(), hsl() or oklch(), with an opacity if it needs one." }))
-    }
+    for k in 0..said.len() { out.push(mwarning("color_not_read", ids[k], "'${said[k]}' is not read: it is drawn black or not at all. Write it as #rrggbb, rgb(), hsl() or oklch(), with an opacity if it needs one.")) }
     .Ok(out)
 }

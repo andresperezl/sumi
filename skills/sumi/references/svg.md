@@ -752,8 +752,9 @@ sumi --session ref-move session.close
   complex scripts on it differently: export with `text_to_path` for anything but Inkscape.
 - Colours may be `#rgb`, `#rrggbb`, `#rrggbbaa`, names, `transparent`, `rgb()`, `rgba()`, `hsl()` and `oklch()`, with commas or spaces.
   Pictures show them as a browser does. `color_not_read` warns of others, such as `lab()` or `color-mix()`: they are drawn black.
-- `var()` in a colour stays in the document and in SVG exports, also through geometry commands, but pictures do not show its value yet:
-  `css_variable` warns. Write the colour itself if you need a PNG or PDF.
+- `var()` stays in the document and in SVG exports. Pictures, boxes and measurements use its value as a browser does in a light window as
+  large as the drawing; `css_variable` warns where they cannot. Geometry commands keep a `var()` colour, but refuse where the result
+  depends on another one, such as `stroke-width` for `align` or `font-size` for `to_path`: run the code in `fix_hint` first.
 - A linked image that is missing, unreadable or not an image draws as a red cross and adds a `missing_image` warning to
   `render.preview` and `doc.export`.
 

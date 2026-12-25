@@ -24,6 +24,8 @@ pub struct Inkscape {
     pub loaded_gen: Option<u64> = .None
     /// Set while Inkscape's copy differs from the document only by PNGs of single elements made of it (`Pictured`).
     pub pictured: Option<Pictured> = .None
+    /// That document has values the text does not have, so nothing made of it may come back.
+    pub loaded_values: bool = false
     pub opened_once: bool = false
     /// Inkscape's actions as `action-list` names them, and what each does.
     pub actions: Vec<str> = []
@@ -337,10 +339,13 @@ pub fn Inkscape.ensure_synced(mut b: Inkscape) -> Result<(), SumiError> needs { 
 /// As `ensure_synced`, for a command whose document sumi reads back with `accept_output`. `more`: text whose colours
 /// Inkscape may put into the document.
 pub fn Inkscape.ensure_editable(mut b: Inkscape, more: str) -> Result<(), SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
-    if !b.has_doc || !odd_colors(b.text)? { b.marks = Marks {}; return b.ensure_synced() }
+    if !b.has_doc { return b.ensure_synced() }
+    let odd: bool = odd_colors(b.text)?
+    if !odd && b.loaded_gen == .Some(b.gen) && !b.loaded_values { b.marks = Marks {}; return b.ensure_synced() }
     b.loaded_gen = .None
     let text: str = b.text.clone()
     b.load_errors = b.load_copy(text, .Some(more.clone()))?
+    if !odd { b.loaded_gen = .Some(b.gen) }
     .Ok(())
 }
 
@@ -355,6 +360,7 @@ pub fn Inkscape.load_copy(mut b: Inkscape, text0: str, comes_back: Option<str>) 
         .Some(more) => { let m: (str, Marks) = marked_colors(text0, more)?; b.marks = m.1.clone(); m.0 },
         .None => drawn_colors(text0)? ?? text0.clone(),
     }
+    b.loaded_values = comes_back is .None && text != text0
     let shielded: str = svgdom.shield_ids(text) ?? text.clone()
     let synced: refs.Synced = refs.for_inkscape(shielded, b.doc_dir(), b.allowed)
     if synced.offences.len() > 0 { return .Err(refused(synced.offences)) }

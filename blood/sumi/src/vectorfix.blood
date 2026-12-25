@@ -174,7 +174,7 @@ priv fn own_property(d: svgdom.Dom, e: u64, name: str) -> Option<str> {
         while i > 0 {
             i -= 1
             if (try std.text.split_once(decls[i], ":")).ok() is .Some(p) {
-                if p.before.trim() == name { return .Some(p.after.trim().clone()) }
+                if p.before.trim() == name { return .Some(std.text.split(p.after, "!")[0].trim().clone()) }
             }
         }
     }

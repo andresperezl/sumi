@@ -494,7 +494,7 @@ fn colour_doc(env: Env, name: str, a: str, b: str) -> str needs { std.sys.Fs } f
 test "modern_colours_are_drawn_and_survive_geometry" { provide { std.sys.Host } {
     let env: Env = Env.new()?
     defer env.cleanup()
-    env.ok("mod", "session.open", colour_doc(env, "new.svg", "rgb(69 123 157 / 50%)", "style=\"--c:#0a0;fill:hsl(200 60% 50%);stroke:var(--c)\"")?)?
+    env.ok("mod", "session.open", colour_doc(env, "new.svg", "rgb(69 123 157 / 50%)", "style=\"--c:#0a0;fill:hsl(200 60% 50%);stroke:var(--d)\"")?)?
     let p: std.json.Value = env.ok("mod", "doc.export", "{\"path\": ${q(env.path("new.png"))}}")?
     check(str_at(p, "warnings/0/code") == "css_variable" && je(p, "warnings/0/ids", "[\"b\"]"), p.encode())
     env.ok("old", "session.open", colour_doc(env, "old.svg", "#457b9d\" fill-opacity=\"0.501961", "fill=\"#3399cc\" stroke=\"none\"")?)?
@@ -608,12 +608,57 @@ test "missing_bleed_is_told_the_same_for_modern_colours" { provide { std.sys.Hos
     let env: Env = Env.new()?
     defer env.cleanup()
     // White of the finished size and what is not drawn need no bleed.
-    for c in [("fill=\"oklch(1 0 0)\"", false), ("style=\"fill:hsl(0deg 0% 100%)\"", false), ("fill=\"hsl(0 0% 0% / 0)\"", false), ("fill=\"none\" stroke=\"oklch(0.5 0.1 20 / 0)\"", false), ("fill=\"oklch(0.6 0.2 25)\"", true), ("fill=\"none\" stroke=\"hsl(200 60% 50% / .5)\"", true)] {
+    for c in [("fill=\"oklch(1 0 0)\"", false), ("style=\"fill:hsl(0deg 0% 100%)\"", false), ("fill=\"hsl(0 0% 0% / 0)\"", false), ("fill=\"none\" stroke=\"oklch(0.5 0.1 20 / 0)\"", false), ("style=\"--p:#fff;fill:var(--p)\"", false), ("style=\"--p:red;fill:var(--p)\"", true), ("fill=\"oklch(0.6 0.2 25)\"", true), ("fill=\"none\" stroke=\"hsl(200 60% 50% / .5)\"", true)] {
         write_file(env.path("p.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"106mm\" height=\"66mm\" viewBox=\"0 0 106 66\"><rect id=\"bg\" x=\"3\" y=\"3\" width=\"100\" height=\"60\" ${c.0}/></svg>")?
         env.ok("s", "session.open", "{\"path\": ${q(env.path("p.svg"))}}")?
         for to in [("doc.export", "p.pdf"), ("render.preview", "p.png")] {
             let r = env.ok("s", to.0, "{\"path\": ${q(env.path(to.1))}, \"bleed\": 3, \"overwrite\": true}")?
             check(at(r, "warnings").encode().contains("short_of_bleed") == c.1, "${c.0}, ${to.0}: ${r.encode()}")
         }
+    }
+} }
+
+@tag("e2e")
+test "values_of_variables_are_drawn_and_never_come_back" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    // Each value is in the file once, where the variable is set.
+    let doc = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" ROOT><style>:root{--c:#457b9d;--o:.625;--s:31.5px}</style><path id=\"a\" d=\"M10 10h30v30h-30zM15 15h9v9h-9z\" COLOUR/><rect id=\"b\" x=\"30\" y=\"20\" width=\"40\" height=\"30\" OWN/><rect id=\"c\" x=\"90\" y=\"5\" width=\"20\" height=\"20\"/><text id=\"t\" x=\"100\" y=\"80\">Abc</text></svg>"
+    let odd: str = std.text.replace(std.text.replace(std.text.replace(doc, "ROOT", "font-size=\"var(--s)\""), "COLOUR", "fill=\"var(--c)\""), "OWN", "opacity=\"var(--o)\"")
+    // Only the root has some: Inkscape needs no marks for this, so what `query` opened could be used again.
+    let bare: str = std.text.replace(std.text.replace(std.text.replace(doc, "ROOT", "style=\"font-size:var(--s);--x:var(--c);opacity:var(--o)\""), " COLOUR", ""), " OWN", "")
+    for d in [("odd", odd), ("bare", bare)] {
+        write_file(env.path("${d.0}.svg"), d.1)?
+        env.ok("v", "session.open", "{\"path\": ${q(env.path("${d.0}.svg"))}}")?
+        let looks: str = "sumi.render.preview(); svg.bbox('t'); svg.measure('#t'); sumi.doc.export({path: ${q(env.path("x.png"))}, overwrite: true}); inkscape.query(); for (const i of ['a', 'c', 'a']) sumi.doc.export({path: ${q(env.path("i.png"))}, ids: [i], id_only: true, overwrite: true});"
+        for c in ["inkscape.object.to_path({ids:['b','c']})", "inkscape.path.boolean({op:'union',ids:['b','c']})", "inkscape.path.break_apart({ids:['a']})", "inkscape.path.simplify({ids:['a']})", "inkscape.path.stroke_to_path({ids:['c']})", "inkscape.object.align({ids:['b','c'],h:'left'})", "inkscape.object.distribute({ids:['a','b','c'],mode:'hgap'})", "inkscape.action.run({actions:['select-by-id:a','selection-raise']})", "inkscape.effect.add({id:'a',op:'offset',props:{offset:2}})", "sumi.doc.export({path:${q(env.path("plain.svg"))},format:'plain-svg',overwrite:true})"] {
+            for apart in [true, false] {
+                if apart { env.script_ok("v", looks, "")? }
+                env.script_ok("v", "${if apart { "" } else { looks }} ${c}", "")?
+                env.ok("v", "session.save", "{\"path\": ${q(env.path("out.svg"))}, \"overwrite\": true}")?
+                for f in ["out.svg", if c.contains("plain") { "plain.svg" } else { "out.svg" }] {
+                    let t: str = read_file(env.path(f))
+                    for w in ["#457b9d", ".625", "31.5"] { check(std.text.split(t, w).len() == 2, "${d.0} ${c}: ${w} in ${t}") }
+                    for w in ["var(--c)", "var(--o)", "var(--s)"] { check(t.contains(w), "${d.0} ${c}: no ${w} in ${t}") }
+                }
+                env.ok("v", "session.open", "{\"path\": ${q(env.path("${d.0}.svg"))}}")?
+            }
+        }
+    }
+    env.ok("v", "session.open", "{\"path\": ${q(env.path("odd.svg"))}}")?
+    let e: std.json.Value = env.cmd("v", "inkscape.object.to_path", "{\"ids\": [\"t\"]}")?.err()?
+    check(str_at(e, "message").contains("font-size: var(--s)"), e.encode())
+    // Lines under a larger word get the room its value needs.
+    let r = env.script_ok("v", "return svg.text(['a ', {text: 'b', 'font-size': 'var(--s)'}], {x: 0, y: 9, width: 9, 'font-size': 10.5}).lastChild.getAttribute('dy')", "")?
+    check(str_at(r, "result") == "3.75em", r.encode())
+    env.ok("v", "session.open", "{\"path\": ${q(env.path("odd.svg"))}}")?
+    env.ok("v", "doc.export", "{\"path\": ${q(env.path("paths.svg"))}, \"text_to_path\": true}")?
+    env.ok("v", "doc.export", "{\"path\": ${q(env.path("ink.png"))}, \"width\": 200}")?
+    for f in ["ink.png", "paths.svg", "odd.svg"] {
+        env.ok("gimp", "session.new", "{\"backend\": \"gimp\", \"width\": 200, \"height\": 100}")?
+        env.ok("gimp", "gimp.layer.from_file", "{\"path\": ${q(env.path(f))}}")?
+        env.ok("gimp", "doc.export", "{\"path\": ${q(env.path("${f}.gimp.png"))}}")?
+        let c: Cmp = compare(env.path("${f}.gimp.png"), env.path("ink.png.gimp.png"))?
+        check(c.changed_pct < 4.0, "${f}: ${c.changed_pct} % differ")
     }
 } }

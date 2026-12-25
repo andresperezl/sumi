@@ -83,7 +83,8 @@ pub fn Inkscape.outline(mut b: Inkscape, svg: str) -> Result<str, SumiError> nee
     }
     let scratch: str = svgdom.apply_edits(named, edits)
     b.loaded_gen = .None
-    b.load_copy(scratch, .Some(""))?
+    // The sizes and fonts must be known; a colour stays a variable in the file.
+    b.load_copy(filled_variables(scratch, false)?.0 ?? scratch.clone(), .Some(""))?
     let out: str = b.scratch_file("svg")?
     let ran: Result<ShellOutput, SumiError> = b.export_outlines(out)
     let done_text: Option<str> = read_text(out)

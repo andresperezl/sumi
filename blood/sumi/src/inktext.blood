@@ -564,7 +564,7 @@ pub fn Inkscape.text_findings(mut b: Inkscape, deadline_ns: Option<u64>) -> Resu
     if b.findings_gen == .Some(b.gen) { return .Ok(b.findings.clone()) }
     let text: str = b.text.clone()
     let p: Plan = b.plan(text)?
-    let missing: Vec<FontMiss> = b.missing_fonts(parse_checked(text)?)
+    let missing: Vec<FontMiss> = b.missing_fonts(parse_checked(with_values(text)?)?)
     if Tick.stopped() != 0 { return .Err(e_stopped(Tick.stopped())) }
     let found: TextFindings = if p.placed.len() == 0 && p.flowed.len() == 0 && p.probes.len() == 0 {
         TextFindings {}
@@ -592,7 +592,7 @@ pub fn Inkscape.text_findings(mut b: Inkscape, deadline_ns: Option<u64>) -> Resu
 /// the session's document.
 pub fn Inkscape.missing_font_warnings(mut b: Inkscape, svg: str, in_document: bool) -> Result<Vec<std.json.Value>, SumiError> needs { std.sys.Process, Tick, std.sys.Clock, std.sys.ProcSys } {
     let out: Vec<std.json.Value> = []
-    for m in b.missing_fonts(parse_checked(svg)?) { out.push(m.warning(in_document)) }
+    for m in b.missing_fonts(parse_checked(with_values(svg)?)?) { out.push(m.warning(in_document)) }
     if Tick.stopped() != 0 { return .Err(e_stopped(Tick.stopped())) }
     .Ok(out)
 }

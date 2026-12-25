@@ -938,6 +938,14 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
       size = fontSize([["font-size", n.getAttribute("font-size")], ["style", n.getAttribute("style") || ""]]);
     }
     var base = length(size || "16"), v = fontSize(entries), rel = /^([\d.]+)(em|%)$/.exec(v || ""), px = length(v);
+    if (/var\(/i.test(v) || (px && !rel && /var\(/i.test(size))) {
+      var on = { style: (e.getAttribute("style") || "") + ";font-size:" + (size || "inherit") };
+      if (e.getAttribute("class")) on["class"] = e.getAttribute("class");
+      var h = measureItems([{ "font-size": v }, {}].map(function (a) {
+        return { runs: [Object.assign({ text: "H" }, a)], attrs: on, parent: parentPath(e.parentNode) };
+      }));
+      return h[1].height > 0 ? +(h[0].height / h[1].height).toFixed(4) : 1;
+    }
     return rel ? rel[1] / (rel[2] === "%" ? 100 : 1) : px && base && base.px > 0 ? px.px / base.px : 1;
   }
   function largest(line, runs, e) {

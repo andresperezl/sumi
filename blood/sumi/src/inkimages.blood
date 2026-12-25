@@ -136,7 +136,7 @@ pub fn display_hidden(d: svgdom.Dom, e: u64) -> bool {
         if svgdom.attr(d, a, "style") is .Some(s) {
             for decl in std.text.split(s, ";") {
                 let kv: Vec<str> = std.text.split(decl, ":")
-                if kv.len() >= 2 && kv[0].trim() == "display" && decl[kv[0].len() + 1..decl.len()].trim() == "none" { return true }
+                if kv.len() >= 2 && kv[0].trim() == "display" && std.text.split(kv[1], "!")[0].trim() == "none" { return true }
             }
         }
     }

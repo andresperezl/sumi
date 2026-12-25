@@ -383,7 +383,7 @@ priv fn with_rules(text: str, d: svgdom.Dom, rules: str) -> str {
 /// The SVG `text` holding the session's fonts it names, whole, and what to say about them.
 pub fn embed_fonts(l: Layout, session: str, text: str) -> Result<(str, std.json.Value), SumiError> needs { std.sys.Fs, Tick } {
     let d: svgdom.Dom = parse_checked(text)?
-    let named: Vec<str> = named_families(d)
+    let named: Vec<str> = named_families(parse_checked(with_values(text)?)?)
     let rules = std.text.Builder.new()
     let list: Vec<std.json.Value> = []
     for f in session_fonts(l, session) {
@@ -420,7 +420,7 @@ pub fn Session.font_note(mut s: Session) -> Option<std.json.Value> needs { std.o
     if fonts.len() == 0 || !s.has_backend { return .None }
     let ink: bool = s.bk.ink_kind
     let named: Vec<str> = if ink {
-        match parse_checked(s.bk.ink.text) { .Ok(d) => named_families(d), .Err(_) => return .None }
+        match with_values(s.bk.ink.text) { .Ok(t) => match parse_checked(t) { .Ok(d) => named_families(d), .Err(_) => return .None }, .Err(_) => return .None }
     } else {
         match s.bk.gimp.op(mut s.guard, "_fonts.used", jempty()) { .Ok(v) => strings(jat(v, "names")), .Err(_) => return .None }
     }

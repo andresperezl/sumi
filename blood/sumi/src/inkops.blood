@@ -80,6 +80,7 @@ pub fn fix_docname(text: str, name: Option<str>) -> str {
 
 /// Text Inkscape wrote, mapped back to the document's frame of reference and checked once more.
 pub fn Inkscape.accept_output(b: Inkscape, produced: str) -> Result<str, SumiError> needs { std.sys.Fs, Tick } {
+    if b.loaded_values { return .Err(e_host("Inkscape had the copy for pictures open, whose values must not come back; nothing was changed")) }
     let back: str = match refs.from_inkscape(unmarked(produced, b.marks)?, b.scratch_dir()?, b.doc_dir(), b.allowed, b.originals) { .Ok(t) => t, .Err(o) => return .Err(refused(o)) }
     let name: Option<str> = match b.doc_path { .Some(p) => .Some(file_name(p)), .None => .None }
     .Ok(fix_docname(back, name))
@@ -223,6 +224,7 @@ priv fn Inkscape.geometry(mut b: Inkscape, params: std.json.Value, actions: str,
         }
     }
     b.require_ids(ids)?
+    refuse_variables(b.text, if actions.contains("drawing") { .None } else { .Some(ids.clone()) }, [action_name(actions) ?? ""])?
     let outlines: bool = actions == "object-to-path" || actions == "object-stroke-to-path" || actions.starts_with("path-")
     let warnings: Vec<std.json.Value> = if outlines { b.text_findings(deadline_ns)?.warnings(PURPOSE_OUTLINE, .Some(ids.clone())) } else { [] }
     // Inkscape keeps `style` but drops presentation attributes (fill="...") on its results: fold
@@ -328,8 +330,20 @@ priv fn Inkscape.action_run(mut b: Inkscape, params: std.json.Value, deadline_ns
     r
 }
 
+/// Knows what is selected only by ids; else it may be anything.
+priv fn Inkscape.refuse_actions(b: Inkscape, acts: Vec<str>) -> Result<(), SumiError> needs { Tick } {
+    let (ids, names, all): (Vec<str>, Vec<str>, bool) = ([], [], false)
+    for a in acts {
+        let name: str = action_name(a) ?? ""
+        names.push(name.clone())
+        if name == "select-by-id" && a.len() > name.len() { for i in std.text.split(a[name.len() + 1..a.len()].clone(), ",") { ids.push(std.text.trim(i).clone()) } }
+        else if name.starts_with("select-") && name != "select-clear" || name == "unhide-all" || a.contains("drawing") { all = true }
+    }
+    refuse_variables(b.text, if all { .None } else { .Some(ids) }, names)
+}
+
 priv fn Inkscape.action_run_inner(mut b: Inkscape, acts: Vec<str>, mutating: bool, deadline_ns: Option<u64>) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
-    if mutating { b.ensure_editable(std.text.join(acts, " "))? } else { b.ensure_synced()? }
+    if mutating { b.refuse_actions(acts)?; b.ensure_editable(std.text.join(acts, " "))? } else { b.ensure_synced()? }
     let line: str = "select-clear; ${std.text.join(acts, "; ")}"
     let f: str = ""
     if mutating {
@@ -769,9 +783,10 @@ priv fn Inkscape.export_doc(mut b: Inkscape, path: str, fmt: str, o: std.json.Va
 /// What only matters on paper.
 priv fn Inkscape.print_warnings(mut b: Inkscape, a: PrintArea, m: svgdom.Meta, page: Option<u64>, dpi: Option<f64>) -> Result<Vec<std.json.Value>, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
     let out: Vec<std.json.Value> = []
+    let text: str = with_values(b.text)?
     let boxes: Map<str, [f64; 4]> = box_map(b.query_px(.None)?)
-    if coarse_images(b.text, b.doc_dir(), m, a, boxes, dpi)? is .Some(w) { out.push(w) }
-    if short_of_bleed(b.text, m, a, boxes)? is .Some(w) { out.push(w) }
+    if coarse_images(text, b.doc_dir(), m, a, boxes, dpi)? is .Some(w) { out.push(w) }
+    if short_of_bleed(text, m, a, boxes)? is .Some(w) { out.push(w) }
     if b.text_findings(.None)?.on_page(page).near_trim(a) is .Some(w) { out.push(w) }
     .Ok(out)
 }

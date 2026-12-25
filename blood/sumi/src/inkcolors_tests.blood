@@ -21,7 +21,7 @@ test "colours: the drawn copy has #rrggbb and an opacity" {
         (r##"<a style="fill:#f008;fill-opacity:.5"/>"##, r##"<svg><a style="fill:#ff0000;fill-opacity:.5;fill-opacity:0.266667!important"/></svg>"##),
         (r##"<g fill="rgba(255,0,0,.5)"><a/><a fill="#00f"/></g>"##, r##"<svg><g style="fill-opacity:0.501961!important" fill="#ff0000"><a/><a style="fill-opacity:1!important" fill="#00f"/></g></svg>"##),
         (r##"<style>.k{fill:rgba(255,0,0,.5)}</style><a class="k"/>"##, r##"<svg><style>.k{fill:#ff0000}</style><a style="fill-opacity:0.501961!important" class="k"/></svg>"##),
-        (r##"<a fill="var(--b)"/>"##, "as it is"),
+        (r##"<a fill="var(--b)"/>"##, r##"<svg><a style="fill:inherit!important" fill="var(--b)"/></svg>"##),
     ]
     for c in cases { std.testing.assert_eq_str("", drawn(c.0), c.1) }
 }

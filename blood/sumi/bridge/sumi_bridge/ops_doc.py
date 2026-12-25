@@ -295,7 +295,8 @@ def doc_open(p):
         raise OpError("VALIDATION_ERROR", warnings[0]["message"],
                       {"warning": warnings[0]["code"], "fix": "get the file again, or open without strict"})
     try:
-        img = Gimp.file_load(Gimp.RunMode.NONINTERACTIVE, gfile(path))
+        # `drawn`: the same SVG with the values of its variables, see drawn_svg in gimp.blood.
+        img = Gimp.file_load(Gimp.RunMode.NONINTERACTIVE, gfile(p.get("drawn") or path))
     except Exception as e:
         raise OpError("HOST_ERROR", f"GIMP could not open '{path}': {e}", {"host_message": str(e)})
     if img is None:
@@ -303,7 +304,7 @@ def doc_open(p):
         raise OpError("HOST_ERROR", f"GIMP could not open '{path}': {why}", {"host_message": why})
     try:
         require_room(img.get_width(), img.get_height(), os.path.basename(path), total=document_bytes(img))
-        warnings += upright(img, path)
+        warnings += upright(img, path) + (p.get("drawn_warnings") or [])
         if _ext_format(path) in ("xcf", "xcf.gz"):
             img = ops_live.from_file(img)
     except OpError:

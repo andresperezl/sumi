@@ -16,6 +16,9 @@
 - **Inkscape sessions export JPG and WebP.** `doc.export {path: "post.jpg"}` works with `width`, `page`, `ids`, `background` and `margin` as for
   PNG. WebP keeps every pixel unless `lossless: false`, which suits photos and gradients. GIMP starts for each WebP, about a second.
 - **`written_twice` warns when a script exports to one path twice** with `overwrite: true`, where only the last file is left.
+- **`var()` is drawn.** Previews, PNG, PDF and the other pictures, `svg.bbox`, `svg.measure`, the text and font checks and an SVG opened
+  in GIMP now use the value a browser would, with fallbacks, variables made of others, `calc()`, `@property` and `@media`. The document
+  keeps the variable. `css_variable` now warns only of what cannot be worked out.
 
 ### Changed
 
@@ -36,6 +39,10 @@
 - **An export of single elements names only their texts in `missing_font` and `glyph_fallback`.** With `ids`, the warnings listed every text of
   the document with that font, 20 at most, and could leave out the exported one.
 - **A PNG no longer keeps the `background` of an earlier export** under its fully transparent pixels: the same document gives the same file.
+- **Geometry commands and `inkscape.action.run` no longer go wrong without a word where the result depends on a variable.** Inkscape took
+  `stroke-width: var(--w)` for 1 and `font-size: var(--s)` for its default, so `align`, `stroke_to_path` or `to_path` on text gave
+  wrong shapes and places. They are now refused before anything changes, and the answer has the code that writes the value first.
+  Colours, and what does not matter for the command, such as `opacity` when aligning, still work.
 
 ## 0.8.1
 

@@ -64,6 +64,8 @@ Behaviour of the hosts and libraries that the code depends on, seen with GIMP 3.
   reach an element. Both turn back into the original text wherever Inkscape moved them, so no ids are needed.
   If a colour comes back that neither the document nor the command had, it may have been made of such a stand-in: the command fails
   and the document stays as it was. None of the allowed actions does that; a new one has to be tried for it.
+- A copy that is only drawn or measured has the values of variables (`inkvars.blood`); one that comes back never has, so a command whose
+  result needs a value is refused. `PASSES` lists what each kind of command was seen to get right without it; the rest is refused.
 - `object-trace` segfaults headless: `inkscape.trace` runs `potrace` instead (§10.1).
 
 **Scripts and the DOM**

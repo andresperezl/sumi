@@ -51,24 +51,37 @@ pub fn css_kept(before: str, after: str, m: Marks) -> Result<(), SumiError> need
 priv fn css_refusal(text: str, lost: Vec<Mark>) -> Result<SumiError, SumiError> needs { Tick } {
     let m: Motion = read_motion(text)?
     let all: Vec<u64> = svgdom.elements(m.d)
-    let (said, ways, items): (Vec<str>, Vec<str>, Vec<std.json.Value>) = ([], [], [])
+    let (said, unknown, ways, items): (Vec<str>, Vec<str>, Vec<str>, Vec<std.json.Value>) = ([], [], [], [])
     for x in lost {
         let n: u64 = 0
         while all[n] != x.e { n += 1 }
         let id: Option<str> = svgdom.attr(m.d, x.e, "id")
         let who: str = match id { .Some(i) => "'${i}'", .None => "a <${svgdom.local_name(m.d, x.e)}> without id" }
-        if said.len() < 5 {
-            said.push("${std.text.join(x.css, ", ")} of ${who}")
-            ways.push(match m.way_out(x.e, n, x.css) { .Ok(code) => "{ ${code} }", .Err(why) => "// ${who}: no exact replacement, ${why}" })
+        let own: Vec<str> = x.css.clone()
+        for u in x.vars { unknown.push("${u.prop}: ${u.said} of ${who}"); own = own.filter({ c => c != u.prop }) }
+        if own.len() > 0 { said.push("${std.text.join(own, ", ")} of ${who}") }
+        if ways.len() < if x.vars.len() > 0 { 50 } else { 5 } {
+            let (more, whys): (str, Vec<str>) = values_way(x.vars, x.css)
+            let start: str = match m.way_out(x.e, n, x.css) { .Ok(code) => code, .Err(why) => { whys.push(why); match m.way_out(x.e, n, []) { .Ok(c) => c, .Err(_) => "" } } }
+            if start.contains("; ") || more.len() > 0 { ways.push("{ ${start}${more} }") }
+            for why in whys { ways.push("// ${who}: no exact replacement, ${why}") }
         }
         let o = std.json.object()
         o.push("id", match id { .Some(i) => jstr(i), .None => .Null })
-        o.push("properties", jstrs(x.css))
+        if own.len() > 0 { o.push("properties", jstrs(own)) }
+        if x.vars.len() > 0 { let l: Vec<str> = []; for u in x.vars { l.push("${u.prop}: ${u.said}") }; o.push("variables", jstrs(l)) }
         items.push(o.finish())
     }
-    let more: str = if lost.len() > said.len() { ", and of ${lost.len() - said.len()} more" } else { "" }
-    .Ok(e_validation("Inkscape would delete CSS from 'style': ${std.text.join(said, "; ")}${more}. Nothing was changed.")
-        .hint("Move it out of 'style' in a script first, then run the command again:\n${std.text.join(ways, "\n")}").detail("lost", jlist(items)))
+    let why: str = if said.len() > 0 { "Inkscape would delete CSS from 'style': ${first_five(said)}. " } else { "" }
+    if unknown.len() > 0 { why = "${why}Inkscape does not know the value of a variable, and the result would be wrong without it: ${first_five(unknown)}. " }
+    .Ok(e_validation("${why}Nothing was changed.")
+        .hint("${if unknown.len() > 0 { "Write the value" } else { "Move it out of 'style'" }} in a script first, then run the command again:\n${std.text.join(ways, "\n")}").detail("lost", jlist(items)))
+}
+
+priv fn first_five(l: Vec<str>) -> str {
+    let out: str = ""
+    for i in 0..std.num.min(l.len(), 5) { out = "${out}${if i > 0 { "; " } else { "" }}${l[i]}" }
+    if l.len() > 5 { "${out}, and ${l.len() - 5} more" } else { out }
 }
 
 /// Browsers ignore a `transform` with such a number; sumi reads it as px or deg.

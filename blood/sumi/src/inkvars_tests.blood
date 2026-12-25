@@ -1,0 +1,46 @@
+namespace sumi
+
+priv fn valued(rules: str, body: str) -> str {
+    match provide { Tick.Quiet } { filled_variables("<svg width=\"200\" height=\"100\"><style>${rules}</style>${body}</svg>", true) } {
+        .Ok(f) => { let t: str = f.0 ?? "none"; let l: Vec<str> = std.text.split(t, "</style>"); let out: str = std.text.replace(l[l.len() - 1], "</svg>", ""); for w in f.1 { out = "${out} ${jget_str(w, "code") ?? ""}" }; out },
+        .Err(e) => e.message.clone(),
+    }
+}
+
+test "variables: a drawn copy has their values as in a browser" {
+    let cases: Vec<(str, str, str)> = [
+        (":root{--a:#123456}", "<a fill=\"var(--a)\"/>", "<a style=\"fill:#123456!important\" fill=\"var(--a)\"/>"),
+        ("a{stroke-width:var(--w,calc(2px*3))}", "<a/>", "<a style=\"stroke-width:6px!important\"/>"),
+        (":root{--a:var(--b);--b:1}g{--b:2}", "<g><a opacity=\"var(--a)\"/><a opacity=\"VAR( --b )\"/></g>", "<g><a style=\"opacity:1!important\" opacity=\"var(--a)\"/><a style=\"opacity:2!important\" opacity=\"VAR( --b )\"/></g>"),
+        (":root{--a:var(--b);--b:var(--a)}", "<a fill=\"var(--a)\" opacity=\"var(--a)\"/>", "<a style=\"fill:inherit!important;opacity:1!important\" fill=\"var(--a)\" opacity=\"var(--a)\"/> css_variable css_variable"),
+        ("@property --a{syntax:'*';initial-value:3}@media (prefers-color-scheme:dark){:root{--a:4}}@media (min-width:150px){:root{--b:5}}", "<a opacity=\"var(--a)\" stroke-width=\"var(--b)\"/>", "<a style=\"opacity:3!important;stroke-width:5!important\" opacity=\"var(--a)\" stroke-width=\"var(--b)\"/>"),
+        ("", "<a style=\"--a:1;fill:red\"/>", "none"),
+    ]
+    for c in cases { std.testing.assert_eq_str(c.0, valued(c.0, c.1), c.2) }
+}
+
+priv fn why_not(body: str, id: str, act: str) -> str {
+    match provide { Tick.Quiet } { refuse_variables("<svg><style>:root{--w:var(--v,7);--c:#0a0;--u:url(#m)}.k{stroke-width:var(--w)!important}</style>${body}</svg>", if id == "" { .None } else { .Some([id.clone()]) }, [act.clone()]) } {
+        .Ok(_) => "passes",
+        .Err(e) => { let h: str = std.text.replace(e.fix_hint ?? "", "\n", "|"); h[(try h.find("|")).ok() ?? 0..h.len()].clone() },
+    }
+}
+
+test "variables: a command that needs a value is refused with the value" {
+    let set: str = "|{ const el = svg.byId(\"g\"); el.style.setProperty(\"stroke-width\", \"7\"); }"
+    let cases: Vec<(str, str, str, str)> = [
+        ("<a id=\"a\" fill=\"var(--c)\" opacity=\"var(--w)\"/>", "a", "object-align", "passes"),
+        ("<a id=\"a\"/><b stroke-width=\"var(--w)\"/>", "a", "object-align", "passes"),
+        ("<g id=\"g\" stroke-width=\"var(--w)\"><a id=\"a\"/></g>", "a", "object-align", set.clone()),
+        ("<g id=\"g\" stroke-width=\"var(--w)\"><a id=\"a\"/></g>", "a", "selection-raise", "passes"),
+        ("<g id=\"g\" stroke-width=\"var(--w)\"><a id=\"a\" stroke-width=\"2\"/></g>", "a", "object-align", "passes"),
+        ("<g id=\"g\" stroke-width=\"var(--w)\"><a id=\"a\" stroke-width=\"inherit\"/></g>", "a", "object-align", set.clone()),
+        ("<g id=\"g\" style=\"filter:var(--u)\"><a id=\"a\"/></g>", "a", "selection-ungroup-pop", "|{ const el = svg.byId(\"g\"); el.style.setProperty(\"filter\", \"url(#m)\"); }"),
+        ("<g id=\"g\" stroke-width=\"var(--w)\"/><a id=\"a\"/>", "", "some-new-action", set.clone()),
+        ("<a id=\"a\" class=\"k\"/>", "a", "path-simplify", "|{ const el = svg.byId(\"a\"); el.style.setProperty(\"stroke-width\", \"7\", \"important\"); }"),
+        ("<a id=\"a\" fill=\"var(--u)\"/>", "a", "transform-scale", "|{ const el = svg.byId(\"a\"); el.style.setProperty(\"fill\", \"url(#m)\"); }"),
+        ("<clipPath id=\"m\"><b id=\"g\" stroke-width=\"var(--w)\"/></clipPath><a id=\"a\" style=\"clip-path:url(#m)\"/>", "a", "object-align", set.clone()),
+        ("<a id=\"a\" style=\"cursor:pointer;stroke-width:var(--no)\"/>", "a", "object-align", "|{ const el = svg.byId(\"a\"); el.style.removeProperty(\"cursor\"); el.setAttribute(\"cursor\", \"pointer\"); }|// 'a': no exact replacement, stroke-width: var(--no) has no value: a variable in it is set nowhere that reaches the element and there is no fallback"),
+    ]
+    for c in cases { std.testing.assert_eq_str("${c.2} ${c.0}", why_not(c.0, c.1, c.2), c.3) }
+}

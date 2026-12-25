@@ -1371,7 +1371,8 @@ def doc_open(p):
         raise OpError("VALIDATION_ERROR", warnings[0]["message"],
                       {"warning": warnings[0]["code"], "fix": "get the file again, or open without strict"})
     try:
-        img = Gimp.file_load(Gimp.RunMode.NONINTERACTIVE, gfile(path))
+        # `drawn`: the same SVG with the values of its variables, see drawn_svg in gimp.blood.
+        img = Gimp.file_load(Gimp.RunMode.NONINTERACTIVE, gfile(p.get("drawn") or path))
     except Exception as e:
         raise OpError("HOST_ERROR", f"GIMP could not open '{path}': {e}", {"host_message": str(e)})
     if img is None:
@@ -1379,7 +1380,7 @@ def doc_open(p):
         raise OpError("HOST_ERROR", f"GIMP could not open '{path}': {why}", {"host_message": why})
     try:
         require_room(img.get_width(), img.get_height(), os.path.basename(path), total=document_bytes(img))
-        warnings += upright(img, path)
+        warnings += upright(img, path) + (p.get("drawn_warnings") or [])
         if _ext_format(path) in ("xcf", "xcf.gz"):
             img = ops_live.from_file(img)
     except OpError:
@@ -2219,13 +2220,13 @@ def layer_from_file(p):
     if fit not in ("none", "contain", "cover"):
         raise OpError("VALIDATION_ERROR", f"unknown fit '{fit}'")
     parent = find_parent(p.get("parent"))
-    src = Gimp.file_load(Gimp.RunMode.NONINTERACTIVE, gfile(path))
+    src = Gimp.file_load(Gimp.RunMode.NONINTERACTIVE, gfile(p.get("drawn") or path))
     if src is None:
         raise OpError("HOST_ERROR", f"cannot load '{path}'")
     try:
         require_room(src.get_width(), src.get_height(), os.path.basename(path),
                      total=document_bytes(img) + document_bytes(src))
-        warnings += upright(src, path)
+        warnings += upright(src, path) + (p.get("drawn_warnings") or [])
         if path.lower().endswith((".xcf", ".xcf.gz")):
             src = ops_live.from_file(src)
         if src.get_id() in STATE.filtered:
@@ -2242,7 +2243,7 @@ def layer_from_file(p):
         single = len(srcs) == 1 and not srcs[0].is_group()
         if single and k != 1:
             size = [max(1, round(n * k)) for n in (srcs[0].get_width(), srcs[0].get_height())]
-            drawn = _draw_at(path, *size)
+            drawn = _draw_at(p.get("drawn") or path, *size)
             if drawn is not None:
                 src.delete()
                 src, srcs = drawn, list(drawn.get_layers())

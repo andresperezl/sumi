@@ -1,0 +1,300 @@
+namespace sumi
+
+// `var()` means nothing to Inkscape, nor to the reader GIMP has for SVG. A copy that is only drawn or measured gets the value
+// in the `style` of each element that uses one, worked out as a browser does in a light window as large as the drawing.
+// What Inkscape writes back never has such values: a command that would need one is refused.
+
+/// What Inkscape does not read from CSS, with or without a variable.
+priv const NOT_DRAWN: [str; 15] = ["x", "y", "width", "height", "cx", "cy", "r", "rx", "ry", "d", "points", "transform", "translate", "rotate", "scale"]
+priv fn not_drawn(p: str) -> bool { for x in NOT_DRAWN { if x == p { return true } }; false }
+
+pub struct Variables {
+    d: svgdom.Dom
+    styles: Styles = Styles {}
+    /// `initial-value` of each `@property`.
+    first: Map<str, str> = Map.new()
+    hits: Map<u64, Vec<StyleHit>> = Map.new()
+    known: Map<str, Option<str>> = Map.new()
+}
+
+/// A property whose value has a `var()`: as written, and what it stands for, if anything.
+pub struct VarUse {
+    prop: str
+    said: str
+    value: Option<str>
+    important: bool
+}
+
+priv fn var_at(s: str) -> Option<u64> {
+    let v: [u8] = s
+    for i in 0..v.len() {
+        if v[i] == '(' && i >= 3 && (v[i - 1] | 32) == 'r' && (v[i - 2] | 32) == 'a' && (v[i - 3] | 32) == 'v' && name_end_back(v, i) == i - 3 { return .Some(i - 3) }
+    }
+    .None
+}
+
+priv fn viewer_items(items: Vec<CssItem>, w: f64, h: f64, mut first: Map<str, str>) -> Vec<CssItem> {
+    let out: Vec<CssItem> = []
+    for it in items {
+        if it.kind == CSS_RULE { out.push(it.clone()); continue }
+        let n: str = at_name(it.head)
+        let cond: str = std.text.trim(it.head[n.len()..it.head.len()]).clone()
+        if it.kind == CSS_BLOCK && n == "@property" { for x in css_decls(it.body) { if x.prop == "initial-value" { first.insert(cond.clone(), x.value.clone()) } } }
+        if it.kind != CSS_GROUP || n == "@media" && media_applies(cond, w, h) != .Some(true) || n == "@supports" && ascii_lower(cond).contains("not") { continue }
+        for x in viewer_items(it.kids, w, h, mut first) { out.push(x.clone()) }
+    }
+    out
+}
+
+priv fn read_variables(text: str) -> Result<Variables, SumiError> needs { Tick } {
+    let d: svgdom.Dom = parse_checked(text)?
+    let meta: svgdom.Meta = svgdom.dom_meta(d)
+    let vs: Variables = Variables { d }
+    for e in svgdom.elements(vs.d) {
+        if svgdom.local_name(vs.d, e) != "style" { continue }
+        let items: Vec<CssItem> = viewer_items(css_items(without_comments(sheet_chars(vs.d, e))), meta.width_px, meta.height_px, mut vs.first)
+        vs.styles.add(items, true)
+    }
+    .Ok(vs)
+}
+
+pub fn Variables.of(mut vs: Variables, e: u64) -> Vec<StyleHit> {
+    if vs.hits.get_cloned(e) is .Some(l) { return l }
+    let l: Vec<StyleHit> = vs.styles.hits(vs.d, e, true)
+    vs.hits.insert(e, l.clone())
+    l
+}
+
+/// The value of `--name` on `e`; None if it has none, or is made of itself.
+priv fn Variables.custom(mut vs: Variables, e: u64, name: str) -> Option<str> {
+    let key: str = "${e} ${name}"
+    if vs.known.get_cloned(key) is .Some(v) { return v }
+    vs.known.insert(key.clone(), .None)
+    let found: Option<str> = vs.first.get_cloned(name)
+    for a in svgdom.ancestors(vs.d, e) {
+        let .Some(h) = best_hit(vs.of(a), name, true) else { continue }
+        let l: str = ascii_lower(h.decl.value)
+        if l == "inherit" || l == "unset" { continue }
+        if l != "initial" { found = vs.fill(a, h.decl.value) }
+        break
+    }
+    vs.known.insert(key, found.clone())
+    found
+}
+
+/// `s` with what each `var()` stands for on `e`, and `calc()` of one kind of unit worked out.
+priv fn Variables.fill(mut vs: Variables, e: u64, s: str) -> Option<str> {
+    let t: str = s.clone()
+    loop {
+        let .Some(at) = var_at(t) else { break }
+        let end: u64 = css_until(t, at + 4, [')'])
+        let inside: str = t[at + 4..end].clone()
+        let comma: u64 = css_until(inside, 0, [','])
+        let value: Option<str> = vs.custom(e, std.text.trim(inside[0..comma]).clone())
+        if value is .None && comma < inside.len() { value = vs.fill(e, std.text.trim(inside[comma + 1..inside.len()]).clone()) }
+        t = "${t[0..at]}${value?}${t[std.num.min(end + 1, t.len())..t.len()]}"
+        if t.len() > 65536 { return .None }
+    }
+    let from: u64 = 0
+    loop {
+        let .Some(k) = (try t[from..t.len()].find("calc(")).ok() else { return .Some(t) }
+        let at: u64 = from + k
+        let end: u64 = std.num.min(css_until(t, at + 5, [')']) + 1, t.len())
+        let with: str = match css_quantity(t[at..end].clone()) { .Some(q) => "${svgdom.fmt_num(q.0)}${q.1}", .None => t[at..end].clone() }
+        from = at + with.len()
+        t = "${t[0..at]}${with}${t[end..t.len()]}"
+    }
+}
+
+/// The properties of `e` that count and use a variable.
+pub fn Variables.uses(mut vs: Variables, e: u64) -> Vec<VarUse> {
+    let said: Vec<(str, str)> = []
+    let strong: Set<str> = Set.new()
+    let hits: Vec<StyleHit> = vs.of(e)
+    for h in hits {
+        let p: str = h.decl.prop.clone()
+        if p.starts_with("--") || has_name(said, p) { continue }
+        if best_hit(hits, p, true) is .Some(b) { if b.decl.important { strong.insert(p.clone()) }; said.push((p, b.decl.value.clone())) }
+    }
+    let n: svgdom.Node = vs.d.nodes[e].clone()
+    for i in 0..n.anames.len() { if (css_start(n.anames[i]) is .Some(_) || not_drawn(n.anames[i])) && !has_name(said, n.anames[i]) { said.push((n.anames[i].clone(), n.avals[i].clone())) } }
+    let whole: Option<str> = .None
+    for s in said { if s.0 == "font-size" { for f in said { if f.0 == "font-family" && f.1 == s.1 { whole = .Some(s.1.clone()) } } } }
+    let out: Vec<VarUse> = []
+    for s in said {
+        if var_at(s.1) is .None { continue }
+        // The shorthand `font` cannot be taken apart before its variables are known.
+        let p: str = if whole == .Some(s.1.clone()) { if s.0 != "font-size" { continue }; "font" } else { s.0.clone() }
+        if p != "font" && !not_drawn(p) && css_start(p) is .None || p.starts_with("animation") || p.starts_with("transition") { continue }
+        let v: Option<str> = match vs.fill(e, s.1) { .Some(x) if std.text.trim(x).len() > 0 => .Some(std.text.trim(x).clone()), _ => .None }
+        out.push(VarUse { prop: p, said: s.1.clone(), value: v, important: strong.contains(s.0) })
+    }
+    out
+}
+
+/// `text` with the values in it, those of colours only if asked (None if there are none), and warnings where a browser shows more.
+pub fn filled_variables(text: str, colours: bool) -> Result<(Option<str>, Vec<std.json.Value>), SumiError> needs { Tick } {
+    if var_at(text) is .None { return .Ok((.None, [])) }
+    let vs: Variables = read_variables(text)?
+    let edits: Vec<svgdom.Edit> = []
+    let (said, ids): (Vec<str>, Vec<Vec<str>>) = ([], [])
+    for e in svgdom.elements(vs.d) {
+        heard_stop()?
+        let add: Vec<str> = []
+        let told: Vec<str> = []
+        for u in vs.uses(e) {
+            if !colours && coloured(u.prop) { continue }
+            let start: (bool, str) = css_start(u.prop) ?? (true, "")
+            let what: str = "'${u.prop}: ${u.said}'"
+            if not_drawn(u.prop) { told.push("${what} is not drawn: Inkscape reads no variable and no CSS there. Write the number itself into the attribute ${u.prop}."); continue }
+            if u.value is .Some(v) {
+                add.push("${u.prop}:${v}!important")
+                if v.contains("calc(") { told.push("${what} is not drawn: sumi works out calc() only with units of one kind, and this is ${v}. Write the result.") }
+                continue
+            }
+            add.push("${u.prop}:${if start.0 { "inherit" } else { start.1 }}!important")
+            told.push("${what} has no value: a variable in it is set nowhere that reaches the element and there is no fallback. It is drawn as in a browser, ${if start.0 { "with the inherited value" } else { "as if not set" }}. Set the variable on :root or write a fallback, as in var(--name, #ffb703).")
+        }
+        if svgdom.local_name(vs.d, e) == "use" { if vs.changes_used(text, e) is .Some(name) { told.push("<use> sets ${name}, but the drawing it repeats is shown with that drawing's own value. Repeat the element itself, or give it the value.") } }
+        if add.len() > 0 { edits.push(style_edit(text, vs.d, e, svgdom.xml_escape(std.text.join(add, ";")))) }
+        for t in told {
+            let k: u64 = 0
+            while k < said.len() && said[k] != t { k += 1 }
+            if k == said.len() { said.push(t.clone()); ids.push([]) }
+            if svgdom.attr(vs.d, e, "id") is .Some(i) { ids[k].push(i) }
+        }
+    }
+    let warnings: Vec<std.json.Value> = []
+    for k in 0..said.len() { warnings.push(mwarning("css_variable", ids[k], said[k])) }
+    .Ok((if edits.len() > 0 { .Some(svgdom.apply_edits(text, edits)) } else { .None }, warnings))
+}
+
+/// A variable that `<use>` sets itself and that what it repeats uses.
+priv fn Variables.changes_used(mut vs: Variables, text: str, e: u64) -> Option<str> {
+    let href: str = attr_local(vs.d, e, "href")?
+    let to: u64 = find_id(vs.d, std.text.replace(href, "#", ""))?
+    let body: str = text[vs.d.nodes[to].at..vs.d.nodes[to].elem_end].clone()
+    for h in vs.of(e) { if h.decl.prop.starts_with("--") && body.contains(h.decl.prop) && vs.custom(to, h.decl.prop) != vs.custom(e, h.decl.prop) { return .Some(h.decl.prop.clone()) } }
+    .None
+}
+
+/// `text` as it is drawn, for what only reads it.
+pub fn with_values(text: str) -> Result<str, SumiError> needs { Tick } { .Ok(filled_variables(text, true)?.0 ?? text.clone()) }
+
+// ---- commands whose result comes back
+
+/// The properties that come out right in each kind of command although Inkscape does not see their value; anything else is
+/// refused. Tried with every action on drawings with and without transforms, in `style`, in rules and from a group.
+priv const PASSES: [(str, str); 10] = [
+    ("selection-raise selection-lower selection-top selection-bottom selection-stack-up selection-stack-down selection-group selection-hide selection-set-backup selection-empty-backup selection-lock selection-unlock selection-unlock-below unlock-all delete delete-selection object-set-attribute object-set-property object-set-clip object-set-mask object-set-clip-group swap-fill-and-stroke path-combine path-fill-between-paths", "*"),
+    ("object-to-path", "fill:none fill:url stroke:none stroke:url opacity fill-opacity stroke-opacity visibility display fill-rule stroke-* marker* clip-path mask filter"),
+    ("object-align object-distribute object-align-text object-distribute-text object-remove-overlaps object-rearrange fit-canvas-to-selection page-fit-to-selection", "fill:none opacity fill-opacity stroke-opacity visibility display fill-rule"),
+    ("transform-translate transform-scale transform-rotate transform-rotate-step transform-grow transform-grow-step object-flip-horizontal object-flip-vertical object-rotate-90-cw object-rotate-90-ccw", "fill:none opacity fill-opacity stroke-opacity visibility display fill-rule marker*"),
+    ("path-union path-difference path-intersection path-exclusion path-division path-cut path-fracture", "fill:none fill:url stroke:none stroke:url opacity fill-opacity stroke-opacity visibility display stroke-* marker*"),
+    ("path-simplify", "fill:none stroke:none opacity fill-opacity stroke-opacity visibility display fill-rule stroke-linecap stroke-linejoin stroke-miterlimit marker*"),
+    ("path-break-apart path-split", "fill:none fill:url stroke:none stroke:url"),
+    ("selection-ungroup selection-ungroup-pop", "fill:none fill:url stroke:none stroke:url opacity fill-opacity stroke-opacity visibility fill-rule stroke-linecap stroke-linejoin stroke-miterlimit"),
+    ("duplicate clone", "fill:none fill:url stroke:none stroke:url opacity fill-opacity stroke-opacity visibility display fill-rule stroke-* marker* clip-path mask text"),
+    ("selection-unhide selection-unhide-below unhide-all object-release-clip object-release-mask edit-remove-filter", "fill:none fill:url stroke:none stroke:url opacity fill-opacity stroke-opacity visibility fill-rule stroke-* marker* text"),
+]
+
+priv fn of_text(p: str) -> bool {
+    for k in ["font", "text-", "letter-", "word-", "line-", "writing-", "direction", "dominant-", "baseline-", "alignment-", "white-space", "inline-size", "shape-inside", "shape-subtract", "shape-padding", "unicode-"] { if p.starts_with(k) { return p != "text-rendering" } }
+    false
+}
+
+priv fn passes(act: str, what: str) -> bool {
+    if act.starts_with("query-") || act.starts_with("select-") || act.starts_with("unselect") { return true }
+    for k in PASSES {
+        if !" ${k.0} ".contains(" ${act} ") { continue }
+        for t in std.text.split(k.1, " ") { if t == what || t.ends_with("*") && what.starts_with(t[0..t.len() - 1]) || t == "text" && of_text(what) { return true } }
+    }
+    false
+}
+
+priv fn all_pass(acts: Vec<str>, what: str) -> bool { for a in acts { if !passes(a, what) { return false } }; true }
+priv fn Variables.sets(mut vs: Variables, e: u64, p: str) -> bool {
+    let v: str = match best_hit(vs.of(e), p, true) { .Some(h) => h.decl.value.clone(), .None => svgdom.attr(vs.d, e, p) ?? "inherit" }
+    v != "inherit" && v != "unset"
+}
+
+/// The elements `e` draws with: its clip, mask, markers, pattern, filter and what a <use> repeats.
+priv fn Variables.drawn_with(mut vs: Variables, e: u64) -> Vec<u64> {
+    let said: Vec<str> = []
+    for h in vs.of(e) { said.push(h.decl.value.clone()) }
+    for v in vs.d.nodes[e].avals { said.push(v.clone()) }
+    for u in vs.uses(e) { if u.value is .Some(v) { said.push(v.clone()) } }
+    let out: Vec<u64> = []
+    for s in said {
+        for part in if s.starts_with("#") || s.contains("url(") { std.text.split(s, "#") } else { [] } {
+            let id: str = std.text.trim(std.text.split(std.text.split(std.text.split(part, ")")[0], "\"")[0], "'")[0]).clone()
+            if find_id(vs.d, id) is .Some(t) { if !svgdom.local_name(vs.d, t).ends_with("Gradient") { out.push(t) } }
+        }
+    }
+    out
+}
+
+/// Fails when the actions, on `ids` or anywhere, would come out wrong because Inkscape does not know a value.
+pub fn refuse_variables(text: str, ids: Option<Vec<str>>, acts: Vec<str>) -> Result<(), SumiError> needs { Tick } {
+    if var_at(text) is .None || all_pass(acts, "") { return .Ok(()) }
+    let vs: Variables = read_variables(text)?
+    let all: Vec<u64> = svgdom.elements(vs.d)
+    let (on, words): (Set<u64>, bool) = (Set.new(), false)
+    match ids { .Some(l) => { for i in l { if find_id(vs.d, i) is .Some(e) { on.insert(e) } } }, .None => { for e in all { on.insert(e) } } }
+    loop {
+        let n: u64 = on.len()
+        for e in all {
+            heard_stop()?
+            if on.contains(vs.d.nodes[e].parent) { on.insert(e) }
+            if on.contains(e) { for t in vs.drawn_with(e) { on.insert(t) } }
+        }
+        if on.len() == n { break }
+    }
+    // Those that only pass something on, each with the elements it reaches.
+    let above: Map<u64, Vec<u64>> = Map.new()
+    for e in all {
+        if !on.contains(e) { continue }
+        if svgdom.local_name(vs.d, e) == "text" || svgdom.local_name(vs.d, e) == "flowRoot" { words = true }
+        if on.contains(vs.d.nodes[e].parent) { continue }
+        for a in svgdom.ancestors(vs.d, e) { if a != e { let l: Vec<u64> = above.get_cloned(a) ?? []; l.push(e); above.insert(a, l) } }
+    }
+    let css: Map<u64, Vec<str>> = css_only(vs.d)?
+    let found: Vec<Mark> = []
+    for e in all {
+        if !on.contains(e) && !above.contains(e) { continue }
+        let bad: Vec<VarUse> = []
+        let names: Vec<str> = css.get_cloned(e) ?? []
+        for u in vs.uses(e) {
+            let p: str = u.prop.clone()
+            if coloured(p) {
+                if p != "fill" && p != "stroke" { continue }
+                let v: str = ascii_lower(u.value ?? if p == "fill" { "url(" } else { "none" })
+                if v == "none" { p = "${p}:none" } else if v.starts_with("url(") { p = "${p}:url" } else { continue }
+            }
+            if of_text(p) && !words { continue }
+            if !on.contains(e) {
+                // Out of its group an element also loses what the group does not pass on.
+                let reaches: bool = not_drawn(u.prop) || !(css_start(u.prop) ?? (true, "")).0 && acts.contains("selection-ungroup-pop")
+                for t in above.get_cloned(e) ?? [] { if (css_start(u.prop) ?? (true, "")).0 && !vs.sets(t, u.prop) { reaches = true } }
+                if !reaches { continue }
+            }
+            if all_pass(acts, p) { continue }
+            bad.push(u.clone())
+            if not_drawn(u.prop) && svgdom.attr(vs.d, e, u.prop) != .Some(u.said.clone()) { names.push(u.prop.clone()) }
+        }
+        if bad.len() > 0 { found.push(Mark { hex: "", value: "", decls: true, e, css: names, vars: bad }) }
+    }
+    if found.len() == 0 { .Ok(()) } else { .Err(css_refusal(text, found)?) }
+}
+
+/// Code that writes the values on `el`, and why there is none for some.
+priv fn values_way(l: Vec<VarUse>, css: Vec<str>) -> (str, Vec<str>) {
+    let (code, why): (str, Vec<str>) = ("", [])
+    for u in l {
+        let .Some(v) = u.value else { why.push("${u.prop}: ${u.said} has no value: a variable in it is set nowhere that reaches the element and there is no fallback"); continue }
+        if v.contains("calc(") { why.push("${u.prop}: ${u.said} is ${v}, which sumi cannot work out"); continue }
+        if css.contains(u.prop) { continue }
+        code = if not_drawn(u.prop) { "${code} el.setAttribute(${jstr(u.prop).encode()}, ${jstr(v).encode()});" } else { "${code} el.style.setProperty(${jstr(u.prop).encode()}, ${jstr(v).encode()}${if u.important { ", \"important\"" } else { "" }});" }
+    }
+    (code, why)
+}

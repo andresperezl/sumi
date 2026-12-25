@@ -670,7 +670,7 @@ priv fn Inkscape.settle(mut b: Inkscape, id: str, want: Vec<Eff>, deadline_ns: O
     shapes_of(d, e, mut shapes)
     let compute: bool = effs.len() > 0
     for s in shapes { if shape_kind(d, s) == "drawn" { compute = true } }
-    let got: Map<u64, str> = if compute { b.compute(d, e, mut effs, deadline_ns)? } else { Map.new() }
+    let got: Map<u64, str> = if compute { b.compute(parse_checked(with_values(text)?)?, e, mut effs, deadline_ns)? } else { Map.new() }
 
     let uses: Map<str, u64> = effect_uses(d)
     let taken: Map<str, bool> = svgdom.all_ids(d)
