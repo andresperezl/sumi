@@ -1,0 +1,4 @@
+{
+ "#why": "GIMP text that its box cuts off is reported (CHANGELOG.md, 0.7.0)",
+ ".result.out.description": "size is in pixels. x, y place the layer's top-left; baseline instead places the first line's baseline at that y (the result's baseline is its offset from the layer's top). box fixes the text box size (wraps); text it cuts off gives a text_overflow warning whose box has room for all of it. The colour must be opaque (GIMP text has no colour alpha); use gimp.layer.set {opacity}."
+}

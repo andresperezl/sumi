@@ -1,0 +1,4 @@
+{
+ "#why": "svg.place adds lines above the ones the stack names",
+ ".result.out.error.details.stack": "SumiError: snapshot.restore replaced the document while doc had edits not yet written, so they would be lost and the run was stopped; call snapshot.restore before editing doc, or edit after it\n    at after (<sumi-svgdom>:1285:28)\n    at <anonymous> (<inline>:1:191)\n    at <inline>:1:8"
+}

@@ -1,0 +1,5 @@
+{
+ "#why": "named snapshots are files on disk, with their size (CHANGELOG.md, 0.7.0)",
+ "+.result.out.snapshots[0].disk_bytes": 731,
+ "+.result.out.disk_bytes": 731
+}

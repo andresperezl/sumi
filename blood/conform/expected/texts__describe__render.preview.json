@@ -1,0 +1,115 @@
+{
+ "#why": "previews of animations, icons and grids (CHANGELOG.md, 0.7.0)",
+ ".result.out.description": "Fast (GIMP <=1024 px ~10-30 ms via the image thumbnail; Inkscape ~20 ms at 1024 px). Includes image stats; with reference adds rmse/psnr and a side-by-side diff. Over MCP the PNG is attached. GIMP: warnings has a text_overflow for each text layer cut off by its box. Inkscape: warnings [{code, ids, message}] appears only when something is not drawn as written (colour-bitmap emoji, overflowing flowed text, text_off_page: text running past the edge of the page or of every page, with page: N that page, a missing or undecodable linked image). An Inkscape document that moves by CSS @keyframes is shown standing still, and animation says so; time, times and frames show it moving. What such a picture cannot show (SMIL, transitions, filter, d …) is named in warnings: animation_not_shown {ids, property, message}. icons, pixel_grid and grid show an Inkscape document as icons or under a grid, one of them at a time.",
+ ".result.out.params.properties.max_size.description": "Longest side of the preview in pixels. With icons, pixel_grid and grid the default is 768, which MCP attaches unscaled",
+ "+.result.out.params.properties.time": {
+  "type": "number",
+  "description": "inkscape: the drawing at this moment of its CSS animations, in seconds",
+  "minimum": 0
+ },
+ "+.result.out.params.properties.frames": {
+  "type": "integer",
+  "description": "inkscape: a strip of this many moments in one picture, each under its time: from the start to the last state, or through one cycle of an endless animation",
+  "minimum": 1,
+  "maximum": 100
+ },
+ "+.result.out.params.properties.times": {
+  "type": "array",
+  "items": {
+   "type": "number"
+  },
+  "description": "inkscape: a strip of exactly these moments, in seconds"
+ },
+ "+.result.out.params.properties.icons": {
+  "type": [
+   "boolean",
+   "array"
+  ],
+  "items": {
+   "type": "integer"
+  },
+  "description": "inkscape: the drawing as icons of these sizes, 8 to 256 px (true: 16, 24, 32, 48), each enlarged without smoothing and at its own size, on light and on dark. The answer names straight edges that fall between pixels"
+ },
+ "+.result.out.params.properties.pixel_grid": {
+  "type": "integer",
+  "description": "inkscape: the sharp drawing under the pixel edges of an icon of this size; with region, that part of the icon",
+  "minimum": 8,
+  "maximum": 512
+ },
+ "+.result.out.params.properties.grid": {
+  "type": [
+   "boolean",
+   "number"
+  ],
+  "description": "inkscape: lines in document units with their numbers beside the drawing; true picks the step"
+ },
+ "+.result.out.result.properties.times": {
+  "type": "array",
+  "items": {
+   "type": "number"
+  },
+  "description": "The moments shown, with time, times or frames"
+ },
+ "+.result.out.result.properties.animation": {
+  "type": "object",
+  "description": "Present when the document moves by CSS: ends, duration (s, until the last state or of one cycle), loops_from (s, when everything is in its cycle), note"
+ },
+ "+.result.out.result.properties.icons": {
+  "type": "array",
+  "items": {
+   "type": "object"
+  },
+  "description": "With icons: size, zoom, units_per_px, and blurred: the straight edges between pixels, in words"
+ },
+ "+.result.out.result.properties.pixel_grid": {
+  "type": "object",
+  "description": "With pixel_grid: size, zoom, units_per_px"
+ },
+ "+.result.out.result.properties.grid": {
+  "type": "number",
+  "description": "With grid: the distance of the lines, in document units"
+ },
+ ".result.out.examples": [
+  {
+   "params": {},
+   "note": "1024 px preview into the session's previews dir"
+  },
+  {
+   "params": {
+    "max_size": 512,
+    "region": {
+     "x": 0,
+     "y": 0,
+     "width": 400,
+     "height": 300
+    }
+   },
+   "note": "Zoom into a region"
+  },
+  {
+   "params": {
+    "page": 2
+   },
+   "note": "Inkscape: the second page alone"
+  },
+  {
+   "params": {
+    "reference": "/work/target.png",
+    "attach": "full"
+   },
+   "note": "Compare with a target image"
+  },
+  {
+   "params": {
+    "frames": 8
+   },
+   "note": "Inkscape: the CSS animation as a strip of 8 moments"
+  },
+  {
+   "params": {
+    "icons": true
+   },
+   "note": "Inkscape: the drawing as an icon at 16, 24, 32 and 48 px"
+  }
+ ]
+}

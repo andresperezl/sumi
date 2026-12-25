@@ -1,0 +1,5 @@
+{
+ "#why": "named snapshots are files on disk, with their size (CHANGELOG.md, 0.7.0)",
+ ".result.out.description": "Exact, and in a file of the session before it answers, so it survives parking and a crash of GIMP, Inkscape or sumi; a replaced one goes only once the new one is kept. When it cannot be written, as on a full disk, that is an error and the old one stays. It goes when the session closes: session.save for work to keep. In memory it costs what changes afterwards and counts towards SUMI_UNDO_LIMIT: it is never dropped to save room, undo steps give way first, a warning comes at half of it and RESOURCE_LIMIT when named snapshots alone fill it.",
+ ".result.out.doc_access": "read"
+}

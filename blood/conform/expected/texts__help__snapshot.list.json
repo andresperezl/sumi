@@ -1,0 +1,4 @@
+{
+ "#why": "named snapshots are files on disk, with their size (CHANGELOG.md, 0.7.0)",
+ ".result.text": "snapshot.list  -> {snapshots,disk_bytes,undo_depth,undo_bytes}\nList named snapshots and the undo history depth\nMore: sumi describe snapshot.list --full; sumi guide\n"
+}

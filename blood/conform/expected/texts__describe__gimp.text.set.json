@@ -1,0 +1,4 @@
+{
+ "#why": "GIMP text that its box cuts off is reported (CHANGELOG.md, 0.7.0)",
+ ".result.out.description": "Only given properties change. Text that its box then cuts off gives a text_overflow warning, as in gimp.text.new."
+}

@@ -1,0 +1,153 @@
+{
+ "#why": "CSS animations export as GIF and WebP, icons in many sizes and .ico, fitting instead of stretching (CHANGELOG.md, 0.7.0)",
+ ".result.out.summary": "Write a derived file without changing the document (GIMP: PNG JPEG WebP TIFF BMP GIF; Inkscape: PNG PDF SVG plain-SVG EPS PS, animated GIF WebP; both: icons in many sizes, ICO; clean: minified SVG)",
+ ".result.out.description": "Format from the extension unless given. width and height of another shape than the drawing: it is fitted and centred, never stretched, and warnings has fitted. sizes writes square icons in one call: PNG files named by {size} in path, or one .ico; all are drawn before any is put in place. The result then has files: [{path, size, bytes}], for an .ico path, bytes and sizes; fitted says it when the drawing is not square. gimp: png jpg webp tif bmp gif (flattened). inkscape: png pdf svg plain-svg eps ps, and gif webp with animate: true. Options not applying to the backend or format are VALIDATION_ERROR. Exports carry no timestamps or editor metadata, so the same document exports to the same bytes. GIMP keeps the image's colour profile (png jpg webp tif) unless it is the built-in sRGB; EXIF/IPTC/XMP are written only with metadata: true. animate: true makes a gif or webp frame of each visible top-level layer, bottom layer first; without it the layers are merged into one frame. In Inkscape it writes the CSS animation: an endless one as a loop that closes, one that ends played once; motion that cannot be shown is refused by name. The result then has frames, delay_ms (what the file holds: one number, or the shortest and longest), duration and loop. Inkscape svg/plain-svg with clean: true writes a small tidy file that renders the same (title, desc, role, aria-* and ids that are referenced stay) and also returns bytes_before. Does not clear dirty. GIMP: warnings has a text_overflow for each text layer cut off by its box. Inkscape: warnings [{code, ids, message}] appears when the file does not show the document as written (colour-bitmap emoji in PNG or with text_to_path, overflowing flowed text, text_off_page: text running past the edge of the page or of every page, with page: N that page, a broken linked image).",
+ ".result.out.params.properties.path.description": "Output file. With sizes and png: {size} in it becomes the size, as in icon-{size}.png",
+ ".result.out.params.properties.format.enum": [
+  "png",
+  "jpg",
+  "webp",
+  "tif",
+  "bmp",
+  "gif",
+  "ico",
+  "pdf",
+  "svg",
+  "plain-svg",
+  "eps",
+  "ps"
+ ],
+ ".result.out.params.properties.quality.description": "jpg/webp quality (inkscape webp: with lossless: false)",
+ ".result.out.params.properties.lossless.description": "webp: keep every pixel exactly. gimp: default false; quality then only trades time for size. inkscape with animate: default true",
+ ".result.out.params.properties.colors.description": "gimp png/gif, inkscape gif: reduce to an indexed palette of at most this many colours (PNG8: much smaller for flat art; gif default 255)",
+ ".result.out.params.properties.dither.description": "gimp png/gif with colors, inkscape gif: Floyd-Steinberg dithering (default false)",
+ ".result.out.params.properties.animate.description": "gif, webp: write an animation (default false). gimp: one frame per visible top-level layer or group, bottom first; gif stores only what changes between frames, webp merges identical consecutive ones. inkscape: the document's CSS animation; needed for these formats",
+ ".result.out.params.properties.delay_ms.description": "with animate: time per frame (gif rounds to 10 ms). gimp: default 100. inkscape: from 20, instead of fps",
+ ".result.out.params.properties.loop.description": "with animate: repeat forever. gimp: default true. inkscape: default true for an endless animation, false for one that ends, which then stays on its last picture",
+ ".result.out.params.properties.width.description": "output width px (keeps aspect unless height too; with height of another shape the drawing is fitted and centred): inkscape png, gif, webp, or gimp any format (flattened copy scaled with cubic interpolation; never upscale a print master). Not for pdf, svg, eps and ps, which have the document's own size",
+ ".result.out.params.properties.height.description": "output height px: inkscape png (overrides dpi), gif, webp, or gimp any format, like width",
+ ".result.out.params.properties.background.description": "inkscape raster, gimp without animate: colour behind the drawing and in the room around it (default transparent; gimp jpg and bmp: white)",
+ "+.result.out.params.properties.fps": {
+  "type": "number",
+  "description": "inkscape with animate: frames per second (default 25)",
+  "minimum": 1,
+  "maximum": 50
+ },
+ "+.result.out.params.properties.duration": {
+  "type": "number",
+  "description": "inkscape with animate: seconds shown (default: one cycle, or the whole animation when it ends)",
+  "minimum": 0.02,
+  "maximum": 600
+ },
+ "+.result.out.params.properties.hold_ms": {
+  "type": "integer",
+  "description": "inkscape with animate and loop: true, for an animation that ends: how long its last picture stays before it starts again (default 2000)",
+  "minimum": 0,
+  "maximum": 60000
+ },
+ "+.result.out.params.properties.sizes": {
+  "type": "array",
+  "items": {
+   "type": "integer",
+   "description": "pixels",
+   "minimum": 1,
+   "maximum": 8192
+  },
+  "description": "png, ico: square pictures of these sizes instead of one of width by height, e.g. [16, 32, 180, 512]. ico: up to 256, default [16, 32, 48]",
+  "minItems": 1,
+  "maxItems": 32
+ },
+ "+.result.out.params.properties.margin": {
+  "type": "number",
+  "description": "With sizes, ico, or width and height: the share of the picture left free on each side (default 0). 0.1 is what a maskable icon may lose at its edge; for a square drawing wholly inside its safe circle about 0.22",
+  "minimum": 0,
+  "maximum": 0.45
+ },
+ "+.result.out.result.properties.files": {
+  "type": "array",
+  "items": {
+   "type": "object"
+  },
+  "description": "with sizes and png: {path, size, bytes} of each"
+ },
+ ".result.out.result.required": [
+  "format"
+ ],
+ ".result.out.examples": [
+  {
+   "params": {
+    "path": "/work/out.png"
+   },
+   "note": "Flattened PNG at full size"
+  },
+  {
+   "params": {
+    "path": "/work/out.jpg",
+    "quality": 85
+   },
+   "note": "GIMP JPEG"
+  },
+  {
+   "params": {
+    "path": "/work/logo.pdf",
+    "text_to_path": true
+   },
+   "note": "Inkscape PDF with text converted"
+  },
+  {
+   "params": {
+    "path": "/work/logo.min.svg",
+    "format": "plain-svg",
+    "clean": true,
+    "precision": 2
+   },
+   "note": "Inkscape: small SVG without editor data"
+  },
+  {
+   "params": {
+    "path": "/work/page2.svg",
+    "page": 2
+   },
+   "note": "Inkscape: the second page as an SVG of its own"
+  },
+  {
+   "params": {
+    "path": "/work/icon.png",
+    "width": 256,
+    "ids": [
+     "icon"
+    ]
+   },
+   "note": "Inkscape: one element at 256 px"
+  },
+  {
+   "params": {
+    "path": "/work/spinner.gif",
+    "animate": true,
+    "width": 128,
+    "background": "#ffffff"
+   },
+   "note": "Inkscape: the CSS animation as a GIF"
+  },
+  {
+   "params": {
+    "path": "/work/icon-{size}.png",
+    "sizes": [
+     16,
+     32,
+     180,
+     512
+    ],
+    "margin": 0.1,
+    "background": "#ffffff"
+   },
+   "note": "Icons in four sizes, 10 % free on each side"
+  },
+  {
+   "params": {
+    "path": "/work/favicon.ico"
+   },
+   "note": "One .ico with 16, 32 and 48 px"
+  }
+ ]
+}

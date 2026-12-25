@@ -1,0 +1,4 @@
+{
+ "#why": "an SVG placed with fit is drawn at its size (CHANGELOG.md, 0.7.0)",
+ ".result.out.params.properties.fit.description": "Scale the file to the canvas and centre it: contain shows all of it, cover fills the canvas (the overflow stays on the layer). An SVG or a one-page PDF is drawn at that size, so it stays sharp. x, y shift the result"
+}

@@ -1,0 +1,4 @@
+{
+ "#why": "new command inkscape.place, svg.place in a script (CHANGELOG.md, 0.7.0)",
+ "+.result.out.result.place": "function"
+}

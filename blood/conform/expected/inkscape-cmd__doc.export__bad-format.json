@@ -1,0 +1,5 @@
+{
+ "#why": "icons in many sizes and .ico (CHANGELOG.md, 0.7.0)",
+ ".result.out.error.fix_hint": "Use a known extension (.png .jpg .webp .tif .bmp .gif .ico .pdf .svg .svgz .eps .ps) or pass format.",
+ ".result.stderr": "error: VALIDATION_ERROR: cannot tell the export format from '<ROOT>/out.xyz'\nfix: Use a known extension (.png .jpg .webp .tif .bmp .gif .ico .pdf .svg .svgz .eps .ps) or pass format.\n"
+}

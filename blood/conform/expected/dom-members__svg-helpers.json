@@ -1,0 +1,8 @@
+{
+ "#why": "new command inkscape.place, svg.place in a script (CHANGELOG.md, 0.7.0)",
+ ".result.out.result.members.all.count": 18,
+ "+.result.out.result.members.all.members.place": "function",
+ ".result.out.result.members.chain[0].count": 18,
+ "+.result.out.result.members.chain[0].members.place": "function",
+ "+.result.out.result.tree.place": "function"
+}

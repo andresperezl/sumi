@@ -1,0 +1,5 @@
+{
+ "#why": "new command inkscape.place (CHANGELOG.md, 0.7.0)",
+ ".result.out.error.fix_hint": "Did you mean: inkscape.place, inkscape.trace? (`sumi search <words>` finds commands.)",
+ ".result.stderr": "error: UNKNOWN_COMMAND: unknown command 'inkscape.nope'\nfix: Did you mean: inkscape.place, inkscape.trace? (`sumi search <words>` finds commands.)\n"
+}

@@ -1,0 +1,4 @@
+{
+ "#why": "one command more: inkscape.place (CHANGELOG.md, 0.7.0)",
+ ".result.text": "gimp.layer.new         Add a raster layer\ngimp.layer.new_group   Add a layer group\ngimp.layer.from_file   Load an image file as new layer(s)\ngimp.layer.set         Change a layer's name, opacity, blend mode, position or visibility\ngimp.layer.duplicate   Copy a layer above itself\ngimp.layer.delete      Remove a layer (and a group's children)\ngimp.layer.move        Move a layer in the stack or into/out of a group\ngimp.layer.merge_down  Merge a layer into the one below\nand 44 more: add a word to narrow the search; `sumi --help` lists every command\n"
+}
