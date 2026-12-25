@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import sys
@@ -130,6 +131,41 @@ class TextTest(unittest.TestCase):
         self.b.call("_doc.open", {"path": here})
         self.b.call("gimp.pdb.run", pdb("rasterize"))
         self.b.call("gimp.pdb.run", pdb("restore"))
+
+    def test_text_that_became_pixels(self):
+        b, state = self.b, lambda: self.b.call("_debug.state")
+        name = """It's "q" $HOME \\ `é`"""
+        lost = "Its scaling, rotation, filters and painting are lost"
+        for op, args in (("gimp.layer.scale", {"layer": name, "width": 200, "height": 90}),
+                         ("gimp.layer.transform", {"layer": name, "rotate": 20}),
+                         ("gimp.image.scale", {"width": 600}),
+                         ("gimp.filter.apply", {"layer": name, "op": "gegl:gaussian-blur"})):
+            self.setUp()
+            b.call("gimp.text.new", {"text": "Brand", "name": name, "size": 40})
+            b.call(op, args)
+            before = state()
+            for change in ({"text": "x"}, {"color": "#ff0000"}, {"size": 20}, {"font": "Serif"}, {"box": {"width": 90, "height": 90}}):
+                e = b.error("gimp.text.set", dict(change, layer=name))
+                self.assertEqual(e["code"], "INVALID_STATE")
+                self.assertIn(lost, e["details"]["fix"])
+            self.assertEqual(state(), before, op)
+            call = json.JSONDecoder().raw_decode(e["details"]["fix"].split("gimp.pdb.run(", 1)[1])[0]
+            b.call("gimp.pdb.run", call)
+            r = b.call("gimp.text.set", {"layer": name, "text": "Changed", "size": 60})
+            self.assertEqual(self.layer(name)["width"], r["width"])
+            self.assertNotEqual(state(), before)
+
+    def test_text_that_became_pixels_and_whose_font_is_not_here(self):
+        self.b.call("gimp.text.new", {"text": "Brand", "name": "brand", "size": 40, "font": "Serif"})
+        self.b.call("_doc.open", {"path": self.lose_font("both")[1]})
+        self.b.call("gimp.layer.scale", {"layer": "brand", "width": 200, "height": 90})
+        before = self.b.call("_debug.state")
+        for change in ({"text": "x"}, {"font": "Serif"}):
+            e = self.b.error("gimp.text.set", dict(change, layer="brand"))
+            self.assertEqual(e["code"], "INVALID_STATE")
+            self.assertIn("gimp.text.new", e["details"]["fix"])
+            self.assertNotIn("restore", e["details"]["fix"])
+        self.assertEqual(self.b.call("_debug.state"), before)
 
     def test_a_font_in_markup_that_is_not_here(self):
         self.b.call("gimp.text.new", {"text": "Two fonts", "name": "t"})

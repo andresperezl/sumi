@@ -213,3 +213,44 @@ test "gimp_text_cut_off_by_its_box_is_reported" { provide { std.sys.Host } {
     let kept = env.ok(s, "script.run", "{\"code\": ${q(bad)}, \"fail_on\": [\"missing_font\"]}")?
     check(str_at(kept, "warnings/0/ids/0") == "k", kept.encode())
 } }
+
+/// The piece of `s` between `a` and the next `b`.
+priv fn between(s: str, a: str, b: str) -> str {
+    let rest: Vec<str> = std.text.split(s, a)
+    if rest.len() < 2 { return "" }
+    std.text.split(rest[1], b)[0].clone()
+}
+
+@tag("e2e")
+test "text_that_became_pixels_is_refused_with_calls_that_work_as_copied" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let s: str = "pixels"
+    let _n = env.ok(s, "session.new", "{\"backend\": \"gimp\", \"width\": 400, \"height\": 300}")?
+    let name: str = q("It's \"q\" $$HOME \\ é")
+    let _t = env.script_ok(s, "gimp.text.new({name: ${name}, text: 'Hello', size: 30})", "")?
+    let set: str = "{\"layer\": ${name}, \"text\": \"Changed\", \"size\": 50}"
+    let state: str = "const l = sumi.doc.inspect({}).layers[0]; return [l.text, l.width, l.height].join()"
+    let scale: str = "gimp.layer.scale({layer: ${name}, width: 200, height: 100})"
+
+    // In a shell, from a command's answer.
+    let _a = env.script_ok(s, scale, "")?
+    let o: Out = env.cmd(s, "gimp.text.set", set)?
+    check(o.code == 5 && str_at(o.json, "error/code") == "INVALID_STATE", o.stdout)
+    check(str_at(env.script_ok(s, state, "")?, "result") == "Hello,200,100", "untouched")
+    let shell: str = between(str_at(o.json, "error/fix_hint"), "In a shell: `", "`. Then")
+    check(shell.starts_with("sumi --session pixels gimp.pdb.run "), o.stdout)
+    let c: (Vec<str>, Vec<str>) = env.command([])?
+    let ran = run("sh", ["-c", "sumi() { \"$$0\" \"$$@\"; }; ${shell}", c.0[c.0.len() - 1].clone()], env.work, .Some(c.1), 60)?
+    check(exit_code(ran.status) == 0, "${shell}\n${text(ran.stdout)}")
+    let _s = env.ok(s, "gimp.text.set", set)?
+    check(str_at(env.script_ok(s, state, "")?, "result").starts_with("Changed,"), "changed from the shell")
+
+    // In a script, from a script's error; nothing of the refused round stays.
+    let bad: Out = env.script(s, "${scale}; gimp.text.set(${set})", "")?
+    check(bad.code != 0 && str_at(bad.json, "error/details/cause/code") == "INVALID_STATE", bad.stdout)
+    let js: str = between(str_at(bad.json, "error/fix_hint"), "In a script: `", "`. In a shell")
+    check(js.starts_with("gimp.pdb.run("), bad.stdout)
+    let r = env.script_ok(s, "${scale}; ${js}; gimp.text.set({layer: ${name}, text: 'Again'}); ${state}", "")?
+    check(str_at(r, "result").starts_with("Again,"), r.encode())
+} }

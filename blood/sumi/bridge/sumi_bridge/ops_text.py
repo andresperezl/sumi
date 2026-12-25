@@ -2,7 +2,10 @@
 fixed by the registry (blood/sumi/src/spec_data.blood)."""
 
 import difflib
+import json
+import os
 import re
+import shlex
 
 from .util import (Gegl, Gimp, OpError, all_layers, color, enum_value, find_layer, insert_layer, is_group, op, opaque,
                    require_image)
@@ -302,13 +305,33 @@ def text_new(p):
     return _out(layer, boxed=p.get("box") is not None)
 
 
+def _need_text(layer):
+    """Refuses when a text layer has become pixels: GIMP takes a change to its text and draws nothing."""
+    if not layer.is_rasterized():
+        return
+    name = layer.get_name()
+    if lost_fonts(layer) is None:
+        call = json.dumps({"procedure": "gimp-rasterizable-restore", "args": {"item": name}}, ensure_ascii=False)
+        folder = os.environ.get("SUMI_SESSION_DIR")
+        session = f"--session {shlex.quote(os.path.basename(folder))} " if folder else ""
+        fix = (f"Make it text again. Its scaling, rotation, filters and painting are lost with that. In a script: `gimp.pdb.run({call})`. "
+               f"In a shell: `sumi {session}gimp.pdb.run --json {shlex.quote(call)}`. "
+               "Then repeat gimp.text.set, with a new size if wanted.")
+    else:
+        fix = "Its font is not here either, so it cannot be made text again: delete the layer and write the text anew with gimp.text.new."
+    raise OpError("INVALID_STATE", f"text layer '{name}' is pixels since it was scaled, transformed, filtered or painted on: its text cannot be changed",
+                  {"layer": name, "fix": fix})
+
+
 @op("gimp.text.set", mutating=True)
 def text_set(p):
     layer = find_layer(p["layer"])
     if not isinstance(layer, Gimp.TextLayer):
         raise OpError("VALIDATION_ERROR", f"layer '{layer.get_name()}' is not a text layer")
-    if p.get("font") is None and any(v is not None for k, v in p.items() if k != "layer"):
-        need_fonts([layer], retyped=p.get("text") is not None)
+    if any(v is not None for k, v in p.items() if k != "layer"):
+        _need_text(layer)
+        if p.get("font") is None:
+            need_fonts([layer], retyped=p.get("text") is not None)
     _apply(layer, p, False)
     return _out(layer)
 

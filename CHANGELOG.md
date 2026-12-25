@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **`gimp.text.set` no longer reports success on text that has become pixels.** Scaling, transforming, filtering or painting on a text
+  layer makes it pixels, and GIMP then ignores changes to its text. The command now refuses, leaves the layer as it is and gives the call
+  that makes it text again, without those changes. If the font is missing, it points to `gimp.text.new`.
+- **`gimp.pdb.run` runs `gimp-rasterizable-rasterize`, `gimp-rasterizable-restore` and `gimp-rasterizable-is-rasterized`,** which failed
+  with `HOST_ERROR`.
+
 ## 0.7.0
 
 Close your 0.6.2 sessions before updating: 0.7.0 does not carry them on, and the installer refuses to switch while one runs or

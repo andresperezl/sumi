@@ -110,6 +110,8 @@ EOF
   the layer's top), enough to centre it: `gimp.layer.set({layer, x: (W - width) / 2})`.
   Text whose font is not installed keeps its look until it is drawn anew, so `gimp.text.set` without `font`, and
   `gimp.image.convert`, refuse it and name the font.
+  Scaling (also of the whole image), transforming, filtering or painting on a text layer makes it pixels: `gimp.text.set` then refuses, and
+  the error gives the call that makes it text again, without those changes.
 - GIMP cuts off text that its `box` does not hold. `gimp.text.new`, `gimp.text.set`, previews and exports then warn `text_overflow`, with
   `ids: [layer]` and the `box` that shows all of it at the same width: pass that to `gimp.text.set`, or lower `size`. A word wider than the
   box is split between letters.
