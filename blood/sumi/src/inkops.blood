@@ -4,7 +4,7 @@ namespace sumi
 
 /// Puts every export option the shell remembers back to a known state; Inkscape keeps them between
 /// `export-do` calls.
-priv const RESET: str = "export-id:; export-id-only:false; export-width:0; export-height:0; export-dpi:96; export-background-opacity:0; export-text-to-path:false; export-ignore-filters:false; export-plain-svg:false; export-png-compression:6; "
+priv const RESET: str = "export-id:; export-id-only:false; export-width:0; export-height:0; export-dpi:96; export-background:; export-background-opacity:0; export-text-to-path:false; export-ignore-filters:false; export-plain-svg:false; export-png-compression:6; "
 
 /// Resolution of what has to be rasterised in a PDF, EPS or PS; Inkscape's default is 96.
 priv const VECTOR_DPI: f64 = 300.0

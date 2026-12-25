@@ -28,6 +28,7 @@
 
 - **An export of single elements names only their texts in `missing_font` and `glyph_fallback`.** With `ids`, the warnings listed every text of
   the document with that font, 20 at most, and could leave out the exported one.
+- **A PNG no longer keeps the `background` of an earlier export** under its fully transparent pixels: the same document gives the same file.
 
 ## 0.8.1
 

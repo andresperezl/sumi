@@ -169,7 +169,7 @@ test "a_failed_open_takes_its_fonts_with_it" { provide { std.sys.Host } {
     } }
 } }
 
-/// Without the colour of fully transparent pixels, which is that of an earlier export's background.
+/// Without the colour of fully transparent pixels, which a WebP does not keep.
 fn visible_pixels(path: str) -> image.Image needs { std.sys.Fs } fails { Stop } {
     let img: image.Image = load_rgba(path)?
     for i in 0..img.pixels.len() / 4 { if img.pixels[i * 4 + 3] == 0u8 { for c in 0..3 { img.pixels[i * 4 + c] = 0u8 } } }
@@ -183,8 +183,7 @@ fn same_as_fresh(env: Env, font: str, what: str) needs { std.sys.Process, std.sy
         env.ok("n", "session.open", "{\"path\": ${q(env.path("copy.svg"))}, \"fonts\": [${q(font)}]}")?
         let how: str = if n == "w" { "\"width\": 70, \"height\": 40, \"margin\": 0.1, \"background\": \"rgba(255,0,0,.4)\", \"ids\": [\"a\"]" } else { "\"sizes\": [${n[2..n.len()]}], \"ids\": [${q(n[0..1])}]" }
         env.ok("n", "doc.export", "{\"path\": ${q(env.path("fresh.png"))}, \"overwrite\": true, \"id_only\": true, ${how}}")?
-        let (fresh, now): (image.Image, image.Image) = (visible_pixels(env.path("fresh.png"))?, visible_pixels(env.path("now-${n}.png"))?)
-        check(fresh.w == now.w && fresh.pixels == now.pixels, "after ${what}: ${n} is another picture")
+        check(read_bytes(env.path("fresh.png")) == read_bytes(env.path("now-${n}.png")), "after ${what}: ${n} is another file")
     }
 }
 
@@ -236,7 +235,7 @@ test "pictures_of_single_elements_are_those_of_a_fresh_session" { provide { std.
     env.ok("s", "session.save", "{\"path\": ${q(env.path("copy.svg"))}, \"overwrite\": true}")?
     env.ok("n", "session.open", "{\"path\": ${q(env.path("copy.svg"))}}")?
     env.ok("n", "doc.export", "{\"path\": ${q(env.path("fresh.png"))}, \"overwrite\": true, \"ids\": [\"a\"], \"id_only\": true, \"sizes\": [90]}")?
-    check(visible_pixels(env.path("fresh.png"))?.pixels == visible_pixels(env.path("now-a-90.png"))?.pixels, "after an edit without text")
+    check(read_bytes(env.path("fresh.png")) == read_bytes(env.path("now-a-90.png")), "after an edit without text")
 } }
 
 @tag("e2e")
