@@ -22,6 +22,8 @@ pub struct Inkscape {
     pub shell_env: Vec<str> = []
     /// The generation Inkscape's open document equals, if any.
     pub loaded_gen: Option<u64> = .None
+    /// Set while Inkscape's copy differs from the document only by PNGs of single elements made of it (`Pictured`).
+    pub pictured: Option<Pictured> = .None
     pub opened_once: bool = false
     /// Inkscape's actions as `action-list` names them, and what each does.
     pub actions: Vec<str> = []
@@ -186,6 +188,7 @@ priv fn Inkscape.drop_shell(mut b: Inkscape) needs { std.os.Libc, std.sys.Clock,
     if taken is .Some(sh) { sh.kill() }
     b.pid = .None
     b.loaded_gen = .None
+    b.pictured = .None
     b.opened_once = false
 }
 
@@ -285,6 +288,7 @@ pub fn Inkscape.ensure_shell(mut b: Inkscape) -> Result<(), SumiError> needs { s
 /// call starts it again) and reported as HOST_CRASHED; a script's spent budget as TIMEOUT.
 pub fn Inkscape.run_line(mut b: Inkscape, line: str, deadline_ns: Option<u64>) -> Result<ShellOutput, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
     b.ensure_shell()?
+    b.pictured = .None
     let timeout: u64 = b.env.op_timeout_ms
     let script_bound: bool = false
     if deadline_ns is .Some(d) {

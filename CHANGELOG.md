@@ -19,6 +19,7 @@
 - **`width` in `svg.text`, `svg.wrap` and `svg.fit` counts in the text's own units, before its `transform`,** as `x` and `font-size` do.
   Until now `transform: "scale(2)"` halved the width of the lines, and `rotate(90)` switched wrapping off. A script that doubled its
   `width` to make up for `scale(2)` has to pass the plain width now. `svg.measure` still gives the box after the transform.
+- **A script that exports many single elements is about five times as fast.** 200 icon PNGs (`ids` with `id_only`) took 2.6 s and take 0.4 s.
 
 ## 0.8.1
 

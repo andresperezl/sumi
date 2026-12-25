@@ -425,6 +425,7 @@ pub fn Session.exec(mut s: Session, spec: std.json.Value, params: std.json.Value
     let name: str = spec_name(spec)
     let top: bool = depth > 0 && s.running[depth - 1] == name
     if !top { s.running.push(name.clone()) }
+    if !cx.in_script { s.bk.ink.pictured = .None }
     let r: Result<std.json.Value, SumiError> = s.exec_command(spec, params, mut cx)
     // A script may not look at what a command returns; its result says it again.
     if cx.in_script {
