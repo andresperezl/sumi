@@ -1,0 +1,8 @@
+{
+ "#why": "a line with mixed styles, runs (CHANGELOG.md, Unreleased)",
+ "+.result.out.params.properties.items.items.properties.runs": {
+  "type": "array",
+  "description": "Instead of text, one line with mixed styles: strings and {\"text\": \"...\", ...attributes}, e.g. [\"Fresh \", {\"text\": \"bread\", \"font-weight\": 800}]",
+  "maxItems": 5000
+ }
+}

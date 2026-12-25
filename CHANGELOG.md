@@ -6,7 +6,7 @@
 
 - **`svg.text` takes mixed styles in one text:** `svg.text(["Fresh ", {text: "bread", "font-weight": 800}, " daily"], {width: 300})`. Bold,
   coloured or larger words wrap with the rest, spaces beside them are kept, and lines with larger words get more room.
-  `svg.wrap`, `svg.fit` and `svg.measure({runs: [...]})` take the same list, and `inkscape.text.measure` as `runs`. A list of strings only, which was drawn with commas, is now refused.
+  `svg.wrap`, `svg.fit` and `svg.measure({runs: [...]})` take the same list, and `inkscape.text.measure` as `runs`.
 - **A text can be changed later:** `svg.runs("#body")` reads a `<text>` as such a list, also one written by hand, and
   `svg.text(runs, {replace: "#body", width: 300})` sets it again in the same element. What a list cannot hold is refused by name.
 - **Print warnings:** a PDF exported with `bleed` or `trim` (`bleed: 0` for print without bleed) warns of pictures that are too coarse at
@@ -22,6 +22,8 @@
 - **`width` in `svg.text`, `svg.wrap` and `svg.fit` counts in the text's own units, before its `transform`,** as `x` and `font-size` do.
   Until now `transform: "scale(2)"` halved the width of the lines, and `rotate(90)` switched wrapping off. A script that doubled its
   `width` to make up for `scale(2)` has to pass the plain width now. `svg.measure` still gives the box after the transform.
+- **A list of strings only is refused in `svg.text`, `svg.wrap` and `svg.fit`.** `svg.text(["one", "two"])` drew `one,two`. For lines, join
+  them with `"\n"` into one string; for mixed styles, give a part as `{text: "two", fill: "red"}`.
 - **A script that exports many single elements is about five times as fast.** 200 icon PNGs (`ids` with `id_only`) took 2.6 s and take 0.4 s.
 
 ### Fixed

@@ -1,0 +1,46 @@
+{
+ "#why": "JPG and WebP from Inkscape, print warnings, render.preview with bleed and trim (CHANGELOG.md, Unreleased)",
+ "+.result.out[1].result.tools[12].inputSchema.properties.trim": {
+  "type": "object",
+  "properties": {
+   "x": {
+    "type": "number",
+    "description": "left"
+   },
+   "y": {
+    "type": "number",
+    "description": "top"
+   },
+   "width": {
+    "type": "number",
+    "description": "width"
+   },
+   "height": {
+    "type": "number",
+    "description": "height"
+   }
+  },
+  "required": [
+   "x",
+   "y",
+   "width",
+   "height"
+  ],
+  "additionalProperties": false,
+  "description": "inkscape: the finished page, as for doc.export"
+ },
+ "+.result.out[1].result.tools[12].inputSchema.properties.bleed": {
+  "type": "number",
+  "description": "inkscape: as for doc.export: draws the cut as a dashed line in the picture and gives the print warnings"
+ },
+ ".result.out[1].result.tools[13].description": "Write a derived file without changing the document (GIMP: PNG JPEG WebP TIFF BMP GIF; Inkscape: PNG JPEG WebP PDF SVG plain-SVG EPS PS, animated GIF; both: icons in many sizes, ICO; clean: minified SVG)",
+ ".result.out[1].result.tools[13].inputSchema.properties.lossless.description": "webp: keep every pixel exactly. gimp: default false; quality then only trades time for size. inkscape: default true, best for flat art; false makes photos and gradients many times smaller",
+ ".result.out[1].result.tools[13].inputSchema.properties.animate.description": "gif, webp: write an animation (default false). gimp: one frame per visible top-level layer or group, bottom first; gif stores only what changes between frames, webp merges identical consecutive ones. inkscape: the document's CSS animation; needed for gif",
+ ".result.out[1].result.tools[13].inputSchema.properties.width.description": "output width px (keeps aspect unless height too; with height of another shape the drawing is fitted and centred): inkscape png, jpg, webp, gif, or gimp any format (flattened copy scaled with cubic interpolation; never upscale a print master). Not for pdf, svg, eps and ps, which have the document's own size",
+ ".result.out[1].result.tools[13].inputSchema.properties.height.description": "output height px: inkscape png, jpg, webp (overrides dpi), gif, or gimp any format, like width",
+ ".result.out[1].result.tools[13].inputSchema.properties.dpi.description": "inkscape png, jpg, webp: resolution (default 96; ignored when width or height is set). pdf/eps/ps: resolution of filtered and masked parts, which are rasterised (default 300)",
+ ".result.out[1].result.tools[13].inputSchema.properties.ids.description": "inkscape png, jpg, webp, svg, pdf: export only these elements' area; a rect with no fill or stroke works as a frame. svg and pdf need id_only: true with it",
+ ".result.out[1].result.tools[13].inputSchema.properties.page.description": "inkscape: only this page, numbered from 1 as in the PDF (doc.inspect lists them; without inkscape:page elements page 1 is the document's area). png, jpg, webp: that page's area. svg: a document of that page alone, its viewBox from 0,0 and the drawing moved onto it, leaving out elements with an id that lie wholly off it and are not referenced. pdf: one page; trim and bleed are measured from its corner. Not with ids or area: drawing",
+ ".result.out[1].result.tools[13].inputSchema.properties.bleed.description": "inkscape pdf: bleed around trim in user units; sets BleedBox. Without trim, the finished size is the page minus this on every side. The page must contain trim plus bleed. 0 for print without bleed; either one switches the print warnings on",
+ ".result.out[1].result.tools[13].inputSchema.properties.background.description": "inkscape raster, gimp without animate: colour behind the drawing and in the room around it (default transparent; jpg and bmp: white)"
+}

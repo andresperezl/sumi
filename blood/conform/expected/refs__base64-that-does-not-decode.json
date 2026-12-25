@@ -1,0 +1,4 @@
+{
+ "#why": "line numbers in the SVG helpers, which svg.runs and mixed styles moved (CHANGELOG.md, Unreleased)",
+ ".result.out.error.details.stack": "SumiError: the document references files or URLs Inkscape must not load: <image> href=\"data:image/png;base64,iVBO*Rw0KGgo=\": data: URI whose base64 does not decode cannot be verified\n    at flush (<sumi-svgdom>:1574:39)\n    at finish (<sumi-svgdom>:1597:11)"
+}
