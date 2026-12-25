@@ -6,7 +6,9 @@
 
 - **`svg.text` takes mixed styles in one text:** `svg.text(["Fresh ", {text: "bread", "font-weight": 800}, " daily"], {width: 300})`. Bold,
   coloured or larger words wrap with the rest, spaces beside them are kept, and lines with larger words get more room.
-  `inkscape.text.measure` takes the same list as `runs`. A list of strings only, which was drawn with commas, is now refused.
+  `svg.wrap`, `svg.fit` and `svg.measure({runs: [...]})` take the same list, and `inkscape.text.measure` as `runs`. A list of strings only, which was drawn with commas, is now refused.
+- **A text can be changed later:** `svg.runs("#body")` reads a `<text>` as such a list, also one written by hand, and
+  `svg.text(runs, {replace: "#body", width: 300})` sets it again in the same element. What a list cannot hold is refused by name.
 
 ## 0.8.1
 

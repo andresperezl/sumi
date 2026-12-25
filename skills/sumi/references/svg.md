@@ -260,6 +260,10 @@ of the same name, undo does not take it away, and `session.close` removes it, so
   A run that wraps becomes a `<tspan>` on each line, so it takes no `id`: give it a `class` and find it with `svg.$$("#body .link")`.
   A larger run moves its line down by `line_height` times its own size, unless only a stylesheet sets that size. A price at the
   right margin is a second text with `text-anchor: "end"`. A list of strings only is refused: join lines with `"\n"`.
+  `svg.wrap` (each line is then a list) and `svg.fit` take the same list, `svg.measure` takes it as `{runs: [...]}`.
+- **Changing a text later.** `svg.runs("#body")` gives its list back; `svg.text(runs, {replace: "#body", width: 220})` sets a list or
+  string in it. Id, place, classes, `<title>`, animation and line height stay; give `width` again, the SVG does not hold it.
+  Other attributes are set on the text. Parts placed by hand (`x`, `dx`, `rotate`), `<textPath>`, `<a>` and flowed text are refused.
 - `textContent` of wrapped text keeps the spaces and paragraph breaks (in `tspan`s of size 0), so it can be wrapped again.
 - **`warnings` in the `script.run` result** name anything a helper could not get right: `measured_without_parent`,
   `measured_as_text` (a `"#id"` nobody has), `not_measured`, `emoji_not_measured`, `wrap_overflow` (a line wider than asked)

@@ -925,27 +925,35 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
     entries.forEach(function (a) {
       if (a[0] === "font-size" && v === null && given(a[1])) v = String(a[1]);
       if (a[0] === "style") parseStyle(typeof a[1] === "object" ? styleText(a[1]) : String(a[1])).forEach(function (d) {
-        if (d[0] === "font-size") v = d[1];
+        var f = d[0] === "font" && /(?:^|\s)([\d.]+(?:[a-z]+|%))/i.exec(d[1]);
+        if (d[0] === "font-size" || f) v = f ? f[1] : d[1];
       });
     });
     return v;
   }
-  // The largest font size in a line, as a multiple of the size of `e` and at least 1.
-  function largest(line, runs, e) {
+  // The font size `entries` give, as a multiple of the size of `e`.
+  function times(entries, e) {
     var size = null;
     for (var n = e; isElement(n) && !size; n = n.parentNode) {
       size = fontSize([["font-size", n.getAttribute("font-size")], ["style", n.getAttribute("style") || ""]]);
     }
-    var base = length(size || "16");
+    var base = length(size || "16"), v = fontSize(entries), rel = /^([\d.]+)(em|%)$/.exec(v || ""), px = length(v);
+    return rel ? rel[1] / (rel[2] === "%" ? 100 : 1) : px && base && base.px > 0 ? px.px / base.px : 1;
+  }
+  function largest(line, runs, e) {
     return JSON.parse(line).reduce(function (most, part) {
-      var v = fontSize(runs[part[0]].attrs), rel = /^([\d.]+)(em|%)$/.exec(v || ""), px = length(v);
-      var times = rel ? rel[1] / (rel[2] === "%" ? 100 : 1) : px && base && base.px > 0 ? px.px / base.px : 1;
-      return Math.max(most, times);
+      return Math.max(most, times(runs[part[0]].attrs, e));
     }, 1);
+  }
+  function unwrapped(runs, keep) {
+    return paragraphs(runs, keep).map(function (l) {
+      return { text: l.s && slice(l, 0, l.s.length), end: "\n" };
+    });
   }
   // With `width` (user units) or `line_height` (multiples of the font size) the text is set as
   // one tspan per line; so is a list of runs, each run in a tspan of its own.
   function text(content, attrs, parent) {
+    if (attrs && given(attrs.replace)) return relay(content, attrs, parent);
     var runs = Array.isArray(content) ? runsOf(content, "svg.text") : null;
     var own = without(attrs, ["width", "line_height"]);
     var width = attrs && attrs.width, lh = attrs && attrs.line_height;
@@ -960,9 +968,7 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
     try {
       lines = given(width)
         ? wrapLines(content, width, own, p, runs)
-        : runs ? paragraphs(runs, keep).map(function (l) {
-            return { text: l.s && slice(l, 0, l.s.length), end: "\n" };
-          })
+        : runs ? unwrapped(runs, keep)
         : String(content).split("\n").map(function (l) {
             return { text: keep ? l : collapse(l), end: "\n" };
           });
@@ -970,6 +976,10 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
       e.remove();
       throw err;
     }
+    return setLines(e, lines, runs, { n: given(lh) ? Number(lh) : 1.25, unit: "em" }, null);
+  }
+  // `gap` is the line height, `lead` the dy of the first line.
+  function setLines(e, lines, runs, gap, lead) {
     var x = e.getAttribute("x") || "0";
     var skipped = 0, last = null;
     for (var i = 0; i < lines.length; i++) {
@@ -981,8 +991,10 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
       }
       var span = D().createElementNS(SVG_NS, qname("tspan"));
       var step = runs ? largest(lines[i].text, runs, e) : 1;
-      var dy = ((e.firstChild ? step : 0) + skipped) * (given(lh) ? Number(lh) : 1.25);
-      setAttrs(span, dy ? [["x", x], ["dy", +dy.toFixed(4) + "em"]] : [["x", x]]);
+      var dy = ((last ? step : 0) + skipped) * gap.n;
+      if (dy) dy = +dy.toFixed(4) + gap.unit;
+      else if (!last) dy = lead;
+      setAttrs(span, dy ? [["x", x], ["dy", dy]] : [["x", x]]);
       if (runs) fill(span, lines[i].text, runs);
       else span.textContent = lines[i].text;
       if (last) separate(e, last);
@@ -994,6 +1006,7 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
     if (runs) e.setAttribute("xml:space", "preserve");
     return e;
   }
+  var GAP = "font-size:0;letter-spacing:0;word-spacing:0";
   function fill(span, line, runs) {
     JSON.parse(line).forEach(function (part) {
       var run = runs[part[0]], t = D().createTextNode(part[1]);
@@ -1009,10 +1022,145 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
   function separate(e, line) {
     if (!line.end) return;
     var gap = D().createElementNS(SVG_NS, qname("tspan"));
-    setAttrs(gap, [["style", "font-size:0;letter-spacing:0;word-spacing:0"]]);
+    setAttrs(gap, [["style", GAP]]);
     gap.textContent = line.end;
     line.span.appendChild(gap);
     e.setAttribute("xml:space", "preserve");
+  }
+
+  // ---- reading text back
+
+  // The runs of a <text>, and how its lines are set; throws for what a list of runs cannot say.
+  function readText(e, what) {
+    function no(why) {
+      throw new Error(what + ": " + why + "; edit its <tspan>s through the DOM");
+    }
+    if (e.localName !== "text") no("'" + e.id + "' is a <" + e.localName + ">, not a <text>");
+    var decls = {}, x = e.getAttribute("x"), ids = [], lines = [{ parts: [] }], gaps = false, broken = false;
+    e.attributes.forEach(function (a) { decls[a.name] = a.value; });
+    parseStyle(decls.style || "").forEach(function (d) { decls[d[0]] = d[1]; });
+    ["dx", "rotate", "textLength"].forEach(function (k) { if (given(decls[k])) no("it has '" + k + "'"); });
+    ["x", "y", "dy"].forEach(function (k) {
+      if (/\S[\s,]+\S/.test(decls[k] || "")) no("its '" + k + "' places single letters");
+    });
+    ["shape-inside", "inline-size"].forEach(function (k) {
+      if (given(decls[k]) && !/^(none|auto)$/.test(decls[k])) no("Inkscape flows it (" + k + ")");
+    });
+    if (/^(vertical|tb|sideways)/.test(decls["writing-mode"] || "")) no("it runs vertically");
+    for (var n = e, keep = null; isElement(n) && keep === null; n = n.parentNode) keep = n.getAttribute("xml:space");
+    keep = keep === "preserve" || /^(pre|break)/.test(decls["white-space"] || "");
+    function add(t, own) {
+      if (/^(pre|break)/.test(decls["white-space"] || "") && /\n/.test(t)) no("white-space breaks its lines");
+      lines[lines.length - 1].parts.push({ text: t, own: own });
+    }
+    function span(s, line) {
+      if (s.getAttribute("style") === GAP) {
+        lines[lines.length - 1].end = s.textContent;
+        gaps = true;
+        return;
+      }
+      var own = {}, at = s.getAttribute("x"), dy = s.getAttribute("dy");
+      s.attributes.forEach(function (a) {
+        if (a.name === "id") ids.push(a.value);
+        else if (RUN_KEYS.indexOf(a.name) >= 0) own[a.name] = a.value;
+        else if (a.name === "y" && lines.length === 1 && !lines[0].parts.length && a.value === decls.y) return;
+        else if (["x", "dy", "sodipodi:role", "xml:space"].indexOf(a.name) < 0) no("a part has its own '" + a.name + "'");
+      });
+      if (given(at)) {
+        if (line || (given(x) && at !== x)) no("a part has its own 'x'");
+        x = at;
+        var first = !lines.some(function (l) { return l.parts.some(function (p) { return p.text.trim(); }); });
+        if (!first && !given(dy)) no("two lines start at one place");
+        var d = /^\s*([-+]?[\d.]+)([a-z]*)\s*$/i.exec(dy || "0");
+        if (!d) no("a line has dy=\"" + dy + "\"");
+        // An em is one of the line's own size.
+        var len = { n: d[1] * (d[2] === "em" ? times([["font-size", own["font-size"]], ["style", own.style || ""]], e) : 1), unit: d[2] };
+        if (first) lines = [{ parts: [], dy: len }];
+        else lines.push({ parts: [], dy: len });
+      } else if (given(dy)) no("a part has its own 'dy' (baseline-shift raises a run)");
+      s.childNodes.forEach(function (c) {
+        if (c.nodeType === 3 || c.nodeType === 4) add(c.data, own);
+        else if (c.nodeType === 1 && c.localName !== "tspan") no("a part holds a <" + c.localName + ">");
+        else if (c.nodeType === 1) {
+          if (keys(own).length && c.getAttribute("style") !== GAP) no("a styled part holds another <tspan>");
+          span(c, true);
+        }
+      });
+    }
+    e.childNodes.forEach(function (c) {
+      if (c.nodeType === 3 || c.nodeType === 4) {
+        if (c.data.trim() || !keep || !e.querySelector("tspan[x]")) add(c.data, {});
+      } else if (c.nodeType === 1 && c.localName === "tspan") span(c, false);
+      else if (c.nodeType === 1 && !KEPT.test(c.localName)) no("it holds a <" + c.localName + ">");
+    });
+    var list = [], gap = null, even = true, before = "";
+    function put(t, own) {
+      var was = list[list.length - 1], k = JSON.stringify(own);
+      if (was && was.k === k) was.t += t;
+      else if (t) list.push({ t: t, own: own, k: k });
+    }
+    lines.forEach(function (l, i) {
+      var raw = l.parts.map(function (p) { return p.text; }).join("").trim();
+      if (!keep && /[^\s]\n[^\s]/.test(raw)) broken = true;
+      l.parts.forEach(function (p) { p.text = p.text.replace(/[\t\r\n\f]/g, " "); });
+      var q = paragraphs(l.parts, keep)[0], s = q.s;
+      l.parts = JSON.parse(slice(q, 0, s.length)).map(function (p) { return { t: p[1], own: l.parts[p[0]].own }; });
+      if (i) {
+        var last = lines[i - 1], sep = last.end;
+        // sumi writes no gap where nothing stood between two lines; by hand a new line is meant.
+        if (!given(sep)) sep = gaps || /[\u00ad\u200b]$/.test(before) || (CJK.test(before.slice(-1)) && CJK.test(s[0] || "")) ? "" : "\n";
+        put(sep, list.length && l.parts.length && list[list.length - 1].k === JSON.stringify(l.parts[0].own) ? l.parts[0].own : {});
+        var most = l.parts.reduce(function (m, p) { return Math.max(m, times([["font-size", p.own["font-size"]], ["style", p.own.style || ""]], e)); }, 1);
+        var g = l.dy.n / (most + Math.max(0, sep.split("\n").length - 2));
+        g = Math.abs(g - +g.toFixed(3)) < 1e-4 ? +g.toFixed(3) : g;
+        if (!gap) gap = { n: g, unit: l.dy.unit };
+        else if (gap.unit !== l.dy.unit || Math.abs(gap.n - g) > 0.003 * Math.abs(gap.n)) even = false;
+      }
+      l.parts.forEach(function (p) { put(p.t, p.own); });
+      before = s;
+    });
+    var lead = lines[0].dy;
+    return {
+      runs: list.length ? list.map(function (r) {
+        return keys(r.own).length ? Object.assign({ text: r.t }, r.own) : r.t;
+      }) : [""],
+      no: no, broken: broken, x: x, ids: ids, even: even, gap: gap || { n: 1.25, unit: "em" }, lead: lead && lead.n ? lead.n + lead.unit : null,
+      keep: keep && / {2}|^ | $/m.test(list.map(function (r) { return r.t; }).join("")),
+    };
+  }
+  var KEPT = /^(title|desc|metadata|set|animate\w*)$/, CJK = /[\u2e80-\ud7ff\uf900-\ufaff\uff00-\uffef\ud840-\udfff]/;
+  // Set `content` in the <text> attrs.replace: all else on it and in it stays, other attrs are set on it.
+  function relay(content, attrs, parent) {
+    var e = resolve(attrs.replace), old = readText(e, "svg.text: replace"), now = {}, st = {};
+    var more = without(attrs, ["replace", "width", "line_height"]), wide = given(attrs.width);
+    if (given(more.id) || given(parent)) old.no("it keeps its id and parent, so give neither");
+    if (!old.even && !given(attrs.line_height)) old.no("its lines are unevenly spaced: give line_height");
+    if (old.keep && wide) old.no("it has several spaces in a row, which width would merge");
+    var css = D().querySelectorAll("style").map(function (c) { return c.textContent; }).join("\n");
+    if (/(^|[^\w.#-])tspan(?![\w.#-])/.test(css)) old.no("a stylesheet rule for every tspan would reach its lines");
+    if (wide && names(css, e.id)) old.no("a stylesheet rule for #" + e.id + " is not seen when measuring: use a class");
+    var all = old.ids.length ? root().outerHTML : "";
+    old.ids.forEach(function (id) { if (names(all, id)) old.no("#" + id + " in it is used elsewhere, and parts keep no id"); });
+    var runs = runsOf(Array.isArray(content) ? content : [String(content)], "svg.text");
+    e.attributes.forEach(function (a) { now[a.name] = a.value; });
+    parseStyle(now.style || "").forEach(function (d) { st[d[0]] = d[1]; });
+    keys(more).forEach(function (k) {
+      if (!given(more[k])) return;
+      var v = k === "style" && typeof more[k] === "object" ? styleText(more[k]) : String(more[k]);
+      if (k === "style") parseStyle(v).forEach(function (d) { st[d[0]] = d[1]; });
+      else if (given(st[k])) st[k] = v;
+      else now[k] = v;
+      if (k === "style" || given(st[k])) now.style = styleText(st);
+    });
+    var seen = without(now, keys(now).filter(function (k) { return !/^(class|style|direction|unicode-bidi|(xml:)?lang|(font|text|letter|word|stroke|transform)\b.*)$/.test(k); }));
+    var lines = wide ? wrapLines(content, attrs.width, seen, e.parentNode, runs) : unwrapped(runs, old.keep);
+    if (!given(now.x) && old.x) now.x = old.x;
+    e.childNodes.forEach(function (c) { if (c.nodeType !== 1 || c.localName === "tspan") c.remove(); });
+    setAttrs(e, keys(now).filter(function (k) { return e.getAttribute(k) !== now[k]; }).map(function (k) { return [k, now[k]]; }));
+    return setLines(e, lines, runs, given(attrs.line_height) ? { n: Number(attrs.line_height), unit: "em" } : old.gap, old.lead);
+  }
+  function names(text, id) {
+    return !!id && new RegExp("#" + id.replace(/[^\w]/g, "\\$&") + "(?![\\w-])").test(text);
   }
 
   // ---- measuring text
@@ -1089,7 +1237,10 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
     var out = measureItems(list.map(function (t) {
       var e = asElement(t, attrs, parent);
       if (e) return { element: indexPath(e) };
-      var item = { text: String(t), attrs: shared };
+      var list = t && typeof t === "object" && t.runs;
+      if (t && typeof t === "object" && !list) throw new Error("svg.measure: one text with mixed styles is {runs: [...]}; a plain list is several texts");
+      var item = list ? { runs: runsOf(list, "svg.measure").map(function (r) { return r.attrs.length ? Object.assign({ text: r.text }, r.own) : r.text; }), attrs: shared }
+        : { text: String(t), attrs: shared };
       if (path) item.parent = path;
       return item;
     }));
@@ -1250,17 +1401,25 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
     return lines;
   }
   function wrap(content, width, attrs, parent) {
-    return wrapLines(content, width, attrs, parent).map(function (l) {
-      return l.text;
+    var runs = Array.isArray(content) ? runsOf(content, "svg.wrap") : null;
+    return wrapLines(content, width, attrs, parent, runs).map(function (l) {
+      return !runs ? l.text : !l.text ? [""] : JSON.parse(l.text).map(function (p) {
+        return runs[p[0]].attrs.length ? Object.assign({ text: p[1] }, runs[p[0]].own) : p[1];
+      });
     });
   }
 
   // Width grows linearly with the font size (letter-spacing in absolute units is the offset).
   function fit(content, width, attrs, parent) {
     if (!(Number(width) > 0)) throw new Error("svg.fit: width must be a positive number");
-    var lines = String(content).split("\n").filter(function (l) {
-      return l.trim() !== "";
-    });
+    var runs = Array.isArray(content) ? runsOf(content, "svg.fit") : null;
+    var lines = runs ? unwrapped(runs).map(function (l) { return l.text; }).filter(Boolean)
+      : String(content).split("\n").filter(function (l) {
+          return l.trim() !== "";
+        });
+    function sizesAt(size) {
+      return runs ? measureRuns(lines, runs, at(size), path) : measureStrings(lines, at(size), path);
+    }
     if (!lines.length) throw new Error("svg.fit: the text is blank");
     var path = parentPath(parent);
     var base = without(attrs, ["font-size"]);
@@ -1275,18 +1434,18 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
       }).join(";");
       return a;
     }
-    var big = measureStrings(lines, at(100), path), small = measureStrings(lines, at(50), path);
+    var big = sizesAt(100), small = sizesAt(50);
     var size = Infinity;
     for (var i = 0; i < lines.length; i++) {
       var per = (big[i].width - small[i].width) / 50;
       var rest = big[i].width - per * 100;
       if (per <= 0) continue;
-      if (rest >= width) throw new Error("svg.fit: '" + lines[i] + "' is wider than " + width + " at any font size");
+      if (rest >= width) throw new Error("svg.fit: '" + (runs ? plain(lines[i]) : lines[i]) + "' is wider than " + width + " at any font size");
       size = Math.min(size, (width - rest) / per);
     }
     if (!isFinite(size)) throw new Error("svg.fit: nothing to measure (no visible glyphs)");
     // Hinting makes small sizes a little less than linear: check, then round down.
-    var widest = Math.max.apply(null, measureStrings(lines, at(size), path).map(function (b) {
+    var widest = Math.max.apply(null, sizesAt(size).map(function (b) {
       return b.width;
     }));
     if (widest > width) size *= width / widest;
@@ -1371,6 +1530,11 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
     },
     el: el,
     text: text,
+    runs: function (target) {
+      var t = readText(resolve(target), "svg.runs");
+      if (t.broken) t.no("Inkscape drops the line break in it, and browsers draw a space");
+      return t.runs;
+    },
     path: path,
     measure: measure,
     wrap: wrap,

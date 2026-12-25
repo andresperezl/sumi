@@ -284,6 +284,25 @@ test "text_with_mixed_styles_wraps_like_plain_text" { provide { std.sys.Host } {
     for i in 0..wants.len() { check(str_at(e.json, "result/${i}").contains(wants[i]), e.stdout) }
 } }
 
+/// Read back and set again unchanged, a text is as it was; what a list cannot say is refused and left alone.
+@tag("e2e")
+test "a_text_read_as_runs_and_set_again_is_the_same" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    new_ink(env, "again")?
+    let s = env.script("again", "const F = {'font-family': 'DejaVu Sans', 'font-size': 14, x: 9, y: 20};\nconst made = [[['Read ', {text: 'where the beans come from', fill: '#00f'}, ' and ', {text: 'big one', 'font-size': '2em'}], {width: 130, line_height: 1.4}],\n  ['Plain words that wrap\\n\\nand go on', {width: 90}], [['我们每周烘焙两次，', {text: '新鲜的面包', fill: 'red'}, '。每天'], {width: 70}], ['Extra\\u00adordinary wood\\u00adworking', {width: 60}]];\nreturn made.map(([t, a]) => { const e = svg.text(t, {...F, ...a}), was = e.outerHTML; svg.text(svg.runs(e), {replace: e, width: a.width}); return e.outerHTML === was; });", "")?
+    check(je(s.json, "result", "[true,true,true,true]"), s.stdout)
+    let h = env.script("again", "const g = svg.el('g', {});\ng.innerHTML = '<text id=\"h\" class=\"k\" y=\"20\" transform=\"rotate(3)\" font-size=\"14\"><title>T</title><tspan x=\"9\">Fresh <tspan fill=\"red\">bread</tspan></tspan>\\n <tspan x=\"9\" dy=\"20\">daily</tspan><animate attributeName=\"x\"/></text>';\nconst runs = svg.runs('#h'), box = svg.measure('#h');\nconst e = svg.text(runs, {replace: '#h', width: 200}), now = svg.measure('#h');\nreturn [runs, JSON.stringify(box) === JSON.stringify(now), e.id, e.getAttribute('class'), e.getAttribute('transform'), [...e.children].map(c => c.localName + (c.getAttribute('dy') || ''))];", "")?
+    check(je(h.json, "result", "[[\"Fresh \",{\"text\":\"bread\",\"fill\":\"red\"},\"\\ndaily\"],true,\"h\",\"k\",\"rotate(3)\",[\"title\",\"animate\",\"tspan\",\"tspan20\"]]"), h.stdout)
+    let no: str = "return params.t.map(t => { const g = svg.el('g', {}); g.innerHTML = '<text id=\"n\" x=\"1\" y=\"9\"' + t + '</text>'; const was = g.innerHTML;\n  try { svg.text('new', {replace: '#n'}); return 'drawn'; } catch (e) { return g.innerHTML === was ? e.message : 'changed'; } finally { g.remove(); } })\n  .concat([() => svg.wrap(['a', 'b'], 9), () => svg.fit(['a', 'b'], 9), () => svg.measure(['a', {text: 'b'}])].map(f => { try { return f(); } catch (e) { return e.message; } }));"
+    let t: str = "[\">a<tspan x=\\\"30\\\">b</tspan>\", \">a<tspan dx=\\\"3\\\">b</tspan>\", \"><textPath href=\\\"#p\\\">a</textPath>\", \" style=\\\"shape-inside:url(#q)\\\">a\", \">a<tspan fill=\\\"red\\\">b<tspan fill=\\\"blue\\\">c</tspan></tspan>\", \">a<tspan id=\\\"z\\\">b</tspan><title href=\\\"#z\\\"/>\"]"
+    let n: Out = env.cmd("again", "script.run", "{\"code\": ${q(no)}, \"params\": {\"t\": ${t}}}")?
+    let wants: [str; 9] = ["own 'x'", "own 'dx'", "holds a <textPath>", "flows it", "holds another <tspan>", "used elsewhere", "svg.wrap: a list of strings only", "svg.fit: a list of strings only", "{runs: [...]}"]
+    for i in 0..wants.len() { check(str_at(n.json, "result/${i}").contains(wants[i]), "${wants[i]}: ${n.stdout}") }
+    let f = env.script("again", "const a = {'font-family': 'DejaVu Sans'}, r = ['a ', {text: 'bold', 'font-size': '2em'}, ' one'], n = svg.fit(r, 200, a);\nreturn [svg.wrap(r, 1, a).length, Math.abs(svg.measure({runs: r}, {...a, 'font-size': n}).width - 200) < 0.1];", "")?
+    check(je(f.json, "result", "[3,true]"), f.stdout)
+} }
+
 fn fail_on_params(env: Env, code: str, fail_on: str) -> str {
     "{\"code\": ${q(code)}, \"root\": ${q(env.work)}, \"fail_on\": ${fail_on}, \"post\": {\"preview\": {\"max_size\": 64}}}"
 }
