@@ -15,6 +15,8 @@ pub struct PrintArea {
     pub pages: Vec<[f64; 4]>
     pub trims: Vec<[f64; 4]>
     pub bled: bool
+    /// How far a colour has to run over the cut.
+    pub bleed: f64
 }
 
 /// None unless `bleed` or `trim` is given.
@@ -28,7 +30,33 @@ pub fn print_area(o: std.json.Value, m: svgdom.Meta, svg: str) -> Result<Option<
             .None => box_shrunk(p, b.bleed),
         })
     }
-    .Ok(.Some(PrintArea { pages, trims, bled: jhas(o, "bleed") }))
+    .Ok(.Some(PrintArea { pages, trims, bled: jhas(o, "bleed"), bleed: if jhas(o, "bleed") { b.bleed } else { 3.0 * PX_PER_MM } }))
+}
+
+/// Page `n` alone (1-based).
+pub fn PrintArea.only(a: PrintArea, n: Option<u64>) -> PrintArea {
+    match n {
+        .Some(k) if k >= 1 && k <= a.pages.len() => PrintArea { pages: [a.pages[k - 1]], trims: [a.trims[k - 1]], ..a.clone() },
+        _ => a.clone(),
+    }
+}
+
+/// The cut as a dashed line in the picture `img` of `area`.
+pub fn PrintArea.draw_cut(a: PrintArea, mut img: image.Image, area: [f64; 4]) {
+    let (w, h): (f64, f64) = (img.w.to_f64(), img.h.to_f64())
+    let (sx, sy): (f64, f64) = (w / (area[2] - area[0]), h / (area[3] - area[1]))
+    for t in a.trims {
+        let (x0, y0): (f64, f64) = (((t[0] - area[0]) * sx).round(), ((t[1] - area[1]) * sy).round())
+        let (x1, y1): (f64, f64) = (((t[2] - area[0]) * sx).round() - 1.0, ((t[3] - area[1]) * sy).round() - 1.0)
+        for y in std.num.max(y0, 0.0).to_u64()..std.num.max(std.num.min(y1 + 1.0, h), 0.0).to_u64() {
+            for x in std.num.max(x0, 0.0).to_u64()..std.num.max(std.num.min(x1 + 1.0, w), 0.0).to_u64() {
+                if x.to_f64() != x0 && x.to_f64() != x1 && y.to_f64() != y0 && y.to_f64() != y1 { continue }
+                let at: u64 = (y * img.w.to_u64() + x) * 4
+                let c: [u8; 4] = if (x + y) % 12 < 8 { [255, 0, 255, 255] } else { [255, 255, 255, 255] }
+                for k in 0..4 { img.pixels[at + k] = c[k] }
+            }
+        }
+    }
 }
 
 /// The lowest resolution that still prints well on a page this size: the larger, the further away it is seen.
@@ -297,6 +325,84 @@ pub fn coarse_images(svg_text: str, base: Option<str>, m: svgdom.Meta, a: PrintA
     }
     let larger: str = if coarse { " Use a larger file or print the picture smaller; image-rendering: pixelated marks hard pixels as meant." } else { "" }
     .Ok(print_warning("image_resolution", found, "On a page this size that looks coarse.${larger}${if soft { " Leave dpi out (300)." } else { "" }}"))
+}
+
+/// The box of `l` seen through `by` when it is a plain upright rectangle.
+priv fn rectangle_of(l: Vec<Outline>, by: svg.Transform) -> Option<[f64; 4]> {
+    let b: [f64; 4] = outline_box(l, by)?
+    let (pieces, along, full): (u64, u64, u64) = (0, 0, 0)
+    for o in l { for q in o.pieces { if !q.line || q.p[0] != q.p[6] || q.p[1] != q.p[7] { pieces += 1 } } }
+    for k in 0..4 {
+        let runs: Vec<(f64, f64)> = runs_along(l, by, b[k], k % 2 == 0)
+        let covered: f64 = 0.0
+        for r in runs { covered += r.1 - r.0 }
+        along += runs.len()
+        if covered >= 0.999 * (if k % 2 == 0 { b[3] - b[1] } else { b[2] - b[0] }) { full += 1 }
+    }
+    // An open path is closed by its fill.
+    if pieces == along && full >= 3 { .Some(b) } else { .None }
+}
+
+/// `short_of_bleed`: pictures and rectangles that end on the cut or just past it, told from their boxes alone.
+pub fn short_of_bleed(text: str, m: svgdom.Meta, a: PrintArea, boxes: Map<str, [f64; 4]>) -> Result<Option<std.json.Value>, SumiError> needs { Tick } {
+    let mo: Motion = read_motion(text)?
+    let now: Now = mo.at_rest()
+    let reuse: Reuse = read_reuse(mo.d, m.user_size())
+    let ((ux, uy), (ox, oy)): ((f64, f64), (f64, f64)) = (m.units_per_px(), m.user_origin())
+    let found: Vec<PrintFlaw> = []
+    // Whether something that is not white was drawn on each page before.
+    let behind: Vec<bool> = Vec.filled(a.pages.len(), false)
+    for e in svgdom.elements(mo.d) {
+        heard_stop()?
+        let name: str = svgdom.local_name(mo.d, e)
+        if !(is_shape(name) || name == "image" || name == "text" || name == "use") || mo.value(now, e, "visibility") == "hidden" { continue }
+        let fill: Option<(str, f64)> = parse_color(mo.value(now, e, "fill"))
+        let stroked: bool = match parse_color(mo.value(now, e, "stroke")) { .Some(c) => c.1 > 0.0, .None => true }
+        let seen: bool = name == "image" || stroked || match fill { .Some(c) => c.1 > 0.0, .None => true }
+        for up in svgdom.ancestors(mo.d, e) { if mo.value(now, up, "display") == "none" || mo.value(now, up, "opacity") == "0" { seen = false } }
+        let at: Vec<svg.Transform> = []
+        if seen { reuse.places(e, 0, mut at, svg.tf_identity()) }
+        if at.len() == 0 { continue }
+        let white: bool = is_shape(name) && !stroked && match fill { .Some(c) => c.0 == "#ffffff", .None => false }
+        let l: Vec<Outline> = if name == "image" || name == "rect" {
+            let v: Vec<f64> = []
+            for k in ["x", "y", "width", "height"] {
+                let full: (f64, f64) = viewport(mo.d, e, reuse.page) ?? (0.0, 0.0)
+                v.push((own_length(mo.d, e, k, if k == "x" || k == "width" { full.0 } else { full.1 }) ?? .None) ?? 0.0)
+            }
+            path_outlines("M${v[0]} ${v[1]}h${v[2]}v${v[3]}h${-v[2]}Z") ?? []
+        } else if name == "path" || name == "polygon" { mo.outlines(now, e) ?? [] } else { [] }
+        let id: Option<str> = svgdom.attr(mo.d, e, "id")
+        let known: Option<[f64; 4]> = match id { .Some(i) if at.len() == 1 => (try boxes.get(i)).ok(), _ => .None }
+        for t in at {
+            let .Some(r) = rectangle_of(l, t) else { continue }
+            let b: [f64; 4] = [(r[0] - ox) / ux, (r[1] - oy) / uy, (r[2] - ox) / ux, (r[3] - oy) / uy]
+            // Inkscape's own box knows clips and strokes, but only of the first place.
+            if known is .Some(own) { b = box_corners(own) }
+            for p in 0..a.trims.len() { if a.short_at(p, b, white && !behind[p]) is .Some(said) { found.push(PrintFlaw { id: id.clone(), rank: found.len().to_f64(), said: "${name} ${match id { .Some(i) => "'${i}'", .None => "without id" }}${a.on(p)} ends ${said}" }) } }
+        }
+        if !white { for p in 0..a.pages.len() { if match known { .Some(own) => box_overlaps(own, a.pages[p]), .None => true } { behind[p] = true } } }
+    }
+    let mm: str = svgdom.fmt_num((a.bleed / PX_PER_MM * 10.0).round() / 10.0)
+    .Ok(print_warning("short_of_bleed", found, "A cut slightly off leaves a strip there: extend them ${mm} mm past the cut, unless the same colour lies behind."))
+}
+
+/// Where the box `b` ends between the cut of page `p` and its bleed. A white background of the finished size is `alone`.
+priv fn PrintArea.short_at(a: PrintArea, p: u64, b: [f64; 4], alone: bool) -> Option<str> {
+    let (t, page, least): ([f64; 4], [f64; 4], f64) = (a.trims[p], a.pages[p], 5.0 * PX_PER_MM)
+    let shared: [f64; 2] = [std.num.min(b[2], t[2]) - std.num.max(b[0], t[0]), std.num.min(b[3], t[3]) - std.num.max(b[1], t[1])]
+    if b[2] - b[0] < least || b[3] - b[1] < least { return .None }
+    let (on, said): (Vec<str>, Vec<str>) = ([], [])
+    for k in 0..4 {
+        let over: f64 = (if k < 2 { t[k] - b[k] } else { b[k] - t[k] }) / PX_PER_MM
+        let room: f64 = std.num.min(a.bleed, (page[k] - t[k]).abs()) / PX_PER_MM
+        if room < 0.5 || over < -0.3 || over > room - 0.25 || shared[1 - k % 2] < least || shared[k % 2] <= 0.0 { continue }
+        let side: str = ["left", "top", "right", "bottom"][k].clone()
+        if over <= 0.3 { on.push(side) } else { said.push("${svgdom.fmt_num((over * 10.0).round() / 10.0)} mm past the cut (${side})") }
+    }
+    if alone && on.len() == 4 { return .None }
+    if on.len() > 0 { said.push("on the cut (${std.text.join(on, ", ")})") }
+    if said.len() == 0 { .None } else { .Some(std.text.join(said, ", ")) }
 }
 
 test "the limit falls with the size of the finished page" {

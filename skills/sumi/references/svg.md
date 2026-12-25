@@ -313,7 +313,7 @@ commands that turn text into paths (`to_path`, `stroke_to_path`, booleans):
   outside. With `page: N` only text reaching into that page counts. Anchors follow the text direction: with
   `direction: rtl`, `start` is the right end of the line and `end` its left end, so right-align right-to-left text with
   the default anchor and x at the right margin.
-- `image_resolution`, `text_near_trim`: only for a PDF with `bleed` or `trim`, see *PDF for print*.
+- `image_resolution`, `short_of_bleed`, `text_near_trim`: only for a PDF or preview with `bleed` or `trim`, see *PDF for print*.
 
 To make these a failure instead of a report, pass `script.run` `fail_on` with their codes (or `["all"]`): the round is rolled back with `details.warnings`.
 
@@ -555,6 +555,11 @@ sumi --session ref-icon session.close
     to 16 px, with `image-rendering: pixelated`, or with a `calc()` or `em` size are not judged.
   - `text_near_trim`: text less than 3 mm inside the finished page, or over the cut. `text_off_page` tells of text that runs off the page
     altogether; ignore it for letters that are cut on purpose.
+  - `short_of_bleed`: a picture or rectangle (also as a path or polygon) of 5 mm or more ends on the cut or before the bleed does.
+    It knows only their boxes: ignore it where the same colour lies behind.
+- **Look at the cut before you export:** `render.preview {bleed: 3}` draws it as a dashed line in the picture, never in the document,
+  and gives the same warnings. Look there for what `short_of_bleed` does not see: curved or irregular paths, groups clipped at the
+  cut, and edges hidden by something else.
 - **Pages.** `inkscape:page` elements in a `sodipodi:namedview` become the pages of one PDF. Boxes apply to each page,
   measured from its own corner; pages may differ in size, and neither has to match the document's. `doc.inspect` lists
   them as `pages` (user units); a page's `x`/`y` count from the document's top left corner, so a viewBox origin is added.
@@ -591,6 +596,7 @@ svg.text("Front", {x: 10, y: 32, "font-size": 8});
 svg.text("Back", {x: 111, y: 32, "font-size": 8});
 return true;
 EOF
+sumi --session ref-print render.preview --bleed 3 --max_size 800
 sumi --session ref-print doc.export --path card.pdf --bleed 3 --overwrite
 sumi --session ref-print render.preview --page 2 --max_size 400
 sumi --session ref-print doc.export --path card-back.png --page 2 --overwrite

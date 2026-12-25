@@ -894,6 +894,10 @@ pub fn Session.render_preview(mut s: Session, p: std.json.Value, mut cx: Cx) -> 
         // 0: the size that suits it.
         max_size = jget_u64(p, "max_size") ?? 0
     }
+    let print: bool = jhas(p, "bleed") || jhas(p, "trim")
+    if print && (s.kind == .Some("gimp") || ask is .Some(_) || look is .Some(_)) {
+        return .Err(e_validation("bleed and trim are for the plain picture of an Inkscape document").hint("Leave them out, or time, times, frames, icons, pixel_grid and grid."))
+    }
     let path: str = match jget_str(p, "path") {
         .Some(x) => {
             if exists(x) && !jflag(p, "overwrite", false) {
@@ -908,7 +912,7 @@ pub fn Session.render_preview(mut s: Session, p: std.json.Value, mut cx: Cx) -> 
     let file: Output = s.files.output(path)?
     let part: str = file.part.clone()
     s.need_backend()?
-    let shown: PreviewOut = match s.bk.preview(mut s.guard, part, max_size, area, page.as_u64(), jget_str(p, "background"), false, ask, look) {
+    let shown: PreviewOut = match s.bk.preview(mut s.guard, part, max_size, area, page.as_u64(), jget_str(p, "background"), false, ask, look, p) {
         .Ok(x) => x,
         .Err(e) => {
             file.abandon()
@@ -936,7 +940,7 @@ pub fn Session.render_preview(mut s: Session, p: std.json.Value, mut cx: Cx) -> 
         v = jset(v, "reference", s.compare_to(path, reference, sibling_png(path, "diff"), sibling_png(path, "cmp"), 8)?)
     }
     cx.previews.push(path.clone())
-    let whole: bool = area is .None && page.is_null() && ask is .None && look is .None && !jhas(p, "background")
+    let whole: bool = area is .None && page.is_null() && ask is .None && look is .None && !print && !jhas(p, "background")
     let side: u64 = std.num.max(shown.width, shown.height)
     let size: f64 = if s.weight.width > s.weight.height { s.weight.width } else { s.weight.height }
     if whole && !cx.in_script && (side >= 512 || (s.kind == .Some("gimp") && side.to_f64() >= size)) {

@@ -517,7 +517,7 @@ pub struct PreviewOut {
     pub facts: Vec<(str, std.json.Value)> = []
 }
 
-pub fn Inkscape.preview(mut b: Inkscape, mut _g: GuardState, path: str, max_size: u64, area_in: Option<std.json.Value>, page: Option<u64>, background: Option<str>, apart: bool, ask: Option<FrameAsk>, look: Option<IconView>) -> Result<PreviewOut, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+pub fn Inkscape.preview(mut b: Inkscape, mut _g: GuardState, path: str, max_size: u64, area_in: Option<std.json.Value>, page: Option<u64>, background: Option<str>, apart: bool, ask: Option<FrameAsk>, look: Option<IconView>, print: std.json.Value) -> Result<PreviewOut, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
     let m: svgdom.Meta = b.meta()?
     let (ux, uy): (f64, f64) = m.units_per_px()
     let (ox, oy): (f64, f64) = m.user_origin()
@@ -538,7 +538,13 @@ pub fn Inkscape.preview(mut b: Inkscape, mut _g: GuardState, path: str, max_size
     let wide: bool = area[2] - area[0] >= area[3] - area[1]
     let bg: Option<(str, f64)> = bg_of(background)?
     // A watcher's picture shows no warnings: it does not look for them.
-    let warnings: Vec<std.json.Value> = if apart { [] } else { b.text_findings(.None)?.on_page(page).warnings(PURPOSE_RENDER, .None) }
+    let cut: Option<PrintArea> = match print_area(print, m, b.text)? { .Some(a) => .Some(a.only(page)), .None => .None }
+    let warnings: Vec<std.json.Value> = if apart { [] } else {
+        let tf: TextFindings = b.text_findings(.None)?.on_page(page)
+        if cut is .Some(a) { tf.bled = a.bled }
+        tf.warnings(PURPOSE_RENDER, .None)
+    }
+    if cut is .Some(a) { for w in b.print_warnings(a, m, page, .None)? { warnings.push(w.clone()) } }
     b.ensure_synced()?
     if !apart { for w in b.image_warnings_for([])? { warnings.push(w.clone()) }; for w in color_warnings(b.text)? { warnings.push(w.clone()) } }
     let out: str = b.scratch_file("png")?
@@ -576,7 +582,12 @@ pub fn Inkscape.preview(mut b: Inkscape, mut _g: GuardState, path: str, max_size
     if whole is .Some(_) { b.loaded_gen = .None }
     if drawn is .Err(x) { remove_quiet(out); return .Err(x) }
     let .Some((w, h)) = png_size(out) else { remove_quiet(out); return .Err(e_host("Inkscape wrote an invalid PNG")) }
-    place_file(out, path)?
+    if cut is .Some(a) {
+        let img: image.Image = load_rgba(out)?
+        remove_quiet(out)
+        a.draw_cut(mut img, area)
+        save_png_in_round(move img, path)?
+    } else { place_file(out, path)? }
     .Ok(PreviewOut { width: w, height: h, warnings, animation })
 }
 
@@ -666,7 +677,7 @@ priv fn Inkscape.export_doc(mut b: Inkscape, path: str, fmt: str, o: std.json.Va
         if print is .Some(a) { tf.bled = a.bled }
         tf.warnings(purpose, only)
     }
-    if print is .Some(a) { for w in b.print_warnings(a, m, jget_f64(o, "dpi"))? { warnings.push(w.clone()) } }
+    if print is .Some(a) { for w in b.print_warnings(a, m, .None, jget_f64(o, "dpi"))? { warnings.push(w.clone()) } }
     if svg_like { b.ensure_editable("")? } else { b.ensure_synced()? }
     for w in b.image_warnings_for(ids)? { warnings.push(w.clone()) }
     if !svg_like { for w in color_warnings(text)? { warnings.push(w.clone()) } }
@@ -738,11 +749,12 @@ priv fn Inkscape.export_doc(mut b: Inkscape, path: str, fmt: str, o: std.json.Va
 }
 
 /// What only matters on paper.
-priv fn Inkscape.print_warnings(mut b: Inkscape, a: PrintArea, m: svgdom.Meta, dpi: Option<f64>) -> Result<Vec<std.json.Value>, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+priv fn Inkscape.print_warnings(mut b: Inkscape, a: PrintArea, m: svgdom.Meta, page: Option<u64>, dpi: Option<f64>) -> Result<Vec<std.json.Value>, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
     let out: Vec<std.json.Value> = []
-    let boxes: Map<str, [f64; 4]> = if b.text.contains("image") || dpi is .Some(_) { box_map(b.query_px(.None)?) } else { Map.new() }
+    let boxes: Map<str, [f64; 4]> = box_map(b.query_px(.None)?)
     if coarse_images(b.text, b.doc_dir(), m, a, boxes, dpi)? is .Some(w) { out.push(w) }
-    if b.text_findings(.None)?.near_trim(a) is .Some(w) { out.push(w) }
+    if short_of_bleed(b.text, m, a, boxes)? is .Some(w) { out.push(w) }
+    if b.text_findings(.None)?.on_page(page).near_trim(a) is .Some(w) { out.push(w) }
     .Ok(out)
 }
 

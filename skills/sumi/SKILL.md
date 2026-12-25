@@ -124,7 +124,7 @@ return inkscape.query({ids: ["sun", "box"]}).items;
 - Files created by `post` (previews, exports) and renders persist. `post` failures land in `post.error`; the round stands.
 - Every warning of a script (its helpers, commands and `post` steps) is in its top-level `warnings`; steps keep their own copies too.
 - `fail_on: ["missing_image", "text_overflow"]` (or `["all"]`) turns those warnings into a rollback: `VALIDATION_ERROR` with `details.warnings`. They are checked before commit, as a preview of the whole document would give them; a warning only a `post` step gives is reported, not failed on.
-- **For a printer, export the PDF with `bleed` (or `bleed: 0`):** without it nothing warns of coarse pictures and text near the cut.
+- **For a printer, export the PDF with `bleed` (or `bleed: 0`):** without it nothing warns of coarse pictures, text near the cut or missing bleed. `render.preview` with `bleed` shows the cut.
 - `--rollback` probes without changing anything: run, return what you measured, look at `post.preview`, all is restored.
 - Each committed round is one undo step (20 kept); a top-level mutating command such as `sumi gimp.layer.new` is a
   round too. Undo lives in memory only: idle parking (10 minutes), a crash of the host or of sumi, `session.open` and `session.new` clear

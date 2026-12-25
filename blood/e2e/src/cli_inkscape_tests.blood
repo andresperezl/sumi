@@ -371,11 +371,44 @@ test "print_warnings_name_the_page" { provide { std.sys.Host } {
     defer env.cleanup()
     print_card(env, "unused")?
     env.ok("two", "session.new", "{\"backend\": \"inkscape\", \"width\": 400, \"height\": 300}")?
-    env.ok("two", "script.run", "{\"code\": ${q(with_dot(env, "const view = svg.el('sodipodi:namedview', {id: 'view'});\nsvg.el('inkscape:page', {x: 0, y: 0, width: 400, height: 300}, view);\nsvg.el('inkscape:page', {x: 450, y: 0, width: 300, height: 200}, view);\nsvg.text('Front', {id: 'front', x: 40, y: 185, 'font-size': 12});\nsvg.text('Back', {id: 'back', x: 490, y: 185, 'font-size': 12});\nsvg.el('image', {id: 'small', href: 'dot.png', x: 500, y: 40, width: 60, transform: 'rotate(10)'});\nsvg.el('image', {id: 'large', href: 'dot.png', x: 500, y: 40, width: 100});\nreturn 1;"))}, \"root\": ${q(env.work)}}")?
+    env.ok("two", "script.run", "{\"code\": ${q(with_dot(env, "const view = svg.el('sodipodi:namedview', {id: 'view'});\nsvg.el('inkscape:page', {x: 0, y: 0, width: 400, height: 300}, view);\nsvg.el('inkscape:page', {x: 450, y: 0, width: 300, height: 200}, view);\nsvg.el('rect', {width: 400, height: 300, fill: '#fc9'});\nsvg.el('rect', {id: 'paper', x: 460, y: 10, width: 280, height: 180, fill: '#fff'});\nsvg.text('Front', {id: 'front', x: 40, y: 185, 'font-size': 12});\nsvg.text('Back', {id: 'back', x: 490, y: 185, 'font-size': 12});\nsvg.el('image', {id: 'small', href: 'dot.png', x: 500, y: 40, width: 60, transform: 'rotate(10)'});\nsvg.el('image', {id: 'large', href: 'dot.png', x: 500, y: 40, width: 100});\nreturn 1;"))}, \"root\": ${q(env.work)}}")?
     let r: std.json.Value = export_pdf(env, "two", "two.pdf", ", \"bleed\": 10")?
     let codes: Vec<str> = warning_codes(at(r, "warnings"))
     check(codes.len() == 2 && contains_str(codes, "text_near_trim [\"back\"]") && contains_str(codes, "image_resolution [\"large\"]"), "${codes}")
     for m in ["text 'back' on page 2: ", "image 'large' on page 2: 96 ppi"] { check(r.encode().contains(m), r.encode()) }
+    let shown: [(str, u64); 2] = [("1", 0), ("2", 2)]
+    for c in shown {
+        let v: std.json.Value = env.ok("two", "render.preview", "{\"bleed\": 10, \"page\": ${c.0}}")?
+        check(items_at(v, "warnings").len() == c.1, v.encode())
+    }
+} }
+
+/// A white page of the finished size counts as paper only while nothing lies behind it.
+@tag("e2e")
+test "a_preview_draws_the_cut_and_finds_missing_bleed" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    print_card(env, "cut")?
+    env.script_ok("cut", "const r = (id, x, y, width, height, a) => svg.el('rect', {id, x, y, width, height, fill: '#c33', ...a});\nr('paper', 3, 3, 85, 55, {fill: 'white'});\nr('band', 3, 10, 85, 8);\nr('full', 0, 20, 91, 8);\nr('inside', 10, 30, 20, 8);\nr('empty', 3, 30, 85, 8, {fill: 'none'});\nsvg.el('path', {id: 'turned', d: 'M0 0V-20H8V0Z', transform: 'translate(68 40) rotate(90)', fill: '#246'});\nsvg.el('polygon', {id: 'slope', points: '3,50 88,44 88,58 3,58', fill: '#246'});\nr('late', 3, 3, 85, 55, {fill: '#fff', opacity: 0.1});\nreturn 1;", "")?
+    let plain: std.json.Value = env.ok("cut", "render.preview", "{\"max_size\": 910}")?
+    check(items_at(plain, "warnings").len() == 0, plain.encode())
+    let p: std.json.Value = env.ok("cut", "render.preview", "{\"max_size\": 910, \"bleed\": 3}")?
+    check(contains_str(warning_codes(at(p, "warnings")), "short_of_bleed [\"band\",\"turned\",\"late\"]"), p.encode())
+    for m in ["rect 'band' ends on the cut (left, right)", "path 'turned' ends on the cut (right)", "3 mm past"] { check(p.encode().contains(m), "${m}: ${p.encode()}") }
+    let (a, b): (image.Image, image.Image) = (load_rgba(str_at(plain, "path"))?, load_rgba(str_at(p, "path"))?)
+    let (on, off): (u64, u64) = (0, 0)
+    for y in 0..610 { for x in 0..910 {
+        let i: u64 = (y * 910 + x) * 4
+        let line: bool = x >= 30 && x <= 879 && y >= 30 && y <= 579 && (x == 30 || x == 879 || y == 30 || y == 579)
+        if line { if b.pixels[i] == 255u8 && b.pixels[i + 2] == 255u8 { on += 1 } } else if a.pixels[i] != b.pixels[i] || a.pixels[i + 1] != b.pixels[i + 1] { off += 1 }
+    } }
+    check(on == 2796 && off == 0, "${on} pixels of the line, ${off} others changed")
+    let again: std.json.Value = env.ok("cut", "render.preview", "{\"max_size\": 910}")?
+    check(read_bytes(str_at(plain, "path")) == read_bytes(str_at(again, "path")), "the cut stayed in the document")
+    let e: std.json.Value = export_pdf(env, "cut", "cut.pdf", ", \"bleed\": 3")?
+    check(contains_str(warning_codes(at(e, "warnings")), "short_of_bleed [\"band\",\"turned\",\"late\"]"), e.encode())
+    check(items_at(export_pdf(env, "cut", "none.pdf", ", \"bleed\": 0")?, "warnings").len() == 0, "short of no bleed")
+    check(env.cmd("cut", "render.preview", "{\"bleed\": 3, \"grid\": true}")?.err_code()? == "VALIDATION_ERROR", "a grid with a cut")
 } }
 
 @tag("e2e")
@@ -383,8 +416,8 @@ test "fail_on_takes_the_print_warnings" { provide { std.sys.Host } {
     let env: Env = Env.new()?
     defer env.cleanup()
     print_card(env, "stop")?
-    let code: str = "${std.text.replace(with_dot(env, PRINT_CARD), "return 1;", "")} sumi.doc.export({path: 'x.pdf', bleed: 3}); return 1"
-    for c in ["image_resolution", "text_near_trim"] {
+    let code: str = "${std.text.replace(with_dot(env, PRINT_CARD), "return 1;", "")} svg.el('rect', {x: 3, y: 9, width: 30, height: 9}); sumi.doc.export({path: 'x.pdf', bleed: 3}); return 1"
+    for c in ["image_resolution", "short_of_bleed", "text_near_trim"] {
         let o: Out = env.cmd("stop", "script.run", fail_on_params(env, code, "[\"${c}\"]"))?
         check(o.err_code()? == "VALIDATION_ERROR" && str_at(o.err()?, "details/warnings/0/code") == c, o.stdout)
         check(read_bytes(env.path("x.pdf")).len() == 0, "the PDF stayed")

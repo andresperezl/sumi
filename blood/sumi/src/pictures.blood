@@ -41,7 +41,7 @@ pub fn Session.draw_picture(mut s: Session, seq: u64) needs { std.os.Libc, std.s
     if s.checkpoint_if_worth_it() is .Err(_) { return }
     let side: u64 = s.pixel_side()
     let drawn: Result<(str, PreviewOut), SumiError> = match s.history.picture_path() {
-        .Ok(path) => match s.bk.preview(mut s.guard, path, side, .None, .None, .None, true, .None, .None) {
+        .Ok(path) => match s.bk.preview(mut s.guard, path, side, .None, .None, .None, true, .None, .None, jempty()) {
             .Ok(p) => .Ok((path, p)),
             .Err(e) => .Err(e),
         },

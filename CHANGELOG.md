@@ -10,7 +10,9 @@
 - **A text can be changed later:** `svg.runs("#body")` reads a `<text>` as such a list, also one written by hand, and
   `svg.text(runs, {replace: "#body", width: 300})` sets it again in the same element. What a list cannot hold is refused by name.
 - **Print warnings:** a PDF exported with `bleed` or `trim` (`bleed: 0` for print without bleed) warns of pictures that are too coarse at
-  their printed size (`image_resolution`) and of text less than 3 mm from the cut (`text_near_trim`). Other exports answer as before.
+  their printed size (`image_resolution`), of text less than 3 mm from the cut (`text_near_trim`) and of pictures and rectangles that end
+  on the cut instead of running over it (`short_of_bleed`). Other exports answer as before.
+- **`render.preview` takes `bleed` and `trim`:** it draws the cut as a dashed line and gives the same warnings before you export.
 
 ### Changed
 
