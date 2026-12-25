@@ -58,6 +58,12 @@ Behaviour of the hosts and libraries that the code depends on, seen with GIMP 3.
   an explicit area in CSS px.
 - `export-type:svg` (not plain) keeps the inkscape and sodipodi namespaces.
 - Geometry commands drop presentation attributes on their results: sumi folds them into `style` before and restores them afterwards.
+- Inkscape 1.4 reads `#rrggbb`, `#rgb`, names, and `rgb()` and `hsl()` with commas. Every other colour is black, and conversions delete it, as
+  they delete variables. The copy it draws gets `#rrggbb` and an opacity (`inkcolors.blood`). A copy it writes back gets a colour of its
+  own for each such value, one the document does not have, and `solid-color`, which it keeps and never draws, for the variables that
+  reach an element. Both turn back into the original text wherever Inkscape moved them, so no ids are needed.
+  If a colour comes back that neither the document nor the command had, it may have been made of such a stand-in: the command fails
+  and the document stays as it was. None of the allowed actions does that; a new one has to be tried for it.
 - `object-trace` segfaults headless: `inkscape.trace` runs `potrace` instead (§10.1).
 
 **Scripts and the DOM**

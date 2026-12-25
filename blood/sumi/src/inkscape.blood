@@ -48,6 +48,8 @@ pub struct Inkscape {
     pub allowed: Vec<str> = []
     /// What the document said for the files the copy Inkscape opened names, for `refs.from_inkscape`.
     pub originals: Map<str, str> = Map.new()
+    /// The colours that stand for others in the copy Inkscape writes back.
+    pub marks: Marks = Marks {}
 }
 
 pub fn Inkscape.log(b: Inkscape, line: str) needs { std.sys.Fs } {
@@ -328,9 +330,27 @@ pub fn Inkscape.ensure_synced(mut b: Inkscape) -> Result<(), SumiError> needs { 
     .Ok(())
 }
 
+/// As `ensure_synced`, for a command whose document sumi reads back with `accept_output`. `more`: text whose colours
+/// Inkscape may put into the document.
+pub fn Inkscape.ensure_editable(mut b: Inkscape, more: str) -> Result<(), SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    if !b.has_doc || !odd_colors(b.text)? { b.marks = Marks {}; return b.ensure_synced() }
+    b.loaded_gen = .None
+    let text: str = b.text.clone()
+    b.load_errors = b.load_copy(text, .Some(more.clone()))?
+    .Ok(())
+}
+
 /// Open `text` in Inkscape (it need not be the document); what Inkscape said on stderr.
-pub fn Inkscape.load_scratch(mut b: Inkscape, text: str) -> Result<Vec<str>, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+pub fn Inkscape.load_scratch(mut b: Inkscape, text: str) -> Result<Vec<str>, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } { b.load_copy(text, .None) }
+
+/// With `comes_back` what Inkscape makes of it is read again, so its colours are marked instead of worked out.
+pub fn Inkscape.load_copy(mut b: Inkscape, text0: str, comes_back: Option<str>) -> Result<Vec<str>, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
     b.ensure_shell()?
+    b.marks = Marks {}
+    let text: str = match comes_back {
+        .Some(more) => { let m: (str, Marks) = marked_colors(text0, more)?; b.marks = m.1.clone(); m.0 },
+        .None => drawn_colors(text0)? ?? text0.clone(),
+    }
     let shielded: str = svgdom.shield_ids(text) ?? text.clone()
     let synced: refs.Synced = refs.for_inkscape(shielded, b.doc_dir(), b.allowed)
     if synced.offences.len() > 0 { return .Err(refused(synced.offences)) }

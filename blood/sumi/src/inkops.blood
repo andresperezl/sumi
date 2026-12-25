@@ -79,8 +79,8 @@ pub fn fix_docname(text: str, name: Option<str>) -> str {
 }
 
 /// Text Inkscape wrote, mapped back to the document's frame of reference and checked once more.
-pub fn Inkscape.accept_output(b: Inkscape, produced: str) -> Result<str, SumiError> needs { std.sys.Fs } {
-    let back: str = match refs.from_inkscape(produced, b.scratch_dir()?, b.doc_dir(), b.allowed, b.originals) { .Ok(t) => t, .Err(o) => return .Err(refused(o)) }
+pub fn Inkscape.accept_output(b: Inkscape, produced: str) -> Result<str, SumiError> needs { std.sys.Fs, Tick } {
+    let back: str = match refs.from_inkscape(unmarked(produced, b.marks)?, b.scratch_dir()?, b.doc_dir(), b.allowed, b.originals) { .Ok(t) => t, .Err(o) => return .Err(refused(o)) }
     let name: Option<str> = match b.doc_path { .Some(p) => .Some(file_name(p)), .None => .None }
     .Ok(fix_docname(back, name))
 }
@@ -273,7 +273,7 @@ priv fn read_produced(f: str, out: ShellOutput) -> Result<str, SumiError> needs 
 }
 
 priv fn Inkscape.geometry_inner(mut b: Inkscape, ids: Vec<str>, actions: str, deadline_ns: Option<u64>) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
-    b.ensure_synced()?
+    b.ensure_editable(actions)?
     let out_file: str = b.scratch_file("svg")?
     let line: str = "select-clear; select-by-id:${std.text.join(ids, ",")}; ${actions}; select-list; select-clear; ${RESET}export-filename:${out_file}; export-type:svg; export-overwrite; export-do"
     let out: ShellOutput = b.run_line(line, deadline_ns)?
@@ -288,7 +288,7 @@ priv fn Inkscape.geometry_inner(mut b: Inkscape, ids: Vec<str>, actions: str, de
     let have: Map<str, bool> = svgdom.all_ids(parse_checked(new_text)?)
     let removed: Vec<str> = []
     for i in ids { if !have.contains(i) { removed.push(i.clone()) } }
-    b.commit_text(new_text, true)?
+    b.commit_text(new_text, b.marks.list.len() == 0)?
     let o = std.json.object()
     o.push("ids", jstrs(result_ids))
     o.push("removed", jstrs(removed))
@@ -328,7 +328,7 @@ priv fn Inkscape.action_run(mut b: Inkscape, params: std.json.Value, deadline_ns
 }
 
 priv fn Inkscape.action_run_inner(mut b: Inkscape, acts: Vec<str>, mutating: bool, deadline_ns: Option<u64>) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
-    b.ensure_synced()?
+    if mutating { b.ensure_editable(std.text.join(acts, " "))? } else { b.ensure_synced()? }
     let line: str = "select-clear; ${std.text.join(acts, "; ")}"
     let f: str = ""
     if mutating {
@@ -339,7 +339,7 @@ priv fn Inkscape.action_run_inner(mut b: Inkscape, acts: Vec<str>, mutating: boo
     if mutating {
         let produced: str = read_produced(f, out)?
         let text: str = b.accept_output(produced)?
-        b.commit_text(text, true)?
+        b.commit_text(text, b.marks.list.len() == 0)?
     }
     let o = std.json.object()
     o.push("output", jstrs(out.out))
@@ -538,7 +538,7 @@ pub fn Inkscape.preview(mut b: Inkscape, mut _g: GuardState, path: str, max_size
     // A watcher's picture shows no warnings: it does not look for them.
     let warnings: Vec<std.json.Value> = if apart { [] } else { b.text_findings(.None)?.on_page(page).warnings(PURPOSE_RENDER, .None) }
     b.ensure_synced()?
-    if !apart { for w in b.image_warnings_for([])? { warnings.push(w.clone()) } }
+    if !apart { for w in b.image_warnings_for([])? { warnings.push(w.clone()) }; for w in color_warnings(b.text)? { warnings.push(w.clone()) } }
     let out: str = b.scratch_file("png")?
     let e = Exp { ty: "png", out: out.clone(), area: .Some(area), width: if wide { .Some(size) } else { .None }, height: if wide { .None } else { .Some(size) }, bg, compression: 1 }
     if ask is .Some(a) {
@@ -660,8 +660,9 @@ priv fn Inkscape.export_doc(mut b: Inkscape, path: str, fmt: str, o: std.json.Va
         b.text_findings(.None)?.on_page(page_wanted(o)?).warnings(purpose, only)
     }
     let m: svgdom.Meta = b.meta()?
-    b.ensure_synced()?
+    if svg_like { b.ensure_editable("")? } else { b.ensure_synced()? }
     for w in b.image_warnings_for(ids)? { warnings.push(w.clone()) }
+    if !svg_like { for w in color_warnings(text)? { warnings.push(w.clone()) } }
     let ext: str = if svg_like { "svg" } else { fmt.clone() }
     // Asks Inkscape about the document itself, so before anything else is loaded.
     let area: Option<[f64; 4]> = if svg_like { .None } else { .Some(b.export_area(o, m, ids)?) }
@@ -672,7 +673,7 @@ priv fn Inkscape.export_doc(mut b: Inkscape, path: str, fmt: str, o: std.json.Va
         if fmt == "svg" && ids.len() == 0 { return .Ok(with_warnings(b.write_svg(path, o, outlined)?, warnings)) }
         if !vector {
             b.loaded_gen = .None
-            b.load_scratch(outlined)?
+            b.load_copy(outlined, if svg_like { .Some("") } else { .None })?
         }
         source = outlined
     }

@@ -83,15 +83,16 @@ pub fn Inkscape.outline(mut b: Inkscape, svg: str) -> Result<str, SumiError> nee
     }
     let scratch: str = svgdom.apply_edits(named, edits)
     b.loaded_gen = .None
-    b.load_scratch(scratch)?
+    b.load_copy(scratch, .Some(""))?
     let out: str = b.scratch_file("svg")?
     let ran: Result<ShellOutput, SumiError> = b.export_outlines(out)
     let done_text: Option<str> = read_text(out)
     remove_quiet(out)
     b.loaded_gen = .None
     ran?
-    let .Some(done) = done_text else { return .Err(e_io("${out}: Inkscape's output could not be read")) }
+    let .Some(written) = done_text else { return .Err(e_io("${out}: Inkscape's output could not be read")) }
 
+    let done: str = unmarked(written, b.marks)?
     let traced: svgdom.Dom = parse_checked(done)?
     let by_id: Map<str, u64> = Map.new()
     for e in svgdom.elements(traced) { if svgdom.attr(traced, e, "id") is .Some(i) { if !by_id.contains(i) { by_id.insert(i.clone(), e) } } }

@@ -165,6 +165,7 @@ pub fn Inkscape.export_movie(mut b: Inkscape, p: MemoryPolicy, mut g: GuardState
     let warnings: Vec<std.json.Value> = b.text_findings(.None)?.on_page(page_wanted(o)?).warnings(PURPOSE_RENDER, only)
     b.ensure_synced()?
     for w in b.image_warnings_for(ids)? { warnings.push(w.clone()) }
+    for w in color_warnings(b.text)? { warnings.push(w.clone()) }
     let area: [f64; 4] = b.export_area(o, m, ids)?
     let fit: Fit = movie_fit(area, o)?
     let (w, h): (u64, u64) = (fit.width, fit.height)

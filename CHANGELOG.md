@@ -14,9 +14,15 @@
   The answer is one group per colour with the fill, and in it one path per shape, so changing one `fill` recolours all of them.
   `background: "drop"` leaves out the colour around the drawing. The shapes overlap a little so that no gap shows between them.
   A gradient becomes bands, and the answer says so; a photo is refused. Without `colors` nothing changes.
+- **Colours written the modern way are drawn.** Previews, PNG, PDF and the other pictures showed `rgba()`, `#rrggbbaa`, `transparent`,
+  `rgb(69 123 157)`, `hsl(200 60% 50%)` and `oklch()` black, without a word. Now they look as in a browser, with their opacity. For a colour
+  that still cannot be read there is a `color_not_read` warning, and for `var()` a `css_variable` warning.
 
 ### Fixed
 
+- **Geometry commands and `inkscape.action.run` keep `var()`, variables and modern colours.** `inkscape.object.to_path` deleted a `fill` or
+  `stroke` with one, and variables set on the element, so the shape turned black. `inkscape.path.stroke_to_path` left out a stroke with
+  one and reported success. Now they come back as written, also on the paths a command makes of the element.
 - **`gimp.text.set` no longer reports success on text that has become pixels.** Scaling, transforming, filtering or painting on a text
   layer makes it pixels, and GIMP then ignores changes to its text. The command now refuses, leaves the layer as it is and gives the call
   that makes it text again, without those changes. If the font is missing, it points to `gimp.text.new`.

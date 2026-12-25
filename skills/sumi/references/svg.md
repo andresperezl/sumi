@@ -673,6 +673,10 @@ sumi --session ref-move session.close
 - `rsvg-convert` drops a `<use x y>` that has a filter; place it with `transform` if it must work there.
 - Flowed text (`shape-inside`) is drawn only by Inkscape, and several renderers lack text on a path (`rsvg-convert`) or lay out
   complex scripts on it differently: export with `text_to_path` for anything but Inkscape.
+- Colours may be `#rgb`, `#rrggbb`, `#rrggbbaa`, names, `transparent`, `rgb()`, `rgba()`, `hsl()` and `oklch()`, with commas or spaces.
+  Pictures show them as a browser does. `color_not_read` warns of others, such as `lab()` or `color-mix()`: they are drawn black.
+- `var()` in a colour stays in the document and in SVG exports, also through geometry commands, but pictures do not show its value yet:
+  `css_variable` warns. Write the colour itself if you need a PNG or PDF.
 - A linked image that is missing, unreadable or not an image draws as a red cross and adds a `missing_image` warning to
   `render.preview` and `doc.export`.
 

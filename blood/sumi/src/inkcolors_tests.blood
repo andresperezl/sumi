@@ -1,0 +1,88 @@
+namespace sumi
+
+priv fn drawn(body: str) -> str { match provide { Tick.Quiet } { drawn_colors("<svg>${body}</svg>") } { .Ok(t) => t ?? "as it is", .Err(e) => "ERROR ${e.message}" } }
+
+/// The marked copy, and the text after the way back.
+priv fn marked(text: str, more: str) -> (str, str) {
+    provide { Tick.Quiet } {
+        match marked_colors(text, more) {
+            .Ok(m) => (m.0.clone(), match unmarked(m.0, m.1) { .Ok(t) => t, .Err(e) => e.message.clone() }),
+            .Err(e) => (e.message.clone(), ""),
+        }
+    }
+}
+
+test "colours: the drawn copy has #rrggbb and an opacity" {
+    let cases: Vec<(str, str)> = [
+        (r##"<a fill="#ff0000"/>"##, "as it is"),
+        (r##"<a fill="rgb(1, 2, 3)" stroke="hsl(1,2%,3%)" class="transparent"/>"##, "as it is"),
+        (r##"<a fill="rgb(255 0 0)"/>"##, r##"<svg><a fill="#ff0000"/></svg>"##),
+        (r##"<a fill="rgba(255,0,0,.5)"/>"##, r##"<svg><a style="fill-opacity:0.501961!important" fill="#ff0000"/></svg>"##),
+        (r##"<a style="fill:#f008;fill-opacity:.5"/>"##, r##"<svg><a style="fill:#ff0000;fill-opacity:.5;fill-opacity:0.266667!important"/></svg>"##),
+        (r##"<g fill="rgba(255,0,0,.5)"><a/><a fill="#00f"/></g>"##, r##"<svg><g style="fill-opacity:0.501961!important" fill="#ff0000"><a/><a style="fill-opacity:1!important" fill="#00f"/></g></svg>"##),
+        (r##"<style>.k{fill:rgba(255,0,0,.5)}</style><a class="k"/>"##, r##"<svg><style>.k{fill:#ff0000}</style><a style="fill-opacity:0.501961!important" class="k"/></svg>"##),
+        (r##"<a fill="var(--b)"/>"##, "as it is"),
+    ]
+    for c in cases { std.testing.assert_eq_str("", drawn(c.0), c.1) }
+}
+
+test "colours: a marked copy comes back as it was written" {
+    let text: str = r##"<svg><style>/* fill:#12345680 */ .k{ fill : var( --a , #fff ) ;stroke:RGBA(1,2,3,.5)!important}</style><a fill="transparent" style="stroke:oklch(0.6 0.1 200) !important;--b:#ff000080"/><a fill="transparent"/></svg>"##
+    let (copy, back): (str, str) = marked(text, "")
+    std.testing.assert_eq_str("", back, text)
+    for s in ["var(", "RGBA", "transparent", "oklch"] { assert(!copy.contains(s)) }
+    assert(copy.contains("/* fill:#12345680 */") && copy.contains("--b:#ff000080"))
+    let plain: str = r##"<svg><a fill="#abc" stroke="rgb(1,2,3)"/></svg>"##
+    assert(marked(plain, "").0 == plain)
+}
+
+test "colours: a mark is no colour the document or the command has" {
+    let first: str = marked("<svg><a fill=\"transparent\"/></svg>", "").0
+    let hex: str = first[first.find("#")?..first.find("#")? + 7].clone()
+    let taken: str = "<svg><a fill=\"transparent\"/><b fill=\"${hex}\"/></svg>"
+    let (copy, back): (str, str) = marked(taken, "")
+    std.testing.assert_eq_str("", back, taken)
+    assert(std.text.split(copy, hex).len() == 2)
+    assert(!marked("<svg><a fill=\"transparent\"/></svg>", "object-set-property:fill,${hex}").0.contains(hex))
+}
+
+test "colours: a variable goes with what Inkscape makes of its element" {
+    let t: str = r##"<svg><g style="--a:#00f"><rect class="k" style="--b:#0a0;stroke-width:var(--w)"/><rect fill="red"/></g></svg>"##
+    provide { Tick.Quiet } {
+        let .Ok(m) = marked_colors(t, "") else { return }
+        let words: Vec<str> = std.text.split(m.0, "solid-color:")
+        assert(words.len() == 4)
+        let (both, one): (str, str) = (words[2][0..7].clone(), words[3][0..7].clone())
+        // Converted and taken out of the group; the second one still in it.
+        let made: str = "<svg><g style=\"--a:#00f;solid-color:${words[1][0..7]}\"><path\n  style=\"solid-color:${one}\" fill=\"red\"/></g><path style=\"stroke-width:3;solid-color:${both}\"/></svg>"
+        std.testing.assert_eq_str("", match unmarked(made, m.1) { .Ok(b) => b, .Err(e) => e.message.clone() }, r##"<svg><g style="--a:#00f"><path fill="red"/></g><path style="--b:#0a0;--a:#00f;stroke-width:3"/></svg>"##)
+    }
+}
+
+priv fn came_back(fill: str, m: Marks) -> str needs { Tick } { match unmarked("<svg><a style=\"fill:${fill}\"/></svg>", m) { .Ok(b) => b, .Err(e) => e.code.clone() } }
+
+test "colours: a mark in another form comes back, one that was changed fails" {
+    let t: str = r##"<svg><a fill="var(--a)" stroke="hsl(10,50%,40%)"/></svg>"##
+    provide { Tick.Quiet } {
+        let .Ok(m) = marked_colors(t, "object-set-property:fill,navy") else { return }
+        let hex: str = m.1.list[0].hex.clone()
+        assert(hex == "#0b1e31")
+        for f in [hex.clone(), "#0B1E31", "rgb(11, 30,49)"] { std.testing.assert_eq_str(f, came_back(f, m.1), "<svg><a style=\"fill:var(--a)\"/></svg>") }
+        // The document's, the command's, rounded, and Inkscape's own.
+        for f in ["#994433", "#000080", "#994532", "#000000"] { std.testing.assert_eq_str(f, came_back(f, m.1), "<svg><a style=\"fill:${f}\"/></svg>") }
+        for f in ["${hex}80", "#5a8c12"] { std.testing.assert_eq_str(f, came_back(f, m.1), "HOST_ERROR") }
+    }
+}
+
+test "colours: what a group's class, style and attributes say with variables outlives the group" {
+    let css: str = "<style>.t{--b:#a0a;opacity:var(--o)} .w{stroke-width:2}</style>"
+    let t: str = "<svg>${css}<g class=\"t\" stroke-width=\"var(--w)\"><a/><b class=\"w\"/></g></svg>"
+    provide { Tick.Quiet } {
+        let .Ok(m) = marked_colors(t, "") else { return }
+        let hex: str = m.1.list[0].hex.clone()
+        let one = "style=\"solid-color:${hex}\""
+        std.testing.assert_eq_str("still in it", match unmarked("<svg>${css}<g class=\"t\" stroke-width=\"var(--w)\"><a ${one}/></g></svg>", m.1) { .Ok(b) => b, .Err(e) => e.message.clone() }, "<svg>${css}<g class=\"t\" stroke-width=\"var(--w)\"><a/></g></svg>")
+        std.testing.assert_eq_str("taken out", match unmarked("<svg>${css}<a ${one}/><b class=\"w\" ${one}/></svg>", m.1) { .Ok(b) => b, .Err(e) => e.message.clone() },
+            "<svg>${css}<a style=\"stroke-width:var(--w);opacity:var(--o);--b:#a0a\"/><b class=\"w\" style=\"opacity:var(--o);--b:#a0a\"/></svg>")
+    }
+}

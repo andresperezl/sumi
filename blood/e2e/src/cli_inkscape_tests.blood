@@ -319,3 +319,33 @@ test "actions_on_the_selection_change_the_document_at_once" { provide { std.sys.
     env.ok("u", "snapshot.undo", "{\"steps\": 3}")?
     check(str_at(env.script_ok("u", order, "")?, "result") == "g< a<g n<g b<n c<", "undo")
 } }
+
+fn colour_doc(env: Env, name: str, a: str, b: str) -> str needs { std.sys.Fs } fails { Stop } {
+    write_file(env.path(name), "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"50\"><rect id=\"a\" width=\"50\" height=\"50\" fill=\"${a}\"/><circle id=\"b\" cx=\"75\" cy=\"25\" r=\"20\" ${b}/></svg>")?
+    "{\"path\": ${q(env.path(name))}}"
+}
+
+@tag("e2e")
+test "modern_colours_are_drawn_and_survive_geometry" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    env.ok("mod", "session.open", colour_doc(env, "new.svg", "rgb(69 123 157 / 50%)", "style=\"--c:#0a0;fill:hsl(200 60% 50%);stroke:var(--c)\"")?)?
+    let p: std.json.Value = env.ok("mod", "doc.export", "{\"path\": ${q(env.path("new.png"))}}")?
+    check(str_at(p, "warnings/0/code") == "css_variable" && je(p, "warnings/0/ids", "[\"b\"]"), p.encode())
+    env.ok("old", "session.open", colour_doc(env, "old.svg", "#457b9d\" fill-opacity=\"0.501961", "fill=\"#3399cc\" stroke=\"none\"")?)?
+    env.ok("mod", "script.run", "{\"code\": \"svg.byId('b').style.stroke = 'transparent'\"}")?
+    env.ok("mod", "doc.export", "{\"path\": ${q(env.path("new.png"))}, \"overwrite\": true}")?
+    env.ok("old", "doc.export", "{\"path\": ${q(env.path("old.png"))}}")?
+    let c: Cmp = compare(env.path("new.png"), env.path("old.png"))?
+    check(c.changed_pct < 0.5, "${c.changed_pct} % differ")
+
+    env.ok("mod", "script.run", "{\"code\": \"svg.byId('b').style.stroke = 'var(--c)'\"}")?
+    env.ok("mod", "inkscape.object.to_path", "{\"ids\": [\"a\", \"b\"]}")?
+    let styles: str = "{\"code\": \"return [svg.byId('a').getAttribute('fill'), ...['--c', 'fill', 'stroke'].map(p => svg.byId('b').style.getPropertyValue(p))].join('|')\"}"
+    let got: std.json.Value = env.ok("mod", "script.run", styles)?
+    check(str_at(got, "result") == "rgb(69 123 157 / 50%)|#0a0|hsl(200 60% 50%)|var(--c)", got.encode())
+    env.ok("mod", "inkscape.path.stroke_to_path", "{\"ids\": [\"b\"]}")?
+    env.ok("mod", "session.save", "{\"path\": ${q(env.path("out.svg"))}}")?
+    let out: str = read_file(env.path("out.svg"))
+    check(out.contains("fill:var(--c)") && out.contains("--c:#0a0") && !out.contains("solid-color"), out)
+} }

@@ -1,0 +1,481 @@
+namespace sumi
+
+// Colours CSS allows and Inkscape does not read: it draws them black. The copy it opens gets `#rrggbb` and an
+// opacity instead. A copy Inkscape writes back gets a colour of its own for each such value, which nothing else in the
+// document has, so the text comes back wherever Inkscape has moved it.
+
+priv const COLOURED: [str; 6] = ["fill", "stroke", "stop-color", "flood-color", "lighting-color", "color"]
+priv const COLOUR_WORDS: [str; 13] = ["rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch", "color", "color-mix", "light-dark", "var"]
+
+/// A value Inkscape does not read, and its place in the text; `e` is `<style>` or the element that has it.
+priv struct Odd {
+    start: u64
+    end: u64
+    value: str
+    prop: str
+    e: u64
+}
+
+priv fn coloured(prop: str) -> bool { for p in COLOURED { if p == prop { return true } }; false }
+priv fn name_end_back(v: [u8], i: u64) -> u64 { let k: u64 = i; while k > 0 && (std.text.is_ascii_alnum(v[k - 1]) || v[k - 1] == '-') { k -= 1 }; k }
+
+/// Whether some value may be one Inkscape does not read; without one the text is not even parsed.
+priv fn maybe_odd(s: str) -> bool {
+    let v: [u8] = s
+    for i in 0..v.len() {
+        if v[i] == '#' {
+            let k: u64 = i + 1
+            while k < v.len() && std.text.is_ascii_hexdigit(v[k]) { k += 1 }
+            if k == i + 5 || k == i + 9 { return true }
+        } else if v[i] == '(' {
+            let from: u64 = name_end_back(v, i)
+            if i - from >= 3 && i - from <= 10 { let w: str = ascii_lower(s[from..i].clone()); for x in COLOUR_WORDS { if x == w { return true } } }
+        } else if (v[i] == 't' || v[i] == 'T') && i + 11 <= v.len() && (v[i + 1] == 'r' || v[i + 1] == 'R') && ascii_lower(s[i..i + 11].clone()) == "transparent" { return true }
+    }
+    false
+}
+
+/// Whether Inkscape draws `value` black although CSS gives it a colour.
+priv fn odd_value(value: str) -> bool {
+    let l: str = ascii_lower(value)
+    if l == "transparent" { return true }
+    if l.starts_with("#") { return l.len() == 5 || l.len() == 9 }
+    let .Some(open) = (try l.find("(")).ok() else { return false }
+    let name: str = l[0..open].clone()
+    if name == "rgb" || name == "hsl" {
+        let commas: bool = std.text.split(l, ",").len() == 3 && !l.contains("/") && !l.contains("var(") && !l.contains("calc(")
+        return !(commas && value.starts_with(name) && !(name == "hsl" && (l.contains("deg") || l.contains("turn") || l.contains("rad"))))
+    }
+    for x in COLOUR_WORDS { if x == name { return true } }
+    false
+}
+
+/// `#rrggbb` and the opacity, or None for what sumi does not read either.
+priv fn read_colour(value: str) -> Option<(str, f64)> {
+    let l: str = ascii_lower(value)
+    if l.starts_with("hsl") {
+        let n: Vec<f64> = hsl_nums(l)?
+        let rgb: Vec<u8> = [n[0].round().to_u8(), n[1].round().to_u8(), n[2].round().to_u8()]
+        return .Some(("#${std.enc.hex_str(rgb.view_of())}", n[3]))
+    }
+    if l.starts_with("oklch(") {
+        let p: u32 = color.parse_oklch(l)?
+        let rgb: Vec<u8> = [(p >> 24).to_u8(), ((p >> 16) & 255).to_u8(), ((p >> 8) & 255).to_u8()]
+        return .Some(("#${std.enc.hex_str(rgb.view_of())}", (p & 255).to_f64() / 255.0))
+    }
+    parse_color(l)
+}
+
+/// The colour declarations in a stylesheet or a `style`, with their places from `base` on.
+priv fn odd_in_css(css: str, base: u64, e: u64, all: bool, mut out: Vec<Odd>) {
+    let v: [u8] = css
+    let i: u64 = 0
+    while i < v.len() {
+        if css_space(v[i]) || v[i] == ';' || v[i] == '{' || v[i] == '}' { i += 1; continue }
+        if v[i] == '/' && i + 1 < v.len() && v[i + 1] == '*' {
+            i += 2
+            while i + 1 < v.len() && !(v[i] == '*' && v[i + 1] == '/') { i += 1 }
+            i += 2
+            continue
+        }
+        let stop: u64 = css_until(v, i, [':', ';', '{', '}'])
+        if stop >= v.len() || v[stop] != ':' { i = stop; continue }
+        let prop: str = ascii_lower(std.text.trim(css[i..stop]))
+        i = stop + 1
+        if !coloured(prop) { if !prop.contains("{") { let end: u64 = css_until(v, i, [';', '{', '}']); i = end }; continue }
+        let from: u64 = i
+        while from < v.len() && css_space(v[from]) { from += 1 }
+        i = css_until(v, from, [';', '}', '!'])
+        let end: u64 = i
+        while end > from && css_space(v[end - 1]) { end -= 1 }
+        if all && end > from || odd_value(css[from..end]) { out.push(Odd { start: base + from, end: base + end, value: css[from..end].clone(), prop, e }) }
+        i = css_until(v, i, [';', '}'])
+    }
+}
+
+/// Every such value in `text`, which `d` was read from; with `all` every value of these properties.
+priv fn odd_values(text: str, d: svgdom.Dom, all: bool) -> Result<Vec<Odd>, SumiError> needs { Tick } {
+    let out: Vec<Odd> = []
+    let v: [u8] = text
+    for e in svgdom.elements(d) {
+        heard_stop()?
+        let (at, inside, end): (u64, u64, u64) = (d.nodes[e].at, d.nodes[e].tag_end, d.nodes[e].elem_end)
+        if at == svgdom.NONE || end > text.len() { continue }
+        if svgdom.local_name(d, e) == "style" { if end > inside { odd_in_css(text[inside..end].clone(), inside, e, all, mut out) }; continue }
+        if !all && !maybe_odd(text[at..inside]) { continue }
+        for s in svgdom.attr_spans(text, d, e) {
+            if s.name != "style" && !coloured(s.name) { continue }
+            let from: u64 = s.start
+            while from < s.end && v[from] != '"' && v[from] != '\'' { from += 1 }
+            from += 1
+            let to: u64 = s.end - 1
+            if s.name == "style" { odd_in_css(text[from..to].clone(), from, e, all, mut out); continue }
+            while from < to && css_space(v[from]) { from += 1 }
+            while to > from && css_space(v[to - 1]) { to -= 1 }
+            if all && to > from || odd_value(text[from..to]) { out.push(Odd { start: from, end: to, value: text[from..to].clone(), prop: s.name.clone(), e }) }
+        }
+    }
+    .Ok(out)
+}
+
+/// Whether a copy of `text` that comes back needs marks.
+pub fn odd_colors(text: str) -> Result<bool, SumiError> needs { Tick } {
+    if !maybe_odd(text) { return .Ok(false) }
+    let d: svgdom.Dom = parse_checked(text)?
+    .Ok(odd_values(text, d, false)?.len() > 0 || variables_kept(text, d)?.len() > 0)
+}
+
+// ---- the copy that is drawn
+
+/// A paint, the opacity that goes with it, and whether children inherit them.
+priv const PAIRS: [(str, str, bool); 4] = [("fill", "fill-opacity", true), ("stroke", "stroke-opacity", true), ("stop-color", "stop-opacity", false), ("flood-color", "flood-opacity", false)]
+
+priv struct Sheen {
+    /// Opacity in the paint itself; below 0 it is `currentColor`.
+    paint: f64 = 1.0
+    opacity: f64 = 1.0
+    /// The opacity the copy has.
+    copy: f64 = 1.0
+}
+
+priv fn alpha_in(value: str) -> f64 {
+    if ascii_lower(value) == "currentcolor" { return -1.0 }
+    if !odd_value(value) { return 1.0 }
+    match read_colour(value) { .Some(c) => c.1, .None => 1.0 }
+}
+
+/// The rules Inkscape applies. Of `@media` it reads plain `screen`, `all` and `print`.
+priv fn plain_styles(d: svgdom.Dom) -> Styles {
+    let st: Styles = Styles {}
+    for e in svgdom.elements(d) {
+        if svgdom.local_name(d, e) != "style" { continue }
+        let items: Vec<CssItem> = []
+        for it in css_items(without_comments(sheet_chars(d, e))) {
+            let words: Vec<str> = media_words(ascii_lower(it.head))
+            let read: bool = it.kind == CSS_GROUP && words.len() == 2 && words[0] == "@media" && (words[1] == "screen" || words[1] == "all" || words[1] == "print")
+            if it.kind == CSS_RULE || read { items.push(it.clone()) }
+        }
+        st.add(items, true)
+    }
+    st
+}
+
+priv fn said_for(d: svgdom.Dom, e: u64, hits: Vec<StyleHit>, prop: str) -> Option<str> {
+    match best_hit(hits, prop, true) { .Some(h) => .Some(h.decl.value.clone()), .None => svgdom.attr(d, e, prop) }
+}
+
+/// The opacity of a half-transparent colour goes into the property beside it, multiplied with what that says, on every
+/// element where the two would otherwise differ.
+priv fn sheen_edits(text: str, d: svgdom.Dom, mut edits: Vec<svgdom.Edit>) -> Result<(), SumiError> needs { Tick } {
+    let st: Styles = plain_styles(d)
+    let seen: Map<u64, [Sheen; 4]> = Map.new()
+    let colour: Map<u64, f64> = Map.new()
+    for e in svgdom.elements(d) {
+        heard_stop()?
+        let hits: Vec<StyleHit> = st.hits(d, e, true)
+        let up: u64 = d.nodes[e].parent
+        let from: [Sheen; 4] = seen.get_cloned(up) ?? [Sheen {}, Sheen {}, Sheen {}, Sheen {}]
+        let own: f64 = match said_for(d, e, hits, "color") { .Some(c) if alpha_in(c) >= 0.0 && ascii_lower(c) != "inherit" => alpha_in(c), _ => colour.get_cloned(up) ?? 1.0 }
+        colour.insert(e, own)
+        let now: [Sheen; 4] = [Sheen {}, Sheen {}, Sheen {}, Sheen {}]
+        let add: Vec<str> = []
+        for i in 0..4 {
+            let pair: (str, str, bool) = PAIRS[i]
+            let s: Sheen = if pair.2 { from[i] } else { Sheen {} }
+            if said_for(d, e, hits, pair.0) is .Some(p) { if ascii_lower(p) != "inherit" { s.paint = alpha_in(p) } }
+            if said_for(d, e, hits, pair.1) is .Some(o) { if opacity_number(o) is .Some(n) { s.opacity = n; s.copy = n } }
+            let want: f64 = s.opacity * (if s.paint < 0.0 { own } else { s.paint })
+            // Inkscape reads flood-opacity as an attribute only.
+            let word: str = svgdom.fmt_num((want * 1e6).round() / 1e6)
+            if i == 3 { if s.paint != 1.0 { edits.push(flood_edit(text, d, e, word)) }; continue }
+            if (want - s.copy).abs() > 1e-6 { s.copy = want; add.push("${pair.1}:${word}!important") }
+            now[i] = s
+        }
+        seen.insert(e, now)
+        if add.len() > 0 { edits.push(style_edit(text, d, e, std.text.join(add, ";"))) }
+    }
+    .Ok(())
+}
+
+priv fn flood_edit(text: str, d: svgdom.Dom, e: u64, value: str) -> svgdom.Edit {
+    for s in svgdom.attr_spans(text, d, e) { if s.name == "flood-opacity" { return svgdom.Edit { start: s.start, end: s.end, with: "flood-opacity=\"${value}\"" } } }
+    let k: u64 = d.nodes[e].at + attr_insert_at(text, d.nodes[e].at)
+    svgdom.Edit { start: k, end: k, with: " flood-opacity=\"${value}\"" }
+}
+
+/// `more` at the end of the element's `style`.
+priv fn style_edit(text: str, d: svgdom.Dom, e: u64, more: str) -> svgdom.Edit {
+    match style_span(text, d, e) {
+        .Some(s) => svgdom.Edit { start: s.end - 1, end: s.end - 1, with: ";${more}" },
+        .None => { let k: u64 = d.nodes[e].at + attr_insert_at(text, d.nodes[e].at); svgdom.Edit { start: k, end: k, with: " style=\"${more}\"" } },
+    }
+}
+
+/// `text` with colours Inkscape reads; None when it reads them all.
+pub fn drawn_colors(text: str) -> Result<Option<str>, SumiError> needs { Tick } {
+    if !maybe_odd(text) { return .Ok(.None) }
+    let d: svgdom.Dom = parse_checked(text)?
+    let edits: Vec<svgdom.Edit> = []
+    let sheer: bool = false
+    for o in odd_values(text, d, false)? {
+        let .Some((hex, alpha)) = read_colour(o.value) else { continue }
+        edits.push(svgdom.Edit { start: o.start, end: o.end, with: hex })
+        if alpha < 1.0 { sheer = true }
+    }
+    if edits.len() == 0 { return .Ok(.None) }
+    if sheer { sheen_edits(text, d, mut edits)? }
+    .Ok(.Some(svgdom.apply_edits(text, edits)))
+}
+
+// ---- the copy that comes back
+
+/// A colour that stands for a value while Inkscape works on the document.
+pub struct Mark {
+    pub hex: str
+    pub value: str
+    /// `value` are declarations, and the mark is in `solid-color`: Inkscape keeps that and draws nothing with it.
+    pub decls: bool
+}
+
+pub struct Marks {
+    pub list: Vec<Mark> = []
+    /// The colours the document and the command have.
+    pub known: Set<str> = Set.new()
+}
+
+/// `(name, declaration)` for the variables and the values made of them in a `style`, colours aside.
+priv fn variable_decls(style: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let v: [u8] = style
+    let i: u64 = 0
+    while i < v.len() {
+        let end: u64 = css_until(v, i, [';'])
+        let decl: str = std.text.trim(style[i..end]).clone()
+        i = end + 1
+        let .Some(colon) = (try decl.find(":")).ok() else { continue }
+        let name: str = std.text.trim(decl[0..colon]).clone()
+        if name.starts_with("--") || decl.contains("var(") && !coloured(ascii_lower(name)) { out.push((name, decl)) }
+    }
+    out
+}
+
+priv fn has_name(l: Vec<(str, str)>, name: str) -> bool { for x in l { if x.0 == name { return true } }; false }
+priv fn same_variable(l: Vec<(str, str)>, v: (str, str)) -> bool { for x in l { if x.0 == v.0 && x.1 == v.1 { return true } }; false }
+
+/// As `variable_decls`, with those of rules and attributes: the class of a group goes with the group.
+priv fn variables_of(d: svgdom.Dom, e: u64, st: Styles, style: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = variable_decls(style)
+    let hits: Vec<StyleHit> = st.hits(d, e, true)
+    for h in hits {
+        let p: str = h.decl.prop.clone()
+        if has_name(out, p) || !(p.starts_with("--") || h.decl.value.contains("var(") && !coloured(p)) { continue }
+        if best_hit(hits, p, true) is .Some(b) { out.push((p, "${b.decl.prop}:${b.decl.value}")) }
+    }
+    let n: svgdom.Node = d.nodes[e].clone()
+    for i in 0..n.anames.len() {
+        let p: str = n.anames[i].clone()
+        if n.avals[i].contains("var(") && p != "style" && !coloured(p) && css_start(p) is .Some(_) && !has_name(out, p) { out.push((p, "${p}:${n.avals[i]}")) }
+    }
+    out
+}
+
+/// `own` over `outer`, which reaches the element: what is inherited, and what the group did to all in it.
+priv fn variables_over(outer: Vec<(str, str)>, own: Vec<(str, str)>) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for o in outer { if !has_name(own, o.0) { out.push(o.clone()) } }
+    for o in own { out.push(o.clone()) }
+    out
+}
+
+priv fn style_of(text: str, d: svgdom.Dom, e: u64) -> Option<(u64, u64)> {
+    let s: svgdom.AttrSpan = style_span(text, d, e)?
+    let v: [u8] = text
+    let from: u64 = s.start
+    while from < s.end && v[from] != '"' && v[from] != '\'' { from += 1 }
+    .Some((from + 1, s.end - 1))
+}
+
+/// The variables in a `style` that reach each element. Inkscape drops them from what it converts, and an element it
+/// moves out of its group would lose the group's. Nothing takes them from the root.
+priv fn variables_kept(text: str, d: svgdom.Dom) -> Result<Vec<(u64, str)>, SumiError> needs { Tick } {
+    let out: Vec<(u64, str)> = []
+    let st: Styles = plain_styles(d)
+    let reach: Map<u64, Vec<(str, str)>> = Map.new()
+    for e in svgdom.elements(d) {
+        heard_stop()?
+        if d.nodes[e].parent == 0 { continue }
+        let own: Vec<(str, str)> = variables_of(d, e, st, match style_of(text, d, e) { .Some(s) => text[s.0..s.1].clone(), .None => "" })
+        let all: Vec<(str, str)> = variables_over(reach.get_cloned(d.nodes[e].parent) ?? [], own)
+        if all.len() == 0 { continue }
+        let said: Vec<str> = []
+        for a in all { said.push(a.1.clone()) }
+        out.push((e, std.text.join(said, ";")))
+        reach.insert(e, all)
+    }
+    .Ok(out)
+}
+
+/// Every plain colour in `text` as `#rrggbb`; a mark must be none of them.
+priv fn colours_in(text: str) -> Set<str> {
+    let out: Set<str> = Set.new()
+    let v: [u8] = text
+    for i in 0..v.len() {
+        if v[i] == '#' && i + 7 <= v.len() { out.insert(ascii_lower(text[i..i + 7].clone())) }
+        if v[i] == '(' && i >= 3 && (v[i - 1] == 'b' || v[i - 1] == 'l') {
+            let end: u64 = css_until(v, i, [')', ';', '"', '<'])
+            if end < v.len() && v[end] == ')' { if read_colour(text[i - 3..end + 1].clone()) is .Some(c) { out.insert(c.0) } }
+        }
+    }
+    out
+}
+
+/// `text` with a mark for each value Inkscape does not read, and the marks. No mark is a colour in `text` or `more`.
+pub fn marked_colors(text: str, more: str) -> Result<(str, Marks), SumiError> needs { Tick } {
+    let marks: Vec<Mark> = []
+    if !maybe_odd(text) { return .Ok((text.clone(), Marks {})) }
+    let taken: Set<str> = Set.new()
+    let of: Map<str, str> = Map.new()
+    let (next, tries): (u64, u64) = (0x0a1b2c, 0)
+    let edits: Vec<svgdom.Edit> = []
+    let d: svgdom.Dom = parse_checked(text)?
+    let wanted: Vec<(str, bool, Option<Odd>, u64)> = []
+    for o in odd_values(text, d, false)? { wanted.push((o.value.clone(), false, .Some(o.clone()), o.e)) }
+    for k in variables_kept(text, d)? { wanted.push((k.1.clone(), true, .None, k.0)) }
+    if wanted.len() == 0 { return .Ok((text.clone(), Marks {})) }
+    taken = colours_in("${text} ${more}")
+    for o in odd_values(text, d, true)? { if !odd_value(o.value) { if read_colour(o.value) is .Some(c) { taken.insert(c.0) } } }
+    for w in css_split(more, [' ', ':', ',']) { if read_colour(w) is .Some(c) { taken.insert(c.0) } }
+    for w in wanted {
+        let key: str = "${w.1} ${w.0}"
+        let hex: Option<str> = of.get_cloned(key)
+        if hex is .None {
+            loop {
+                next = (next + 0x010305) % 0x1000000
+                tries += 1
+                if tries > 0xffffff { return .Err(e_validation("the document uses every colour there is")) }
+                let h: str = "#${hex16(next)[10..16]}"
+                if !taken.contains(h) && !(h[1..2] == h[2..3] && h[3..4] == h[4..5] && h[5..6] == h[6..7]) { of.insert(key.clone(), h.clone()); hex = .Some(h.clone()); marks.push(Mark { hex: h, value: std.text.replace(w.0, "\"", "&quot;"), decls: w.1 }); break }
+            }
+        }
+        edits.push(match w.2 {
+            .Some(o) => svgdom.Edit { start: o.start, end: o.end, with: hex ?? "" },
+            .None => style_edit(text, d, w.3, "solid-color:${hex ?? ""}"),
+        })
+    }
+    .Ok((svgdom.apply_edits(text, edits), Marks { list: marks, known: taken }))
+}
+
+/// Apart by rounding only.
+priv fn near(a: str, b: str) -> bool {
+    let (x, y): (u32, u32) = (color.parse_hex(a) ?? 0, color.parse_hex(b) ?? 0)
+    for shift in [8u32, 16, 24] { let (p, q): (u32, u32) = ((x >> shift) & 255, (y >> shift) & 255); if p > q + 2 || q > p + 2 { return false } }
+    true
+}
+
+/// What Inkscape wrote, with each mark the value it stands for again. A colour that is neither the document's nor the
+/// command's may have been made of a mark, so then the command fails and the document stays as it was.
+pub fn unmarked(text: str, m: Marks) -> Result<str, SumiError> needs { Tick } {
+    let marks: Vec<Mark> = m.list.clone()
+    if marks.len() == 0 { return .Ok(text.clone()) }
+    let colours: str = colours_back(text, marks)
+    let of: Map<str, str> = Map.new()
+    for x in marks { of.insert(x.hex.clone(), if x.decls { "" } else { x.value.clone() }) }
+    let written: Vec<svgdom.Edit> = []
+    for o in odd_values(colours, parse_checked(colours)?, true)? {
+        let .Some((hex, alpha)) = read_colour(o.value) else { continue }
+        if of.get_cloned(hex) is .Some(v) {
+            if v.len() > 0 && alpha == 1.0 { written.push(svgdom.Edit { start: o.start, end: o.end, with: v }); continue }
+        } else if odd_value(o.value) || m.known.contains(hex) || hex == "#000000" || hex == "#ffffff" { continue }
+        else { let close: bool = false; for k in m.known.items_view() { if near(k, hex) { close = true } }; if close { continue } }
+        return .Err(lost_colour(o.value))
+    }
+    colours = svgdom.apply_edits(colours, written)
+    let kept: Map<str, str> = Map.new()
+    for m in marks { if m.decls { kept.insert("solid-color:${m.hex}", m.value.clone()) } }
+    if kept.len() == 0 { return .Ok(colours) }
+    let d: svgdom.Dom = parse_checked(colours)?
+    let edits: Vec<svgdom.Edit> = []
+    let st: Styles = plain_styles(d)
+    let reach: Map<u64, Vec<(str, str)>> = Map.new()
+    for e in svgdom.elements(d) {
+        heard_stop()?
+        let outer: Vec<(str, str)> = reach.get_cloned(d.nodes[e].parent) ?? []
+        let .Some(span) = style_of(colours, d, e) else { reach.insert(e, variables_over(outer, variables_of(d, e, st, ""))); continue }
+        let style: str = colours[span.0..span.1].clone()
+        let own: Vec<(str, str)> = variables_of(d, e, st, style)
+        let hits: Vec<StyleHit> = st.hits(d, e, true)
+        if (try style.find("solid-color:#")).ok() is .Some(at) {
+            if at + 19 <= style.len() { if kept.get_cloned(style[at..at + 19].clone()) is .Some(value) {
+                let before: str = style[0..at].clone()
+                let after: str = style[at + 19..style.len()].clone()
+                if before.ends_with(";") { before = before[0..at - 1].clone() } else if after.starts_with(";") { after = after[1..after.len()].clone() }
+                let names: Set<str> = declared_names("${before};${after}")
+                let left: str = "${before}${after}"
+                for v in variable_decls(value) {
+                    if names.contains(v.0) || svgdom.attr(d, e, v.0) is .Some(_) || same_variable(outer, v) || best_hit(hits, v.0, true) is .Some(_) { continue }
+                    left = if left.len() == 0 { v.1.clone() } else { "${v.1};${left}" }
+                    own.push(v.clone())
+                }
+                if left.len() > 0 { edits.push(svgdom.Edit { start: span.0, end: span.1, with: left }) } else {
+                    let bytes: [u8] = colours
+                    let from: u64 = span.0 - "style=\"".len()
+                    while css_space(bytes[from - 1]) { from -= 1 }
+                    edits.push(svgdom.Edit { start: from, end: span.1 + 1, with: "" })
+                }
+            } }
+        }
+        reach.insert(e, variables_over(outer, own))
+    }
+    let back: str = svgdom.apply_edits(colours, edits)
+    for c in colours_in(back).items_view() { if kept.contains("solid-color:${c}") { return .Err(lost_colour(c)) } }
+    .Ok(back)
+}
+
+priv fn lost_colour(value: str) -> SumiError {
+    e_host("Inkscape made the colour ${value} of one it cannot read, such as var() or rgba(), and sumi cannot tell which; the document is as it was")
+        .hint("Write the colours of these elements as #rrggbb with an opacity first.")
+}
+
+priv fn declared_names(style: str) -> Set<str> {
+    let out: Set<str> = Set.new()
+    for part in std.text.split(style, ";") { out.insert(std.text.trim(std.text.split(part, ":")[0]).clone()) }
+    out
+}
+
+priv fn colours_back(text: str, marks: Vec<Mark>) -> str {
+    let of: Map<str, str> = Map.new()
+    for m in marks { if !m.decls { of.insert(m.hex.clone(), m.value.clone()) } }
+    let v: [u8] = text
+    let out = std.text.Builder.new()
+    let (from, i): (u64, u64) = (0, 0)
+    while i + 7 <= v.len() {
+        if v[i] == '#' && !(i + 7 < v.len() && std.text.is_ascii_hexdigit(v[i + 7])) {
+            if of.get_cloned(ascii_lower(text[i..i + 7].clone())) is .Some(value) { out.push_str(text[from..i]); out.push_str(value); i += 7; from = i; continue }
+        }
+        i += 1
+    }
+    out.push_str(text[from..text.len()])
+    out.finish()
+}
+
+/// A warning for each value that neither Inkscape nor sumi reads.
+pub fn color_warnings(text: str) -> Result<Vec<std.json.Value>, SumiError> needs { Tick } {
+    let out: Vec<std.json.Value> = []
+    if !maybe_odd(text) { return .Ok(out) }
+    let d: svgdom.Dom = parse_checked(text)?
+    let (said, ids): (Vec<str>, Vec<Vec<str>>) = ([], [])
+    for o in odd_values(text, d, false)? {
+        if read_colour(o.value) is .Some(_) { continue }
+        let what: str = "${o.prop}: ${o.value}"
+        let k: u64 = 0
+        while k < said.len() && said[k] != what { k += 1 }
+        if k == said.len() { said.push(what); ids.push([]) }
+        if svgdom.attr(d, o.e, "id") is .Some(i) { if svgdom.local_name(d, o.e) != "style" && !ids[k].contains(i) { ids[k].push(i) } }
+    }
+    for k in 0..said.len() {
+        let variable: bool = ascii_lower(said[k]).contains("var(")
+        out.push(mwarning(if variable { "css_variable" } else { "color_not_read" }, ids[k], if variable { "'${said[k]}' is not filled in: previews, PNG, PDF and other pictures show black or nothing there. Write the colour itself for those; an SVG keeps the variable." }
+            else { "'${said[k]}' is not read: it is drawn black or not at all. Write it as #rrggbb, rgb(), hsl() or oklch(), with an opacity if it needs one." }))
+    }
+    .Ok(out)
+}
