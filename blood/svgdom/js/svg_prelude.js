@@ -465,7 +465,7 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
       else now[k] = v;
       if (k === "style" || given(st[k])) now.style = styleText(st);
     });
-    var seen = without(now, keys(now).filter(function (k) { return !/^(class|style|direction|unicode-bidi|(xml:)?lang|(font|text|letter|word|stroke|transform)\b.*)$/.test(k); }));
+    var seen = without(now, keys(now).filter(function (k) { return !/^(class|style|direction|unicode-bidi|(xml:)?lang|(font|text|letter|word|stroke)\b.*)$/.test(k); }));
     var lines = wide ? wrapLines(content, attrs.width, seen, e.parentNode, runs) : unwrapped(runs, old.keep);
     if (!given(now.x) && old.x) now.x = old.x;
     e.childNodes.forEach(function (c) { if (c.nodeType !== 1 || c.localName === "tspan") c.remove(); });
@@ -619,6 +619,8 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
   function wrapLines(content, width, attrs, parent, runs) {
     if (!(Number(width) > 0)) throw new Error("svg.wrap: width must be a positive number");
     width = Number(width);
+    // `width` is in the text's own units, like its x and font-size.
+    attrs = without(attrs, ["transform"]);
     var path = parentPath(parent);
     var joined = runs ? runJoin : join;
     function sizesOf(list) {
@@ -735,7 +737,7 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
     }
     if (!lines.length) throw new Error("svg.fit: the text is blank");
     var path = parentPath(parent);
-    var base = without(attrs, ["font-size"]);
+    var base = without(attrs, ["font-size", "transform"]);
     var st = base.style;
     var decls = parseStyle(typeof st === "object" && st ? styleText(st) : String(st || "")).filter(function (d) {
       return d[0] !== "font-size" && d[0] !== "font";

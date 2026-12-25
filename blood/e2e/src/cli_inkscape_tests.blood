@@ -303,6 +303,17 @@ test "a_text_read_as_runs_and_set_again_is_the_same" { provide { std.sys.Host } 
     check(je(f.json, "result", "[3,true]"), f.stdout)
 } }
 
+/// `width` is in the text's own units; measuring gives the box in its parent.
+@tag("e2e")
+test "a_transform_on_a_text_does_not_change_its_lines" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    new_ink(env, "turned")?
+    let code: str = "const T = 'The quick brown fox jumps over the lazy dog', A = {'font-size': 20, 'font-family': 'DejaVu Sans'};\nconst lines = e => [...e.children].map(l => l.textContent), want = JSON.stringify([svg.wrap(T, 200, A), svg.fit(T, 300, A)]), plain = JSON.stringify(lines(svg.text(T, {...A, width: 200})));\nconst same = params.t.map(transform => { const a = {...A, transform}, e = svg.text(T, {...a, width: 200}), first = JSON.stringify(lines(e));\n  svg.text(svg.runs(e), {replace: e, width: 200});\n  return JSON.stringify([svg.wrap(T, 200, a), svg.fit(T, 300, a)]) === want && first === plain && JSON.stringify(lines(e)) === plain && e.getAttribute('transform') === transform; });\nconst g = svg.el('g', {transform: 'scale(2)'}), w = (...m) => Math.round(svg.measure(T, ...m).width / svg.measure(T, A).width * 10);\nreturn [same, JSON.stringify([svg.wrap(T, 200, A, g), svg.fit(T, 300, A, g)]) === want, w(A, g), w({...A, transform: 'scale(2)'})];"
+    let o: Out = env.cmd("turned", "script.run", "{\"code\": ${q(code)}, \"params\": {\"t\": [\"scale(2)\", \"rotate(90)\", \"scale(-1 1)\"]}}")?
+    check(je(o.json, "result", "[[true,true,true],true,10,20]"), o.stdout)
+} }
+
 fn fail_on_params(env: Env, code: str, fail_on: str) -> str {
     "{\"code\": ${q(code)}, \"root\": ${q(env.work)}, \"fail_on\": ${fail_on}, \"post\": {\"preview\": {\"max_size\": 64}}}"
 }

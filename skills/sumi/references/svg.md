@@ -235,7 +235,9 @@ of the same name, undo does not take it away, and `session.close` removes it, so
   only when you pass that `parent` (element, id or `"#id"`), with whatever stylesheet rules reach through it. Without one you
   get the size at the root, and a warning if groups set fonts you did not give.
 - **Units** are the parent's user units (for an element, its parent's). Transforms on ancestors are not applied: under
-  `scale(2)` the drawn size is twice the answer. `svg.bbox` gives the drawn box in root units.
+  `scale(2)` the drawn size is twice the answer. `svg.bbox` gives the drawn box in root units. A `transform` on the text
+  itself: `width` in `svg.text`, `svg.wrap` and `svg.fit` counts before it, like `x` and `font-size`; `svg.measure` gives the
+  box after it.
 - Sizes are those of the drawn glyphs (ink): trailing spaces count for nothing and `height` depends on the letters, so use
   `line_height` to space lines. A string is measured with its colour emoji (by their room, approximately) and gives no warning;
   an element's box leaves them out and warns `emoji_not_measured`.

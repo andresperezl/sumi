@@ -10,6 +10,12 @@
 - **A text can be changed later:** `svg.runs("#body")` reads a `<text>` as such a list, also one written by hand, and
   `svg.text(runs, {replace: "#body", width: 300})` sets it again in the same element. What a list cannot hold is refused by name.
 
+### Changed
+
+- **`width` in `svg.text`, `svg.wrap` and `svg.fit` counts in the text's own units, before its `transform`,** as `x` and `font-size` do.
+  Until now `transform: "scale(2)"` halved the width of the lines, and `rotate(90)` switched wrapping off. A script that doubled its
+  `width` to make up for `scale(2)` has to pass the plain width now. `svg.measure` still gives the box after the transform.
+
 ## 0.8.1
 
 Save and close your 0.8.0 sessions before updating: 0.8.1 does not carry them on, and the installer refuses to switch while one runs or
