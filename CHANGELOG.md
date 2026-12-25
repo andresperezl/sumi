@@ -10,6 +10,10 @@
 - **An SVG can carry its font.** `doc.export` with `embed_fonts: true` puts the fonts of `font.add` that the text uses into the file, for
   browsers. The answer says how many bytes that adds, that Inkscape ignores them, and which font's maker forbids embedding. Saving or
   exporting a file that needs such a font without holding it warns once.
+- **`inkscape.trace` traces a flat logo or icon in its colours.** `colors: "auto"` finds them, a number limits them and a list gives them.
+  The answer is one group per colour with the fill, and in it one path per shape, so changing one `fill` recolours all of them.
+  `background: "drop"` leaves out the colour around the drawing. The shapes overlap a little so that no gap shows between them.
+  A gradient becomes bands, and the answer says so; a photo is refused. Without `colors` nothing changes.
 
 ### Fixed
 

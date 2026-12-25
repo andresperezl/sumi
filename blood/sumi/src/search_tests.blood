@@ -31,6 +31,7 @@ brightness | gimp.color.adjust | 3
 levels | gimp.color.levels | 3
 compare two images | image.compare | 3
 vectorize a bitmap | inkscape.trace | 3
+trace a logo in color | inkscape.trace | 3
 put a logo on a poster | inkscape.place | 3
 brushes | gimp.brush.list gimp.draw.paint | 3
 mask | gimp.layer.mask | 3
@@ -75,7 +76,7 @@ test "a search for what one wants to do finds the command near the top" {
         let at: u64 = place(search(reg, p[0]), want)
         if at == 0 || at > (parse_u64_opt(p[2]) ?? 0) { bad.push("'${p[0]}': ${std.text.join(want, " or ")} is ${if at == 0 { "not shown" } else { "number ${at}" }}, wanted in the first ${p[2]}") }
     }
-    assert n == 51
+    assert n == 52
     assert std.text.join(bad, "\n") == ""
 }
 

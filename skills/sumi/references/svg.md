@@ -138,7 +138,7 @@ All take element **ids** and need no selection. They run in Inkscape on the live
 | `inkscape.object.distribute {ids, mode}` | at least 3 ids; `hgap`, `vgap`, `left`, `hcenter`, `right`, `top`, `vcenter`, `bottom` |
 | `inkscape.effect.add {id, op, props}` and `list`, `stack`, `set`, `delete`, `flatten` | live path effects that stay editable (see *Path effects*) |
 | `inkscape.place {path, x, y, width, ...}` | puts another SVG (logo, icon) in as one group that looks as it does alone (see *Placing one SVG in another*) |
-| `inkscape.trace {path, threshold, levels, ...}` | PNG/JPEG to filled paths with potrace (see *Raster ink to vector paths*); it adds elements rather than editing existing ones |
+| `inkscape.trace {path, threshold, levels, colors, ...}` | PNG/JPEG to filled paths with potrace, by tone or in colours (see *Raster ink to vector paths*); it adds elements rather than editing existing ones |
 | `inkscape.action.run {actions}` / `action.list {query}` | allowlisted Inkscape actions; file, export, window, dialog and quit actions are refused |
 
 Each editing command returns `ids` (the resulting elements) and `removed` (ids that no longer exist).
@@ -402,7 +402,8 @@ it, and give the image `style="mix-blend-mode:multiply"`.
 | `levels` | `[{threshold, color?, opacity?}]`, up to 8: one path per level, lightest underneath (replaces `threshold`) |
 | `source`, `invert` | `source: "alpha"` traces opacity instead of brightness; `invert` traces the light pixels |
 | `alpha_blend` | how translucent pixels are put on white: `auto` (default: PNGs exported by sumi's GIMP as GIMP shows them, others as browsers do), `linear`, `srgb` |
-| `turdsize` | drop speckles up to this many pixels (default 2) |
+| `colors`, `background`, `max_shapes` | trace in colours, see *A logo in its colours* |
+| `turdsize` | drop speckles up to this many pixels (default 2, with `colors` 12) |
 | `alphamax` | 0 keeps every corner sharp, 1 default, 1.3334 smooths all |
 | `opttolerance`, `optimize_curves` | larger tolerance merges more curves; `false` keeps more, shorter segments |
 | `color` | fill (`#rrggbb`, `rgb()`, basic names); an alpha becomes `fill-opacity` |
@@ -424,6 +425,34 @@ sumi --session ref-ink session.new --backend inkscape --width 480 --height 320 -
 sumi --session ref-ink inkscape.trace --path ink.png --threshold 0.45 --turdsize 4 --color "#1a1816" --id ink --width 480
 sumi --session ref-ink render.preview --max_size 480
 ```
+
+**A logo in its colours.** `colors` traces a flat logo or icon (PNG, or a JPEG with its noise) in the colours it has:
+
+```sh
+sumi --session ref-flat session.new --backend gimp --width 400 --height 400 --background transparent
+sumi --session ref-flat script - --root "$PWD" <<'EOF'
+gimp.select.ellipse({x: 20, y: 20, width: 360, height: 360}); gimp.draw.fill({layer: "Background", color: "#1d3557"});
+gimp.select.ellipse({x: 120, y: 120, width: 160, height: 160}); gimp.draw.fill({layer: "Background", color: "#e63946"});
+EOF
+sumi --session ref-flat doc.export --path flat.png --overwrite
+sumi --session ref-logo session.new --backend inkscape --width 200 --height 200
+sumi --session ref-logo inkscape.trace --path flat.png --colors auto --id logo --width 200
+sumi --session ref-logo script - --json '{"post":{"preview":{"max_size":400}}}' <<'EOF'
+svg.byId("logo-1").setAttribute("fill", "#2a9d8f");           // recolours every shape of the largest colour
+EOF
+```
+
+- `"auto"` finds the colours, a number (1 to 32) finds at most that many, and a list such as `["#1d3557", "white"]` gives them: every
+  pixel gets the nearest. Soft edges do not become colours of their own. More than half transparent is empty, the rest solid.
+- The result is a group `<id>`, in it one group per colour with the fill (`<id>-1`.., largest colour first and at the bottom), in it one path
+  per shape (`<id>-1-1`..). **The shapes overlap**: each goes on whole under what lies on it and a few pixels under its neighbours, so
+  no light shows between them; move one and you see the colour below, not a hole.
+- `background: "drop"` leaves out the colour around the drawing, for a logo on white. The same colour inside the drawing stays.
+- `warnings` says `gradient` (it became bands: draw a `<linearGradient>` instead) or `colors_missing` (the list or number is too short).
+- A photo falls into thousands of shapes and is refused above `max_shapes` (1000) before anything is outlined. Place it as an `<image>`.
+- Text becomes shapes, lines become filled outlines. `alphamax: 0` keeps corners sharp in a drawing without curves.
+- Edges can be off by about a pixel of the picture and corners come out slightly rounded: start from the largest picture there is,
+  500 px or more, and redraw simple shapes that must be exact as `<circle>` or `<rect>`.
 
 **Texture and grain get big.** Paper grain traced at 1600 px and four levels is about 4 MB and 170k nodes; every speck becomes
 a subpath. Size follows the detail in the bitmap, so prepare it in GIMP: scale it to about the size it will be shown

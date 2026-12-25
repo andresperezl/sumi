@@ -249,6 +249,7 @@ it again (`references/mcp.md`, "After a disconnect").
 | `stale element` error | You wrote through a handle taken before an `inkscape.*` command; re-find it with `svg.byId` |
 | `id '…' is already used` / `duplicate id` | Ids must be unique (a duplicate captures `url(#id)`); use `svg.uid(prefix)` |
 | Need raster ink as vector paths | `inkscape.trace {path, threshold, levels, ...}` on a PNG/JPEG from GIMP; needs `potrace` (`sumi doctor`), see `references/svg.md` |
+| Have a flat logo or icon only as PNG/JPEG | `inkscape.trace {path, colors: "auto", id}`: one group per colour, the shapes overlap; `background: "drop"` for a logo on white |
 | `render.preview --path` says ALREADY_EXISTS | Add `--overwrite` |
 | `image.compare` / `image.stats` need no session, yet leave files | They write previews and diffs under the runtime dir's `default` session (`~/.sumi/sessions/default/previews` unless you pass `--runtime-dir`) |
 

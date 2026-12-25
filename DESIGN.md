@@ -681,7 +681,13 @@ in sumi touches it.
   client that does not forward its environment simply gets the default), and an agent that can set a daemon's
   environment already has a shell. No `PATH` search: an absolute default with an override is predictable, and
   the distributions sumi targets install potrace at `/usr/bin/potrace`; elsewhere set the variable.
-- Not covered: colour tracing, potrace's turn policy, JPEG EXIF orientation, 16-bit PNG precision (reduced to
+- With `colors` (`colortrace.blood`) sumi separates the picture itself and potrace outlines one bitmap per colour, without `--flat`, so
+  each shape is a path of its own. Similar neighbours are averaged (grain, JPEG noise); the palette is the frequent colours
+  of the calm pixels in OKLab, without blends of two others that fill no area; pixels on edges get the nearest colour beside them. The largest
+  colour is at the bottom, holes holding only higher colours are filled, and each reaches 5 px under higher ones, but never next to a lower
+  one, where it would show. Areas up to `turdsize` join their neighbour. Shapes are counted before potrace runs and refused above
+  `max_shapes`. The 60 s cover all of it, and a stop is looked for in every row.
+- Not covered: real gradients, partial opacity and strokes in colour tracing, potrace's turn policy, JPEG EXIF orientation, 16-bit PNG precision (reduced to
   8 bits before thresholding); only potrace 1.16 has been run.
 
 ### 10.2 Memory
@@ -808,7 +814,7 @@ What a user meets first is in the [README](README.md#limits). Further, by area:
 
 **Inkscape**
 - Geometry commands reformat the whole file and invalidate element references a script holds.
-- `inkscape.trace` reads PNG and JPEG, traces up to 8 tones and no colours, and ignores EXIF orientation. Only potrace 1.16 was tried.
+- `inkscape.trace` reads PNG and JPEG, traces up to 8 tones or 32 flat colours (gradients become bands), and ignores EXIF orientation. Only potrace 1.16 was tried.
 - `inkscape.path.simplify` rounds small corners.
 - Path effects: 15 of Inkscape's, computed as Inkscape 1.4.4 does. An object with a clip-path or mask, and effects both on a
   group and on an object in it, are refused. An edited `d` is lost when its effects are computed again.

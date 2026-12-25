@@ -185,7 +185,7 @@ test "clean: a crop keeps only what it reaches" {
 }
 
 /// A round that has been told to stop.
-priv layer Tick.Cancelled: Tick {
+pub layer Tick.Cancelled: Tick {
     fn tick() {}
     fn arm(_p: MemoryPolicy, _g: GuardState) {}
     fn disarm() -> Option<GuardState> { .None }

@@ -194,6 +194,45 @@ test "a_wash_traces_at_the_tone_gimp_showed" { provide { std.sys.Host } {
     check((a - b).abs() < 0.01 && (a - 0.827).abs() < 0.01, "${a} ${b}")
 } }
 
+@tag("e2e")
+test "a_logo_is_traced_in_its_colours" { provide { std.sys.Host } {
+    if !has_potrace() { return }
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let logo: str = env.path("logo.png")
+    magick(["-size", "600x600", "xc:none", "-fill", "#1d3557", "-draw", "circle 300,300 300,20", "-fill", "#e63946", "-draw", "rectangle 180,180 420,420", "-fill", "white", "-draw", "circle 300,300 300,240"], logo)?
+    let _i = env.ok("i", "session.new", "{\"backend\": \"inkscape\", \"width\": 600, \"height\": 600}")?
+    let before: std.json.Value = env.ok("i", "doc.inspect", "{}")?
+    let refused: Out = env.cmd("i", "inkscape.trace", "{\"path\": ${q(logo)}, \"colors\": \"auto\", \"max_shapes\": 2}")?
+    check(refused.err_code()? == "RESOURCE_LIMIT" && u64_at(refused.err()?, "details/shapes") == 3, refused.stdout)
+    check(env.ok("i", "doc.inspect", "{}")?.encode() == before.encode(), "a refused trace changed the document")
+
+    let o: Out = env.run_args("i", ["inkscape.trace", "--path", logo.clone(), "--colors", "auto", "--id", "logo"], 60)?
+    if !o.ok() { fail stop("${o.stdout}\n${o.stderr}") }
+    let fills: Vec<str> = []
+    for c in items_at(o.json, "colors") { fills.push(str_at(c, "fill")) }
+    check(same_strs(fills, ["#1d3557", "#e63946", "#ffffff"]), o.stdout)
+    check(same_strs(path_ids(env, "i")?, ["logo-1-1", "logo-2-1", "logo-3-1"]), "paths")
+    let shown: str = str_at(env.ok("i", "render.preview", "{\"max_size\": 600, \"background\": \"#00ff00\"}")?, "path")
+    let want: str = env.path("want.png")
+    magick(["-background", "#00ff00", logo.clone(), "-alpha", "remove"], want)?
+    let c: Cmp = compare(shown, want)?
+    check(c.changed_pct < 1.0, "rmse ${c.rmse} changed ${c.changed_pct}")
+
+    // The same picture gives the same file, one undo takes it out, and a group's fill recolours its shapes.
+    let (one, two): (str, str) = (env.path("one.svg"), env.path("two.svg"))
+    let _s = env.ok("i", "session.save", "{\"path\": ${q(one)}}")?
+    let _u = env.ok("i", "snapshot.undo", "{}")?
+    check(path_ids(env, "i")?.len() == 0, "undo left shapes")
+    env.script_ok("i", "inkscape.trace({path: ${q(logo)}, colors: 'auto', id: 'logo'}); return 1;", "")?
+    let _t = env.ok("i", "session.save", "{\"path\": ${q(two)}}")?
+    check(read_file(one) == read_file(two) && read_file(one).contains("logo-3-1"), "two traces differ")
+    env.script_ok("i", "svg.byId('logo-1').setAttribute('fill', '#ffb703'); return 1;", "")?
+    let new: str = str_at(env.ok("i", "render.preview", "{\"max_size\": 600}")?, "path")
+    magick([new.clone(), "-crop", "1x1+300+60", "+repage"], env.path("dot.png"))?
+    check((stats(env.path("dot.png"))?.mean_luma - 185.3).abs() < 1.0, "not recoloured: ${stats(env.path("dot.png"))?.mean_luma}")
+} }
+
 fn new_gimp(env: Env, r: Option<bool>) -> (u64, bool) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.test.Asserts } fails { Stop } {
     let extra: str = match r { .Some(b) => ", \"reproducible\": ${b}", .None => "" }
     let _n = env.ok("g", "session.new", "{\"backend\": \"gimp\", \"width\": 30, \"height\": 20${extra}}")?

@@ -100,7 +100,7 @@ inkscape.effect.add: rounded corners, corner radius, border radius, chamfer, off
 inkscape.effect.set: tweak, adjust, edit, corner radius, hide an effect, turn off, toggle, lpe
 inkscape.effect.delete: remove an effect, restore the original shape, get rid of, lpe
 inkscape.effect.flatten: bake, make permanent, expand appearance, convert to a plain path, lpe
-inkscape.trace: vectorize, convert an image to svg, png to svg, bitmap to vector, raster to vector, image trace, outline a picture, silhouette
+inkscape.trace: vectorize, convert an image to svg, png to svg, bitmap to vector, raster to vector, image trace, trace a logo in color, colour tracing, multicolor, posterize to paths, outline a picture, silhouette
 inkscape.place: insert a logo, insert an icon, add svg, import svg, embed svg, svg inside another svg, nest svg, combine two svgs, merge svg files, paste a drawing, put a logo on a poster, reuse artwork, clip art, linked file, sticker
 inkscape.action.run: menu command, verb, execute, built-in function
 inkscape.action.list: menu commands, verbs, available actions, find an action

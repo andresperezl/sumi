@@ -1,0 +1,662 @@
+namespace sumi
+
+// inkscape.trace with `colors`: every pixel gets one of a few colours, and potrace outlines each colour by itself. The
+// colours are stacked, largest at the bottom, and reach a little way under those above: side by side, light would show between them.
+
+priv const FLAT_MOST: u64 = 32
+/// Held per pixel while tracing: RGBA three times, a place in the queue, and seven marks.
+priv const FLAT_BYTES_PER_PIXEL: u64 = 23
+/// Pictures with a longer side below this are traced at twice their size.
+priv const FLAT_SMALL: u64 = 500
+/// How far, in pixels of the picture, a shape goes on under its neighbours.
+priv const FLAT_REACH: u64 = 5
+priv const UNDECIDED: u8 = 255u8
+/// Distances in OKLab: one colour up to SAME, a colour of the picture up to CLOSE.
+priv const SAME: f64 = 0.02
+priv const CLOSE: f64 = 0.05
+
+priv struct ColorOpts {
+    most: u64
+    palette: Vec<V3>
+    drop: bool
+    max_shapes: u64
+}
+
+/// A colour: red, green, blue from 0 to 255, or OKLab.
+@derive(Copy)
+priv struct V3 { x: f64, y: f64, z: f64 }
+
+priv fn V3.minus(a: V3, b: V3) -> V3 { V3 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z } }
+priv fn V3.dot(a: V3, b: V3) -> f64 { a.x * b.x + a.y * b.y + a.z * b.z }
+priv fn V3.far(a: V3, b: V3) -> f64 { let d: V3 = a.minus(b); d.dot(d) }
+
+/// How far `c` lies from the blends of `a` and `b` (squared), and where along them.
+priv fn blend_of(c: V3, a: V3, b: V3) -> (f64, f64) {
+    let (d, e): (V3, V3) = (b.minus(a), c.minus(a))
+    let q: f64 = if d.dot(d) > 0.0 { clamp(d.dot(e) / d.dot(d), 0.0, 1.0) } else { 0.0 }
+    (e.far(V3 { x: d.x * q, y: d.y * q, z: d.z * q }), q)
+}
+
+priv fn oklab(c: V3) -> V3 {
+    let lin: [f64; 3] = [c.x, c.y, c.z]
+    for i in 0..3 {
+        let v: f64 = lin[i] / 255.0
+        lin[i] = if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).pow(2.4) }
+    }
+    let (r, g, b): (f64, f64, f64) = (lin[0], lin[1], lin[2])
+    let l: f64 = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).pow(1.0 / 3.0)
+    let m: f64 = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).pow(1.0 / 3.0)
+    let s: f64 = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b).pow(1.0 / 3.0)
+    V3 {
+        x: 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+        y: 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+        z: 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+    }
+}
+
+priv fn hex_of(c: V3) -> str {
+    let packed: u64 = (c.x.round().to_u64() << 16u64) | (c.y.round().to_u64() << 8u64) | c.z.round().to_u64()
+    "#${hex16(packed)[10..16]}"
+}
+
+priv fn color_opts(p: std.json.Value) -> Result<Option<ColorOpts>, SumiError> {
+    let max_shapes: u64 = jget_u64(p, "max_shapes") ?? 1000
+    let drop: bool = (jget_str(p, "background") ?? "keep") == "drop"
+    let o = ColorOpts { most: FLAT_MOST, palette: [], drop, max_shapes }
+    let v: std.json.Value = jat(p, "colors")
+    if v.is_null() {
+        if drop || max_shapes != 1000 { return .Err(e_validation("'background' and 'max_shapes' belong to 'colors'")) }
+        return .Ok(.None)
+    }
+    for key in ["threshold", "levels"] { if !jat(p, key).is_null() { return .Err(e_validation("'${key}' separates by brightness: give either ${key} or colors")) } }
+    if (jget_str(p, "source") ?? "luma") != "luma" || (jget_bool(p, "invert") ?? false) || (jget_str(p, "color") ?? "#000000") != "#000000" || (jget_str(p, "alpha_blend") ?? "auto") != "auto" {
+        return .Err(e_validation("'source', 'invert', 'color' and 'alpha_blend' do nothing with 'colors'").hint("Leave them out; change a fill on its group afterwards."))
+    }
+    match v {
+        std.json.Value.List { .. } => {
+            for x in jitems(v) {
+                let (hex, alpha): (str, f64) = trace_colour("colors", x)?
+                let n: u32 = hex_u32(hex[1..7].clone()) ?? 0
+                let c = V3 { x: (n >> 16).to_f64(), y: ((n >> 8) & 255).to_f64(), z: (n & 255).to_f64() }
+                for q in o.palette { if q.far(c) == 0.0 { return .Err(e_validation("'colors' names ${hex} twice")) } }
+                if alpha < 1.0 { return .Err(e_validation("'colors': a colour of the palette is opaque")) }
+                o.palette.push(c)
+            }
+            if o.palette.len() == 0 || o.palette.len() > FLAT_MOST { return .Err(e_validation("'colors' needs 1 to ${FLAT_MOST} colours")) }
+        },
+        _ => {
+            if v.as_str() != .Some("auto") {
+                match v.as_u64() {
+                    .Some(n) if n >= 1 && n <= FLAT_MOST => o.most = n,
+                    _ => return .Err(e_validation("'colors' is \"auto\", a number from 1 to ${FLAT_MOST}, or a list of colours")),
+                }
+            }
+        },
+    }
+    .Ok(.Some(o))
+}
+
+// ---- pixels
+
+priv struct Flat {
+    w: u64
+    h: u64
+    px: Vec<u8>
+    until: u64
+}
+
+priv fn low(v: u64, r: u64) -> u64 { if v > r { v - r } else { 0 } }
+priv fn high(v: u64, r: u64, n: u64) -> u64 { std.num.min(v + r + 1, n) }
+
+/// The four neighbours of place `i`; one outside the picture is `i` itself.
+priv fn around(i: u64, w: u64, n: u64) -> [u64; 4] {
+    let x: u64 = i % w
+    [if x > 0 { i - 1 } else { i }, if x + 1 < w { i + 1 } else { i }, if i >= w { i - w } else { i }, if i + w < n { i + w } else { i }]
+}
+
+priv fn go_on(until: u64) -> Result<bool, SumiError> needs { std.sys.Clock, Tick } {
+    if Tick.stopped() != 0 { return .Err(e_stopped(Tick.stopped())) }
+    if std.sys.Clock.now() >= until { return .Err(trace_timeout(.None)) }
+    .Ok(true)
+}
+
+priv fn rgb(px: [u8], i: u64) -> V3 { V3 { x: px[i * 4].to_f64(), y: px[i * 4 + 1].to_f64(), z: px[i * 4 + 2].to_f64() } }
+
+/// Whether two pixels are opaque and differ by at most `t` in each channel.
+priv fn alike(px: [u8], i: u64, j: u64, t: u8) -> bool {
+    if px[i * 4 + 3] < 250 || px[j * 4 + 3] < 250 { return false }
+    for c in 0..3 {
+        let (a, b): (u8, u8) = (px[i * 4 + c], px[j * 4 + c])
+        if (if a > b { a - b } else { b - a }) > t { return false }
+    }
+    true
+}
+
+/// Each pixel averaged with the similar ones around it: grain and JPEG noise go, edges stay.
+priv fn Flat.softened(f: Flat) -> Result<Vec<u8>, SumiError> needs { std.sys.Clock, Tick } {
+    let px: [u8] = f.px.view_of()
+    let out: Vec<u8> = f.px.clone()
+    for y in 0..f.h {
+        let _g: bool = go_on(f.until)?
+        for x in 0..f.w {
+            let i: u64 = y * f.w + x
+            if px[i * 4 + 3] < 250 { continue }
+            let sum: [u64; 3] = [0, 0, 0]
+            let n: u64 = 0
+            for yy in low(y, 2)..high(y, 2, f.h) {
+                for j in yy * f.w + low(x, 2)..yy * f.w + high(x, 2, f.w) {
+                    if !alike(px, i, j, 22) { continue }
+                    for c in 0..3 { sum[c] += px[j * 4 + c].to_u64() }
+                    n += 1
+                }
+            }
+            for c in 0..3 { out[i * 4 + c] = ((sum[c] + n / 2) / n).to_u8() }
+        }
+    }
+    .Ok(out)
+}
+
+/// The pixels inside an area, not on an edge: most of the eight around are alike.
+priv fn calm_pixels(px: [u8], w: u64, h: u64, until: u64) -> Result<Vec<bool>, SumiError> needs { std.sys.Clock, Tick } {
+    let out: Vec<bool> = std.Vec.filled(w * h, false)
+    for y in 0..h {
+        let _g: bool = go_on(until)?
+        for x in 0..w {
+            let i: u64 = y * w + x
+            if px[i * 4 + 3] < 250 { continue }
+            let other: u64 = 0
+            for yy in low(y, 1)..high(y, 1, h) { for j in yy * w + low(x, 1)..yy * w + high(x, 1, w) { if !alike(px, i, j, 12) { other += 1 } } }
+            out[i] = other <= 2
+        }
+    }
+    .Ok(out)
+}
+
+// ---- which colours
+
+priv struct Clump {
+    n: f64
+    c: V3
+    lab: V3
+}
+
+priv fn by_size(a: Clump, b: Clump) -> Ordering { if a.n > b.n { .Less } else if a.n < b.n { .Greater } else { .Equal } }
+
+/// The colours of the calm pixels, most frequent first, at most `most`.
+priv fn find_palette(f: Flat, px: [u8], calm: Vec<bool>, most: u64) -> Result<Vec<V3>, SumiError> needs { std.sys.Clock, Tick } {
+    let sums: Vec<[f64; 4]> = std.Vec.filled(32768, [0.0, 0.0, 0.0, 0.0])
+    let total: f64 = 0.0
+    for i in 0..calm.len() {
+        if !calm[i] { continue }
+        let k: u64 = ((px[i * 4] >> 3).to_u64() << 10u64) | ((px[i * 4 + 1] >> 3).to_u64() << 5u64) | (px[i * 4 + 2] >> 3).to_u64()
+        for c in 0..3 { sums[k][c] += px[i * 4 + c].to_f64() }
+        sums[k][3] += 1.0
+        total += 1.0
+    }
+    let bins: Vec<Clump> = []
+    for s in sums {
+        if s[3] == 0.0 { continue }
+        let c = V3 { x: s[0] / s[3], y: s[1] / s[3], z: s[2] / s[3] }
+        bins.push(Clump { n: s[3], c, lab: oklab(c) })
+    }
+    bins.sort_by(by_size)
+    let found: Vec<Clump> = []
+    for b in bins {
+        let at: u64 = 0
+        while at < found.len() && found[at].lab.far(b.lab) >= SAME * SAME { at += 1 }
+        if at < found.len() { found[at].n += b.n } else if found.len() < 400 { found.push(b.clone()) }
+    }
+    // Each moves to the middle of its pixels; two that meet are one.
+    for k in 0..found.len() {
+        let _g: bool = go_on(f.until)?
+        for _round in 0..6 {
+            let (n, x, y, z): (f64, f64, f64, f64) = (0.0, 0.0, 0.0, 0.0)
+            for b in bins { if b.lab.far(found[k].lab) < SAME * SAME { n += b.n; x += b.c.x * b.n; y += b.c.y * b.n; z += b.c.z * b.n } }
+            if n == 0.0 { break }
+            found[k].c = V3 { x: x / n, y: y / n, z: z / n }
+            found[k].lab = oklab(found[k].c)
+        }
+        for j in 0..k { if found[j].n > 0.0 && found[j].lab.far(found[k].lab) < SAME * SAME { found[j].n += found[k].n; found[k].n = 0.0; break } }
+    }
+    found.sort_by(by_size)
+    let out: Vec<V3> = []
+    for q in found {
+        if out.len() == most || q.n < total * 0.0004 { break }
+        // A blend of two larger ones is a soft edge, unless it fills areas of its own.
+        let room: f64 = 0.0
+        for a in 0..out.len() {
+            for b in 0..a {
+                let (off, at): (f64, f64) = blend_of(q.c, out[a], out[b])
+                if off < 196.0 && at > 0.05 && at < 0.95 {
+                    let near: f64 = std.num.min(400.0, 0.2 * std.num.min(q.c.far(out[a]), q.c.far(out[b])))
+                    room = if room == 0.0 { near } else { std.num.min(room, near) }
+                }
+            }
+        }
+        if room == 0.0 || has_area(f, px, q.c, room) { out.push(q.c) }
+    }
+    .Ok(out)
+}
+
+priv fn has_area(f: Flat, px: [u8], c: V3, room: f64) -> bool {
+    let n: u64 = 0
+    loop (y: u64 = 3) {
+        if y + 3 >= f.h { return false }
+        loop (x: u64 = 3) {
+            if x + 3 >= f.w { break }
+            let inside: bool = true
+            for k in 0..9 { if inside && rgb(px, (y + k / 3 * 3 - 3) * f.w + x + k % 3 * 3 - 3).far(c) > room { inside = false } }
+            if inside { n += 1 }
+            if n == 30 { return true }
+            continue(x + 2)
+        }
+        continue(y + 2)
+    }
+}
+
+/// Where most of a colour's pixels have one exact value, that value.
+priv fn exact(px: [u8], calm: Vec<bool>, palette: Vec<V3>, until: u64) -> Result<Vec<V3>, SumiError> needs { std.sys.Clock, Tick } {
+    let out: Vec<V3> = []
+    for c in palette {
+        let _g: bool = go_on(until)?
+        let counts: Vec<u32> = std.Vec.filled(2197, 0u32)
+        let all: u32 = 0
+        let best: u64 = 0
+        let (r0, g0, b0): (f64, f64, f64) = (c.x.round() - 6.0, c.y.round() - 6.0, c.z.round() - 6.0)
+        for i in 0..calm.len() {
+            if !calm[i] { continue }
+            let p: V3 = rgb(px, i)
+            let (r, g, b): (f64, f64, f64) = (p.x - r0, p.y - g0, p.z - b0)
+            if r < 0.0 || g < 0.0 || b < 0.0 || r > 12.0 || g > 12.0 || b > 12.0 { continue }
+            let k: u64 = (r * 169.0 + g * 13.0 + b).to_u64()
+            counts[k] += 1
+            all += 1
+            if counts[k] > counts[best] { best = k }
+        }
+        let most: bool = counts[best].to_f64() > 0.4 * all.to_f64()
+        out.push(if most { V3 { x: r0 + (best / 169).to_f64(), y: g0 + (best / 13 % 13).to_f64(), z: b0 + (best % 13).to_f64() } } else { c })
+    }
+    .Ok(out)
+}
+
+// ---- a colour for every pixel
+
+/// 0 is empty, n the palette's n-th colour; and the share of the calm area that is close to none of them.
+priv fn sure_pixels(f: Flat, px: [u8], calm: Vec<bool>, palette: Vec<V3>) -> Result<(Vec<u8>, f64), SumiError> needs { std.sys.Clock, Tick } {
+    let labs: Vec<V3> = []
+    for c in palette { labs.push(oklab(c)) }
+    let out: Vec<u8> = std.Vec.filled(f.w * f.h, UNDECIDED)
+    let (seen, off): (u64, u64) = (0, 0)
+    let last: V3 = V3 { x: -1.0, y: 0.0, z: 0.0 }
+    let answer: u8 = UNDECIDED
+    for i in 0..out.len() {
+        if i % f.w == 0 { let _g: bool = go_on(f.until)? }
+        if px[i * 4 + 3] < 5 { out[i] = 0 }
+        if !calm[i] { continue }
+        let c: V3 = rgb(px, i)
+        if c.far(last) > 0.0 {
+            last = c
+            let lab: V3 = oklab(c)
+            let best: u64 = 0
+            for k in 1..labs.len() { if labs[k].far(lab) < labs[best].far(lab) { best = k } }
+            answer = if labs[best].far(lab) < CLOSE * CLOSE { (best + 1).to_u8() } else { UNDECIDED }
+        }
+        seen += 1
+        if answer == UNDECIDED { off += 1 }
+        out[i] = answer
+    }
+    // A thin band whose colour lies between two others beside it is their edge.
+    let solid: Vec<bool> = std.Vec.filled(out.len(), false)
+    for y in 2..low(f.h, 2) {
+        let _g: bool = go_on(f.until)?
+        for x in 2..low(f.w, 2) {
+            let l: u8 = out[y * f.w + x]
+            if l == 0 || l == UNDECIDED { continue }
+            let whole: bool = true
+            for yy in y - 2..y + 3 { for j in yy * f.w + x - 2..yy * f.w + x + 3 { if out[j] != l { whole = false; break } }; if !whole { break } }
+            if whole { for yy in y - 2..y + 3 { for j in yy * f.w + x - 2..yy * f.w + x + 3 { solid[j] = true } } }
+        }
+    }
+    let marks: Vec<u8> = out.clone()
+    for i in 0..out.len() {
+        let l: u8 = marks[i]
+        if l == 0 || l == UNDECIDED || solid[i] { continue }
+        let beside: Vec<u8> = labels_near(f, marks, solid, i, 5)
+        for a in beside {
+            for b in beside {
+                if a >= b || a == l || b == l || a == 0 { continue }
+                let (d, at): (f64, f64) = blend_of(palette[l.to_u64() - 1], palette[a.to_u64() - 1], palette[b.to_u64() - 1])
+                if d < 900.0 && at > 0.05 && at < 0.95 { out[i] = UNDECIDED }
+            }
+        }
+    }
+    .Ok((out, off.to_f64() / std.num.max(seen, 1).to_f64()))
+}
+
+/// The labels within `r` pixels of `i`; `only`, unless empty, says which pixels count.
+priv fn labels_near(f: Flat, marks: Vec<u8>, only: Vec<bool>, i: u64, r: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let (x, y): (u64, u64) = (i % f.w, i / f.w)
+    for yy in low(y, r)..high(y, r, f.h) {
+        for j in yy * f.w + low(x, r)..yy * f.w + high(x, r, f.w) {
+            if marks[j] == UNDECIDED || (only.len() > 0 && !only[j]) || out.contains(marks[j]) { continue }
+            out.push(marks[j])
+        }
+    }
+    out
+}
+
+/// Every pixel (at `up` times the size) gets the nearest of the colours beside it. One that is no blend of those is a thin
+/// line: it gets the colour that explains it.
+priv fn settle_pixels(f: Flat, px: [u8], sure: Vec<u8>, palette: Vec<V3>, up: u64) -> Result<Vec<u8>, SumiError> needs { std.sys.Clock, Tick } {
+    let w: u64 = f.w * up
+    let out: Vec<u8> = std.Vec.zeroed_u8(w * f.h * up)
+    for i in 0..sure.len() {
+        let (x, y): (u64, u64) = (i % f.w, i / f.w)
+        if x == 0 { let _g: bool = go_on(f.until)? }
+        let inside: bool = sure[i] != UNDECIDED
+        if inside { for yy in low(y, 1)..high(y, 1, f.h) { for j in yy * f.w + low(x, 1)..yy * f.w + high(x, 1, f.w) { if sure[j] != sure[i] { inside = false } } } }
+        let beside: Vec<u8> = []
+        if !inside {
+            for r in [2u64, 4, 6] { if beside.len() < 2 { beside = labels_near(f, sure, [], i, r) } }
+            if beside.len() == 0 { for k in 0..palette.len() { beside.push((k + 1).to_u8()) } }
+        }
+        for k in 0..up * up {
+            let (dx, dy): (u64, u64) = (k % up, k / up)
+            out[(y * up + dy) * w + x * up + dx] = if inside { sure[i] } else {
+                let (c, alpha): (V3, f64) = if up == 1 { (rgb(px, i), px[i * 4 + 3].to_f64() / 255.0) } else { quarter(f, px, x, y, dx, dy) }
+                if alpha < 0.5 { 0u8 } else { label_of(c, beside, palette) }
+            }
+        }
+    }
+    .Ok(out)
+}
+
+/// The colour and opacity in the middle of a quarter of a pixel, between those around it.
+priv fn quarter(f: Flat, px: [u8], x: u64, y: u64, dx: u64, dy: u64) -> (V3, f64) {
+    let ox: u64 = if dx == 0 { low(x, 1) } else { std.num.min(x + 1, f.w - 1) }
+    let oy: u64 = if dy == 0 { low(y, 1) } else { std.num.min(y + 1, f.h - 1) }
+    let (r, g, b, a): (f64, f64, f64, f64) = (0.0, 0.0, 0.0, 0.0)
+    for (at, share) in [(y * f.w + x, 0.5625f64), (y * f.w + ox, 0.1875), (oy * f.w + x, 0.1875), (oy * f.w + ox, 0.0625)] {
+        let c: V3 = rgb(px, at)
+        let s: f64 = share * px[at * 4 + 3].to_f64() / 255.0
+        r += c.x * s; g += c.y * s; b += c.z * s; a += s
+    }
+    if a == 0.0 { return (V3 { x: 0.0, y: 0.0, z: 0.0 }, 0.0) }
+    (V3 { x: r / a, y: g / a, z: b / a }, a)
+}
+
+priv fn label_of(c: V3, beside: Vec<u8>, palette: Vec<V3>) -> u8 {
+    let (best, near, off): (u8, f64, f64) = (0, 1e9, 1e9)
+    for a in beside {
+        if a == 0 { continue }
+        let ca: V3 = palette[a.to_u64() - 1]
+        if c.far(ca) < near { near = c.far(ca); best = a }
+        for b in beside { if b != 0 { off = std.num.min(off, blend_of(c, ca, palette[b.to_u64() - 1]).0) } }
+    }
+    if best != 0 && off <= 676.0 { return best }
+    let least: f64 = 1e9
+    for k in 0..palette.len() {
+        if best == 0 && c.far(palette[k]) < near { near = c.far(palette[k]); off = 1e9 }
+        for a in beside {
+            if a == 0 || a.to_u64() == k + 1 { continue }
+            let (d, at): (f64, f64) = blend_of(c, palette[a.to_u64() - 1], palette[k])
+            if d < least { least = d; best = if at >= 0.5 { (k + 1).to_u8() } else { a } }
+        }
+    }
+    if best != 0 { return best }
+    for k in 0..palette.len() { if c.far(palette[k]) == near { best = (k + 1).to_u8() } }
+    best
+}
+
+// ---- shapes
+
+/// Empties the area of the colour that most of the picture's border has.
+priv fn drop_background(mut marks: Vec<u8>, w: u64) {
+    let n: u64 = marks.len()
+    let border: Vec<u64> = []
+    for i in 0..n { if i < w || i + w >= n || i % w == 0 || i % w == w - 1 { border.push(i) } }
+    let counts: Vec<u64> = std.Vec.filled(256, 0u64)
+    for i in border { counts[marks[i].to_u64()] += 1 }
+    let most: u64 = 0
+    for k in 1..256 { if counts[k] > counts[most] { most = k } }
+    if most == 0 { return }
+    let queue: Vec<u32> = []
+    for i in border { if marks[i].to_u64() == most { marks[i] = 0; queue.push(i.to_u32()) } }
+    let at: u64 = 0
+    while at < queue.len() {
+        for j in around(queue[at].to_u64(), w, n) { if marks[j].to_u64() == most { marks[j] = 0; queue.push(j.to_u32()) } }
+        at += 1
+    }
+}
+
+/// Areas of up to `least` pixels join the neighbour they touch most. Returns how many shapes are left.
+priv fn join_specks(mut marks: Vec<u8>, w: u64, least: u64, until: u64) -> Result<u64, SumiError> needs { std.sys.Clock, Tick } {
+    let n: u64 = marks.len()
+    let seen: Vec<bool> = std.Vec.filled(n, false)
+    let queue: Vec<u32> = []
+    let shapes: u64 = 0
+    for start in 0..n {
+        if start % w == 0 { let _g: bool = go_on(until)? }
+        if seen[start] { continue }
+        let l: u8 = marks[start]
+        let touch: Vec<u64> = std.Vec.filled(33, 0u64)
+        queue.clear()
+        queue.push(start.to_u32())
+        seen[start] = true
+        let at: u64 = 0
+        while at < queue.len() {
+            for j in around(queue[at].to_u64(), w, n) {
+                if marks[j] != l { touch[marks[j].to_u64()] += 1 } else if !seen[j] { seen[j] = true; queue.push(j.to_u32()) }
+            }
+            at += 1
+        }
+        if queue.len() <= least {
+            let to: u64 = 0
+            for k in 1..33 { if touch[k] > touch[to] { to = k } }
+            if touch[to] > 0 { for i in queue { marks[i.to_u64()] = to.to_u8() }; continue }
+        }
+        if l != 0 { shapes += 1 }
+    }
+    .Ok(shapes)
+}
+
+/// The share of the borders between two colours where the picture has no edge.
+priv fn without_edge(f: Flat, px: [u8], marks: Vec<u8>, palette: Vec<V3>, up: u64) -> f64 {
+    let w: u64 = f.w * up
+    let (all, none): (u64, u64) = (0, 0)
+    for i in 0..marks.len() {
+        let (x, y): (u64, u64) = (i % w, i / w)
+        for (j, sx, sy) in [(around(i, w, marks.len())[1], 1u64, 0u64), (around(i, w, marks.len())[3], 0, 1)] {
+            let (a, b): (u8, u8) = (marks[i], marks[j])
+            if a == b || a == 0 || b == 0 { continue }
+            let from: u64 = low(y / up, sy) * f.w + low(x / up, sx)
+            let to: u64 = std.num.min(y / up + 2 * sy, f.h - 1) * f.w + std.num.min(x / up + 2 * sx, f.w - 1)
+            all += 1
+            if rgb(px, from).far(rgb(px, to)) < 0.25 * palette[a.to_u64() - 1].far(palette[b.to_u64() - 1]) { none += 1 }
+        }
+    }
+    none.to_f64() / std.num.max(all, 1).to_f64()
+}
+
+/// The bitmap of the colour at `rank`: its area, the holes that hold only colours above it, and a way under those beside it.
+priv fn layer_bitmap(marks: Vec<u8>, ranks: Vec<u64>, rank: u64, w: u64, up: u64, until: u64) -> Result<Vec<u8>, SumiError> needs { std.sys.Clock, Tick } {
+    let n: u64 = marks.len()
+    let h: u64 = n / w
+    let on: Vec<bool> = std.Vec.filled(n, false)
+    let seen: Vec<bool> = std.Vec.filled(n, false)
+    let queue: Vec<u32> = []
+    for i in 0..n { on[i] = ranks[marks[i].to_u64()] == rank }
+    for start in 0..n {
+        if start % w == 0 { let _g: bool = go_on(until)? }
+        if seen[start] || ranks[marks[start].to_u64()] <= rank { continue }
+        let hole: bool = true
+        queue.clear()
+        queue.push(start.to_u32())
+        seen[start] = true
+        let at: u64 = 0
+        while at < queue.len() {
+            for j in around(queue[at].to_u64(), w, n) {
+                let r: u64 = ranks[marks[j].to_u64()]
+                if r < rank { hole = false } else if r > rank && !seen[j] { seen[j] = true; queue.push(j.to_u32()) }
+            }
+            at += 1
+        }
+        if hole { for i in queue { on[i.to_u64()] = true } }
+    }
+    queue.clear()
+    for i in 0..n { if on[i] { for j in around(i, w, n) { if !on[j] { queue.push(i.to_u32()); break } } } }
+    let at: u64 = 0
+    for _step in 0..FLAT_REACH * up {
+        let end: u64 = queue.len()
+        while at < end {
+            for j in around(queue[at].to_u64(), w, n) {
+                if on[j] || ranks[marks[j].to_u64()] < rank { continue }
+                // Not beside a lower colour: there its edge would show from under the one above.
+                let (x, y): (u64, u64) = (j % w, j / w)
+                let shows: bool = false
+                for yy in low(y, up)..high(y, up, h) { for k in yy * w + low(x, up)..yy * w + high(x, up, w) { if ranks[marks[k].to_u64()] < rank { shows = true } } }
+                if !shows { on[j] = true; queue.push(j.to_u32()) }
+            }
+            at += 1
+        }
+    }
+    .Ok(pack_bitmap(on, w, h))
+}
+
+priv fn pack_bitmap(on: Vec<bool>, w: u64, h: u64) -> Vec<u8> {
+    let out: Vec<u8> = std.bytes.of_str("P4\n${w} ${h}\n")
+    for y in 0..h {
+        let byte: u8 = 0u8
+        for x in 0..w {
+            if on[y * w + x] { byte = byte | (0x80u8 >> (x % 8).to_u8()) }
+            if x % 8 == 7 || x + 1 == w { out.push(byte); byte = 0u8 }
+        }
+    }
+    out
+}
+
+// ---- the command
+
+priv struct Colours {
+    marks: Vec<u8>
+    palette: Vec<V3>
+    up: u64
+    warnings: Vec<std.json.Value>
+}
+
+priv fn flat_warning(code: str, message: str) -> std.json.Value {
+    let o = std.json.object()
+    o.push("code", jstr(code))
+    o.push("message", jstr(message))
+    o.finish()
+}
+
+/// Which colour every pixel has, before anything is outlined.
+priv fn separate(f: Flat, o: ColorOpts, turdsize: u64) -> Result<Colours, SumiError> needs { std.sys.Clock, Tick } {
+    let soft: Vec<u8> = f.softened()?
+    let calm: Vec<bool> = calm_pixels(soft.view_of(), f.w, f.h, f.until)?
+    let palette: Vec<V3> = if o.palette.len() > 0 { o.palette.clone() } else { exact(f.px.view_of(), calm, find_palette(f, soft.view_of(), calm, o.most)?, f.until)? }
+    if palette.len() == 0 { return .Err(e_validation("the picture has no areas of one colour to trace").hint("It is empty, or all texture: place it as an <image>, or blur it first.")) }
+    let (sure, off): (Vec<u8>, f64) = sure_pixels(f, soft.view_of(), calm, palette)?
+    // Edges are read from the picture itself, unless it has grain.
+    let (grain, n): (u64, u64) = (0, 0)
+    for i in 0..calm.len() { if calm[i] { n += 1; for c in 0..3 { let (a, b): (u8, u8) = (soft[i * 4 + c], f.px[i * 4 + c]); grain += (if a > b { a - b } else { b - a }).to_u64() } } }
+    let px: [u8] = if grain * 2 < n * 3 { f.px.view_of() } else { soft.view_of() }
+    let up: u64 = if std.num.max(f.w, f.h) < FLAT_SMALL { 2 } else { 1 }
+    let marks: Vec<u8> = settle_pixels(f, px, sure, palette, up)?
+    if o.drop { drop_background(mut marks, f.w * up) }
+    let shapes: u64 = join_specks(mut marks, f.w * up, turdsize * up * up, f.until)?
+    if shapes > o.max_shapes {
+        return .Err(e_resource("the picture falls into ${shapes} shapes, more than max_shapes ${o.max_shapes}: it looks like a photo or a texture, not flat colours")
+            .hint("Give fewer colors, raise turdsize, or blur or shrink the picture first; to show it as it is, place it as an <image>. max_shapes raises the limit.")
+            .detail("shapes", ju(shapes)).detail("max_shapes", ju(o.max_shapes)))
+    }
+    let warnings: Vec<std.json.Value> = []
+    let bare: f64 = without_edge(f, px, marks, palette, up)
+    if bare > 0.5 { warnings.push(flat_warning("gradient", "${(bare * 100.0).round().to_u64()}% of the borders between colours have no edge in the picture: a gradient became bands. Draw it as an SVG gradient, or place the picture as an <image>.")) }
+    if off > 0.1 { warnings.push(flat_warning("colors_missing", "${(off * 100.0).round().to_u64()}% of the area is close to none of the colours and got the nearest: give more colors, or \"auto\".")) }
+    .Ok(Colours { marks, palette, up, warnings })
+}
+
+pub fn Inkscape.trace_colors(mut b: Inkscape, o: TraceOpts, c: ColorOpts, text: str, d: svgdom.Dom, parent: u64, deadline_ns: Option<u64>) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    let used: Map<str, bool> = svgdom.all_ids(d)
+    let id: str = match o.id { .Some(i) => i, .None => {
+        let n: u64 = 1
+        loop {
+            let base: str = if n == 1 { "trace" } else { "trace${n}" }
+            let free: bool = true
+            for k in used.keys() { if k == base || k.starts_with("${base}-") { free = false } }
+            if free { break base }
+            n += 1
+        }
+    } }
+    let pt: Potrace = potrace_locate(b.env.potrace_binary)?
+    let until: u64 = std.sys.Clock.now() + std.num.min(b.env.op_timeout_ms, TRACE_MAX_TIME_MS) * 1_000_000
+    if deadline_ns is .Some(dl) { until = std.num.min(until, dl) }
+    let img: image.Image = trace_image(o.path, FLAT_BYTES_PER_PIXEL)?.0
+    let f = Flat { w: img.w.to_u64(), h: img.h.to_u64(), px: img.pixels, until }
+    let s: Colours = separate(f, c, o.turdsize ?? 12)?
+    let (w, h): (u64, u64) = (f.w * s.up, f.h * s.up)
+    let (pl, bx): (Placement, std.json.Value) = trace_place(o, f.w, f.h, s.up)
+
+    // The largest colour is the lowest; empty is below all.
+    let areas: Vec<u64> = std.Vec.filled(256, 0u64)
+    for m in s.marks { areas[m.to_u64()] += 1 }
+    let order: Vec<u64> = []
+    for k in 1..s.palette.len() + 1 { if areas[k] > 0 { order.push(k) } }
+    order.sort_by { a, x => if areas[a] > areas[x] || (areas[a] == areas[x] && a < x) { Ordering.Less } else { Ordering.Greater } }
+    let ranks: Vec<u64> = std.Vec.filled(256, 0u64)
+    for r in 0..order.len() { ranks[order[r]] = r + 1 }
+
+    let cwd: str = match b.scratch_dir() { .Ok(x) => x, .Err(_) => "/" }
+    let args = TraceOpts { turdsize: .Some(0), opttolerance: .Some(o.opttolerance ?? 0.4), ..o.clone() }
+    let groups = std.text.Builder.new()
+    let colors: Vec<std.json.Value> = []
+    let ids: Vec<str> = [id.clone()]
+    let (paths, nodes): (u64, u64) = (0, 0)
+    for r in 0..order.len() {
+        let bits: Vec<u8> = layer_bitmap(s.marks, ranks, r + 1, w, s.up, until)?
+        let shapes: Vec<Traced> = trace_shapes(potrace_run(pt, args, bits, until, cwd, b.policy)?, w, h, pl)?
+        if shapes.len() == 0 { continue }
+        let gid: str = "${id}-${colors.len() + 1}"
+        let fill: str = hex_of(s.palette[order[r] - 1])
+        ids.push(gid.clone())
+        groups.push_str("<g id=\"${gid}\" fill=\"${fill}\">")
+        for k in 0..shapes.len() {
+            ids.push("${gid}-${k + 1}")
+            nodes += shapes[k].nodes
+            groups.push_str("<path id=\"${gid}-${k + 1}\" d=\"${shapes[k].d}\"/>")
+        }
+        groups.push_str("</g>")
+        paths += shapes.len()
+        let it = std.json.object()
+        it.push("id", jstr(gid))
+        it.push("fill", jstr(fill))
+        it.push("share", jf((areas[order[r]].to_f64() / s.marks.len().to_f64() * 1e4).round() / 1e4))
+        it.push("paths", ju(shapes.len()))
+        colors.push(it.finish())
+    }
+    if paths == 0 { return .Err(e_validation("nothing is left to trace").hint("Lower turdsize, or leave out background: \"drop\".")) }
+    for i in ids {
+        if used.contains(i) { return .Err(e_validation("duplicate id '${i}': an element with that id is already in the document").hint("Pick another id, or leave id out to get a free one.").detail("duplicate_ids", jstrs([i.clone()]))) }
+    }
+    let ns: str = if trace_default_ns(d, parent) == .Some(TRACE_SVG_NS) { "" } else { " xmlns=\"${TRACE_SVG_NS}\"" }
+    let group: str = "<g id=\"${id}\"${ns}>${groups.finish()}</g>"
+    b.commit_text(insert_children(text, d, parent, [group.clone()])?, false)?
+
+    let im = std.json.object()
+    im.push("width", ju(f.w))
+    im.push("height", ju(f.h))
+    let out = std.json.object()
+    out.push("id", jstr(id))
+    out.push("paths", ju(paths))
+    out.push("nodes", ju(nodes))
+    out.push("bytes", ju(group.len()))
+    out.push("colors", jlist(colors))
+    if s.warnings.len() > 0 { out.push("warnings", jlist(s.warnings)) }
+    out.push("box", bx)
+    out.push("image", im.finish())
+    out.push("potrace", jstr(pt.version))
+    .Ok(out.finish())
+}

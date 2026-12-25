@@ -219,12 +219,13 @@ EOF
 - `inkscape.place {path, x, y, width, height, fit}` (`svg.place` in a script) puts another SVG, a logo or icon, in as one editable
   group that looks as it does alone: names both files use are renamed (`renamed`), and the document's rules are kept off it
   (`warnings` says how). Rules added later can still reach it. An `<image>` is enough for one you will not change.
-- `inkscape.trace {path, threshold | levels, turdsize, alphamax, color, id, parent, x, y, width, height}` turns a PNG or JPEG
+- `inkscape.trace {path, threshold | levels | colors, turdsize, alphamax, color, id, parent, x, y, width, height}` turns a PNG or JPEG
   (ink painted in GIMP and exported) into filled `<path>` elements, one per tone level, with ids it returns. Inkscape's own
   trace crashes headless, so sumi thresholds the image and runs `potrace` on it; `sumi doctor` says whether `potrace` is
   installed (without it the command is `HOST_UNAVAILABLE`, nothing else is affected). Grain and texture trace into
   megabytes at full resolution: scale to display size and blur in GIMP first, and check `bytes`/`nodes` in the
-  result. Details: `references/svg.md`.
+  result. For a flat logo or icon, `colors: "auto"` (or a number, or a list) traces it in its colours, one group `<id>-1`.. per
+  colour with the fill; the shapes overlap. Details: `references/svg.md`.
 - Boolean results keep the bottom operand's paint (attributes or `style`). Their path data is as dense as the
   inputs; `inkscape.path.simplify` shrinks it but turns straight edges into curves and rounds small corners, so
   simplify only curved shapes.
