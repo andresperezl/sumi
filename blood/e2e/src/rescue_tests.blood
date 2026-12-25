@@ -26,10 +26,13 @@ fn session_files(env: Env, s: str, start: str) -> Vec<str> needs { std.sys.Fs } 
     out
 }
 
+/// The whole answer, and what the session's daemons wrote.
+fn all_said(env: Env, s: str, o: Out) -> str needs { std.sys.Fs } { "${o.stdout}\n${o.stderr}\n--- daemon.log\n${read_file("${env.rt_path()}/sessions/${s}/daemon.log")}" }
+
 /// The next command runs, nothing is said to be missing, and the document holds `there` and none of `gone`.
 fn nothing_lost(env: Env, s: str, there: Vec<str>, gone: Vec<str>, what: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.test.Asserts } fails { Stop } {
     let o: Out = env.cmd(s, "doc.inspect", "{}")?
-    check(o.ok(), "${what}: the next command runs: ${first_chars(o.stdout, 500)}")
+    check(o.ok(), "${what}: the next command runs: ${all_said(env, s, o)}")
     let doc: str = o.json.encode()
     for n in there { check(doc.contains(n), "${what}: ${n} is there: ${first_chars(doc, 600)}") }
     for n in gone { check(!doc.contains(n), "${what}: ${n} is not there: ${first_chars(doc, 600)}") }
@@ -90,7 +93,7 @@ test "a_gimp_that_is_gone_or_busy_or_dies_writing_costs_counted_rounds" { provid
         check(wait_dead(daemon, 30_000), "${how}: the daemon is gone")
         let o: Out = env.cmd(s, "doc.inspect", "{}")?
         h.close_all()
-        check(!o.ok() && at_path(o.json, "error/details/lost_rounds").as_u64() == .Some(2), "${how}: both rounds are counted: ${first_chars(o.stdout, 600)}")
+        check(!o.ok() && at_path(o.json, "error/details/lost_rounds").as_u64() == .Some(2) && bool_at(o.json, "error/details/recovered"), "${how}: the new daemon counts both rounds: ${all_said(env, s, o)}")
         check(o.ms < 12000, "${how}: told after ${o.ms} ms")
         nothing_lost(env, s, ["kept-${how}"], ["one-${how}", "two-${how}"], how)?
         check(wait_dead(gimp, 90000), "${how}: the old GIMP is gone")

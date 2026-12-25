@@ -436,10 +436,14 @@ pub fn Env.cleanup(e: Env) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std
 
 pub fn Env.leftover_pids(e: Env) -> Vec<(u64, str)> needs { std.sys.Fs } { pids_matching(e.rt) }
 
+/// With every thread: after `kill -9` the first can be dead while another still holds the socket and takes a command.
 priv fn zombie(pid: u64) -> bool needs { std.sys.Fs } {
-    let st: str = std.sys.Fs.read_text("/proc/${pid}/stat") catch { _ => return true }
-    let i: u64 = st.rfind(") ") catch { _ => return true }
-    st[(i + 2)..st.len()].starts_with("Z")
+    for t in list_names("/proc/${pid}/task") {
+        let st: str = std.sys.Fs.read_text("/proc/${pid}/task/${t}/stat") catch { _ => continue }
+        let i: u64 = st.rfind(") ") catch { _ => continue }
+        if !st[(i + 2)..st.len()].starts_with("Z") { return false }
+    }
+    true
 }
 
 /// Processes whose command line contains `needle` (the runtime dir) or whose environment sets
