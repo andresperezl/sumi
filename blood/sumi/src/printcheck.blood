@@ -356,8 +356,8 @@ pub fn short_of_bleed(text: str, m: svgdom.Meta, a: PrintArea, boxes: Map<str, [
         heard_stop()?
         let name: str = svgdom.local_name(mo.d, e)
         if !(is_shape(name) || name == "image" || name == "text" || name == "use") || mo.value(now, e, "visibility") == "hidden" { continue }
-        let fill: Option<(str, f64)> = parse_color(mo.value(now, e, "fill"))
-        let stroked: bool = match parse_color(mo.value(now, e, "stroke")) { .Some(c) => c.1 > 0.0, .None => true }
+        let fill: Option<(str, f64)> = read_colour(mo.value(now, e, "fill"))
+        let stroked: bool = match read_colour(mo.value(now, e, "stroke")) { .Some(c) => c.1 > 0.0, .None => true }
         let seen: bool = name == "image" || stroked || match fill { .Some(c) => c.1 > 0.0, .None => true }
         for up in svgdom.ancestors(mo.d, e) { if mo.value(now, up, "display") == "none" || mo.value(now, up, "opacity") == "0" { seen = false } }
         let at: Vec<svg.Transform> = []

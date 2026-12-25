@@ -602,3 +602,18 @@ test "inkscape_exports_jpg_and_webp_that_look_like_its_png" { provide { std.sys.
     check(!o.ok() && !exists(none.path("d.webp")) && o.err()?.encode().contains("a webp needs GIMP"), o.stdout)
     check(none.cmd("no", "doc.export", "{\"path\": ${q(none.path("d.jpg"))}}")?.ok(), "a jpg needs no GIMP")
 } }
+
+@tag("e2e")
+test "missing_bleed_is_told_the_same_for_modern_colours" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    // White of the finished size and what is not drawn need no bleed.
+    for c in [("fill=\"oklch(1 0 0)\"", false), ("style=\"fill:hsl(0deg 0% 100%)\"", false), ("fill=\"hsl(0 0% 0% / 0)\"", false), ("fill=\"none\" stroke=\"oklch(0.5 0.1 20 / 0)\"", false), ("fill=\"oklch(0.6 0.2 25)\"", true), ("fill=\"none\" stroke=\"hsl(200 60% 50% / .5)\"", true)] {
+        write_file(env.path("p.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"106mm\" height=\"66mm\" viewBox=\"0 0 106 66\"><rect id=\"bg\" x=\"3\" y=\"3\" width=\"100\" height=\"60\" ${c.0}/></svg>")?
+        env.ok("s", "session.open", "{\"path\": ${q(env.path("p.svg"))}}")?
+        for to in [("doc.export", "p.pdf"), ("render.preview", "p.png")] {
+            let r = env.ok("s", to.0, "{\"path\": ${q(env.path(to.1))}, \"bleed\": 3, \"overwrite\": true}")?
+            check(at(r, "warnings").encode().contains("short_of_bleed") == c.1, "${c.0}, ${to.0}: ${r.encode()}")
+        }
+    }
+} }
