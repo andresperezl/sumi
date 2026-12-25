@@ -175,3 +175,41 @@ test "an_svg_placed_with_fit_looks_like_the_same_svg_made_at_that_size" { provid
     check(compare(fitted, made)?.rmse == 0.0, "not drawn at the size it ends up with")
     check(compare(blurred, made)?.rmse > 0.0, "the comparison sees no difference")
 } }
+
+@tag("e2e")
+test "gimp_text_cut_off_by_its_box_is_reported" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let s: str = "cut"
+    let _n = env.ok(s, "session.new", "{\"backend\": \"gimp\", \"width\": 400, \"height\": 300, \"background\": \"#335577\"}")?
+    let long: str = "text: 'Summer sale starts on Friday', size: 60"
+    let cut: str = "gimp.text.new({name: 'h', ${long}, box: {width: 300, height: 80}})"
+    // A box a later command of the same script made large enough is nothing to report.
+    let mended = env.script_ok(s, "const w = ${cut}.warnings[0]; return gimp.text.set({layer: 'h', box: w.box})", "{\"preview\": {}}")?
+    check(!contains_str(keys(mended), "warnings"), mended.encode())
+    check(f64_at(mended, "result/width") == 300.0 && f64_at(mended, "result/height") > 200.0, mended.encode())
+    // The change that cuts it off says so once: in the script's answer, and in the preview's own copy.
+    let r = env.script_ok(s, "gimp.text.set({layer: 'h', size: 90}); return 1", "{\"preview\": {}}")?
+    check(items(at(r, "warnings")).len() == 1 && str_at(r, "warnings/0/code") == "text_overflow" && str_at(r, "warnings/0/ids/0") == "h", r.encode())
+    let w: std.json.Value = at_path(r, "warnings/0")
+    check(at_path(r, "post/preview/warnings/0").encode() == w.encode(), r.encode())
+    check(f64_at(w, "box/width") == 300.0 && f64_at(w, "box/height") > 300.0, w.encode())
+    // Still so in a preview, an export and the reopened file, which nothing changed since.
+    let png: str = env.path("cut.png")
+    check(at_path(env.ok(s, "render.preview", "{}")?, "warnings/0").encode() == w.encode(), "preview")
+    check(at_path(env.ok(s, "doc.export", "{\"path\": ${q(png)}}")?, "warnings/0").encode() == w.encode(), "export")
+    let xcf: str = env.path("cut.xcf")
+    let _s = env.ok(s, "session.save", "{\"path\": ${q(xcf)}}")?
+    let _o = env.ok(s, "session.open", "{\"path\": ${q(xcf)}}")?
+    check(at_path(env.ok(s, "render.preview", "{}")?, "warnings/0").encode() == w.encode(), "reopened")
+    // fail_on puts the round back; one that names another code does not.
+    let names: str = "return sumi.doc.inspect({}).layers.map(l => l.name).join()"
+    let bad: str = "gimp.text.new({name: 'k', ${long}, box: {width: 90, height: 80}}); return 1"
+    let fix = env.ok(s, "gimp.text.set", "{\"layer\": \"h\", \"box\": ${at(w, "box").encode()}}")?
+    check(!contains_str(keys(fix), "warnings"), fix.encode())
+    let o: Out = env.cmd(s, "script.run", "{\"code\": ${q(bad)}, \"fail_on\": [\"text_overflow\"]}")?
+    check(o.code != 0 && o.stdout.contains("text_overflow") && o.stdout.contains("\"rolled_back\":true"), o.stdout)
+    check(str_at(env.script_ok(s, names, "")?, "result") == "h,Background", "rolled back")
+    let kept = env.ok(s, "script.run", "{\"code\": ${q(bad)}, \"fail_on\": [\"missing_font\"]}")?
+    check(str_at(kept, "warnings/0/ids/0") == "k", kept.encode())
+} }

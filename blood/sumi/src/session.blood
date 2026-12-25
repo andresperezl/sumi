@@ -168,6 +168,8 @@ pub struct Session {
     pub unforced: bool = false
     pub forced_ns: u64 = 0
     pub script_warnings: Vec<std.json.Value> = []
+    /// A gimp.text.* call of the script cut its text off; a later one may have mended it.
+    pub text_cut: bool = false
     pub ckpt_written_ns: u64 = 0
     pub ckpt_cost_ns: u64 = 0
     pub ckpt_bytes: u64 = 0

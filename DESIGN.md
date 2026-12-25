@@ -763,6 +763,7 @@ What a user meets first is in the [README](README.md#limits). Further, by area:
 - GIMP itself draws an editable filter made under a selection differently if its pattern depends on the position (`gegl:grid`,
   `checkerboard`, `waves`, `pixelize`, `noise-rgb`): it starts at the selection's corner, not the layer's. Blurs look the same.
   `gimp.filter.merge` before handing the `.xcf` over avoids it.
+- `text_overflow` is not checked for vertical text, nor for text drawn with fonts that are missing here.
 - `gimp.pdb.run` refuses procedures with file, parasite, display or callback arguments.
 - Each round costs about 0.3 s at 1,000 layers and 0.7 s at 2,000. A very large animated WebP can hit the 300 s limit.
 - Rebuilding a document can differ by a few levels in some pixels unless the session is `reproducible` (about 4 times slower);

@@ -63,8 +63,7 @@ pub fn Backend.export(mut b: Backend, mut g: GuardState, path: str, format: str,
 /// `page` is for Inkscape documents only.
 pub fn Backend.preview(mut b: Backend, mut g: GuardState, path: str, max_size: u64, area: Option<std.json.Value>, page: Option<u64>, background: Option<str>, apart: bool) -> Result<PreviewOut, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
     if b.ink_kind { return b.ink.preview(mut g, path, max_size, area, page, background, apart) }
-    let (width, height): (u64, u64) = b.gimp.preview(mut g, path, max_size, area, background, apart)?
-    .Ok(PreviewOut { width, height })
+    b.gimp.preview(mut g, path, max_size, area, background, apart)
 }
 
 /// Warnings cheap enough after every round (a parse of the document), only when they differ
@@ -74,8 +73,8 @@ pub fn Backend.round_warnings(mut b: Backend) -> Vec<std.json.Value> needs { std
 }
 
 /// Every warning a whole-document preview would give now, leaving what round_warnings reports next.
-pub fn Backend.check_warnings(mut b: Backend) -> Result<Vec<std.json.Value>, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
-    if b.ink_kind { b.ink.check_warnings() } else { .Ok([]) }
+pub fn Backend.check_warnings(mut b: Backend, mut g: GuardState) -> Result<Vec<std.json.Value>, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    if b.ink_kind { b.ink.check_warnings() } else { b.gimp.check_warnings(mut g) }
 }
 
 pub fn Backend.inspect(mut b: Backend, mut g: GuardState, params: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {

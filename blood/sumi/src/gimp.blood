@@ -409,8 +409,7 @@ pub fn Gimp.export(mut b: Gimp, mut g: GuardState, path: str, format: str, optio
     .Ok(r.finish())
 }
 
-/// (width, height) of the preview written to `path`.
-pub fn Gimp.preview(mut b: Gimp, mut g: GuardState, path: str, max_size: u64, area: Option<std.json.Value>, background: Option<str>, apart: bool) -> Result<(u64, u64), SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+pub fn Gimp.preview(mut b: Gimp, mut g: GuardState, path: str, max_size: u64, area: Option<std.json.Value>, background: Option<str>, apart: bool) -> Result<PreviewOut, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
     let o = std.json.object()
     o.push("path", jstr(path))
     o.push("max_size", ju(max_size))
@@ -420,7 +419,12 @@ pub fn Gimp.preview(mut b: Gimp, mut g: GuardState, path: str, max_size: u64, ar
     let v: std.json.Value = b.op(mut g, "_doc.preview", o.finish())?
     let .Some(w) = jget_u64(v, "width") else { return .Err(e_host("preview result lacks 'width'")) }
     let .Some(h) = jget_u64(v, "height") else { return .Err(e_host("preview result lacks 'height'")) }
-    .Ok((w, h))
+    .Ok(PreviewOut { width: w, height: h, warnings: jitems(jat(v, "warnings")) })
+}
+
+/// The warnings a whole-document preview would give now.
+pub fn Gimp.check_warnings(mut b: Gimp, mut g: GuardState) -> Result<Vec<std.json.Value>, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    .Ok(jitems(jat(b.op(mut g, "_doc.text_warnings", jempty())?, "warnings")))
 }
 
 pub fn Gimp.inspect(mut b: Gimp, mut g: GuardState, params: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {

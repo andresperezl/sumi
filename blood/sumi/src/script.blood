@@ -979,6 +979,7 @@ pub fn Session.script_round(mut s: Session, params: std.json.Value) -> Result<st
     let grant: HeapGrant = script_heap(s.policy, tight, asked)
     let heap: u64 = grant.bytes
     s.script_warnings = []
+    s.text_cut = false
     s.history.using = []
     let pre: Pre = s.begin_round()?
     let started: u64 = std.sys.Clock.now()
@@ -1015,11 +1016,17 @@ pub fn Session.script_round(mut s: Session, params: std.json.Value) -> Result<st
     }
     let mutated: bool = cx.mutated
     let warnings: Vec<std.json.Value> = []
+    if s.text_cut && s.has_doc {
+        match s.bk.check_warnings(mut s.guard) {
+            .Ok(ws) => { for w in ws { add_warning(mut s.script_warnings, w) } },
+            .Err(e) => return .Err(s.abort_round(pre, e)),
+        }
+    }
     if fail_on.len() > 0 {
         let found: Vec<std.json.Value> = []
         for w in s.script_warnings { add_warning_once(mut found, w) }
         if s.has_doc {
-            match s.bk.check_warnings() {
+            match s.bk.check_warnings(mut s.guard) {
                 .Ok(ws) => { for w in ws { add_warning_once(mut found, w) } },
                 .Err(e) => return .Err(s.abort_round(pre, e)),
             }

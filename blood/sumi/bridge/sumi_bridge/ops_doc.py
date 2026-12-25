@@ -3,6 +3,7 @@
 import hashlib
 
 from . import ops_live
+from .ops_text import shown_layers, text_warnings
 from .util import (KEPT_LIMIT, STATE, Gegl, Gimp, OpError, all_layers, canvas_cost, changed_bytes, check_image_file, color, copy_image,
                    doc_info, document_bytes, enum_value, gfile, group_bytes, keep_canvas, note_filtered, op, require_image,
                    require_layers, require_room, set_image, upright)
@@ -640,6 +641,9 @@ def doc_export(p):
         raise OpError("HOST_ERROR", f"GIMP could not export '{path}': {e}", {"host_message": str(e)})
     finally:
         dup.delete()
+    cut = text_warnings(shown_layers(img, None if opts.get("layer") is None else _named(img, opts["layer"])))
+    if cut:
+        meta["warnings"] = cut + meta.get("warnings", [])
     return {"path": path, "bytes": _file_size(path), "width": w, "height": h, **meta}
 
 
@@ -658,6 +662,13 @@ def _fit(w, h, max_size):
 
 @op("_doc.preview", mutating=False)
 def doc_preview(p):
+    shown = _preview(p)
+    if not p.get("apart"):   # a watcher's picture shows no warnings
+        shown["warnings"] = text_warnings(shown_layers(require_image()))
+    return shown
+
+
+def _preview(p):
     img = require_image()
     path = p["path"]
     max_size = int(p.get("max_size") or 1024)

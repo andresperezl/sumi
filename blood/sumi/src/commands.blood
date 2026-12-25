@@ -425,7 +425,10 @@ pub fn Session.exec(mut s: Session, spec: std.json.Value, params: std.json.Value
     // A script may not look at what a command returns; its result says it again.
     if cx.in_script {
         if r is .Ok(v) {
-            for w in jitems(jat(v, "warnings")) { if s.script_warnings.len() < 20 { add_warning(mut s.script_warnings, w) } }
+            for w in jitems(jat(v, "warnings")) {
+                if name.starts_with("gimp.text.") { s.text_cut = true; continue }
+                if s.script_warnings.len() < 20 { add_warning(mut s.script_warnings, w) }
+            }
         }
     }
     // Kept for the report when it killed the host.

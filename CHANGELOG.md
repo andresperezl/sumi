@@ -8,6 +8,9 @@
   then enlarged the pixels, so a 24 px icon on a 600 px canvas was blurred. It is now drawn at the size it ends up with, as is a PDF
   with one page. Size and position are as before. EPS, PS and WMF files, PDFs with several pages and layers wider or higher than GIMP's
   SVG loader draws are still scaled.
+- **GIMP text that its box cuts off is reported.** "Summer sale starts on Friday" could become "Summer" without a word. `gimp.text.new`,
+  `gimp.text.set`, previews and exports now warn `text_overflow`, as Inkscape sessions do, and name the box that has room for all of it.
+  `fail_on: ["text_overflow"]` rolls such a round back.
 
 ## 0.6.2
 
