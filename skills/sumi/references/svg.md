@@ -313,6 +313,7 @@ commands that turn text into paths (`to_path`, `stroke_to_path`, booleans):
   outside. With `page: N` only text reaching into that page counts. Anchors follow the text direction: with
   `direction: rtl`, `start` is the right end of the line and `end` its left end, so right-align right-to-left text with
   the default anchor and x at the right margin.
+- `image_resolution`, `text_near_trim`: only for a PDF with `bleed` or `trim`, see *PDF for print*.
 
 To make these a failure instead of a report, pass `script.run` `fail_on` with their codes (or `["all"]`): the round is rolled back with `details.warnings`.
 
@@ -548,6 +549,12 @@ sumi --session ref-icon session.close
 - **Colour.** Output is RGB. There is no CMYK, spot colour or PDF/X: have the printer convert, or do it in another program.
 - **Trim and bleed.** Make the page the finished size plus bleed, then pass `bleed` (user units) and, if the finished page
   is not simply the page inset by it, `trim: {x, y, width, height}`. This sets `TrimBox` and `BleedBox`.
+- **Always pass `bleed` for a printer, `bleed: 0` when there is none:** only `bleed` or `trim` switches these warnings on.
+  - `image_resolution`: a picture has too few pixels for its printed size, or `dpi` is too low for a filter or mask. The limit is
+    150 ppi on pages up to A3, 100 up to A0 and 50 above, counted after all transforms, also in patterns and `<use>`. Pictures up
+    to 16 px, with `image-rendering: pixelated`, or with a `calc()` or `em` size are not judged.
+  - `text_near_trim`: text less than 3 mm inside the finished page, or over the cut. `text_off_page` tells of text that runs off the page
+    altogether; ignore it for letters that are cut on purpose.
 - **Pages.** `inkscape:page` elements in a `sodipodi:namedview` become the pages of one PDF. Boxes apply to each page,
   measured from its own corner; pages may differ in size, and neither has to match the document's. `doc.inspect` lists
   them as `pages` (user units); a page's `x`/`y` count from the document's top left corner, so a viewBox origin is added.

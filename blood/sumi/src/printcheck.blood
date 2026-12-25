@@ -1,0 +1,330 @@
+namespace sumi
+
+// What a printer would send back, checked when `bleed` or `trim` says that a PDF is for print.
+
+priv const PX_PER_MM: f64 = 96.0 / 25.4
+priv const MAX_NAMED: u64 = 20
+/// Text closer to the cut than this may lose a part of itself.
+priv const TEXT_MARGIN_MM: f64 = 3.0
+/// The same limit as GWG: below it, a picture is a bullet or a texture.
+priv const TINY_IMAGE: u64 = 16
+priv const MAX_PLACES: u64 = 100
+
+/// The pages and the finished pages in them: x0, y0, x1, y1 in CSS px.
+pub struct PrintArea {
+    pub pages: Vec<[f64; 4]>
+    pub trims: Vec<[f64; 4]>
+    pub bled: bool
+}
+
+/// None unless `bleed` or `trim` is given.
+pub fn print_area(o: std.json.Value, m: svgdom.Meta, svg: str) -> Result<Option<PrintArea>, SumiError> needs { Tick } {
+    let .Some(b) = pdf_box_options(o, m, svg)? else { return .Ok(.None) }
+    let pages: Vec<[f64; 4]> = page_px_areas(m, svg)
+    let trims: Vec<[f64; 4]> = []
+    for p in pages {
+        trims.push(match b.trim {
+            .Some(t) => [p[0] + t[0], p[1] + t[1], p[0] + t[0] + t[2], p[1] + t[1] + t[3]],
+            .None => box_shrunk(p, b.bleed),
+        })
+    }
+    .Ok(.Some(PrintArea { pages, trims, bled: jhas(o, "bleed") }))
+}
+
+/// The lowest resolution that still prints well on a page this size: the larger, the further away it is seen.
+priv fn least_ppi(trim: [f64; 4]) -> f64 {
+    let side: f64 = std.num.max(trim[2] - trim[0], trim[3] - trim[1]) / PX_PER_MM
+    if side <= 421.0 { 150.0 } else if side <= 1190.0 { 100.0 } else { 50.0 }
+}
+
+/// Names page `i` when there are several.
+priv fn PrintArea.on(a: PrintArea, i: u64) -> str { if a.pages.len() > 1 { " on page ${i + 1}" } else { "" } }
+
+priv struct PrintFlaw {
+    id: Option<str>
+    /// The smaller, the worse.
+    rank: f64
+    said: str
+}
+
+/// One warning for everything `found`, worst first.
+priv fn print_warning(code: str, found: Vec<PrintFlaw>, advice: str) -> Option<std.json.Value> {
+    if found.len() == 0 { return .None }
+    let sorted: Vec<PrintFlaw> = found.clone()
+    sorted.sort_by_key { f => (f.rank * 1000.0).round().to_i64() }
+    let ids: Vec<str> = []
+    let said: Vec<str> = []
+    for f in sorted {
+        if said.len() == MAX_NAMED { break }
+        if f.id is .Some(i) { add_unique(mut ids, i) }
+        said.push(f.said.clone())
+    }
+    if sorted.len() > MAX_NAMED { said.push("and ${sorted.len() - MAX_NAMED} more") }
+    .Some(tc_warning(code, ids, "${std.text.join(said, "; ")}. ${advice}"))
+}
+
+/// `text_near_trim`: text the cut may touch. What `text_off_page` tells is not told again.
+pub fn TextFindings.near_trim(f: TextFindings, a: PrintArea) -> Option<std.json.Value> {
+    let found: Vec<PrintFlaw> = []
+    let edge: [str; 4] = ["left", "top", "right", "bottom"]
+    for t in f.placed {
+        if f.beyond(t) is .Some(_) { continue }
+        for i in 0..a.trims.len() {
+            if !box_overlaps(t.ink, a.trims[i]) { continue }
+            let (ink, cut): ([f64; 4], [f64; 4]) = (box_corners(t.ink), a.trims[i])
+            let d: [f64; 4] = [ink[0] - cut[0], ink[1] - cut[1], cut[2] - ink[2], cut[3] - ink[3]]
+            let least: f64 = TEXT_MARGIN_MM
+            let parts: Vec<str> = []
+            for k in 0..4 {
+                let mm: f64 = (d[k] / PX_PER_MM * 10.0).round() / 10.0
+                least = std.num.min(least, mm)
+                if mm < TEXT_MARGIN_MM { parts.push(if mm < 0.0 { "${svgdom.fmt_num(-mm)} mm over the cut (${edge[k]})" } else { "${svgdom.fmt_num(mm)} mm from the cut (${edge[k]})" }) }
+            }
+            if parts.len() > 0 { found.push(PrintFlaw { id: t.element.id.clone(), rank: least, said: "text ${el_name(t.element)}${a.on(i)}: ${std.text.join(parts, ", ")}" }) }
+        }
+    }
+    print_warning("text_near_trim", found, "Keep text 3 mm inside the finished page, 5 mm in stapled booklets.")
+}
+
+/// The matrix of `e` itself: its `transform`, and the `viewBox` of a nested <svg>. None when a length in it cannot be told.
+priv fn own_matrix(d: svgdom.Dom, e: u64, page: (f64, f64)) -> Option<svg.Transform> {
+    let name: str = svgdom.local_name(d, e)
+    if name == "pattern" && (svgdom.attr(d, e, "patternContentUnits") == .Some("objectBoundingBox") || svgdom.attr(d, e, "viewBox") is .Some(_)) { return .None }
+    let raw: str = svgdom.attr(d, e, if name == "pattern" { "patternTransform" } else { "transform" }) ?? ""
+    let m: svg.Transform = match parse_transform(raw) { .Some(l) => func_transform(l), .None => svg.tf_identity() }
+    if name == "svg" { .Some(svg.tf_mul(m, view_scale(d, e, e, page)?)) } else { .Some(m) }
+}
+
+/// Width and height of the `viewBox` of `e`.
+priv fn view_size(d: svgdom.Dom, e: u64) -> Option<(f64, f64)> {
+    let v: Vec<str> = std.text.split_whitespace(std.text.replace(svgdom.attr(d, e, "viewBox")?, ",", " "))
+    if v.len() != 4 { return .None }
+    let (w, h): (f64, f64) = try { (std.num.parse_f64(v[2])?, std.num.parse_f64(v[3])?) } catch { std.Malformed { .. } => return .None }
+    if w > 0.0 && h > 0.0 { .Some((w, h)) } else { .None }
+}
+
+/// The scale that fits the `viewBox` of `e` into the width and height of `sized`.
+priv fn view_scale(d: svgdom.Dom, e: u64, sized: u64, page: (f64, f64)) -> Option<svg.Transform> {
+    let .Some((vw, vh)) = view_size(d, e) else { return .Some(svg.tf_identity()) }
+    let (w, h): (f64, f64) = box_size(d, sized, page)?
+    let (sx, sy): (f64, f64) = fitted_scale(w / vw, h / vh, svgdom.attr(d, e, "preserveAspectRatio") ?? "")
+    .Some(svg.tf_scale(sx, sy))
+}
+
+/// Width and height of an <svg> or <use>, which fill what they stand in unless told otherwise.
+priv fn box_size(d: svgdom.Dom, e: u64, page: (f64, f64)) -> Option<(f64, f64)> {
+    let full: (f64, f64) = viewport(d, e, page)?
+    .Some((own_length(d, e, "width", full.0)? ?? full.0, own_length(d, e, "height", full.1)? ?? full.1))
+}
+
+/// What a length in % on `e` is a part of.
+priv fn viewport(d: svgdom.Dom, e: u64, page: (f64, f64)) -> Option<(f64, f64)> {
+    let up: Vec<u64> = svgdom.ancestors(d, e)
+    for i in 1..up.len() {
+        if i + 1 == up.len() { break }
+        let name: str = svgdom.local_name(d, up[i])
+        if name != "svg" && name != "symbol" { continue }
+        if view_size(d, up[i]) is .Some(v) { return .Some(v) }
+        return if name == "svg" { box_size(d, up[i], page) } else { .None }
+    }
+    .Some(page)
+}
+
+priv fn fitted_scale(sx: f64, sy: f64, aspect: str) -> (f64, f64) {
+    if aspect.contains("none") { return (sx, sy) }
+    let s: f64 = if aspect.contains("slice") { std.num.max(sx, sy) } else { std.num.min(sx, sy) }
+    (s, s)
+}
+
+/// A length in user units, None inside for `auto`, or None when it cannot be told. Inkscape reads the attribute alone,
+/// not `style` or a rule.
+priv fn own_length(d: svgdom.Dom, e: u64, name: str, full: f64) -> Option<Option<f64>> {
+    let raw: str = (svgdom.attr(d, e, name) ?? "auto").trim().clone()
+    if raw == "auto" { return .Some(.None) }
+    let (v, unit): (f64, str) = svgdom.parse_length(raw)?
+    if unit == "%" { return .Some(.Some(v / 100.0 * full)) }
+    if unit == "em" || unit == "ex" { return .None }
+    .Some(.Some(v * svgdom.unit_to_px(unit)?))
+}
+
+/// Width and height of an <image>; one alone follows from the shape of the picture.
+priv fn image_size(d: svgdom.Dom, e: u64, page: (f64, f64), pw: f64, ph: f64) -> Option<(f64, f64)> {
+    let full: (f64, f64) = viewport(d, e, page) ?? (-1.0, -1.0)
+    let size: (f64, f64) = match (own_length(d, e, "width", full.0)?, own_length(d, e, "height", full.1)?) {
+        (.Some(w), .Some(h)) => (w, h),
+        (.Some(w), .None) => (w, w * ph / pw),
+        (.None, .Some(h)) => (h * pw / ph, h),
+        (.None, .None) => (pw, ph),
+    }
+    if size.0 > 0.0 && size.1 > 0.0 { .Some(size) } else { .None }
+}
+
+/// Where the document draws things a second time.
+priv struct Reuse {
+    d: svgdom.Dom
+    /// Its size in user units.
+    page: (f64, f64)
+    /// The <use> elements of an id.
+    uses: Map<str, Vec<u64>>
+    /// Elements painted with a pattern, by its id, and patterns that take their content from it.
+    painted: Map<str, Vec<u64>>
+}
+
+priv fn reuse_add(mut m: Map<str, Vec<u64>>, key: str, e: u64) {
+    let l: Vec<u64> = (try m.get(key)).ok() ?? []
+    l.push(e)
+    m.insert(key.clone(), l)
+}
+
+priv fn read_reuse(d: svgdom.Dom, page: (f64, f64)) -> Reuse {
+    let r = Reuse { d: d.clone(), page, uses: Map.new(), painted: Map.new() }
+    for e in svgdom.elements(d) {
+        let name: str = svgdom.local_name(d, e)
+        if name == "use" || name == "pattern" {
+            if strip_prefix((attr_local(d, e, "href") ?? "").trim(), "#") is .Some(id) {
+                if name == "use" { reuse_add(mut r.uses, id, e) } else { reuse_add(mut r.painted, id, e) }
+            }
+        }
+        for k in ["fill", "stroke"] {
+            let v: str = own_property(d, e, k) ?? ""
+            if !v.starts_with("url(") { continue }
+            let inner: str = std.text.split(v[4..v.len()].clone(), ")")[0].trim().clone()
+            let bare: str = std.text.replace(std.text.replace(inner, "\"", ""), "'", "")
+            if strip_prefix(bare, "#") is .Some(id) { reuse_add(mut r.painted, id, e) }
+        }
+    }
+    r
+}
+
+/// The matrix to the document's user space of every place `e` is drawn at.
+priv fn Reuse.places(r: Reuse, e: u64, depth: u64, mut out: Vec<svg.Transform>, after: svg.Transform) {
+    if depth > 12 || out.len() >= MAX_PLACES { return }
+    let m: svg.Transform = after
+    let up: Vec<u64> = svgdom.ancestors(r.d, e)
+    for i in 0..up.len() {
+        let a: u64 = up[i]
+        if i + 1 == up.len() { break }
+        let name: str = svgdom.local_name(r.d, a)
+        if name == "clipPath" || name == "mask" || name == "marker" || name == "defs" { return }
+        let .Some(own) = own_matrix(r.d, a, r.page) else { return }
+        m = svg.tf_mul(own, m)
+        let id: str = svgdom.attr(r.d, a, "id") ?? ""
+        let again: Vec<u64> = (try (if name == "pattern" { r.painted } else { r.uses }).get(id)).ok() ?? []
+        for u in again {
+            let fit: Option<svg.Transform> = if name == "symbol" { view_scale(r.d, a, u, r.page) } else { .Some(svg.tf_identity()) }
+            if fit is .Some(t) { r.places(u, depth + 1, mut out, svg.tf_mul(t, m)) }
+        }
+        if name == "pattern" || name == "symbol" { return }
+    }
+    if out.len() < MAX_PLACES { out.push(m) }
+}
+
+/// Pixels of the picture `href` names.
+priv fn pixels_of(href: str, base: Option<str>) -> Option<(u64, u64)> needs { std.sys.Fs } {
+    let bytes: Vec<u8> = if strip_prefix(href, "data:") is .Some(data) {
+        let at: u64 = (try data.find(",")).ok()?
+        if !data[0..at].contains("base64") { return .None }
+        let packed: str = std.text.join(std.text.split_whitespace(data[at + 1..data.len()].clone()), "")
+        std.enc.base64_decode_vec(packed, std.enc.Base64.Standard) catch { std.Malformed { .. } => return .None }
+    } else {
+        std.sys.Fs.read(image_path(base, href)?) catch { std.sys.IoError { .. } => return .None }
+    }
+    let h: image.Header = image.probe(bytes.view_of(), image.Caps { max_pixels: 0xffff_ffff_ffff_ffffu64 })?
+    .Some((h.w.to_u64(), h.h.to_u64()))
+}
+
+/// Drawn with hard pixels on purpose.
+priv fn pixelated(d: svgdom.Dom, e: u64) -> bool {
+    for a in svgdom.ancestors(d, e) {
+        if own_property(d, a, "image-rendering") is .Some(v) { return v == "pixelated" || v == "crisp-edges" || v == "optimizeSpeed" }
+    }
+    false
+}
+
+/// `image_resolution`: pictures with too few pixels for their printed size, and drawn parts that `dpi` makes coarse.
+pub fn coarse_images(svg_text: str, base: Option<str>, m: svgdom.Meta, a: PrintArea, boxes: Map<str, [f64; 4]>, dpi: Option<f64>) -> Result<Option<std.json.Value>, SumiError> needs { std.sys.Fs, Tick } {
+    let low: bool = dpi is .Some(_) && (svg_text.contains("filter") || svg_text.contains("mask"))
+    if !svg_text.contains("image") && !low { return .Ok(.None) }
+    let d: svgdom.Dom = parse_checked(svg_text)?
+    let sheet: Sheet = read_sheet(d)
+    let reuse: Reuse = read_reuse(d, m.user_size())
+    let (ux, uy): (f64, f64) = m.units_per_px()
+    let sizes: Map<str, Option<(u64, u64)>> = Map.new()
+    let found: Vec<PrintFlaw> = []
+    let (coarse, soft): (bool, bool) = (false, false)
+    for e in svgdom.elements(d) {
+        if Tick.stopped() != 0 { return .Err(e_stopped(Tick.stopped())) }
+        let name: str = svgdom.local_name(d, e)
+        let blurred: bool = low && in_graphics(name) && (sheet.has(d, e, "filter") || sheet.has(d, e, "mask"))
+        if !(name == "image" || blurred) || display_hidden(d, e) { continue }
+        let id: Option<str> = svgdom.attr(d, e, "id")
+        // Without a place of its own (in a pattern, or no id), the largest page sets the limit.
+        let page: Option<u64> = .None
+        let limit: f64 = 150.0
+        for t in a.trims { limit = std.num.min(limit, least_ppi(t)) }
+        if id is .Some(i) {
+            if (try boxes.get(i)).ok() is .Some(b) {
+                for k in 0..a.trims.len() { if page is .None && box_overlaps(b, a.pages[k]) { page = .Some(k) } }
+                let .Some(k) = page else { continue }
+                limit = least_ppi(a.trims[k])
+            }
+        }
+        let who: str = "${name} ${match id { .Some(i) => "'${i}'", .None => "without id" }}${match page { .Some(k) => a.on(k), .None => "" }}"
+        if blurred && dpi is .Some(v) {
+            if v < limit {
+                soft = true
+                found.push(PrintFlaw { id: id.clone(), rank: v / limit, said: "${who} has a filter or mask, so it is drawn at dpi ${svgdom.fmt_num(v)}, below ${svgdom.fmt_num(limit)}" })
+            }
+        }
+        if name != "image" || pixelated(d, e) { continue }
+        let href: str = (attr_local(d, e, "href") ?? "").trim().clone()
+        if !sizes.contains(href) { sizes.insert(href.clone(), pixels_of(href, base)) }
+        let .Some((pw, ph)) = (try sizes.get(href)).ok() ?? .None else { continue }
+        if pw <= TINY_IMAGE || ph <= TINY_IMAGE { continue }
+        let .Some((w, h)) = image_size(d, e, reuse.page, pw.to_f64(), ph.to_f64()) else { continue }
+        let (sx, sy): (f64, f64) = fitted_scale(w / pw.to_f64(), h / ph.to_f64(), svgdom.attr(d, e, "preserveAspectRatio") ?? "")
+        let places: Vec<svg.Transform> = []
+        reuse.places(e, 0, mut places, svg.tf_identity())
+        let ppi: f64 = 1e9
+        for t in places {
+            let across: f64 = (t.a * t.a / (ux * ux) + t.b * t.b / (uy * uy)).sqrt() * sx
+            let down: f64 = (t.c * t.c / (ux * ux) + t.d * t.d / (uy * uy)).sqrt() * sy
+            ppi = std.num.min(ppi, 96.0 / std.num.max(across, down))
+        }
+        if !(ppi > 0.0 && ppi.round() < limit) { continue }
+        coarse = true
+        found.push(PrintFlaw { id, rank: ppi / limit, said: "${who}: ${svgdom.fmt_num(ppi.round())} ppi at its printed size, below ${svgdom.fmt_num(limit)}; it needs ${(pw.to_f64() * limit / ppi).ceil().to_u64()} px of width instead of ${pw}" })
+    }
+    let larger: str = if coarse { " Use a larger file or print the picture smaller; image-rendering: pixelated marks hard pixels as meant." } else { "" }
+    .Ok(print_warning("image_resolution", found, "On a page this size that looks coarse.${larger}${if soft { " Leave dpi out (300)." } else { "" }}"))
+}
+
+test "the limit falls with the size of the finished page" {
+    let cases: [(f64, f64, f64); 4] = [(85.0, 55.0, 150.0), (297.0, 420.0, 150.0), (594.0, 841.0, 100.0), (2000.0, 900.0, 50.0)]
+    for c in cases {
+        assert least_ppi([0.0, 0.0, c.0 * PX_PER_MM, c.1 * PX_PER_MM]) == c.2
+    }
+}
+
+test "a picture has the size Inkscape draws it at" {
+    // Attributes of an <image> of 200x150 pixels on a page of 91x61, around it, and its width there; 0 when it cannot be told.
+    let cases: [(str, str, str, f64); 11] = [("width='100%' height='100%'", "", "", 81.33), ("width='100%'", "", "", 91.0), ("height='61' width='auto'", "", "", 81.33), ("", "", "", 200.0),
+        ("width='50%' height='100%' preserveAspectRatio='none'", "<svg width='40' height='30' viewBox='0 0 200 150'>", "</svg>", 20.0),
+        ("width='100%' height='100%'", "<svg width='50%' height='50%'>", "</svg>", 40.67), ("width='9' style='width:80px'", "<g transform='scale(2)'>", "</g>", 18.0),
+        ("width='calc(9px + 9px)'", "", "", 0.0), ("width='5em'", "", "", 0.0),
+        ("width='100%'", "<symbol id='s' viewBox='0 0 20 15'>", "</symbol><use href='#s' width='40' height='30'/>", 40.0),
+        ("width='100%'", "<pattern id='p'><svg width='10' height='9'>", "</svg></pattern><pattern id='q' href='#p' patternTransform='scale(3)'/><path style='fill:url(#q)'/>", 30.0)]
+    for c in cases {
+        let d: svgdom.Dom = try { svgdom.dom_parse("<svg viewBox='0 0 91 61'>${c.1}<image ${c.0}/>${c.2}</svg>")? } catch { _ => { assert(false); return } }
+        let r: Reuse = read_reuse(d, (91.0, 61.0))
+        let wide: f64 = 0.0
+        for e in svgdom.elements(d) {
+            if svgdom.local_name(d, e) != "image" { continue }
+            let .Some((w, h)) = image_size(d, e, r.page, 200.0, 150.0) else { continue }
+            let at: Vec<svg.Transform> = []
+            r.places(e, 0, mut at, svg.tf_identity())
+            for t in at { wide = std.num.max(wide, t.a * fitted_scale(w / 200.0, h / 150.0, svgdom.attr(d, e, "preserveAspectRatio") ?? "").0 * 200.0) }
+        }
+        assert (wide - c.3).abs() < 0.01
+    }
+}

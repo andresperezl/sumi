@@ -38,6 +38,10 @@ pub struct TextFindings {
     pub overflow: Vec<TElement> = []
     /// Text not inside every page its ink reaches, or reaching none.
     pub off_page: Vec<Placed> = []
+    /// All text drawn in place.
+    pub placed: Vec<Placed> = []
+    /// For print with bleed, where a cut may be meant.
+    pub bled: bool = false
     /// Page areas: x0, y0, x1, y1 in CSS px.
     pub pages: Vec<[f64; 4]> = []
     /// User units per CSS px.
@@ -95,7 +99,7 @@ pub fn TextFindings.on_page(f: TextFindings, n: Option<u64>) -> TextFindings {
 }
 
 /// How text `t` leaves the pages, or None when one page holds it.
-priv fn TextFindings.beyond(f: TextFindings, t: Placed) -> Option<str> {
+pub fn TextFindings.beyond(f: TextFindings, t: Placed) -> Option<str> {
     for p in f.pages { if box_inside(t.ink, p, t.slack) { return .None } }
     let several: bool = f.pages.len() > 1
     let best: Option<u64> = .None
@@ -156,7 +160,7 @@ pub fn TextFindings.warnings(f: TextFindings, purpose: u8, only: Option<Vec<str>
         }
         if off.len() > 0 {
             let hint: str = if rtl { " On a right-to-left line text-anchor follows the text direction: start is its right end and end its left end, so text-anchor: end runs rightwards from x." } else { "" }
-            out.push(tc_warning("text_off_page", el_ids(off), "${std.text.join(list, "; ")}, so a page export or preview cuts it off. Check x, y, width and text-anchor.${hint}"))
+            out.push(tc_warning("text_off_page", el_ids(off), "${std.text.join(list, "; ")}, so a page export or preview cuts it off. Check x, y, width and text-anchor.${hint}${if f.bled { " Ignore this if the cut is meant." } else { "" }}"))
         }
     }
     for m in f.fonts { if m.hit(only) { out.push(m.warning(true)) } }
@@ -464,6 +468,7 @@ priv fn box_outside(inner: [f64; 4], outer: [f64; 4]) -> bool {
 /// The text some page it reaches does not hold, and text reaching no page.
 priv fn off_page_of(p: Plan, live: Vec<PxBox>) -> TextFindings {
     let off: Vec<Placed> = []
+    let all: Vec<Placed> = []
     for q in p.placed {
         let .Some(ink) = box_lookup(live, q.id) else { continue }
         let reached: u64 = 0
@@ -474,9 +479,11 @@ priv fn off_page_of(p: Plan, live: Vec<PxBox>) -> TextFindings {
                 if !box_inside(ink, page, q.slack) { held = false }
             }
         }
-        if reached == 0 || !held { off.push(Placed { element: p.elements[q.index].clone(), ink, slack: q.slack, rtl: q.rtl }) }
+        let t = Placed { element: p.elements[q.index].clone(), ink, slack: q.slack, rtl: q.rtl }
+        if reached == 0 || !held { off.push(t.clone()) }
+        all.push(t)
     }
-    TextFindings { off_page: off, pages: p.pages.clone(), ux: p.ux, uy: p.uy }
+    TextFindings { off_page: off, placed: all, pages: p.pages.clone(), ux: p.ux, uy: p.uy }
 }
 
 priv fn safe_selector_id(id: str) -> bool { !id.contains("\"") && !id.contains("\\") && !id.contains("<") && !id.contains("&") }

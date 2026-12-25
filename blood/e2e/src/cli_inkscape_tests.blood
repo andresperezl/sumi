@@ -314,6 +314,83 @@ test "a_transform_on_a_text_does_not_change_its_lines" { provide { std.sys.Host 
     check(je(o.json, "result", "[[true,true,true],true,10,20]"), o.stdout)
 } }
 
+/// A picture of 100x75 pixels, a document in mm with one of every print mistake.
+fn print_card(env: Env, session: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.test.Asserts } fails { Stop } {
+    new_ink(env, "dot")?
+    env.ok("dot", "doc.export", "{\"path\": ${q(env.path("dot.png"))}, \"width\": 100}")?
+    let _ = env.ok(session, "session.new", "{\"backend\": \"inkscape\", \"width\": 91, \"height\": 61, \"units\": \"mm\"}")?
+}
+
+fn with_dot(env: Env, code: str) -> str { std.text.replace(code, "dot.png", env.path("dot.png")) }
+
+const PRINT_CARD: str = "const img = svg.el('image', {id: 'photo', href: 'dot.png', width: '100%', height: '100%'});\nsvg.el('filter', {id: 'f'}, svg.el('defs')).innerHTML = '<feGaussianBlur stdDeviation=\"1\"/>';\nsvg.el('rect', {id: 'shadow', x: 30, y: 30, width: 20, height: 9, filter: 'url(#f)'});\nsvg.text('Fresh bread', {id: 'head', x: 30, y: 25, 'font-size': 18});\nsvg.text('1 Mill Lane', {id: 'address', x: 10, y: 57, 'font-size': 3});\nreturn 1;"
+
+fn export_pdf(env: Env, session: str, name: str, more: str) -> std.json.Value needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    env.ok(session, "doc.export", "{\"path\": ${q(env.path(name))}${more}}")?
+}
+
+@tag("e2e")
+test "print_warnings_need_bleed_or_trim" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    print_card(env, "card")?
+    env.ok("card", "script.run", "{\"code\": ${q(with_dot(env, PRINT_CARD))}, \"root\": ${q(env.work)}}")?
+    for v in [export_pdf(env, "card", "a.pdf", "")?, env.ok("card", "render.preview", "{}")?] {
+        check(warning_codes(at(v, "warnings")).len() == 1 && str_at(v, "warnings/0/code") == "text_off_page", v.encode())
+        check(!v.encode().contains("cut is meant"), v.encode())
+    }
+    let p: std.json.Value = export_pdf(env, "card", "b.pdf", ", \"bleed\": 3, \"dpi\": 96")?
+    let codes: Vec<str> = warning_codes(at(p, "warnings"))
+    for w in ["image_resolution [\"photo\",\"shadow\"]", "text_near_trim [\"address\"]", "text_off_page [\"head\"]"] { check(contains_str(codes, w), "${codes}") }
+    // 75 px on the 61 mm of the page's height.
+    for m in ["image 'photo': 31 ppi", "drawn at dpi 96", "(bottom)", "Ignore this if the cut is meant."] { check(p.encode().contains(m), "${m}: ${p.encode()}") }
+    let t: Vec<str> = warning_codes(at(export_pdf(env, "card", "c.pdf", ", \"trim\": {\"x\": 3, \"y\": 3, \"width\": 85, \"height\": 55}")?, "warnings"))
+    check(contains_str(t, "image_resolution [\"photo\"]") && contains_str(t, "text_near_trim [\"address\"]"), "${t}")
+} }
+
+@tag("e2e")
+test "a_clean_print_pdf_is_the_plain_one_with_boxes" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    print_card(env, "clean")?
+    env.ok("clean", "script.run", "{\"code\": \"svg.el('image', {href: '${env.path("dot.png")}', x: 20, y: 20, width: 12}); svg.text('Hello', {x: 40, y: 30, 'font-size': 6}); return 1\", \"root\": ${q(env.work)}}")?
+    export_pdf(env, "clean", "plain.pdf", "")?
+    let plain: Vec<u8> = read_bytes(env.path("plain.pdf"))
+    for more in [", \"bleed\": 3", ", \"bleed\": 0"] {
+        let r: std.json.Value = export_pdf(env, "clean", "print.pdf", "${more}, \"overwrite\": true")?
+        check(items_at(r, "warnings").len() == 0, r.encode())
+        let print: Vec<u8> = read_bytes(env.path("print.pdf"))
+        check(plain.len() > 1000 && print.len() > plain.len() && print.view_of()[0..plain.len()] == plain.view_of(), "more than the boxes changed")
+    }
+} }
+
+/// In px: each page is judged by its own trim.
+@tag("e2e")
+test "print_warnings_name_the_page" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    print_card(env, "unused")?
+    env.ok("two", "session.new", "{\"backend\": \"inkscape\", \"width\": 400, \"height\": 300}")?
+    env.ok("two", "script.run", "{\"code\": ${q(with_dot(env, "const view = svg.el('sodipodi:namedview', {id: 'view'});\nsvg.el('inkscape:page', {x: 0, y: 0, width: 400, height: 300}, view);\nsvg.el('inkscape:page', {x: 450, y: 0, width: 300, height: 200}, view);\nsvg.text('Front', {id: 'front', x: 40, y: 185, 'font-size': 12});\nsvg.text('Back', {id: 'back', x: 490, y: 185, 'font-size': 12});\nsvg.el('image', {id: 'small', href: 'dot.png', x: 500, y: 40, width: 60, transform: 'rotate(10)'});\nsvg.el('image', {id: 'large', href: 'dot.png', x: 500, y: 40, width: 100});\nreturn 1;"))}, \"root\": ${q(env.work)}}")?
+    let r: std.json.Value = export_pdf(env, "two", "two.pdf", ", \"bleed\": 10")?
+    let codes: Vec<str> = warning_codes(at(r, "warnings"))
+    check(codes.len() == 2 && contains_str(codes, "text_near_trim [\"back\"]") && contains_str(codes, "image_resolution [\"large\"]"), "${codes}")
+    for m in ["text 'back' on page 2: ", "image 'large' on page 2: 96 ppi"] { check(r.encode().contains(m), r.encode()) }
+} }
+
+@tag("e2e")
+test "fail_on_takes_the_print_warnings" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    print_card(env, "stop")?
+    let code: str = "${std.text.replace(with_dot(env, PRINT_CARD), "return 1;", "")} sumi.doc.export({path: 'x.pdf', bleed: 3}); return 1"
+    for c in ["image_resolution", "text_near_trim"] {
+        let o: Out = env.cmd("stop", "script.run", fail_on_params(env, code, "[\"${c}\"]"))?
+        check(o.err_code()? == "VALIDATION_ERROR" && str_at(o.err()?, "details/warnings/0/code") == c, o.stdout)
+        check(read_bytes(env.path("x.pdf")).len() == 0, "the PDF stayed")
+    }
+} }
+
 fn fail_on_params(env: Env, code: str, fail_on: str) -> str {
     "{\"code\": ${q(code)}, \"root\": ${q(env.work)}, \"fail_on\": ${fail_on}, \"post\": {\"preview\": {\"max_size\": 64}}}"
 }

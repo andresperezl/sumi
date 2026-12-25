@@ -248,7 +248,7 @@ EOF
 - `<image href>` may be a plain file name, even with `#`, `?` or `%` in it. A file that is missing gives a `missing_image` warning on
   preview and export.
 - PDF: filters and masks are rasterised at `dpi` (default 300; less, with a warning, if memory is short), so prefer `clip-path` or gradient `stop-opacity` to masks. `bleed` and `trim` set the
-  print boxes; `inkscape:page` elements become the pages of one PDF. Previews and PNG show the document's own area unless
+  print boxes and switch the print warnings on, so give a printer's PDF `bleed` (or `bleed: 0`); `inkscape:page` elements become the pages of one PDF. Previews and PNG show the document's own area unless
   `page: N` (from 1, as in the PDF; `doc.inspect` lists `pages`) picks one, which also gives a one-page PDF or SVG. Output is RGB: no CMYK or PDF/X.
 - For a small SVG to ship, `doc.export {clean: true}` drops editor data, unused ids and definitions, and extra digits.
 
