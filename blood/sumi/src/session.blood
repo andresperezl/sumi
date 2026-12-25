@@ -1031,8 +1031,11 @@ pub fn Session.release_large_document(mut s: Session, restart: bool) -> Result<b
     for n in s.named { s.released.push(n.kept()) }
     s.named = []
     s.log("restarting GIMP to release a large document or change how it starts")
-    let _r: Option<std.json.Value> = s.bk.recover(s.policy, mut s.guard, .None)?
-    .Ok(true)
+    match s.bk.recover(s.policy, mut s.guard, .None) {
+        .Err(e) if e.code != "HOST_CRASHED" => .Err(s.reload_released(e)),
+        .Err(e) => .Err(e),
+        .Ok(_) => .Ok(true),
+    }
 }
 
 pub fn Session.reload_released(mut s: Session, e: SumiError) -> SumiError needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {

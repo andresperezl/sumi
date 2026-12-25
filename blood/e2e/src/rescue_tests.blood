@@ -251,7 +251,7 @@ for line in f:
 fn with_dying_gimp(move env: Env) -> Env needs { std.sys.Process, std.sys.Fs } fails { Stop } {
     let (flag, py, sh): (str, str, str) = (env.path("dies"), env.path("dying.py"), env.path("gimp"))
     write_file(py, DYING_GIMP)?
-    write_file(sh, "#!/bin/sh\nif [ -f '${flag}' ]; then exec /usr/bin/python3 -I '${py}' '${flag}'; fi\nexec /usr/bin/gimp-console \"$@\"\n")?
+    write_file(sh, "#!/bin/sh\nif [ -s '${flag}.start' ]; then sed -i 1d '${flag}.start'; exit 3; fi\nif [ -f '${flag}' ]; then exec /usr/bin/python3 -I '${py}' '${flag}'; fi\nexec /usr/bin/gimp-console \"$@\"\n")?
     let _m = run("/usr/bin/chmod", ["755", sh.clone()], "/", .None, 30)?
     env.with_env("SUMI_GIMP_BINARY", sh)
 }

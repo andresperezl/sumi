@@ -12,6 +12,9 @@
 - **An export cut off by a full disk no longer counts as a success.** When only the last bytes of a PNG, JPEG, WebP, TIFF or BMP did not
   fit, GIMP reported no error, and with `overwrite` the cut-off or empty file replaced the good one. Now the export fails, says that the disk
   is full, and the old file stays. `session.save` was not affected.
+- **A document survives a GIMP that does not start again.** When `session.open` or `session.new` restarted GIMP (`reproducible`, or to make
+  room beside a large document) and it died while starting, every later command answered `HOST_UNAVAILABLE` until the session was parked.
+  Now the previous document and its named snapshots are loaded again, and the error says so.
 
 ## 0.7.0
 
