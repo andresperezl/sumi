@@ -231,6 +231,7 @@ fn stays_until_told_to_go(env: Env, s: str, backend: str, held: Vec<u8>) needs {
 }
 
 /// A GIMP that dies, or refuses in German, in the way the file `dies` says when it is to open a document, as often as that file has lines.
+/// With `hold` it takes 400 MiB to open one and keeps them until it is killed or sumi is gone.
 const DYING_GIMP: str = r###"import json, os, signal, socket, sys
 flag = sys.argv[1]
 s = socket.socket(socket.AF_UNIX); s.connect(os.environ["SUMI_BRIDGE_SOCK"]); f = s.makefile("rwb")
@@ -242,6 +243,7 @@ for line in f:
         if rest: open(flag, "w").write("\n".join(rest))
         else: os.unlink(flag)
         if how == "exit": os._exit(64)
+        if how == "hold": taken = b"x" * (400 << 20); s.recv(1); break
         if how == "refuse":
             f.write((json.dumps({"id": r["id"], "ok": False, "error": {"code": "HOST_ERROR", "message": "Öffnen fehlgeschlagen: Auf dem Gerät ist kein Speicherplatz mehr verfügbar"}}) + "\n").encode()); f.flush()
             continue
@@ -304,26 +306,29 @@ test "a_whole_file_the_host_does_not_load_is_kept_and_tried_again" { provide { s
 /// Loading fails for lack of memory, and works once there is enough.
 @tag("e2e")
 test "a_checkpoint_that_only_lacks_memory_is_kept_and_loads_later" { provide { std.sys.Host, std.os.Libc } {
-    let env: Env = Env.new()?
+    let env: Env = with_dying_gimp(Env.new()?)?
     defer env.cleanup()
-    for c in [("inkscape", "1M"), ("gimp", "150M")] {
-        let (b, limit): (str, str) = c
+    // Inkscape is refused before it reads the file. A real GIMP may fit, or be done before sumi looks at what it uses.
+    for c in [("inkscape", "1M", "sumi may take 0 MiB more"), ("gimp", "300M", "more than SUMI_MEMORY allows (300 MiB)")] {
+        let (b, limit, why): (str, str, str) = c
         let s: str = "knapp-${b}"
-        // Large, so that loading it takes GIMP long enough for sumi to see what it uses.
-        if b == "gimp" { large_gimp(env, s)? } else { small_doc(env, s, b)? }
+        small_doc(env, s, b)?
         for n in ["é-one", "é-two"] { round(env, s, b, n)? }
         wait_checkpointed(env, s)
         kill_session(env, s, true)?
         let held: Vec<u8> = read_bytes(checkpoint_of(env, s, b))
-        // The daemon starts with too little, and is soon short of it.
-        let until: u64 = now_ms() + 60_000
-        while env.run_raw(["--session", s.clone(), "doc.inspect"], 120, ["SUMI_MEMORY=${limit}"])?.ok() && now_ms() < until { sleep_ms(50) }
-        for k in 0..3u64 {
-            let o: Out = env.cmd(s, "doc.inspect", "{}")?
-            check(!o.ok(), "${s}: ${limit} is too little, command ${k}: ${first_chars(o.stdout, 700)}")
-            check(read_bytes(checkpoint_of(env, s, b)) == held && session_files(env, s, "unrestored").len() == 0, "${s}: kept where it is: ${first_chars(o.stdout, 900)}")
+        // The three tries of the daemon's start, then those of the commands.
+        let how: Vec<str> = ["exit", "exit", "exit"]
+        for _ in 0..40 { how.push("hold") }
+        write_file(env.path("dies"), std.text.join(how, " "))?
+        for k in 0..4u64 {
+            // The first starts the daemon, which keeps its limit, and may only be told of the kill.
+            let o: Out = env.run_raw(["--session", s.clone(), "doc.inspect"], 120, if k == 0 { ["SUMI_MEMORY=${limit}"] } else { [] })?
+            check(!o.ok() && (k == 0 || str_at(o.err()?, "fix_hint").contains(why)), "${s}: ${limit} is too little, command ${k}: ${all_said(env, s, o)}")
+            check(read_bytes(checkpoint_of(env, s, b)) == held && session_files(env, s, "unrestored").len() == 0, "${s}: kept where it is, command ${k}: ${all_said(env, s, o)}")
         }
         kill9_wait(pid_of_daemon(env, s))?
+        std.sys.Fs.remove(env.path("dies")) catch { std.sys.IoError { .. } => fail stop("no ${env.path("dies")}") }
         // A notice of the earlier trouble may come first.
         let _o: Out = env.cmd(s, "doc.inspect", "{}")?
         nothing_lost(env, s, ["é-one", "é-two"], [], s)?
