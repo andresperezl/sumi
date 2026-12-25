@@ -1,4 +1,0 @@
-{
- "#why": "sumi search finds the command for what one wants to do: the text says what the command is for (CHANGELOG.md, 0.6.2)",
- ".result.text": "gimp.layer.set layer:str name?:str opacity?:num mode?:str visible?:bool x?:num y?:num lock_alpha?:bool add_alpha?:bool -> {layer}\nChange a layer's name, opacity, blend mode, position or visibility\nMore: sumi describe gimp.layer.set --full; sumi guide\n"
-}

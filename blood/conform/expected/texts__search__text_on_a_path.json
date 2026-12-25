@@ -1,4 +1,0 @@
-{
- "#why": "sumi search finds the command for what one wants to do: whole words, best first, at most 8 (CHANGELOG.md, 0.6.2)",
- ".result.text": "script.run             Run one round of confined JavaScript against the live document; has an example: Text on a path, in an Inkscape session\ninkscape.object.to_path Convert shapes and text to paths\ninkscape.text.measure  Measure how large strings would be drawn, without adding them to the document\ngimp.text.new          Add an editable text layer\ngimp.text.set          Change an existing text layer\ninkscape.path.boolean  Path boolean operations\ngimp.select.from_path  Select the inside of a path\ngimp.path.new          Create a path from SVG path data\nand 33 more: add a word to narrow the search; `sumi --help` lists every command\n"
-}

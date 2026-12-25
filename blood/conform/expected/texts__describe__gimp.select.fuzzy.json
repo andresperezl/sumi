@@ -1,4 +1,0 @@
-{
- "#why": "sumi search finds the command for what one wants to do: the text says what the command is for (CHANGELOG.md, 0.6.2)",
- ".result.out.description": "Magic wand: select the contiguous region around a point. With gimp.draw.clear it removes a plain background around an object."
-}
