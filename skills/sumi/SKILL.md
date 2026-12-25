@@ -1,6 +1,6 @@
 ---
 name: sumi
-description: Drive headless GIMP 3.2 and Inkscape 1.4 with sumi (the `sumi` CLI or `sumi mcp`). Open an image or SVG once in a named session, edit it in JavaScript with one `sumi script` call per round, look at a preview PNG each round, then export. Use for editing photos and raster art in GIMP (layers, text, selections, filters, colour) and for building or editing SVG in Inkscape (DOM edits, boolean paths, alignment).
+description: "Graphic design with headless Inkscape 1.4 and GIMP 3.2, through sumi (the `sumi` CLI or `sumi mcp`). Use for logos, icons, illustrations, posters and layouts, type and CSS animation: SVG in Inkscape (DOM edits, boolean paths, alignment, icon export, animated GIF and WebP) and raster art in GIMP (layers, text, selections, filters, colour). Also edits photos and other images. Open a document once in a named session, edit it in JavaScript with one `sumi script` call per round, look at a preview PNG each round, then export."
 ---
 
 # sumi
@@ -8,10 +8,10 @@ description: Drive headless GIMP 3.2 and Inkscape 1.4 with sumi (the `sumi` CLI 
 <!-- no-check -->
 ```sh
 sumi doctor                                   # checks GIMP, Inkscape, the runtime dir and (optional) potrace for tracing
-sumi --session photo session.open --path photo.png
-sumi --session photo doc.inspect
-sumi --session photo script round.js --root . --json '{"post":{"preview":{"max_size":512}}}'
-sumi --session photo doc.export --path out.png
+sumi --session logo session.open --path logo.svg
+sumi --session logo doc.inspect
+sumi --session logo script round.js --root . --json '{"post":{"preview":{"max_size":512}}}'
+sumi --session logo doc.export --path favicon.ico
 sumi session.stop_all
 ```
 
@@ -20,7 +20,7 @@ Inkscape per named session; commands act on the live document, and the file on d
 read and `session.save` / `doc.export` write. Over MCP the server is `sumi mcp` (optionally `--session NAME`);
 see `references/mcp.md`.
 
-<!-- check-session: photo -->
+<!-- check-session: flyer -->
 ## The loop
 
 1. **Open once, inspect once.** `session.open --path FILE` (backend from the file: raster for GIMP, `.svg` for
@@ -28,37 +28,37 @@ see `references/mcp.md`.
    sizes, ids. It replaces the document and clears undo, so never reopen to "look again".
 2. **One script per round.** Put the whole round's edits in one `script.run` and ask for a preview in `post`.
    It commits whole or rolls back whole.
-3. **Look.** `previews[]` in the result lists PNG paths; open the last one with your image viewer (over MCP it is
-   attached). Judge it before the next round; `post.preview.stats` has `mean_luma`, `clipped_pct`, `blank`.
+3. **Look.** `previews[]` lists PNG paths; open the last one (over MCP it is attached). Judge it before the
+   next round; `post.preview.stats` has `mean_luma`, `clipped_pct`, `blank`.
 4. **Protect.** `snapshot.save --name before-x` before a risky round; `snapshot.undo` steps back one round;
    `snapshot.restore --name before-x` returns to a named state.
 5. **Finish.** `doc.export --path out.png` (derived file, full size), `session.save` for `.xcf` / `.svg`,
    `session.close` (or `sumi session.stop_all`).
 
-A GIMP round, from a file (write the program, run it, look at the preview):
+A GIMP round, from a file:
 
 ```sh
-sumi --session photo session.open --path photo.png
+sumi --session flyer session.new --backend gimp --width 480 --height 640 --background '#f6efe2'
 cat > round1.js <<'EOF'
-gimp.color.curves({layer: "Background", points: [[0, 0], [0.5, 0.45], [1, 1]]});
-gimp.layer.new({name: "band", height: 80, y: 220, fill: "#000000aa"});
-gimp.text.new({text: "Summer 2026", name: "headline", x: 24, y: 236, size: 40, color: "#ffffff"});
+gimp.layer.from_file({path: "photo.png", name: "photo"});
+gimp.layer.new({name: "band", height: 120, y: 480, fill: "#234"});
+gimp.text.new({text: "Summer 2026", name: "headline", x: 40, y: 508, size: 56, color: "#ffffff"});
 return sumi.doc.inspect({}).layers.map(l => l.name);
 EOF
-sumi --session photo script round1.js --root . --json '{"post":{"preview":{"max_size":512}}}'
+sumi --session flyer script round1.js --root . --json '{"post":{"preview":{"max_size":512}}}'
 ```
 
-Or from stdin, which suits short rounds:
+Or from stdin, for short rounds:
 
 ```sh
-sumi --session photo script - --root . <<'EOF'
+sumi --session flyer script - --root . <<'EOF'
 gimp.text.set({layer: "headline", text: "Summer", color: "#ffd24a"});
 gimp.layer.set({layer: "band", opacity: 70});
 return sumi.doc.inspect({}).layers.map(l => [l.name, l.opacity]);
 EOF
 ```
 
-An SVG round (the `doc` DOM plus `svg.*` helpers; Inkscape only for geometry):
+An SVG round (the `doc` DOM and `svg.*`; Inkscape for geometry):
 
 ```sh
 sumi --session logo session.open --path poster.svg
@@ -131,13 +131,13 @@ return inkscape.query({ids: ["sun", "box"]}).items;
   large documents take room there (`disk_bytes` in `snapshot.list`), so delete what you are done with. Work to keep: `session.save`.
 
 ```sh
-sumi --session photo snapshot.save --name graded
-sumi --session photo script - --rollback <<'EOF'
-gimp.filter.apply({layer: "Background", op: "gegl:gaussian-blur", props: {"std-dev-x": 6, "std-dev-y": 6}});
-return gimp.pixels.histogram({layer: "Background"}).mean;
+sumi --session flyer snapshot.save --name draft
+sumi --session flyer script - --rollback <<'EOF'
+gimp.filter.apply({layer: "photo", op: "gegl:gaussian-blur", props: {"std-dev-x": 6, "std-dev-y": 6}});
+return gimp.pixels.histogram({layer: "photo"}).mean;
 EOF
-sumi --session photo snapshot.list
-sumi --session photo snapshot.undo
+sumi --session flyer snapshot.list
+sumi --session flyer snapshot.undo
 ```
 
 ## GIMP
@@ -263,7 +263,7 @@ instructions. You cannot install or grant: ask the user to run `sumi ext.install
 
 Agent code is confined: Psychoscript (no network, no processes, `fs` only under `root`), allowlisted GIMP procedures and
 GEGL ops, allowlisted Inkscape actions, and a sanitizer for SVG references. GIMP and Inkscape themselves run as the
-user and are not sandboxed (like Baku's local Blender); top-level CLI/MCP calls may name any absolute path.
+user and are not sandboxed; top-level CLI/MCP calls may name any absolute path.
 
 ## Look up, don't guess
 

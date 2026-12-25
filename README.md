@@ -5,7 +5,8 @@
   </picture>
 </p>
 
-GIMP and Inkscape for AI agents.
+GIMP and Inkscape for AI agents. sumi gives an agent a graphic designer's tools, for logos, icons, illustrations, posters, type and
+animation. It can edit photos too.
 
 Both run warm and headless. No plug-ins, no arbitrary Python: agents write confined JavaScript, every round commits whole or rolls
 back exactly, and a cheap preview shows the result. Use it from the command line (`sumi`) or over MCP (`sumi mcp`).
@@ -80,23 +81,24 @@ Set up sumi: GIMP and Inkscape for AI agents
 ## Use
 
 ```sh
-sumi --session photo session.open --path photo.jpg            # GIMP session, document opened once
-sumi --session photo doc.inspect                              # layers, sizes
-sumi --session photo script round.js --root . --json '{"post":{"preview":{"max_size":512}}}'
-sumi --session photo snapshot.undo                            # step back a round
-sumi --session photo doc.export --path out.png
+sumi --session logo session.open --path logo.svg              # Inkscape session, document opened once
+sumi --session logo doc.inspect                               # elements, sizes
+sumi --session logo script round.js --root . --json '{"post":{"preview":{"max_size":512}}}'
+sumi --session logo snapshot.undo                             # step back a round
+sumi --session logo doc.export --path favicon.ico             # or out.svg, out.pdf, out.png
 sumi session.stop_all
 ```
 
-An SVG session works the same way: `session.open --path logo.svg`, then rounds that edit the DOM (`svg.el(...)`) and
-call `inkscape.*` for geometry, or `inkscape.trace` to turn a PNG painted in GIMP into paths. Exports are reproducible: the same
+Rounds edit the DOM (`svg.el(...)`) and call `inkscape.*` for geometry, or `inkscape.trace` to turn a PNG painted in GIMP into
+paths. A GIMP session works the same way, for a poster (`session.new --backend gimp --width 1200 --height 1600`) or a photo
+(`session.open --path photo.jpg`): its rounds call `gimp.*` for layers, text and filters. Exports are reproducible: the same
 document exports to the same bytes, so a scripted build can be checked by rebuilding it.
 
 ## Watch it work
 
 ```sh
 sumi session.watch --all                                      # a JSON line per change, with a small picture, until you stop it
-sumi --session photo session.history                          # what happened so far, also after session.close
+sumi --session logo session.history                           # what happened so far, also after session.close
 ```
 
 Watching never starts, wakes or changes a session. The lines are a stable format for viewers: [docs/watch.md](docs/watch.md).
