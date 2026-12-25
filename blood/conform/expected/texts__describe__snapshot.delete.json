@@ -1,4 +1,0 @@
-{
- "#why": "named snapshots are files on disk, with their size (CHANGELOG.md, 0.7.0)",
- ".result.out.params.properties.name.description": "A name given to snapshot.save; frees what it held in memory and on disk"
-}

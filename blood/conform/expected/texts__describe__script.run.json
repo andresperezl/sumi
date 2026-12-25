@@ -1,4 +1,0 @@
-{
- "#why": "GIMP text that its box cuts off is reported (CHANGELOG.md, 0.7.0)",
- ".result.out.params.properties.fail_on.description": "Warning codes that roll the round back as a VALIDATION_ERROR (details.warnings, details.rolled_back) instead of committing it: those of the run's helpers and commands, and those a whole-document preview would give (text; in Inkscape also fonts and images), checked before commit. Warnings only a post step gives (a page: N preview, an export's own) are reported, not failed on"
-}

@@ -1,4 +1,0 @@
-{
- "#why": "previews of animations, icons and grids (CHANGELOG.md, 0.7.0)",
- ".result.text": "render.preview path?:str region?:{x,y,width,height} page?:int time?:num frames?:int times?:[num] icons?:bool|[int] pixel_grid?:int grid?:bool|num background?:str reference?:str overwrite=false max_size=1024 attach=\"small\" -> {path,width,height,stats,reference,times,...}\nRender the live document to a PNG you can look at\ne.g. {}  (1024 px preview into the session's previews dir)\nMore: sumi describe render.preview --full; sumi guide\n"
-}

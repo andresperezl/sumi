@@ -1,4 +1,0 @@
-{
- "#why": "svg.place adds lines above the ones the stack names",
- ".result.out.error.details.stack": "SumiError: the edits would leave a document Inkscape cannot read: the SVG is not well-formed XML at line 1, column 361: the prefix 'sodipodi' of <sodipodi:namedview> is not declared (add xmlns:sodipodi=\"...\" to it or an ancestor)\n    at flush (<sumi-svgdom>:1272:39)\n    at finish (<sumi-svgdom>:1295:11)"
-}

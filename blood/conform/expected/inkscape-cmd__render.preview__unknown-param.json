@@ -1,6 +1,0 @@
-{
- "#why": "previews of animations, icons and grids (CHANGELOG.md, 0.7.0)",
- ".result.out.error.message": "render.preview: params: unknown property 'bogus' (known: path, overwrite, max_size, region, page, time, frames, times, icons, pixel_grid, grid, background, reference, attach)",
- ".result.out.error.details.errors[0]": "params: unknown property 'bogus' (known: path, overwrite, max_size, region, page, time, frames, times, icons, pixel_grid, grid, background, reference, attach)",
- ".result.stderr": "error: VALIDATION_ERROR: render.preview: params: unknown property 'bogus' (known: path, overwrite, max_size, region, page, time, frames, times, icons, pixel_grid, grid, background, reference, attach)\nfix: Run `sumi describe render.preview` for the parameters.\n"
-}

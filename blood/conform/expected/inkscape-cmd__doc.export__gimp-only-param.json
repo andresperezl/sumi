@@ -1,5 +1,0 @@
-{
- "#why": "icons in many sizes and .ico (CHANGELOG.md, 0.7.0)",
- ".result.out.error.fix_hint": "Formats for inkscape: png ico pdf svg plain-svg eps ps.",
- ".result.stderr": "error: VALIDATION_ERROR: inkscape sessions cannot export 'jpg'\nfix: Formats for inkscape: png ico pdf svg plain-svg eps ps.\n"
-}

@@ -1,4 +1,0 @@
-{
- "#why": "svg.place adds lines above the ones the stack names",
- ".result.out.error.details.stack": "SumiError: the document references files or URLs Inkscape must not load: <image> href=\"a%zz.png\": reference with a malformed %-escape\n    at flush (<sumi-svgdom>:1272:39)\n    at finish (<sumi-svgdom>:1295:11)"
-}
