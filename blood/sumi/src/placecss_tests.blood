@@ -1,0 +1,30 @@
+namespace sumi
+
+priv fn star_renames() -> Renames {
+    let rn: Renames = Renames {}
+    rn.ids.insert("g", "logo-g")
+    rn.classes.insert("star", "logo-star")
+    rn.frames.insert("spin", "logo-spin")
+    rn.vars.insert("--ink", "--logo-ink")
+    rn
+}
+
+test "placecss: selectors and values follow the new names" {
+    let rn: Renames = star_renames()
+    let seen: CssNames = CssNames {}
+    assert(map_selector("#g > .star:hover, .stars", rn, mut seen) == "#logo-g > .logo-star:hover, .stars")
+    assert(map_selector("[id=\"g\"] #gg", rn, mut seen) == "[id=\"logo-g\"] #gg")
+    assert(map_value("url(#g) var(--ink)", rn, mut seen) == "url(#logo-g) var(--logo-ink)")
+    assert(map_value("url(other.svg#g)", rn, mut seen) == "url(other.svg#g)")
+    assert(map_animation("spin 2s linear, glow 1s", rn, mut seen) == "logo-spin 2s linear,glow 1s")
+}
+
+test "placecss: at-rules, strings and !important are read" {
+    let it: Vec<CssItem> = css_items("@import url(a;b.css); @media print { .a { fill: red } } @keyframes k { to { x: 1 } } .b { content: \"}\"; fill: blue !important }")
+    assert(it.len() == 4)
+    assert(it[0].kind == CSS_STATEMENT && it[1].kind == CSS_GROUP && it[2].kind == CSS_BLOCK && it[3].kind == CSS_RULE)
+    assert(it[1].kids.len() == 1 && it[1].kids[0].head == ".a")
+    let ds: Vec<CssDecl> = css_decls(it[3].body)
+    assert(ds.len() == 2)
+    assert(ds[1].prop == "fill" && ds[1].value == "blue" && ds[1].important)
+}

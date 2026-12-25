@@ -137,6 +137,7 @@ All take element **ids** and need no selection. They run in Inkscape on the live
 | `inkscape.object.align {ids, h, v, relative_to, as_group}` | `h` left/hcenter/right, `v` top/vcenter/bottom; `relative_to` selection, page, drawing, first, last, biggest, smallest |
 | `inkscape.object.distribute {ids, mode}` | at least 3 ids; `hgap`, `vgap`, `left`, `hcenter`, `right`, `top`, `vcenter`, `bottom` |
 | `inkscape.effect.add {id, op, props}` and `list`, `stack`, `set`, `delete`, `flatten` | live path effects that stay editable (see *Path effects*) |
+| `inkscape.place {path, x, y, width, ...}` | puts another SVG (logo, icon) in as one group that looks as it does alone (see *Placing one SVG in another*) |
 | `inkscape.trace {path, threshold, levels, ...}` | PNG/JPEG to filled paths with potrace (see *Raster ink to vector paths*); it adds elements rather than editing existing ones |
 | `inkscape.action.run {actions}` / `action.list {query}` | allowlisted Inkscape actions; file, export, window, dialog and quit actions are refused |
 
@@ -337,6 +338,44 @@ svg.el("rect", {x: 150, y: 10, width: 120, height: 80, fill: "#2a9d8f"});
 return svg.$$("image").map(i => i.getAttribute("href"));
 EOF
 sumi --session ref-new render.preview --max_size 300
+```
+
+## Placing one SVG in another
+
+`inkscape.place {path | svg, x, y, width, height, fit, id, parent}`, or `svg.place(pathOrText, {...})` in a script, puts a logo or
+icon into the document as one `<g>`. It looks as the file does on its own and stays editable. Pasting the file's elements in
+instead mixes the two: a `rect {}` rule of the poster repaints the logo, and two gradients called `g` become one.
+
+| You want | Use |
+|---|---|
+| to recolour it, change or animate parts, or keep one self-contained file | `inkscape.place` |
+| only to show it, never to change it | `<image href="logo.svg">`: the file stays separate and must travel with the SVG |
+| the same drawing many times | place it once with `parent` a `<defs>`, then a `<use href="#logo">` for each |
+
+- With `width` or `height` alone the other follows; with neither, the file's own size. With both, `fit` is `contain` (default), `cover`
+  (fills the box and clips) or `stretch`.
+- Names both files use get the group's id in front (`star` becomes `logo-star`); `renamed` lists them. Others stay as they are.
+- `warnings` says what had to change: values written against the document's rules, what was left out, animations that no longer run.
+- **Rules you add to the document later can reach the logo.** Give them a class of their own (`.card rect`, not `rect`).
+- Inkscape lets `font:` in a rule win over an element's own style. Write `font-size`, `font-family` and so on in the document's rules.
+
+Place a logo and change the colour of one of its classes:
+
+```sh
+cat > mark.svg <<'EOF'
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50">
+  <style>.star { fill: #e63946 } .word { fill: #1d3557; font: bold 20px sans-serif }</style>
+  <path class="star" d="M25 5L31 19L46 20L34 30L38 45L25 37L12 45L16 30L4 20L19 19Z"/><text class="word" x="50" y="32">Star</text>
+</svg>
+EOF
+sumi --session ref-place session.new --backend inkscape --width 400 --height 200
+sumi --session ref-place script - --root "$PWD" --json '{"post":{"preview":{"max_size":400}}}' <<'EOF'
+svg.el("style").textContent = ".star { fill: gold } path { stroke: black }";
+const logo = svg.place("mark.svg", {id: "logo", x: 20, y: 20, width: 200});
+const star = logo.renamed.classes.star;                       // "logo-star": the poster has a .star too
+svg.byId("logo").querySelectorAll("." + star).forEach(e => svg.style(e, {fill: "#2a9d8f"}));
+return logo;
+EOF
 ```
 
 ## Raster ink to vector paths

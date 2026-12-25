@@ -1,0 +1,539 @@
+namespace sumi
+
+// CSS as far as placing one SVG inside another needs it: rules kept as rules but limited to the
+// placed group, names changed where both files use them, and which declaration wins on an element.
+
+priv const CSS_RULE: u8 = 0
+/// An at-rule around other rules (`@media`).
+priv const CSS_GROUP: u8 = 1
+/// An at-rule with a block of its own (`@font-face`, `@keyframes`).
+priv const CSS_BLOCK: u8 = 2
+priv const CSS_STATEMENT: u8 = 3
+
+priv struct CssItem {
+    kind: u8
+    head: str
+    body: str = ""
+    kids: Vec<CssItem> = []
+}
+
+pub struct CssDecl {
+    prop: str
+    value: str
+    important: bool = false
+}
+
+priv struct Renames {
+    ids: Map<str, str> = Map.new()
+    classes: Map<str, str> = Map.new()
+    vars: Map<str, str> = Map.new()
+    frames: Map<str, str> = Map.new()
+}
+
+/// The names a file uses, in the order they come up.
+priv struct CssNames {
+    ids: Vec<str> = []
+    classes: Vec<str> = []
+    vars: Vec<str> = []
+    frames: Vec<str> = []
+}
+
+priv fn note(mut l: Vec<str>, s: str) { if !l.contains(s) { l.push(s.clone()) } }
+
+/// The first of `stops` from `from` on, outside strings, brackets and escapes; the end if there is none.
+priv fn css_until(v: [u8], from: u64, stops: [u8]) -> u64 {
+    let depth: u64 = 0
+    let q: u8 = 0
+    let i: u64 = from
+    while i < v.len() {
+        let c: u8 = v[i]
+        if c == '\\' { i += 2; continue }
+        if q != 0 { if c == q { q = 0 }; i += 1; continue }
+        if depth == 0 { for s in stops { if s == c { return i } } }
+        if c == '"' || c == '\'' { q = c }
+        else if c == '(' || c == '[' || c == '{' { depth += 1 }
+        else if (c == ')' || c == ']' || c == '}') && depth > 0 { depth -= 1 }
+        i += 1
+    }
+    v.len()
+}
+
+priv fn css_split(s: str, stops: [u8]) -> Vec<str> {
+    let v: [u8] = s
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i <= v.len() {
+        let j: u64 = css_until(v, i, stops)
+        out.push(std.text.trim(s[i..j]))
+        i = j + 1
+    }
+    out
+}
+
+priv fn at_name(head: str) -> str {
+    let v: [u8] = head
+    let i: u64 = 1
+    while i < v.len() && (std.text.is_ascii_alnum(v[i]) || v[i] == '-') { i += 1 }
+    let name: str = head[0..i].clone()
+    ascii_lower(name)
+}
+
+/// The rules of `css`, which has no comments.
+priv fn css_items(css: str) -> Vec<CssItem> {
+    let v: [u8] = css
+    let out: Vec<CssItem> = []
+    let i: u64 = 0
+    while i < v.len() {
+        if css_space(v[i]) || v[i] == ';' || v[i] == '}' { i += 1; continue }
+        if css[i..std.num.min(i + 4, v.len())] == "<!--" { i += 4; continue }
+        if css[i..std.num.min(i + 3, v.len())] == "-->" { i += 3; continue }
+        let at: bool = v[i] == '@'
+        let j: u64 = if at { css_until(v, i, ['{', ';']) } else { css_until(v, i, ['{']) }
+        let head: str = std.text.trim(css[i..j])
+        if j >= v.len() || v[j] == ';' {
+            if at { out.push(CssItem { kind: CSS_STATEMENT, head }) }
+            i = j + 1
+            continue
+        }
+        let end: u64 = css_until(v, j + 1, ['}'])
+        let body: str = css[j + 1..end].clone()
+        i = end + 1
+        if !at { out.push(CssItem { kind: CSS_RULE, head, body }); continue }
+        let n: str = at_name(head)
+        if n == "@media" || n == "@supports" || n == "@layer" || n == "@container" { out.push(CssItem { kind: CSS_GROUP, head, kids: css_items(body) }) }
+        else { out.push(CssItem { kind: CSS_BLOCK, head, body }) }
+    }
+    out
+}
+
+priv fn css_space(c: u8) -> bool { c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 12u8 }
+
+/// The declarations of a block; rules nested in it are left out.
+priv fn css_decls(body: str) -> Vec<CssDecl> {
+    let out: Vec<CssDecl> = []
+    for part in css_split(body, [';']) {
+        let v: [u8] = part
+        if css_until(v, 0, ['{']) < v.len() { continue }
+        let k: u64 = css_until(v, 0, [':'])
+        if k >= v.len() { continue }
+        let prop: str = std.text.trim(part[0..k])
+        if !prop.starts_with("--") { prop = ascii_lower(prop) }
+        let value: str = std.text.trim(part[k + 1..part.len()])
+        let bang: u64 = css_until(value, 0, ['!'])
+        let important: bool = bang < value.len() && ascii_lower(std.text.trim(value[bang + 1..value.len()])) == "important"
+        if important { value = std.text.trim(value[0..bang]) }
+        out.push(CssDecl { prop, value, important })
+    }
+    out
+}
+
+priv fn css_nested(body: str) -> bool { css_until(body, 0, ['{']) < body.len() }
+
+priv fn decl_text(l: Vec<CssDecl>) -> str {
+    let out: Vec<str> = []
+    for d in l { out.push("${d.prop}:${d.value}${if d.important { " !important" } else { "" }}") }
+    std.text.join(out, ";")
+}
+
+// ---- names
+
+priv fn css_name_char(c: u8) -> bool { std.text.is_ascii_alnum(c) || c == '-' || c == '_' || c >= 128 }
+
+/// Past the name that starts at `i`.
+priv fn css_name_end(v: [u8], i: u64) -> u64 {
+    let j: u64 = i
+    while j < v.len() {
+        if v[j] == '\\' && j + 1 < v.len() {
+            j += 1
+            let h: u64 = j
+            while j < v.len() && j - h < 6 && std.text.is_ascii_hexdigit(v[j]) { j += 1 }
+            if j == h { j += 1; while j < v.len() && v[j] >= 128 && v[j] < 192 { j += 1 } } else if j < v.len() && css_space(v[j]) { j += 1 }
+            continue
+        }
+        if !css_name_char(v[j]) { break }
+        j += 1
+    }
+    std.num.min(j, v.len())
+}
+
+/// `s` as a CSS identifier.
+priv fn css_ident(s: str) -> str {
+    let v: [u8] = s
+    let out = std.text.Builder.new()
+    let from: u64 = 0
+    for i in 0..v.len() {
+        let digit: bool = v[i] >= '0' && v[i] <= '9' && (i == 0 || (i == 1 && v[0] == '-'))
+        if css_name_char(v[i]) && !digit { continue }
+        out.push_str(s[from..i])
+        out.push_str(if digit { "\\3${s[i..i + 1]} " } else { "\\${s[i..i + 1]}" })
+        from = i + 1
+    }
+    out.push_str(s[from..s.len()])
+    out.finish()
+}
+
+priv fn renamed(m: Map<str, str>, s: str) -> Option<str> { m.get_cloned(s) }
+priv fn new_name(m: Map<str, str>, s: str) -> str { m.get_cloned(s) ?? s.clone() }
+
+/// `[class~="a"]` and `[id="a"]` with their names changed.
+priv fn map_attr_selector(s: str, rn: Renames) -> str {
+    let eq: u64 = match (try s.find("=")).ok() { .Some(k) => k, .None => return s.clone() }
+    let name: str = std.text.trim(std.text.replace(s[0..eq].clone(), "~", ""))
+    if name != "class" && name != "id" { return s.clone() }
+    let raw: str = std.text.trim(s[eq + 1..s.len()])
+    let words: Vec<str> = []
+    for w in std.text.split_whitespace(trim_quotes(raw)) { words.push((if name == "id" { renamed(rn.ids, w) } else { renamed(rn.classes, w) }) ?? w.clone()) }
+    "${s[0..eq]}=\"${std.text.join(words, " ")}\""
+}
+
+/// A selector with its classes and ids changed, whatever else is in it.
+priv fn map_selector(sel: str, rn: Renames, mut seen: CssNames) -> str {
+    let v: [u8] = sel
+    let out = std.text.Builder.new()
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < v.len() {
+        let c: u8 = v[i]
+        if c == '\\' { i += 2; continue }
+        if c == '"' || c == '\'' { i = css_until(v, i + 1, [c]) + 1; continue }
+        if c == '[' {
+            let end: u64 = css_until(v, i + 1, [']'])
+            out.push_str(sel[from..i + 1])
+            out.push_str(map_attr_selector(sel[i + 1..end].clone(), rn))
+            from = end
+            i = end + 1
+            continue
+        }
+        if (c == '.' || c == '#') && i + 1 < v.len() && (css_name_char(v[i + 1]) || v[i + 1] == '\\') {
+            let end: u64 = css_name_end(v, i + 1)
+            let name: str = refs.css_unescape(sel[i + 1..end].clone())
+            if c == '.' { note(mut seen.classes, name) } else { note(mut seen.ids, name) }
+            if (if c == '.' { renamed(rn.classes, name) } else { renamed(rn.ids, name) }) is .Some(new) {
+                out.push_str(sel[from..i + 1])
+                out.push_str(css_ident(new))
+                from = end
+            }
+            i = end
+            continue
+        }
+        i += 1
+    }
+    out.push_str(sel[std.num.min(from, sel.len())..sel.len()])
+    out.finish()
+}
+
+/// `url(#id)` and `var(--name)` in a value changed.
+priv fn map_value(s: str, rn: Renames, mut seen: CssNames) -> str {
+    let v: [u8] = s
+    let low: str = ascii_lower(s)
+    if !low.contains("url(") && !s.contains("--") { return s.clone() }
+    let out = std.text.Builder.new()
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < v.len() {
+        if v[i] == '-' && i + 2 < v.len() && v[i + 1] == '-' && (i == 0 || !css_name_char(v[i - 1])) {
+            let end: u64 = css_name_end(v, i)
+            let name: str = s[i..end].clone()
+            note(mut seen.vars, name)
+            if renamed(rn.vars, name) is .Some(new) { out.push_str(s[from..i]); out.push_str(new); from = end }
+            i = end
+            continue
+        }
+        if i + 4 <= v.len() && low[i..i + 4] == "url(" {
+            let end: u64 = css_until(v, i + 4, [')'])
+            let raw: str = trim_quotes(std.text.trim(s[i + 4..end]))
+            if raw.starts_with("#") {
+                let name: str = fragment_name(raw)
+                note(mut seen.ids, name)
+                if renamed(rn.ids, name) is .Some(new) { out.push_str(s[from..i]); out.push_str("url(#${new}"); from = end }
+            }
+            i = end
+            continue
+        }
+        // Part of a UTF-8 character cannot start either.
+        i += 1
+        while i < v.len() && v[i] >= 128 && v[i] < 192 { i += 1 }
+    }
+    out.push_str(s[from..s.len()])
+    out.finish()
+}
+
+/// The id `#...` names.
+priv fn fragment_name(r: str) -> str {
+    let s: str = refs.css_unescape(std.text.trim(r[1..r.len()]))
+    if s.contains("%") { percent_decode(s) ?? s } else { s }
+}
+
+/// The names in `animation` or `animation-name` changed.
+priv fn map_animation(value: str, rn: Renames, mut seen: CssNames) -> str {
+    let lists: Vec<str> = []
+    for one in css_split(value, [',']) {
+        let words: Vec<str> = []
+        for w in css_split(one, [' ']) {
+            if w.len() == 0 { continue }
+            if !w.contains("(") { note(mut seen.frames, trim_quotes(w)) }
+            words.push(renamed(rn.frames, trim_quotes(w)) ?? map_value(w, rn, mut seen))
+        }
+        lists.push(std.text.join(words, " "))
+    }
+    std.text.join(lists, ",")
+}
+
+/// The size percentages in the placed file stand for.
+priv struct Extent {
+    w: f64
+    h: f64
+}
+
+priv fn Extent.of(x: Extent, axis: u8, pct: f64) -> str {
+    let side: f64 = if axis == 'x' { x.w } else if axis == 'y' { x.h } else { ((x.w * x.w + x.h * x.h) / 2.0).sqrt() }
+    pnum(side * pct / 100.0)
+}
+
+priv fn pnum(v: f64) -> str {
+    let r: f64 = (v * 1e6).round() / 1e6
+    svgdom.fmt_num(if r == 0.0 { 0.0 } else { r })
+}
+
+priv const X_LENGTHS: [str; 9] = ["x", "width", "cx", "x1", "x2", "dx", "fx", "rx", "startOffset"]
+priv const Y_LENGTHS: [str; 8] = ["y", "height", "cy", "y1", "y2", "dy", "fy", "ry"]
+priv const D_LENGTHS: [str; 4] = ["r", "stroke-width", "stroke-dashoffset", "stroke-dasharray"]
+
+priv fn length_axis(name: str) -> u8 {
+    for n in X_LENGTHS { if n == name { return 'x' } }
+    for n in Y_LENGTHS { if n == name { return 'y' } }
+    for n in D_LENGTHS { if n == name { return 'd' } }
+    0
+}
+
+/// A list of lengths with its percentages worked out.
+priv fn fixed_lengths(value: str, axis: u8, x: Extent, unit: str) -> str {
+    if !value.contains("%") || axis == 0 { return value.clone() }
+    let out: Vec<str> = []
+    for w in std.text.split_whitespace(std.text.replace(value, ",", " ")) {
+        let n: Option<f64> = if w.ends_with("%") { num_opt(w[0..w.len() - 1]) } else { .None }
+        out.push(match n { .Some(p) => "${x.of(axis, p)}${unit}", .None => w.clone() })
+    }
+    std.text.join(out, " ")
+}
+
+priv fn origin_part(w: str, side: f64, from: f64) -> str {
+    let p: Option<f64> = if w == "center" { .Some(50.0) } else if w == "left" || w == "top" { .Some(0.0) } else if w == "right" || w == "bottom" { .Some(100.0) } else if w.ends_with("%") { num_opt(w[0..w.len() - 1]) } else { .None }
+    match p { .Some(n) => "${pnum(from + side * n / 100.0)}px", .None => w.clone() }
+}
+
+/// `transform-origin` in units of the placed file: percentages and words would mean the document's page.
+priv fn fixed_origin(value: str, x: Extent, ox: f64, oy: f64) -> str {
+    let ws: Vec<str> = std.text.split_whitespace(value)
+    if ws.len() == 0 || ws.len() > 3 || !(value.contains("%") || value.contains("center") || value.contains("left") || value.contains("right") || value.contains("top") || value.contains("bottom")) { return value.clone() }
+    let a: str = ws[0].clone()
+    let b: str = if ws.len() > 1 { ws[1].clone() } else if a == "top" || a == "bottom" { "center" } else { "50%" }
+    if ws.len() == 1 && (a == "top" || a == "bottom") { b = a; a = "center" }
+    if a == "top" || a == "bottom" || b == "left" || b == "right" { let t: str = a; a = b; b = t }
+    "${origin_part(a, x.w, ox)} ${origin_part(b, x.h, oy)}${if ws.len() == 3 { " ${ws[2]}" } else { "" }}"
+}
+
+/// Percentages in `translate()`, for the same reason.
+priv fn fixed_translate(value: str, x: Extent) -> str {
+    if !value.contains("%") || !value.contains("translate") { return value.clone() }
+    let out = std.text.Builder.new()
+    let rest: str = value.clone()
+    loop {
+        let .Some(k) = (try rest.find("translate")).ok() else { break }
+        let v: [u8] = rest
+        let open: u64 = css_until(v, k, ['('])
+        let end: u64 = css_until(v, open + 1, [')'])
+        if end >= v.len() { break }
+        let f: str = rest[k..open].clone()
+        let args: Vec<str> = []
+        for a in css_split(rest[open + 1..end], [',']) { args.push(fixed_lengths(a, if f.ends_with("Y") || args.len() == 1 { 'y' } else { 'x' }, x, "px")) }
+        out.push_str("${rest[0..open]}(${std.text.join(args, ",")})")
+        rest = rest[end + 1..rest.len()].clone()
+    }
+    out.push_str(rest)
+    out.finish()
+}
+
+// ---- properties
+
+/// Properties that reach an SVG drawing: inherited ones first, each with its starting value.
+priv const INHERITED: [(str, str); 45] = [("fill", "#000"), ("fill-opacity", "1"), ("fill-rule", "nonzero"), ("stroke", "none"), ("stroke-width", "1"),
+    ("stroke-opacity", "1"), ("stroke-linecap", "butt"), ("stroke-linejoin", "miter"), ("stroke-miterlimit", "4"), ("stroke-dasharray", "none"),
+    ("stroke-dashoffset", "0"), ("paint-order", "normal"), ("color", "#000"), ("clip-rule", "nonzero"), ("color-interpolation", "sRGB"),
+    ("color-interpolation-filters", "linearRGB"), ("shape-rendering", "auto"), ("text-rendering", "auto"), ("image-rendering", "auto"),
+    ("marker-start", "none"), ("marker-mid", "none"), ("marker-end", "none"), ("font-family", "sans-serif"), ("font-size", "medium"),
+    ("font-weight", "normal"), ("font-style", "normal"), ("font-variant", "normal"), ("font-stretch", "normal"), ("font-size-adjust", "none"),
+    ("font-feature-settings", "normal"), ("font-variation-settings", "normal"), ("font-kerning", "auto"), ("letter-spacing", "normal"),
+    ("word-spacing", "normal"), ("line-height", "normal"), ("text-anchor", "start"), ("text-align", "start"), ("text-indent", "0"),
+    ("text-transform", "none"), ("white-space", "normal"), ("writing-mode", "horizontal-tb"), ("direction", "ltr"), ("dominant-baseline", "auto"),
+    ("visibility", "visible"), ("pointer-events", "auto")]
+priv const OWN: [(str, str); 45] = [("opacity", "1"), ("display", "inline"), ("clip-path", "none"), ("mask", "none"), ("filter", "none"),
+    ("mix-blend-mode", "normal"), ("isolation", "auto"), ("overflow", "visible"), ("transform", "none"), ("transform-origin", "0 0"),
+    ("transform-box", "view-box"), ("translate", "none"), ("rotate", "none"), ("scale", "none"), ("stop-color", "#000"), ("stop-opacity", "1"),
+    ("flood-color", "#000"), ("flood-opacity", "1"), ("lighting-color", "#fff"), ("vector-effect", "none"), ("text-decoration", "none"),
+    ("baseline-shift", "baseline"), ("alignment-baseline", "auto"), ("unicode-bidi", "normal"), ("shape-inside", "none"), ("shape-subtract", "none"),
+    ("shape-padding", "0"), ("inline-size", "auto"), ("offset-path", "none"), ("animation", "none"), ("animation-name", "none"),
+    ("animation-duration", "0s"), ("animation-delay", "0s"), ("animation-iteration-count", "1"), ("animation-play-state", "running"),
+    ("transition", "none"), ("x", "0"), ("y", "0"), ("cx", "0"), ("cy", "0"), ("r", "0"), ("rx", "auto"), ("ry", "auto"), ("width", "auto"), ("height", "auto")]
+
+/// Whether `prop` is inherited, and the value it has when nothing sets it.
+priv fn css_start(prop: str) -> Option<(bool, str)> {
+    for p in INHERITED { if p.0 == prop { return .Some((true, p.1.clone())) } }
+    for p in OWN { if p.0 == prop { return .Some((false, p.1.clone())) } }
+    .None
+}
+
+priv fn is_font_size(w: str) -> bool {
+    for k in ["xx-small", "x-small", "small", "medium", "large", "x-large", "xx-large", "smaller", "larger"] { if k == w { return true } }
+    is_digit_start(w) && !(w.len() == 3 && all_digits(w))
+}
+
+pub fn give(d: CssDecl, prop: str, value: str) -> CssDecl { CssDecl { prop: prop.clone(), value: value.clone(), important: d.important } }
+
+/// A declaration as the properties it sets.
+priv fn css_expand(d: CssDecl) -> Vec<CssDecl> {
+    if d.prop == "marker" { return [give(d, "marker-start", d.value), give(d, "marker-mid", d.value), give(d, "marker-end", d.value)] }
+    if d.prop != "font" { return [d.clone()] }
+    let ws: Vec<str> = css_split(d.value, [' '])
+    let at: Option<u64> = .None
+    for i in 0..ws.len() { if at is .None && is_font_size(ws[i]) { at = .Some(i) } }
+    let (style, variant, weight, size, line, family): (str, str, str, str, str, str) = ("normal", "normal", "normal", d.value.clone(), "normal", d.value.clone())
+    if at is .Some(k) {
+        for i in 0..k {
+            let w: str = ws[i].clone()
+            if w == "italic" || w == "oblique" { style = w } else if w == "small-caps" { variant = w } else if w == "bold" || w == "bolder" || w == "lighter" || all_digits(w) { weight = w }
+        }
+        let parts: Vec<str> = std.text.split(ws[k], "/")
+        size = parts[0].clone()
+        if parts.len() > 1 { line = parts[1].clone() }
+        family = std.text.join(ws[k + 1..ws.len()].to_vec(), " ")
+    }
+    [give(d, "font-style", style), give(d, "font-variant", variant), give(d, "font-weight", weight), give(d, "font-size", size), give(d, "line-height", line), give(d, "font-family", family)]
+}
+
+// ---- which declaration wins
+
+pub struct StyleRule {
+    sel: svgdom.Selector
+    spec: (u64, u64, u64)
+    decls: Vec<CssDecl>
+    /// Of the placed file.
+    placed: bool
+    label: str
+    /// It uses the `font` shorthand.
+    font: bool = false
+}
+
+pub struct Styles {
+    rules: Vec<StyleRule> = []
+    /// Selectors sumi does not read: as written, without the parts it does not know, and whose.
+    unread: Vec<(str, Option<Vec<svgdom.Selector>>, bool)> = []
+}
+
+priv fn read_selector(s: str) -> Option<Vec<svgdom.Selector>> {
+    try { .Some(svgdom.parse_selector(s)?) } catch { _ => .None }
+}
+
+/// `s` without its pseudo-classes, so it matches at least what `s` does.
+priv fn loosened(s: str) -> str {
+    let v: [u8] = s
+    let out = std.text.Builder.new()
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < v.len() {
+        if v[i] == '[' { i = css_until(v, i + 1, [']']) + 1; continue }
+        if v[i] != ':' { i += 1; continue }
+        let bare: bool = i == 0 || css_space(v[i - 1]) || v[i - 1] == '>' || v[i - 1] == '+' || v[i - 1] == '~'
+        out.push_str(s[from..i])
+        if bare { out.push_str("*") }
+        while i < v.len() && v[i] == ':' { i += 1 }
+        i = css_name_end(v, i)
+        if i < v.len() && v[i] == '(' { i = css_until(v, i + 1, [')']) + 1 }
+        from = std.num.min(i, v.len())
+    }
+    out.push_str(s[from..s.len()])
+    out.finish()
+}
+
+priv fn Styles.add(mut st: Styles, items: Vec<CssItem>, placed: bool) {
+    for it in items {
+        if it.kind == CSS_GROUP { st.add(it.kids, placed); continue }
+        if it.kind != CSS_RULE { continue }
+        if css_nested(it.body) { st.unread.push(("${it.head} { nested rules }", read_selector(loosened(it.head)), placed)) }
+        let decls: Vec<CssDecl> = []
+        let font: bool = false
+        for d in css_decls(it.body) { if d.prop == "font" { font = true }; for x in css_expand(d) { if placed || css_start(x.prop) is .Some(_) { decls.push(x.clone()) } } }
+        if decls.len() == 0 { continue }
+        for one in css_split(it.head, [',']) {
+            match read_selector(one) {
+                .Some(l) => { for s in l { st.rules.push(StyleRule { sel: s.clone(), spec: s.specificity(), decls: decls.clone(), placed, label: one.clone(), font }) } },
+                .None => st.unread.push((one.clone(), read_selector(loosened(one)), placed)),
+            }
+        }
+    }
+}
+
+/// The stylesheets in `d`; those under `group` are the placed file's.
+priv fn read_styles(d: svgdom.Dom, group: u64) -> Styles {
+    let st: Styles = Styles {}
+    for e in svgdom.elements(d) {
+        if svgdom.local_name(d, e) != "style" { continue }
+        st.add(css_items(without_comments(sheet_chars(d, e))), group == svgdom.NONE || svgdom.ancestors(d, e).contains(group))
+    }
+    st
+}
+
+/// A declaration on an element, and how strongly it holds.
+pub struct StyleHit {
+    decl: CssDecl
+    /// Rules 1, `style` 2, attributes 0.
+    level: u64
+    spec: (u64, u64, u64)
+    order: u64
+    placed: bool
+    rule: u64 = svgdom.NONE
+}
+
+pub fn StyleHit.beats(a: StyleHit, b: StyleHit) -> bool {
+    if a.decl.important != b.decl.important { return a.decl.important }
+    if a.level != b.level { return a.level > b.level }
+    later_key((false, a.spec, a.order), (false, b.spec, b.order))
+}
+
+/// Every declaration that applies to `e` itself.
+pub fn Styles.hits(st: Styles, d: svgdom.Dom, e: u64, placed: bool) -> Vec<StyleHit> {
+    let out: Vec<StyleHit> = []
+    for i in 0..st.rules.len() {
+        if !svgdom.selector_matches(st.rules[i].sel, d, e) { continue }
+        for k in 0..st.rules[i].decls.len() { out.push(StyleHit { decl: st.rules[i].decls[k].clone(), level: 1, spec: st.rules[i].spec, order: i * 1000 + k, placed: st.rules[i].placed, rule: i }) }
+    }
+    if svgdom.attr(d, e, "style") is .Some(s) {
+        let n: u64 = 0
+        for x in css_decls(without_comments(s)) { for y in css_expand(x) { out.push(StyleHit { decl: y.clone(), level: 2, spec: (0, 0, 0), order: n, placed }); n += 1 } }
+    }
+    out
+}
+
+/// The winner for `prop` among the hits of one side; a shorthand (`animation`) counts for its parts.
+priv fn best_hit(hits: Vec<StyleHit>, prop: str, placed: bool) -> Option<StyleHit> {
+    let best: Option<StyleHit> = .None
+    for h in hits {
+        if h.placed != placed || !(h.decl.prop == prop || prop.starts_with("${h.decl.prop}-") && (h.decl.prop == "animation" || h.decl.prop == "transition")) { continue }
+        let wins: bool = match best { .Some(b) => h.beats(b), .None => true }
+        if wins { best = .Some(h.clone()) }
+    }
+    best
+}
+
+/// The value `prop` has on `e` from a rule, `style` or an attribute.
+pub fn Styles.value(st: Styles, d: svgdom.Dom, e: u64, prop: str) -> Option<str> {
+    let hits: Vec<StyleHit> = st.hits(d, e, true)
+    let a: Option<StyleHit> = best_hit(hits, prop, true)
+    let b: Option<StyleHit> = best_hit(hits, prop, false)
+    match (a, b) {
+        (.Some(x), .Some(y)) => .Some(if x.beats(y) { x.decl.value.clone() } else { y.decl.value.clone() }),
+        (.Some(x), .None) => .Some(x.decl.value.clone()),
+        (.None, .Some(y)) => .Some(y.decl.value.clone()),
+        (.None, .None) => svgdom.attr(d, e, prop),
+    }
+}

@@ -141,6 +141,36 @@ pub fn rebase(text: str, from_dir: str, to_dir: str, allowed: Vec<str>) -> str n
     if s.changed() { s.apply(text) } else { text.clone() }
 }
 
+/// `text` with relative references made absolute.
+pub fn absolute(text: str, from_dir: str, allowed: Vec<str>) -> str needs { std.sys.Fs } {
+    scan(text, Ctx.new(.Some(from_dir.clone()), allowed), Mode.Relative).apply(text)
+}
+
+/// `text` without its DOCTYPE, the entities that declares put in as text; or why it is refused.
+pub fn without_doctype(text: str) -> Result<str, Vec<str>> {
+    let .Some(at) = (try text.find("<!DOCTYPE")).ok() else { return .Ok(text.clone()) }
+    let s: Scan = Scan {}
+    let entities: Map<str, str> = Map.new()
+    if !check_doctype(text, mut s, "", mut entities) { return .Err(s.offences.clone()) }
+    let v = std.bytes.of_str(text)
+    let i: u64 = at
+    let q: u8 = 0
+    let inside: bool = false
+    while i < v.len() {
+        let c: u8 = v[i]
+        if q != 0 { if c == q { q = 0 } }
+        else if inside && c == '<' && text[i..text.len()].starts_with("<!--") { i = i + ((try text[i..text.len()].find("-->")).ok() ?? 0) + 2 }
+        else if c == '"' || c == '\'' { q = c }
+        else if c == '[' { inside = true }
+        else if c == ']' { inside = false }
+        else if c == '>' && !inside { break }
+        i += 1
+    }
+    let rest: str = text[std.num.min(i + 1, text.len())..text.len()].clone()
+    for k in entities.keys() { rest = rest.replace("&${k};", escape(entities.lookup_str(k) ?? "")) }
+    .Ok("${text[0..at]}${rest}")
+}
+
 /// `text` with the local images it links put inside it, and other relative references made to
 /// work from `to_dir`. `from_dir` is where relative references resolve now.
 pub fn embed(text: str, from_dir: Option<str>, to_dir: str, allowed: Vec<str>) -> str needs { std.sys.Fs } {
@@ -410,8 +440,7 @@ priv fn rewrite(site: Site, mut out: Scan, l: Local, value: str, plain: bool) ->
                 if data_uri_of(l.target) is .Some(uri) { return .Some(uri) }
             }
             if !l.relative { return .None }
-            let .Some(to) = site.ctx.rel_to else { return .None }
-            relative_path(l.abs, to)
+            match site.ctx.rel_to { .Some(to) => relative_path(l.abs, to), .None => l.abs.clone() }
         },
         Mode.FromInkscape => {
             if site.ctx.originals.lookup_str(origin_key(l.target, l.suffix, plain)) is .Some(o) { return .Some(o.clone()) }

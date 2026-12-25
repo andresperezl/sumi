@@ -354,6 +354,9 @@ priv fn ser_str(d: Dom, id: u64, inner: bool) -> str needs { Stop } fails { DomE
 
 pub fn dom_serialize(d: Dom) -> str { provide { Stop.Never } { ser_str(d, 0, false) catch { _ => "" } } }
 
+/// The text of one element with everything in it.
+pub fn dom_element_text(d: Dom, e: u64) -> str needs { Stop } fails { DomError } { ser_str(d, e, false)? }
+
 /// The document's text, ending early with `DomError.Stopped` when a stop comes.
 pub fn dom_serialize_halted(d: Dom) -> str needs { Stop } fails { DomError } { ser_str(d, 0, false)? }
 

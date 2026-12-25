@@ -2,7 +2,7 @@ namespace sumi
 
 test "the registry holds every command" {
     let r: Registry = registry_load()
-    assert r.names.len() == 118
+    assert r.names.len() == 119
     assert r.get("session.cancel") is .Some(_)
     assert r.get("gimp.layer.new") is .Some(_)
     assert r.get("nope") is .None

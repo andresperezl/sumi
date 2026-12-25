@@ -779,7 +779,7 @@ priv fn trace_ids(base: str, n: u64) -> Vec<str> {
 }
 
 /// Appends `elements` (each one line) as the last children of `parent`, in the document's own
-/// namespace spelling.
+/// namespace spelling; one that is not a `<path>` brings its namespace itself.
 priv fn insert_children(text: str, d: svgdom.Dom, parent: u64, elements: Vec<str>) -> Result<str, SumiError> {
     let default_svg: bool = trace_default_ns(d, parent) == .Some(TRACE_SVG_NS)
     let prefix: Option<str> = if default_svg { .None } else { trace_svg_prefix(d, parent) }
@@ -793,7 +793,7 @@ priv fn insert_children(text: str, d: svgdom.Dom, parent: u64, elements: Vec<str
     let indent: str = if lead.trim().len() == 0 { lead } else { "" }
     let body = std.text.Builder.new()
     for el in elements {
-        let adapted: str = if default_svg { el.clone() } else {
+        let adapted: str = if default_svg || !el.starts_with("<path") { el.clone() } else {
             match prefix {
                 .Some(p) => "<${p}:path${el[5..el.len()]}",
                 .None => "<path xmlns=\"${TRACE_SVG_NS}\"${el[5..el.len()]}",

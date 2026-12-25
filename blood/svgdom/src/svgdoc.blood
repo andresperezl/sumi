@@ -413,6 +413,7 @@ pub struct Compound {
     pub attrs: Vec<SelAttr> = []
     pub first_child: bool = false
     pub last_child: bool = false
+    pub root: bool = false
     pub not: Vec<Compound> = []
 }
 
@@ -526,6 +527,7 @@ priv fn P.compound(mut p: P) -> Compound fails { DomError } {
             let name: str = p.ident()?
             if name == "first-child" { c.first_child = true }
             else if name == "last-child" { c.last_child = true }
+            else if name == "root" { c.root = true }
             else if name == "not" {
                 if p.peek() != 40 { fail DomError.Bad { message: ":not needs (...)" } }
                 p.i += 1
@@ -643,6 +645,7 @@ priv fn compound_matches(c: Compound, d: Dom, e: u64) -> bool {
     }
     if c.first_child && prev_element(d, e) != NONE { return false }
     if c.last_child && has_next_element(d, e) { return false }
+    if c.root && d.nodes[e].parent != NONE && d.nodes[d.nodes[e].parent].kind == ELEMENT { return false }
     for n in c.not { if compound_matches(n, d, e) { return false } }
     true
 }
@@ -684,7 +687,7 @@ priv fn compound_specificity(c: Compound) -> (u64, u64, u64) {
         let x: (u64, u64, u64) = compound_specificity(n)
         if x.0 > inner.0 || (x.0 == inner.0 && (x.1 > inner.1 || (x.1 == inner.1 && x.2 > inner.2))) { inner = x }
     }
-    let flags: u64 = (if c.first_child { 1 } else { 0 }) + (if c.last_child { 1 } else { 0 })
+    let flags: u64 = (if c.first_child { 1 } else { 0 }) + (if c.last_child { 1 } else { 0 }) + (if c.root { 1 } else { 0 })
     ((if c.id is .Some(_) { 1 } else { 0 }) + inner.0, c.classes.len() + c.attrs.len() + flags + inner.1, (if c.tag is .Some(_) { 1 } else { 0 }) + inner.2)
 }
 

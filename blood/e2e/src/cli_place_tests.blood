@@ -1,0 +1,157 @@
+namespace e2e
+
+// A logo placed on a poster whose rules, ids and classes all get in its way (`inkscape.place`).
+
+const LOGO: str = """
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 120 60">
+<style>@import url("https://fonts.example/inter.css"); .star { fill: url(#g); stroke: #e63946; stroke-width: 3 } #ring { fill: none; stroke: #457b9d; stroke-width: 4 }</style>
+<defs><linearGradient id="g"><stop offset="0" stop-color="#ffd166"/><stop offset="1" stop-color="#d6336c"/></linearGradient><circle id="dot" r="5"/></defs>
+<rect width="100%" height="100%" fill="#f1faee"/><circle id="ring" cx="30" cy="30" r="22"/><path class="star" d="M30 14L42 44H18Z"/>
+<rect class="bar" x="66" y="20" width="40" height="8"/><use xlink:href="#dot" x="80" y="44" fill="#2a9d8f"/><text x="90" y="50" font-size="14">Aa</text>
+</svg>
+"""
+
+const POSTER: str = """
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300" viewBox="0 0 400 300" font-family="monospace" fill="#808">
+<style>* { stroke-linejoin: bevel } rect { stroke: #00f; stroke-width: 5 } .star { fill: #000 !important } #ring { stroke: #ff0 !important } text { font-style: italic; fill: #f0f !important } g { opacity: .5 } stop { stop-color: #000 }</style>
+<linearGradient id="g"><stop offset="0"/><stop offset="1"/></linearGradient>
+<rect id="back" width="400" height="300" fill="#dde"/><circle id="ring" cx="350" cy="50" r="30"/><path class="star" d="M10 290L40 250L70 290Z"/><text x="20" y="40">Hostile</text>
+</svg>
+"""
+
+const TEXT_OF: str = "return svg.toString();"
+
+fn placed_text(env: Env, s: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } { str_at(env.script_ok(s, TEXT_OF, "")?, "result") }
+
+fn warned(v: std.json.Value) -> str { let out: Vec<str> = []; for w in items_at(v, "warnings") { out.push(str_at(w, "code")) }; std.text.join(out, " ") }
+
+fn png_of(env: Env, s: str, name: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    let p: str = env.path(name)
+    let _e = env.ok(s, "doc.export", "{\"path\": ${q(p)}, \"overwrite\": true}")?
+    p
+}
+
+fn place_files(env: Env) -> (str, str) needs { std.sys.Fs } fails { Stop } {
+    let (logo, poster): (str, str) = (env.path("logo.svg"), env.path("poster.svg"))
+    write_file(logo, std.text.trim(LOGO))?
+    write_file(poster, std.text.trim(POSTER))?
+    (logo, poster)
+}
+
+@tag("e2e")
+test "a_placed_logo_looks_as_it_does_alone_on_a_hostile_poster" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let (logo, poster): (str, str) = place_files(env)?
+    let _o = env.ok("p", "session.open", "{\"path\": ${q(poster)}}")?
+    let before: str = png_of(env, "p", "before.png")?
+    let r = env.ok("p", "inkscape.place", "{\"path\": ${q(logo)}, \"x\": 80, \"y\": 90, \"width\": 240}")?
+    check(je(r, "id", "\"logo\"") && je(r, "box", "{\"x\":80,\"y\":90,\"width\":240,\"height\":120}"), r.encode())
+    check(str_at(r, "renamed/ids/g") == "logo-g" && str_at(r, "renamed/ids/ring") == "logo-ring" && str_at(r, "renamed/classes/star") == "logo-star", r.encode())
+    check(!has(r, "renamed/classes/bar") && !has(r, "renamed/ids/dot"), r.encode())
+    check(warned(r) == "place_overrides place_important place_dropped", r.encode())
+    check(items_at(r, "warnings")[2].encode().contains("https://fonts.example/inter.css"), r.encode())
+
+    let after: str = png_of(env, "p", "after.png")?
+    // A file with a network address cannot be rendered on its own.
+    let own: str = env.path("own.svg")
+    write_file(own, std.text.replace(std.text.trim(LOGO), "@import url(\"https://fonts.example/inter.css\"); ", ""))?
+    let _l = env.ok("l", "session.open", "{\"path\": ${q(own)}}")?
+    let alone: str = env.path("alone.png")
+    let _e = env.ok("l", "doc.export", "{\"path\": ${q(alone)}, \"width\": 240}")?
+    let cut: str = env.path("cut.png")
+    magick([after.clone(), "-crop", "240x120+80+90", "+repage"], cut)?
+    let c: Cmp = compare(cut, alone)?
+    check(c.changed_pct == 0.0, "the logo changed: rmse ${c.rmse} changed ${c.changed_pct}")
+    let (b2, a2): (str, str) = (env.path("b2.png"), env.path("a2.png"))
+    for x in [(before.clone(), b2.clone()), (after.clone(), a2.clone())] { magick([x.0.clone(), "-fill", "black", "-draw", "rectangle 80,90 319,209"], x.1)? }
+    check(compare(a2, b2)?.rmse == 0.0, "the poster changed around the logo")
+
+    // One class of the logo takes another colour; the poster's own .star does not.
+    let col = env.script_ok("p", "svg.byId('logo').querySelectorAll('.logo-star').forEach(e => svg.style(e, {fill: '#00ff00 !important'})); return svg.$$$$('.star').length;", "")?
+    let painted: str = placed_text(env, "p")?
+    check(u64_at(col, "result") == 1 && painted.contains("#00ff00"), painted)
+
+    let _u = env.ok("p", "snapshot.undo", "{}")?
+    let _v = env.ok("p", "snapshot.undo", "{}")?
+    check(compare(png_of(env, "p", "undone.png")?, before)?.rmse == 0.0, "undo left something")
+} }
+
+@tag("e2e")
+test "a_placed_logo_takes_a_new_colour_through_its_class" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let _n = env.ok("p", "session.new", "{\"backend\":\"inkscape\",\"width\":100,\"height\":100}")?
+    let logo: str = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'><style>.star { fill: #f00 }</style><rect class='star' width='10' height='10'/></svg>"
+    let r = env.script_ok("p", "svg.el('style').textContent = '.star { fill: #00f }'; svg.el('rect', {width: 100, height: 100, fill: '#fff'}); svg.el('rect', {class: 'star', x: 60, width: 40, height: 40});\nconst a = svg.place(${q(logo)}, {id: 'mark', width: 50});\nconst c = a.renamed.classes.star;\nsvg.byId('mark').querySelector('style').textContent += '#mark .' + c + ' { fill: #0f0 }';\nreturn a;", "")?
+    check(je(r, "result/renamed", "{\"classes\":{\"star\":\"mark-star\"}}") && !has(r, "result/warnings"), r.encode())
+    let png: str = png_of(env, "p", "c.png")?
+    let ref: str = env.path("ref.png")
+    magick(["-size", "100x100", "xc:white", "-fill", "#0f0", "-draw", "rectangle 0,0 49,49", "-fill", "#00f", "-draw", "rectangle 60,0 99,39"], ref)?
+    check(compare(png, ref)?.changed_pct == 0.0, "colours")
+} }
+
+@tag("e2e")
+test "placing_sizes_fit_names_and_refusals" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let (logo, _): (str, str) = place_files(env)?
+    let _n = env.ok("p", "session.new", "{\"backend\":\"inkscape\",\"width\":400,\"height\":300}")?
+    let plain: str = "<svg xmlns='http://www.w3.org/2000/svg' width='1in' viewBox='0 0 20 10'><rect id='r' width='20' height='10'/></svg>"
+    for c in [
+        ("", "{\"x\":0,\"y\":0,\"width\":96,\"height\":48}"),
+        (",\"height\":40", "{\"x\":0,\"y\":0,\"width\":80,\"height\":40}"),
+        (",\"x\":10,\"width\":40,\"height\":40", "{\"x\":10,\"y\":10,\"width\":40,\"height\":20}"),
+        (",\"width\":40,\"height\":40,\"fit\":\"cover\"", "{\"x\":0,\"y\":0,\"width\":40,\"height\":40}"),
+        (",\"width\":40,\"height\":40,\"fit\":\"stretch\"", "{\"x\":0,\"y\":0,\"width\":40,\"height\":40}"),
+    ] {
+        let r = env.ok("p", "inkscape.place", "{\"svg\": ${q(plain)}${c.0}}")?
+        check(je(r, "box", c.1), "${c.0}: ${r.encode()}")
+        check(!has(r, "warnings"), r.encode())
+        let bb = env.ok("p", "inkscape.query", "{\"ids\": [${q(str_at(r, "id"))}]}")?
+        for k in ["width", "height"] { let off: f64 = f64_at(bb, "items/0/${k}") - f64_at(r, "box/${k}"); check(off < 0.01 && off > -0.01, "${c.0}: ${bb.encode()}") }
+    }
+    // The first keeps its names; the next ones step aside, the same way each time.
+    let ids: Vec<str> = []
+    for i in 0..3 { ids.push(str_at(env.ok("p", "inkscape.place", "{\"path\": ${q(logo)}, \"width\": 60, \"x\": ${i * 70}, \"y\": 200}")?, "id")) }
+    check(same_strs(ids, ["logo", "logo-2", "logo-3"]), std.text.join(ids, " "))
+    let before: str = placed_text(env, "p")?
+    check(!has(env.ok("p", "doc.inspect", "{}")?, "duplicate_ids"), before)
+
+    let far: str = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'><image href='/etc/passwd' width='9' height='9'/></svg>"
+    write_file(env.path("page.svg"), "<html/>")?
+    for c in [
+        ("{\"svg\": ${q(far)}}", "PERMISSION_DENIED"),
+        ("{\"path\": ${q(logo)}, \"id\": \"logo\"}", "VALIDATION_ERROR"),
+        ("{\"path\": ${q(logo)}, \"parent\": \"nope\"}", "NOT_FOUND"),
+        ("{\"path\": ${q(env.path("page.svg"))}}", "VALIDATION_ERROR"),
+        ("{\"svg\": \"<svg xmlns='http://www.w3.org/2000/svg'><rect/></svg>\"}", "VALIDATION_ERROR"),
+        ("{}", "VALIDATION_ERROR"),
+    ] {
+        let o: Out = env.cmd("p", "inkscape.place", c.0)?
+        check(o.err_code()? == c.1, "${c.0}: ${o.stdout}")
+        check(placed_text(env, "p")? == before, "${c.0} changed the document")
+    }
+    // A script reads only under its root.
+    mkdirs(env.path("root"))?
+    let o: Out = env.cmd("p", "script.run", "{\"root\": ${q(env.path("root"))}, \"code\": \"svg.place('../logo.svg', {})\"}")?
+    check(o.cause_code()? == "PERMISSION_DENIED", o.stdout)
+    check(placed_text(env, "p")? == before, "a refused script changed the document")
+} }
+
+@tag("e2e")
+test "a_placed_animation_keeps_its_names_together" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let poster: str = env.path("poster.svg")
+    write_file(poster, "<svg xmlns='http://www.w3.org/2000/svg' width='100' height='100'><style>@keyframes spin { to { opacity: 0 } } circle { fill: #000 !important }</style><g id='go'/><g id='b'/><g id='way'/></svg>")?
+    let _o = env.ok("p", "session.open", "{\"path\": ${q(poster)}}")?
+    let anim: str = "<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' viewBox='0 0 50 50'><style>@keyframes spin { to { transform: rotate(90deg) } } .w { animation: spin 1s }</style><rect class='w' width='9' height='9'><animate id='go' attributeName='width' to='20' dur='1s'/></rect><circle id='b' r='5'><animate attributeName='fill' to='#0f0' begin='go.end+0.5s' dur='1s'/></circle><path id='way' d='M0 0H9'/><rect width='2' height='2'><animateMotion dur='1s'><mpath xlink:href='#way'/></animateMotion></rect><set xlink:href='#b' attributeName='r' to='9' begin='go.begin; b.click'/></svg>"
+    let r = env.ok("p", "inkscape.place", "{\"svg\": ${q(anim)}, \"id\": \"an\", \"width\": 50}")?
+    let t: str = placed_text(env, "p")?
+    for w in ["@keyframes an-spin", "an-spin 1s", "id=\"an_go\"", "begin=\"an_go.end+0.5s\"", "href=\"#an-way\"", "clip-path"] { check(t.contains(w), "no ${w} in ${t}") }
+    let b: str = str_at(r, "renamed/ids/b")
+    check(b == "an_b" && t.contains("begin=\"an_go.begin;an_b.click\"") && t.contains("href=\"#an_b\""), t)
+    // The poster's !important stops one of them, and the answer says so.
+    check(warned(r).contains("place_animation"), r.encode())
+} }

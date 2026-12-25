@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- **`inkscape.place` puts a logo or icon into a document, and it looks as it does alone.** The SVG becomes one group, at a position and
+  size, and stays editable. Ids, classes, gradients and animations with names the document also uses are renamed, and the document's
+  style rules no longer repaint it. The answer lists the new names and what had to change. In a script it is `svg.place`.
+
 ### Fixed
 
 - **An SVG placed with `fit` is sharp.** `gimp.layer.from_file` with `fit: "contain"` or `"cover"` drew the file at its own size and

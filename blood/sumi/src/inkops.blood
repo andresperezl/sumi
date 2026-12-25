@@ -405,6 +405,7 @@ pub fn Inkscape.call(mut b: Inkscape, mut _g: GuardState, cmd: str, params: std.
         },
         "inkscape.action.run" => b.action_run(params, deadline_ns),
         "inkscape.trace" => b.trace(params, deadline_ns),
+        "inkscape.place" => b.place(params, deadline_ns),
         _ => .Err(e_unsupported("${cmd} is not implemented by the Inkscape backend")),
     }
 }

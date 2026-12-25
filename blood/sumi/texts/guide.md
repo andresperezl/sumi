@@ -216,6 +216,9 @@ EOF
 - Ids must be unique: `svg.el` refuses an id already in use and a round whose DOM edits create a duplicate fails
   (a duplicate would capture `url(#id)` references). `svg.uid(prefix)` gives a free id; `doc.inspect` lists
   `duplicate_ids` of files opened with them.
+- `inkscape.place {path, x, y, width, height, fit}` (`svg.place` in a script) puts another SVG, a logo or icon, in as one editable
+  group that looks as it does alone: names both files use are renamed (`renamed`), and the document's rules are kept off it
+  (`warnings` says how). Rules added later can still reach it. An `<image>` is enough for one you will not change.
 - `inkscape.trace {path, threshold | levels, turdsize, alphamax, color, id, parent, x, y, width, height}` turns a PNG or JPEG
   (ink painted in GIMP and exported) into filled `<path>` elements, one per tone level, with ids it returns. Inkscape's own
   trace crashes headless, so sumi thresholds the image and runs `potrace` on it; `sumi doctor` says whether `potrace` is

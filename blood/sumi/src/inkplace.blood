@@ -1,0 +1,965 @@
+namespace sumi
+
+// inkscape.place: another SVG becomes one group of the document. Its ids, classes and rules are kept
+// apart from the document's, and where one of the document's rules would still change it, its own
+// value is written on the element.
+
+priv const PLACE_NAMED: u64 = 6
+
+priv struct PlaceOpts {
+    x: f64
+    y: f64
+    width: Option<f64>
+    height: Option<f64>
+    fit: str
+}
+
+/// What placing had to change; each list says it once.
+priv struct Changes {
+    rules: Vec<str> = []
+    countered: Set<u64> = Set.new()
+    props: Vec<str> = []
+    important: Vec<str> = []
+    important_ids: Vec<str> = []
+    context: Vec<str> = []
+    dropped: Vec<str> = []
+    still: Vec<str> = []
+    unread: Vec<str> = []
+    fonts: Vec<str> = []
+    shorthand: Vec<str> = []
+}
+
+/// The SVG to place, taken apart as it is prepared.
+priv struct Guest {
+    d: svgdom.Dom
+    root: u64
+    styles: Styles
+    names: Renames = Renames {}
+    /// The placed group, and the element that stands for the file's `<svg>` (inside it when that has effects of its own).
+    id: str
+    root_id: str
+    extent: Extent
+    vx: f64 = 0.0
+    vy: f64 = 0.0
+    /// `transform-box` is used, so percentages may mean the element's own box.
+    boxes: bool = false
+    /// The `<svg>` turns, scales or moves as a whole: around its centre, where a group does around 0,0.
+    turns: bool = false
+    /// Its page's edge turns with it.
+    edge_turns: bool = false
+    /// It says around what itself.
+    origin: bool = false
+    /// Both `:root` and `svg` select the root, and keep their order of strength.
+    strong_root: bool = false
+    changes: Changes = Changes {}
+}
+
+priv fn set_attr(mut d: svgdom.Dom, e: u64, name: str, value: str) {
+    for a in 0..d.nodes[e].anames.len() { if d.nodes[e].anames[a] == name { d.nodes[e].avals[a] = value.clone(); return } }
+    d.nodes[e].anames.push(name.clone())
+    d.nodes[e].avals.push(value.clone())
+}
+
+priv fn keep_attrs(mut d: svgdom.Dom, e: u64, keep: fn(str, str) -> bool) {
+    let names: Vec<str> = []
+    let vals: Vec<str> = []
+    for a in 0..d.nodes[e].anames.len() {
+        if keep(d.nodes[e].anames[a], d.nodes[e].avals[a]) { names.push(d.nodes[e].anames[a].clone()); vals.push(d.nodes[e].avals[a].clone()) }
+    }
+    d.nodes[e].anames = names
+    d.nodes[e].avals = vals
+}
+
+priv fn drop_node(mut d: svgdom.Dom, e: u64) {
+    let p: u64 = d.nodes[e].parent
+    let kept: Vec<u64> = []
+    for k in d.nodes[p].kids { if k != e { kept.push(k) } }
+    d.nodes[p].kids = kept
+}
+
+priv fn counted(n: u64, one: str) -> str { "${n} ${one}${if n == 1 { "" } else { "s" }}" }
+
+priv fn some_of(l: Vec<str>) -> str {
+    let shown: Vec<str> = []
+    for s in l { if shown.len() < PLACE_NAMED { shown.push(first_chars(s, 60)) } }
+    "${std.text.join(shown, ", ")}${if l.len() > shown.len() { " and ${l.len() - shown.len()} more" } else { "" }}"
+}
+
+// ---- reading the file
+
+/// A stylesheet an `@import` names, with the ones it imports; `conditions` follow the address.
+priv fn Inkscape.imported(b: Inkscape, href: str, conditions: str, depth: u64, mut ch: Changes) -> Result<str, SumiError> needs { std.sys.Fs } {
+    if has_scheme(href) || href.starts_with("//") {
+        note(mut ch.dropped, "@import ${href}")
+        return .Ok("")
+    }
+    let o: Vec<str> = refs.check("<svg xmlns=\"${TRACE_SVG_NS}\"><style>@import \"${svgdom.xml_escape(href)}\";</style></svg>", b.doc_dir(), b.allowed)
+    if o.len() > 0 { return .Err(place_refused(o)) }
+    let path: str = image_path(b.doc_dir(), href) ?? href
+    let css: Option<str> = if depth < 5 && is_file(path) { read_text(path) } else { .None }
+    let .Some(raw) = css else {
+        note(mut ch.dropped, "@import ${href}, which cannot be read")
+        return .Ok("")
+    }
+    let moved: str = b.relinked("<svg xmlns=\"${TRACE_SVG_NS}\"><style>${svgdom.xml_escape(raw)}</style></svg>", .Some(parent_dir(path)))
+    let d: svgdom.Dom = svgdom.dom_parse(moved) catch { _ => return .Ok("") }
+    let inner: str = b.with_imports(without_comments(sheet_chars(d, svgdom.elements(d)[1])), depth + 1, mut ch)?
+    .Ok(if conditions.len() > 0 { "@media ${conditions} { ${inner} }" } else { inner })
+}
+
+/// `css` with the local stylesheets it imports put in its place.
+priv fn Inkscape.with_imports(b: Inkscape, css: str, depth: u64, mut ch: Changes) -> Result<str, SumiError> needs { std.sys.Fs } {
+    if !ascii_lower(css).contains("@import") { return .Ok(css.clone()) }
+    let v: [u8] = css
+    let out = std.text.Builder.new()
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < v.len() {
+        let j: u64 = css_until(v, i, ['@', '{'])
+        if j >= v.len() { break }
+        if v[j] == '{' { i = css_until(v, j + 1, ['}']) + 1; continue }
+        let end: u64 = css_until(v, j, [';', '{'])
+        let st: str = css[j..end].clone()
+        if at_name(st) != "@import" { i = if end < v.len() && v[end] == '{' { end } else { end + 1 }; continue }
+        let rest: str = std.text.trim(st[7..st.len()])
+        let rv: [u8] = rest
+        let k: u64 = if rest.len() > 0 && (rv[0] == '"' || rv[0] == '\'') { css_until(rv, 1, [rv[0]]) + 1 } else { css_until(rv, css_until(rv, 0, ['(']) + 1, [')']) + 1 }
+        let cut: u64 = std.num.min(k, rest.len())
+        let target: str = rest[0..cut].clone()
+        if ascii_lower(target).starts_with("url(") { target = std.text.trim(target[4..std.num.max(target.len() - 1, 4)]) }
+        out.push_str(css[from..j])
+        out.push_str(b.imported(trim_quotes(std.text.trim(target)), std.text.trim(rest[cut..rest.len()]), depth, mut ch)?)
+        from = std.num.min(end + 1, v.len())
+        i = from
+    }
+    out.push_str(css[std.num.min(from, css.len())..css.len()])
+    .Ok(out.finish())
+}
+
+/// `text`, whose links work from `dir`, with links that work in the document.
+priv fn Inkscape.relinked(b: Inkscape, text: str, dir: Option<str>) -> str needs { std.sys.Fs } {
+    let .Some(from) = dir else { return text.clone() }
+    match b.doc_dir() { .Some(to) => if to == from { text.clone() } else { refs.rebase(text, from, to, b.allowed) }, .None => refs.absolute(text, from, b.allowed) }
+}
+
+priv fn place_refused(offences: Vec<str>) -> SumiError {
+    e_permission("the SVG to place references files or URLs that must not be loaded: ${some_of(offences)}")
+        .hint("Embed them (doc.export with embed_images), or keep them under the document's directory, a script.run root or SUMI_SVG_ALLOWED_DIRS.")
+        .detail("references", jstrs(offences))
+}
+
+priv fn is_handler(n: str, v: str) -> bool {
+    if svgdom.local_part(n) == "href" { return ascii_lower(std.text.trim(v)).starts_with("javascript:") }
+    n.len() > 2 && ascii_lower(n).starts_with("on") && !n.contains(":")
+}
+
+/// Everything that runs, and Inkscape's own view settings, taken out.
+priv fn Guest.strip(mut g: Guest) {
+    let scripts: u64 = 0
+    let events: Vec<str> = []
+    for k in g.d.nodes[0].kids { if g.d.nodes[k].kind == svgdom.PI && g.d.nodes[k].name == "xml-stylesheet" { note(mut g.changes.dropped, "the stylesheet it links (${first_chars(g.d.nodes[k].clone().data, 80)})") } }
+    let positional: bool = false
+    for r in g.styles.rules { if by_position(r.sel) { positional = true } }
+    for e in svgdom.subtree_elements(g.d, g.root) {
+        let name: str = svgdom.local_name(g.d, e)
+        if name == "script" || name == "namedview" {
+            if name == "script" { scripts += 1 }
+            // Rules such as `:first-child` count what stands there.
+            if positional { g.d.nodes[e].name = "metadata"; g.d.nodes[e].kids = []; g.d.nodes[e].anames = []; g.d.nodes[e].avals = [] } else { drop_node(mut g.d, e) }
+            continue
+        }
+        let layer: bool = false
+        for a in 0..g.d.nodes[e].anames.len() {
+            let n: str = g.d.nodes[e].anames[a].clone()
+            if is_handler(n, g.d.nodes[e].avals[a]) { note(mut events, if svgdom.local_part(n) == "href" { "a javascript: link" } else { n }) }
+            if n.ends_with(":groupmode") { layer = true }
+        }
+        if layer || events.len() > 0 {
+            keep_attrs(mut g.d, e, |n: str, v: str| -> bool {
+                !is_handler(n, v) && !n.ends_with(":groupmode")
+            })
+        }
+    }
+    if scripts > 0 { g.changes.dropped.push(counted(scripts, "script")) }
+    if events.len() > 0 { g.changes.dropped.push("what runs on events (${some_of(events)})") }
+}
+
+priv fn by_position(s: svgdom.Selector) -> bool {
+    for i in 0..s.parts.len() { if (i > 0 && s.combs[i] >= 2) || s.parts[i].first_child || s.parts[i].last_child { return true } }
+    false
+}
+
+// ---- size
+
+priv struct Place {
+    /// Viewport size in px, and where the viewBox lands in it.
+    w: f64
+    h: f64
+    sx: f64
+    sy: f64
+    tx: f64
+    ty: f64
+}
+
+priv fn px_side(a: Option<str>) -> Option<f64> {
+    let (n, u): (f64, str) = svgdom.parse_length(a?)?
+    let v: f64 = n * svgdom.unit_to_px(u)?
+    if v > 0.0 { .Some(v) } else { .None }
+}
+
+/// How the file draws itself: size, viewBox and preserveAspectRatio.
+priv fn Guest.measure(mut g: Guest) -> Result<Place, SumiError> {
+    let m: svgdom.Meta = svgdom.dom_meta(g.d)
+    let sizes: (Option<f64>, Option<f64>) = (px_side(m.width_attr), px_side(m.height_attr))
+    if !m.has_view_box {
+        let (.Some(w), .Some(h)) = sizes else { return .Err(e_validation("the SVG to place has no size: it needs a viewBox, or a width and a height").hint("Add a viewBox to its <svg> element.")) }
+        g.extent = Extent { w, h }
+        return .Ok(Place { w, h, sx: 1.0, sy: 1.0, tx: 0.0, ty: 0.0 })
+    }
+    let (vw, vh): (f64, f64) = (m.view_box[2], m.view_box[3])
+    let (w, h): (f64, f64) = match sizes { (.Some(a), .Some(c)) => (a, c), (.Some(a), .None) => (a, a * vh / vw), (.None, .Some(c)) => (c * vw / vh, c), _ => (vw, vh) }
+    g.extent = Extent { w: vw, h: vh }
+    g.vx = m.view_box[0]
+    g.vy = m.view_box[1]
+    let par: str = svgdom.attr(g.d, g.root, "preserveAspectRatio") ?? ""
+    let (sx, sy): (f64, f64) = (w / vw, h / vh)
+    if !par.contains("none") { let s: f64 = if par.contains("slice") { std.num.max(sx, sy) } else { std.num.min(sx, sy) }; sx = s; sy = s }
+    let ax: f64 = if par.contains("xMin") { 0.0 } else if par.contains("xMax") { 1.0 } else { 0.5 }
+    let ay: f64 = if par.contains("YMin") { 0.0 } else if par.contains("YMax") { 1.0 } else { 0.5 }
+    .Ok(Place { w, h, sx, sy, tx: (w - vw * sx) * ax - g.vx * sx, ty: (h - vh * sy) * ay - g.vy * sy })
+}
+
+/// Percentages of the page as numbers; elements inside another viewport keep theirs.
+priv fn Guest.fix_percentages(mut g: Guest) {
+    for e in svgdom.subtree_elements(g.d, g.root) {
+        if e == g.root { continue }
+        let inner: bool = false
+        for a in svgdom.ancestors(g.d, e) {
+            if a == e || a == g.root { continue }
+            let n: str = svgdom.local_name(g.d, a)
+            if n == "svg" || n == "symbol" || n == "marker" || n == "pattern" && svgdom.attr(g.d, a, "viewBox") is .Some(_) { inner = true }
+        }
+        if inner { continue }
+        let name: str = svgdom.local_name(g.d, e)
+        let paint: bool = name == "linearGradient" || name == "radialGradient" || name == "pattern" || name == "mask" || name == "filter"
+        if name.starts_with("fe") { continue }
+        if paint {
+            let units: str = if name.ends_with("Gradient") { "gradientUnits" } else { "${name}Units" }
+            if svgdom.attr(g.d, e, units) != .Some("userSpaceOnUse") { continue }
+            if attr_local(g.d, e, "href") is .None {
+                let whole: Vec<(str, str)> = if name == "linearGradient" { [("x2", "100%")] } else if name == "radialGradient" { [("cx", "50%"), ("cy", "50%"), ("r", "50%")] }
+                    else if name == "pattern" { [] } else { [("x", "-10%"), ("y", "-10%"), ("width", "120%"), ("height", "120%")] }
+                for p in whole { if svgdom.attr(g.d, e, p.0) is .None { set_attr(mut g.d, e, p.0, p.1) } }
+            }
+        }
+        if name == "svg" { for p in ["width", "height"] { if svgdom.attr(g.d, e, p) is .None { set_attr(mut g.d, e, p, "100%") } } }
+        let animated: u8 = if name == "animate" || name == "set" { length_axis(svgdom.attr(g.d, e, "attributeName") ?? "") } else { 0 }
+        for a in 0..g.d.nodes[e].anames.len() {
+            let n: str = g.d.nodes[e].anames[a].clone()
+            let v: str = g.d.nodes[e].avals[a].clone()
+            if !v.contains("%") || n == "startOffset" { continue }
+            if animated != 0 && (n == "values" || n == "from" || n == "to" || n == "by") {
+                let l: Vec<str> = []
+                for x in std.text.split(v, ";") { l.push(fixed_lengths(x, animated, g.extent, "")) }
+                g.d.nodes[e].avals[a] = std.text.join(l, ";")
+            } else { g.d.nodes[e].avals[a] = fixed_lengths(v, length_axis(n), g.extent, "") }
+        }
+    }
+}
+
+// ---- names
+
+/// Every name `d` uses below `top`: ids and what refers to them, the classes its rules name, variables and animations.
+priv fn names_used(d: svgdom.Dom, mut seen: CssNames) {
+    let none: Renames = Renames {}
+    for e in svgdom.elements(d) {
+        if svgdom.attr(d, e, "id") is .Some(i) { note(mut seen.ids, i) }
+        let _c: Vec<(u64, str)> = mapped_attrs(d, e, none, mut seen)
+        if svgdom.local_name(d, e) == "style" { names_in_items(css_items(without_comments(sheet_chars(d, e))), mut seen) }
+    }
+}
+
+priv fn names_in_items(items: Vec<CssItem>, mut seen: CssNames) {
+    let none: Renames = Renames {}
+    for it in items {
+        if it.kind == CSS_GROUP { names_in_items(it.kids, mut seen); continue }
+        if it.kind == CSS_RULE { let _s: str = map_selector(it.head, none, mut seen) }
+        if it.kind == CSS_BLOCK && at_name(it.head).ends_with("keyframes") { note(mut seen.frames, frames_name(it.head)) }
+        let _v: str = map_value(it.body, none, mut seen)
+        for x in css_decls(it.body) { if x.prop == "animation" || x.prop == "animation-name" { let _a: str = map_animation(x.value, none, mut seen) } }
+    }
+}
+
+priv fn in_aria(n: str) -> bool { for x in ARIA_REFS { if x == n { return true } }; false }
+
+priv fn frames_name(head: str) -> str {
+    let ws: Vec<str> = std.text.split_whitespace(head)
+    if ws.len() > 1 { trim_quotes(ws[1].clone()) } else { "" }
+}
+
+/// The attributes of `e` whose references change, with their new values.
+priv fn mapped_attrs(d: svgdom.Dom, e: u64, rn: Renames, mut seen: CssNames) -> Vec<(u64, str)> {
+    let out: Vec<(u64, str)> = []
+    let target: str = svgdom.attr(d, e, "attributeName") ?? ""
+    for a in 0..d.nodes[e].anames.len() {
+        let full: str = d.nodes[e].anames[a].clone()
+        let n: str = svgdom.local_part(full)
+        let v: str = d.nodes[e].avals[a].clone()
+        let new: str = v.clone()
+        if full == "id" || full == "d" || full == "points" || full.starts_with("xmlns") || v.starts_with("data:") { continue }
+        if n == "class" || (target == "class" && (n == "values" || n == "to" || n == "from")) {
+            let l: Vec<str> = []
+            for w in std.text.split_whitespace(v) { l.push(new_name(rn.classes, w)) }
+            if rn.classes.len() > 0 { new = std.text.join(l, " ") }
+        } else if n == "href" || (target.ends_with("href") && (n == "values" || n == "to" || n == "from")) || full.starts_with("inkscape:") || full.starts_with("sodipodi:") || d.nodes[e].name.starts_with("inkscape:") {
+            let l: Vec<str> = []
+            for w in std.text.split(v, ";") {
+                let t: str = std.text.trim(w)
+                if !t.starts_with("#") { l.push(w.clone()); continue }
+                let tail: u64 = css_until(t, 1, [',', ' '])
+                let id: str = fragment_name(t[0..tail].clone())
+                note(mut seen.ids, id)
+                l.push(match renamed(rn.ids, id) { .Some(x) => "#${x}${t[tail..t.len()]}", .None => w.clone() })
+            }
+            new = std.text.join(l, ";")
+        } else if in_aria(full) {
+            let l: Vec<str> = []
+            for w in std.text.split_whitespace(v) { note(mut seen.ids, w); l.push(new_name(rn.ids, w)) }
+            new = std.text.join(l, " ")
+        } else if n == "begin" || n == "end" {
+            let l: Vec<str> = []
+            for w in std.text.split(v, ";") {
+                let t: str = std.text.trim(w)
+                let dot: u64 = css_until(t, 0, ['.'])
+                let id: str = std.text.replace(t[0..std.num.min(dot, t.len())].clone(), "\\", "")
+                if dot < t.len() { note(mut seen.ids, id) }
+                l.push(match renamed(rn.ids, id) { .Some(x) if dot < t.len() => "${x}${t[dot..t.len()]}", _ => t })
+            }
+            if rn.ids.len() > 0 { new = std.text.join(l, ";") }
+        } else if n == "style" && v.contains("animation") {
+            let l: Vec<CssDecl> = css_decls(without_comments(v))
+            for k in 0..l.len() { l[k].value = if l[k].prop == "animation" || l[k].prop == "animation-name" { map_animation(l[k].value, rn, mut seen) } else { map_value(l[k].clone().value, rn, mut seen) } }
+            new = decl_text(l)
+        } else { new = map_value(v, rn, mut seen) }
+        if new != v { out.push((a, new)) }
+    }
+    out
+}
+
+priv fn fresh_name(base: str, mut taken: Set<str>) -> str {
+    let n: u64 = 1
+    loop {
+        let s: str = if n == 1 { base.clone() } else { "${base}-${n}" }
+        if !taken.contains(s) { taken.insert(s.clone()); return s }
+        n += 1
+    }
+}
+
+/// The ids that time an animation (`a.end`): browsers read a `-` in them as a minus.
+priv fn timing_ids(d: svgdom.Dom) -> Set<str> {
+    let out: Set<str> = Set.new()
+    for e in svgdom.elements(d) {
+        for n in ["begin", "end"] {
+            if svgdom.attr(d, e, n) is .Some(v) {
+                for w in std.text.split(v, ";") { let t: str = std.text.trim(w); let dot: u64 = css_until(t, 0, ['.']); if dot < t.len() { out.insert(std.text.replace(t[0..dot].clone(), "\\", "")) } }
+            }
+        }
+    }
+    out
+}
+
+/// New names for those of `used` that `had` has too, after what every one of them starts with.
+priv fn clashing(had: Vec<str>, used: Vec<str>, lead: str, id: str) -> Map<str, str> {
+    let m: Map<str, str> = Map.new()
+    let busy: Set<str> = to_set(had)
+    for u in used { busy.insert(u.clone()) }
+    for u in used { if had.contains(u) { m.insert(u.clone(), fresh_name("${lead}${id}-${u[lead.len()..u.len()]}", mut busy)) } }
+    m
+}
+
+priv fn renames_json(m: Map<str, str>, order: Vec<str>) -> Option<std.json.Value> {
+    if m.len() == 0 { return .None }
+    let o = std.json.object()
+    for k in order { if renamed(m, k) is .Some(v) { o.push(k, jstr(v)) } }
+    .Some(o.finish())
+}
+
+/// New names for what both files use. The ids of the group and its root are taken.
+priv fn Guest.choose_names(mut g: Guest, host: CssNames) -> std.json.Value {
+    let own: CssNames = CssNames {}
+    names_used(g.d, mut own)
+    let id: str = g.id.clone()
+    let timed: Set<str> = timing_ids(g.d)
+    let taken: Set<str> = to_set(host.ids)
+    taken.insert(id.clone())
+    taken.insert(g.root_id.clone())
+    let clash: Set<str> = to_set(host.ids)
+    clash.insert(id.clone())
+    clash.insert(g.root_id.clone())
+    clash.insert("${id}-clip")
+    for i in own.ids { taken.insert(i.clone()) }
+    let old_root: Option<str> = svgdom.attr(g.d, g.root, "id")
+    if old_root is .Some(r) { if r != g.root_id { g.names.ids.insert(r.clone(), g.root_id.clone()) } }
+    for i in own.ids {
+        if !clash.contains(i) || old_root == .Some(i.clone()) { continue }
+        let t: bool = timed.contains(i)
+        g.names.ids.insert(i.clone(), fresh_name(if t { "${std.text.replace(id, "-", "_")}_${i}" } else { "${id}-${i}" }, mut taken))
+    }
+    g.names.classes = clashing(host.classes, own.classes, "", id)
+    g.names.vars = clashing(host.vars, own.vars, "--", id)
+    g.names.frames = clashing(host.frames, own.frames, "", id)
+    // Classes no rule of the file names, but a rule of the document does.
+    for e in svgdom.subtree_elements(g.d, g.root) {
+        for c in std.text.split_whitespace(svgdom.attr(g.d, e, "class") ?? "") { if host.classes.contains(c) && !g.names.classes.contains(c) { g.names.classes.insert(c.clone(), "${id}-${c}"); own.classes.push(c.clone()) } }
+    }
+    let shown = std.json.object()
+    for part in [("ids", renames_json(g.names.ids, own.ids)), ("classes", renames_json(g.names.classes, own.classes)), ("variables", renames_json(g.names.vars, own.vars)), ("keyframes", renames_json(g.names.frames, own.frames))] {
+        if part.1 is .Some(v) { shown.push(part.0, v.clone()) }
+    }
+    shown.finish()
+}
+
+/// The new names put in, everywhere but in `<style>`. An id used twice keeps the first.
+priv fn Guest.rename(mut g: Guest) {
+    let seen: CssNames = CssNames {}
+    let taken: Set<str> = Set.new()
+    let all: Vec<u64> = svgdom.subtree_elements(g.d, g.root)
+    for e in all { if svgdom.attr(g.d, e, "id") is .Some(i) { taken.insert(renamed(g.names.ids, i) ?? i) } }
+    let used: Set<str> = Set.new()
+    for e in all {
+        for c in mapped_attrs(g.d, e, g.names, mut seen) { g.d.nodes[e].avals[c.0] = c.1.clone() }
+        if e == g.root { continue }
+        let .Some(old) = svgdom.attr(g.d, e, "id") else { continue }
+        let new: str = renamed(g.names.ids, old) ?? old
+        if used.contains(new) { new = fresh_name(new, mut taken) }
+        used.insert(new.clone())
+        set_attr(mut g.d, e, "id", new)
+    }
+}
+
+// ---- stylesheets
+
+/// One selector of the file, limited to the placed group; the group stands for its `<svg>`.
+priv fn Guest.scoped(mut g: Guest, sel: str) -> Vec<str> {
+    let v: [u8] = sel
+    let end: u64 = 0
+    while end < v.len() && !css_space(v[end]) && v[end] != '>' && v[end] != '+' && v[end] != '~' {
+        if v[end] == '\\' { end += 2; continue }
+        end = if v[end] == '[' { css_until(v, end + 1, [']']) + 1 } else if v[end] == '(' { css_until(v, end + 1, [')']) + 1 } else { end + 1 }
+    }
+    end = std.num.min(end, v.len())
+    let seen: CssNames = CssNames {}
+    let first: str = sel[0..end].clone()
+    let rest: str = map_selector(sel[end..sel.len()].clone(), g.names, mut seen)
+    let is_root: bool = first.contains(":root")
+    let out: Vec<str> = []
+    let nested: bool = false
+    for e in svgdom.subtree_elements(g.d, g.root) { if e != g.root && svgdom.local_name(g.d, e) == "svg" { nested = true } }
+    let tag: u64 = 0
+    while tag < first.len() && (css_name_char(first.byte(tag)) || first.byte(tag) == '*') { tag += 1 }
+    if !is_root && !(first[0..tag] == "svg" && !nested) { out.push("#${g.id} ${map_selector(sel, g.names, mut seen)}") }
+    let hits: bool = is_root
+    if read_selector(first) is .Some(l) { hits = svgdom.selector_matches(l[0], g.d, g.root) }
+    if hits {
+        let more: str = map_selector(std.text.replace(first[tag..first.len()].clone(), ":root", if g.strong_root { "[id]" } else { "" }), g.names, mut seen)
+        let me: str = "#${g.root_id}"
+        out.insert(0, "${if more.starts_with(me) { "" } else { me }}${more}${rest}") ?? ()
+    }
+    out
+}
+
+/// Whether percentages in `transform` of a rule mean the page of the file: not when it, or what it matches, uses its own box.
+priv fn Guest.page_box(g: Guest, head: Option<str>, decls: Vec<CssDecl>) -> bool {
+    for x in decls { if x.prop == "transform-box" { return x.value == "view-box" } }
+    if !g.boxes { return true }
+    let .Some(h) = head else { return false }
+    let .Some(sels) = read_selector(h) else { return false }
+    for e in svgdom.subtree_elements(g.d, g.root) {
+        for s in sels { if svgdom.selector_matches(s, g.d, e) && (g.styles.value(g.d, e, "transform-box") ?? "view-box") != "view-box" { return false } }
+    }
+    true
+}
+
+priv fn Guest.fixed(g: Guest, decls: Vec<CssDecl>, page: bool, on_root: bool) -> Vec<CssDecl> {
+    let seen: CssNames = CssNames {}
+    let out: Vec<CssDecl> = []
+    for x in decls {
+        let y: CssDecl = x.clone()
+        if y.prop.starts_with("--") { y.prop = renamed(g.names.vars, y.prop) ?? y.prop }
+        y.value = if y.prop == "animation" || y.prop == "animation-name" { map_animation(y.value, g.names, mut seen) } else { map_value(y.value, g.names, mut seen) }
+        if page && y.prop == "transform-origin" { y.value = fixed_origin(y.value, g.extent, if on_root { g.vx } else { 0.0 }, if on_root { g.vy } else { 0.0 }) }
+        if page && y.prop == "transform" { y.value = fixed_translate(y.value, g.extent) }
+        if y.prop != "startOffset" { y.value = fixed_lengths(y.value, length_axis(y.prop), g.extent, "px") }
+        out.push(y)
+    }
+    out
+}
+
+priv fn Guest.sheet(mut g: Guest, items: Vec<CssItem>) -> str {
+    let out: Vec<str> = []
+    let seen: CssNames = CssNames {}
+    for it in items {
+        let n: str = if it.kind == CSS_RULE { "" } else { at_name(it.head) }
+        if it.kind == CSS_RULE {
+            let sels: Vec<str> = []
+            for s in css_split(it.head, [',']) { for x in g.scoped(s) { note(mut sels, x) } }
+            let body: str = if css_nested(it.body) { map_value(it.body, g.names, mut seen) } else {
+                let ds: Vec<CssDecl> = css_decls(it.body)
+                let root_only: bool = sels.len() == 1 && !sels[0].contains(" ")
+                let page: bool = g.page_box(.Some(it.head.clone()), ds)
+                decl_text(g.fixed(ds, page, root_only))
+            }
+            if sels.len() > 0 { out.push("${std.text.join(sels, ", ")} { ${body} }") }
+        } else if it.kind == CSS_GROUP {
+            if n == "@layer" || n == "@container" { note(mut g.changes.unread, it.head) }
+            out.push("${it.head} {\n${g.sheet(it.kids)}\n}")
+        } else if n.ends_with("keyframes") {
+            let name: str = frames_name(it.head)
+            let steps: Vec<str> = []
+            for s in css_items(it.body) { let ds: Vec<CssDecl> = css_decls(s.body); steps.push("${s.head} { ${decl_text(g.fixed(ds, g.page_box(.None, ds), false))} }") }
+            out.push("${it.head.split(" ")[0]} ${renamed(g.names.frames, name) ?? name} { ${std.text.join(steps, " ")} }")
+        } else if n == "@font-face" {
+            out.push("@font-face { ${it.body} }")
+        } else if n == "@page" || n == "@namespace" {
+            note(mut g.changes.dropped, n)
+        } else if n != "@charset" && n != "@import" {
+            if n != "@property" { note(mut g.changes.unread, it.head) }
+            out.push(if it.kind == CSS_STATEMENT { "${it.head};" } else { "${map_value(it.head, g.names, mut seen)} { ${it.body} }" })
+        }
+    }
+    std.text.join(out, "\n")
+}
+
+/// `@font-face` families of `items`, with what they load.
+priv fn font_faces(items: Vec<CssItem>, mut out: Vec<(str, str)>) {
+    for it in items {
+        if it.kind == CSS_GROUP { font_faces(it.kids, mut out) }
+        if it.kind != CSS_BLOCK || at_name(it.head) != "@font-face" { continue }
+        let (family, rest): (str, Vec<str>) = ("", [])
+        for x in css_decls(it.body) { if x.prop == "font-family" { family = trim_quotes(x.value) } else { rest.push("${x.prop}:${x.value}") } }
+        out.push((family, std.text.join(rest, ";")))
+    }
+}
+
+priv fn faces_of(d: svgdom.Dom) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for e in svgdom.elements(d) { if svgdom.local_name(d, e) == "style" { font_faces(css_items(without_comments(sheet_chars(d, e))), mut out) } }
+    out
+}
+
+/// Stylesheets, `style` attributes and origins as they have to be inside the document.
+priv fn Guest.restyle(mut g: Guest) {
+    for e in svgdom.subtree_elements(g.d, g.root) {
+        if svgdom.local_name(g.d, e) == "style" {
+            let css: str = g.sheet(css_items(without_comments(sheet_chars(g.d, e))))
+            let k: u64 = svgdom.NONE
+            for c in g.d.nodes[e].kids { if k == svgdom.NONE && (g.d.nodes[c].kind == svgdom.TEXT || g.d.nodes[c].kind == svgdom.CDATA) { k = c } }
+            if k == svgdom.NONE { continue }
+            g.d.nodes[k].kind = svgdom.TEXT
+            g.d.nodes[k].data = "\n${css}\n"
+            g.d.nodes[e].kids = [k]
+            continue
+        }
+        let page: bool = !g.boxes || (g.styles.value(g.d, e, "transform-box") ?? "view-box") == "view-box"
+        let (ox, oy): (f64, f64) = if e == g.root { (g.vx, g.vy) } else { (0.0, 0.0) }
+        if svgdom.attr(g.d, e, "transform-origin") is .Some(o) { if page { set_attr(mut g.d, e, "transform-origin", fixed_origin(o, g.extent, ox, oy)) } }
+        if svgdom.attr(g.d, e, "style") is .Some(s) { if s.contains("%") || s.contains("transform-origin") { set_attr(mut g.d, e, "style", decl_text(g.fixed(css_decls(without_comments(s)), page, e == g.root))) } }
+    }
+}
+
+// ---- the group
+
+/// Whether the file's `<svg>` moves, clips or animates itself, which the group's own transform must not share.
+priv fn Guest.root_acts(mut g: Guest) -> bool {
+    let acts: bool = false
+    g.origin = g.styles.value(g.d, g.root, "transform-origin") is .Some(_)
+    for p in ["transform", "animation-name", "rotate", "scale", "translate", "clip-path"] { if (g.styles.value(g.d, g.root, p) ?? "none") != "none" { acts = true; if p != "clip-path" { g.turns = true } } }
+    g.edge_turns = (g.styles.value(g.d, g.root, "clip-path") ?? "none") == "none"
+    for r in g.styles.rules { if by_position(r.sel) { acts = true } }
+    for e in svgdom.subtree_elements(g.d, g.root) {
+        let n: str = svgdom.local_name(g.d, e)
+        if !(n.starts_with("animate") || n == "set") { continue }
+        let href: Option<str> = attr_local(g.d, e, "href")
+        let on_root: bool = match href { .Some(h) => h.starts_with("#") && svgdom.attr(g.d, g.root, "id") == .Some(fragment_name(h)), .None => g.d.nodes[e].parent == g.root }
+        if !on_root { continue }
+        acts = true
+        if n == "animateTransform" { g.turns = true }
+        let a: str = svgdom.attr(g.d, e, "attributeName") ?? ""
+        for x in ["viewBox", "width", "height", "x", "y", "preserveAspectRatio"] { if x == a { note(mut g.changes.still, "${a} of its <svg>") } }
+    }
+    if !g.turns { g.edge_turns = false }
+    acts
+}
+
+priv fn Guest.moves(g: Guest) -> bool {
+    for e in svgdom.subtree_elements(g.d, g.root) {
+        let n: str = svgdom.local_name(g.d, e)
+        if n.starts_with("animate") || n == "set" || (n == "style" && sheet_chars(g.d, e).contains("keyframes")) { return true }
+    }
+    false
+}
+
+/// The attributes of the file's `<svg>` that a group can carry.
+priv fn Guest.root_attrs(g: Guest) -> str {
+    let out: str = if g.turns && !g.origin { " transform-origin=\"${pnum(g.vx + g.extent.w / 2.0)} ${pnum(g.vy + g.extent.h / 2.0)}\"" } else { "" }
+    for a in 0..g.d.nodes[g.root].anames.len() {
+        let n: str = g.d.nodes[g.root].anames[a].clone()
+        let v: str = g.d.nodes[g.root].avals[a].clone()
+        if (n.contains(":") && !n.starts_with("xml:")) || n == "xmlns" { continue }
+        for x in ["id", "x", "y", "width", "height", "viewBox", "preserveAspectRatio", "version", "baseProfile", "zoomAndPan", "contentScriptType", "contentStyleType", "enable-background", "overflow"] { if x == n { n = "" } }
+        if n == "style" {
+            let kept: Vec<CssDecl> = []
+            for x in css_decls(without_comments(v)) {
+                if x.prop.starts_with("background") { if x.value != "none" && x.value != "transparent" { v = "" }; continue }
+                if css_start(x.prop) is .Some(_) && length_axis(x.prop) == 0 && x.prop != "overflow" || x.prop.starts_with("stroke-") || x.prop.starts_with("--") || x.prop == "font" || x.prop == "marker" || x.prop.starts_with("animation") { kept.push(x.clone()) }
+            }
+            v = decl_text(kept)
+            if kept.len() == 0 { n = "" }
+        }
+        if n.len() > 0 { out = "${out} ${n}=\"${svgdom.xml_escape(v)}\"" }
+    }
+    out
+}
+
+/// Namespaces the file declares on its root and the place it goes to does not.
+priv fn Guest.namespaces(g: Guest, d: svgdom.Dom, parent: u64) -> str {
+    let out: str = if parent != svgdom.NONE && trace_default_ns(d, parent) == .Some(TRACE_SVG_NS) { "" } else { " xmlns=\"${TRACE_SVG_NS}\"" }
+    for a in 0..g.d.nodes[g.root].anames.len() {
+        let n: str = g.d.nodes[g.root].anames[a].clone()
+        if !n.starts_with("xmlns:") { continue }
+        if parent != svgdom.NONE && svgdom.prefix_ns(d, parent, n[6..n.len()]) == .Some(g.d.nodes[g.root].avals[a].clone()) { continue }
+        out = "${out} ${n}=\"${svgdom.xml_escape(g.d.nodes[g.root].avals[a])}\""
+    }
+    out
+}
+
+priv fn Guest.group(g: Guest, inner: str, extra: str, transform: str, clip: Option<[f64; 4]>) -> str {
+    let moved: str = if transform.len() > 0 { " transform=\"${transform}\"" } else { "" }
+    let attrs: str = g.root_attrs()
+    let defs: str = match clip {
+        .Some(c) => "<clipPath id=\"${g.id}-clip\"><rect x=\"${pnum(c[0])}\" y=\"${pnum(c[1])}\" width=\"${pnum(c[2])}\" height=\"${pnum(c[3])}\" /></clipPath>",
+        .None => "",
+    }
+    let cut: str = if clip is .Some(_) { " clip-path=\"url(#${g.id}-clip)\"" } else { "" }
+    if g.root_id == g.id { return "<g id=\"${g.id}\"${extra}${moved}${cut}${attrs}>${defs}${inner}</g>" }
+    if g.edge_turns { return "<g id=\"${g.id}\"${extra}${moved}>${defs}<g id=\"${g.root_id}\"${cut}${attrs}>${inner}</g></g>" }
+    "<g id=\"${g.id}\"${extra}${moved}${cut}>${defs}<g id=\"${g.root_id}\"${attrs}>${inner}</g></g>"
+}
+
+priv fn place_transform(tx: f64, ty: f64, sx: f64, sy: f64) -> str {
+    let l: Vec<str> = []
+    if pnum(tx) != "0" || pnum(ty) != "0" { l.push("translate(${pnum(tx)} ${pnum(ty)})") }
+    if pnum(sx) != "1" || pnum(sy) != "1" { l.push(if pnum(sx) == pnum(sy) { "scale(${pnum(sx)})" } else { "scale(${pnum(sx)} ${pnum(sy)})" }) }
+    std.text.join(l, " ")
+}
+
+/// Whether anything is drawn outside the file's own page, by Inkscape's boxes.
+priv fn Inkscape.sticks_out(mut b: Inkscape, svg: str, w: f64, h: f64, deadline_ns: Option<u64>) -> Result<bool, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    let loaded: Result<Vec<str>, SumiError> = b.load_scratch(svg)
+    b.loaded_gen = .None
+    let _l: Vec<str> = loaded?
+    let out: ShellOutput = b.run_line("query-all", deadline_ns)?
+    let all: Vec<PxBox> = parse_query_all(out.out)
+    if all.len() == 0 { return .Ok(false) }
+    let r: [f64; 4] = all[0].b
+    .Ok(r[0] < -0.01 || r[1] < -0.01 || r[0] + r[2] > w + 0.01 || r[1] + r[3] > h + 0.01)
+}
+
+// ---- the document's rules
+
+/// Writes the placed file's own value wherever a rule or a setting of the document would win over it.
+priv fn hold_look(mut d: svgdom.Dom, group: u64, mut ch: Changes) needs { Tick } {
+    let st: Styles = read_styles(d, group)
+    let all: Vec<u64> = svgdom.subtree_elements(d, group)
+    for u in st.unread {
+        if u.2 { note(mut ch.unread, u.0); continue }
+        let near: bool = u.1 is .None
+        if u.1 is .Some(l) { for e in all { for s in l { if !near && svgdom.selector_matches(s, d, e) { near = true } } } }
+        if near { note(mut ch.unread, "${u.0} (in the document)") }
+    }
+    for e in all {
+        if Tick.stopped() != 0 { return }
+        let hits: Vec<StyleHit> = st.hits(d, e, true)
+        let add: Vec<CssDecl> = []
+        let asked: Vec<str> = []
+        let tag: str = svgdom.local_name(d, e)
+        let clips: bool = false
+        for a in svgdom.ancestors(d, e) { if svgdom.local_name(d, a) == "clipPath" { clips = true } }
+        for h in hits { if !h.placed && h.rule != svgdom.NONE && shows(h.decl.prop, tag) && !(clips && !cuts(h.decl.prop)) { note(mut asked, h.decl.prop) } }
+        for p in asked {
+            let .Some(theirs) = best_hit(hits, p, false) else { continue }
+            let mine: Option<StyleHit> = best_hit(hits, p, true)
+            if mine is .Some(m) { if m.beats(theirs) { continue } }
+            // The parts the file sets one by one hold against a shorthand, or are said again after it.
+            let parts: Vec<CssDecl> = []
+            let held: bool = false
+            if mine is .None && (p == "animation" || p == "transition") {
+                for h in hits { if h.placed && h.decl.prop.starts_with("${p}-") { if h.beats(theirs) { held = true } else { parts.push(CssDecl { prop: h.decl.prop.clone(), value: h.decl.value.clone(), important: theirs.decl.important }) } } }
+            }
+            if held { continue }
+            let start: (bool, str) = css_start(p) ?? (false, "none")
+            let value: str = match mine {
+                .Some(m) => m.decl.value.clone(),
+                .None => match svgdom.attr(d, e, p) {
+                    .Some(a) => if p == "transform" { match parse_transform(a) { .Some(f) => { let t: svg.Transform = func_transform(f); "matrix(${pnum(t.a)},${pnum(t.b)},${pnum(t.c)},${pnum(t.d)},${pnum(t.e)},${pnum(t.f)})" }, .None => continue } }
+                        else if length_axis(p) != 0 && !start.0 && num_opt(a) is .Some(_) { "${a}px" } else { a },
+                    .None => if start.0 && e != group { "inherit" } else { start.1.clone() },
+                },
+            }
+            if ascii_lower(value) == ascii_lower(theirs.decl.value) { continue }
+            let prop: str = match mine { .Some(m) => m.decl.prop.clone(), .None => p.clone() }
+            add.push(CssDecl { prop, value, important: theirs.decl.important })
+            for x in parts { add.push(x.clone()) }
+            note(mut ch.rules, st.rules[theirs.rule].label)
+            note(mut ch.props, p)
+            if p == "font-size" && st.rules[theirs.rule].font { for t in svgdom.subtree_elements(d, e) { if svgdom.local_name(d, t) == "text" || t == e && tag == "tspan" { note(mut ch.shorthand, st.rules[theirs.rule].label) } } }
+            ch.countered.insert(e)
+            if theirs.decl.important {
+                let id: Option<str> = svgdom.attr(d, e, "id")
+                note(mut ch.important, "${p} of ${match id { .Some(i) => i, .None => "a <${svgdom.local_name(d, e)}>" }}")
+                if id is .Some(i) { note(mut ch.important_ids, i) }
+                if animates(d, st, hits, e, p) { note(mut ch.still, "${p} of ${id ?? "a <${svgdom.local_name(d, e)}>"}, which the document sets with !important") }
+            }
+        }
+        if e == group { inherited_values(d, st, group, hits, mut add, mut ch) }
+        if add.len() == 0 { continue }
+        let kept: Vec<CssDecl> = []
+        add = with_marker(add, asked)
+        for x in css_decls(without_comments(svgdom.attr(d, e, "style") ?? "")) { let again: bool = false; for y in add { if y.prop == x.prop { again = true } }; if !again { kept.push(x.clone()) } }
+        for y in add { kept.push(y.clone()) }
+        set_attr(mut d, e, "style", decl_text(kept))
+    }
+}
+
+/// Inkscape keeps `marker` apart from its three parts, so where all three are answered it is too.
+priv fn with_marker(add: Vec<CssDecl>, asked: Vec<str>) -> Vec<CssDecl> {
+    let n: u64 = 0
+    for p in asked { if p.starts_with("marker-") { n += 1 } }
+    let parts: Vec<CssDecl> = []
+    let rest: Vec<CssDecl> = []
+    for x in add { if x.prop.starts_with("marker-") { parts.push(x.clone()) } else { rest.push(x.clone()) } }
+    if n < 3 || parts.len() == 0 { return add.clone() }
+    let same: bool = parts.len() == 3
+    for x in parts { if x.value != parts[0].value { same = false } }
+    if same { rest.push(give(parts[0], "marker", parts[0].value)); return rest }
+    let base: str = "none"
+    for x in parts { if x.value == "inherit" { base = "inherit" } }
+    rest.push(give(parts[0], "marker", base))
+    for x in parts { rest.push(x.clone()) }
+    rest
+}
+
+/// Whether `prop` matters inside a `<clipPath>`.
+priv fn cuts(prop: str) -> bool {
+    prop.starts_with("clip") || prop == "display" || prop == "visibility" || prop.starts_with("transform") || prop.starts_with("font") || prop.starts_with("letter-") || (length_axis(prop) != 0 && !prop.starts_with("stroke"))
+}
+
+/// Whether `prop` can be seen on a `tag`, or on what is in it.
+priv fn shows(prop: str, tag: str) -> bool {
+    for t in ["style", "defs", "title", "desc", "metadata"] { if t == tag { return false } }
+    if tag == "stop" || tag.ends_with("Gradient") || tag.starts_with("fe") || tag == "filter" {
+        return prop == "color" || prop.starts_with("stop-") || prop.starts_with("flood-") || prop == "lighting-color" || prop.starts_with("color-interpolation") || prop.starts_with("animation") || (tag.starts_with("fe") && length_axis(prop) != 0)
+    }
+    for t in ["rect", "circle", "ellipse", "line", "path", "polygon", "polyline", "image"] {
+        if t != tag { continue }
+        for p in ["font", "text-", "letter-", "word-", "line-height", "white-space", "writing-mode", "direction", "dominant-", "baseline-", "alignment-", "unicode-", "inline-size"] { if prop.starts_with(p) && prop != "text-rendering" { return false } }
+        if tag == "image" && (prop.starts_with("fill") || prop.starts_with("stroke") || prop.starts_with("marker") || prop == "paint-order") { return false }
+    }
+    true
+}
+
+/// What the document's elements around the group hand down, set back to what the file has on its own.
+priv fn inherited_values(d: svgdom.Dom, st: Styles, group: u64, hits: Vec<StyleHit>, mut add: Vec<CssDecl>, mut ch: Changes) {
+    let above: Vec<Vec<StyleHit>> = []
+    let up: Vec<u64> = svgdom.ancestors(d, d.nodes[group].parent)
+    for a in up { above.push(st.hits(d, a, false)) }
+    for p in INHERITED {
+        // Hidden stays hidden.
+        if p.0 == "visibility" || p.0 == "pointer-events" || best_hit(hits, p.0, true) is .Some(_) || svgdom.attr(d, group, p.0) is .Some(_) { continue }
+        let set: bool = false
+        for x in add { if x.prop == p.0 { set = true } }
+        let theirs: Option<str> = .None
+        for i in 0..up.len() {
+            if theirs is .None { theirs = match best_hit(above[i], p.0, false) { .Some(h) => .Some(h.decl.value.clone()), .None => svgdom.attr(d, up[i], p.0) } }
+        }
+        if set || theirs is .None || theirs == .Some(p.1.clone()) || theirs == .Some("inherit") { continue }
+        add.push(CssDecl { prop: p.0.clone(), value: p.1.clone() })
+        note(mut ch.context, p.0)
+    }
+}
+
+/// Whether the file animates `prop` on `e`.
+priv fn animates(d: svgdom.Dom, st: Styles, hits: Vec<StyleHit>, e: u64, prop: str) -> bool {
+    let id: str = svgdom.attr(d, e, "id") ?? ""
+    let css: bool = best_hit(hits, "animation-name", true) is .Some(_)
+    for x in svgdom.elements(d) {
+        let n: str = svgdom.local_name(d, x)
+        if n == "style" && css {
+            for it in css_items(without_comments(sheet_chars(d, x))) { if it.kind == CSS_BLOCK && at_name(it.head).ends_with("keyframes") { for s in css_items(it.body) { for y in css_decls(s.body) { if y.prop == prop { return true } } } } }
+        }
+        if !(n.starts_with("animate") || n == "set") || svgdom.attr(d, x, "attributeName") != .Some(prop.clone()) { continue }
+        let href: Option<str> = attr_local(d, x, "href")
+        if (href is .None && d.nodes[x].parent == e) || (id.len() > 0 && href == .Some("#${id}")) { return true }
+    }
+    false
+}
+
+priv fn place_warning(code: str, ids: Vec<str>, message: str) -> std.json.Value {
+    let w = std.json.object()
+    w.push("code", jstr(code))
+    w.push("ids", jstrs(ids))
+    w.push("message", jstr(message))
+    w.finish()
+}
+
+priv fn place_warnings(ch: Changes) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    let n: u64 = ch.countered.len()
+    if n > 0 || ch.context.len() > 0 {
+        let parts: Vec<str> = []
+        if n > 0 { parts.push("${counted(ch.rules.len(), "rule")} of the document (${some_of(ch.rules)}) also ${if ch.rules.len() == 1 { "matches" } else { "match" }} it, so its own values are written on ${counted(n, "element")} (${some_of(ch.props)})") }
+        if ch.context.len() > 0 { parts.push("the document hands down ${some_of(ch.context)}, so the group sets ${if ch.context.len() == 1 { "it" } else { "them" }} back") }
+        out.push(place_warning("place_overrides", [], "To look as it does alone: ${std.text.join(parts, "; ")}. Change these in `style`."))
+    }
+    if ch.important.len() > 0 {
+        let ids: Vec<str> = []
+        for i in ch.important_ids { if ids.len() < PLACE_NAMED { ids.push(i.clone()) } }
+        out.push(place_warning("place_important", ids, "The document uses !important, so these carry it too: ${some_of(ch.important)}. To change them later, use !important or remove it."))
+    }
+    if ch.dropped.len() > 0 { out.push(place_warning("place_dropped", [], "Left out: ${some_of(ch.dropped)}.")) }
+    if ch.still.len() > 0 { out.push(place_warning("place_animation", [], "Animations that do not run any more: ${some_of(ch.still)}.")) }
+    if ch.unread.len() > 0 { out.push(place_warning("place_unread", [], "Kept but not checked, because sumi does not read them: ${some_of(ch.unread)}. Compare the look.")) }
+    if ch.fonts.len() > 0 { out.push(place_warning("place_font_face", [], "Both files load a font under the same name from different places: ${some_of(ch.fonts)}. Browsers use the later one for both.")) }
+    if ch.shorthand.len() > 0 { out.push(place_warning("place_font", [], "Inkscape shows its text in the document's font: there `font` in a rule (${some_of(ch.shorthand)}) wins over an element's own style. Write font-size, font-family and so on in that rule instead.")) }
+    out
+}
+
+// ---- the command
+
+priv fn group_name(path: Option<str>) -> str {
+    let stem: str = match path { .Some(p) => file_name(p), .None => return "placed" }
+    let out = std.text.Builder.new()
+    for c in std.bytes.of_str(std.text.split(stem, ".")[0]) { out.push_str(if std.text.is_ascii_alnum(c) || c == '_' { std.text.from_utf8_lossy([c]) } else { "-" }) }
+    let s: str = std.text.trim_bytes(out.finish(), |c| c == '-')
+    if s.len() == 0 { return "placed" }
+    first_chars(if std.text.is_ascii_alpha(s.byte(0)) { s } else { "svg-${s}" }, 40)
+}
+
+pub fn Inkscape.place(mut b: Inkscape, p: std.json.Value, deadline_ns: Option<u64>) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    let path: Option<str> = jget_str(p, "path")
+    let given: Option<str> = jget_str(p, "svg")
+    if path.is_some() == given.is_some() { return .Err(e_validation("give either path (a file) or svg (its text)")) }
+    let o = PlaceOpts { x: in_range("x", tnum(p, "x")? ?? 0.0, -1e9, 1e9)?, y: in_range("y", tnum(p, "y")? ?? 0.0, -1e9, 1e9)?, width: trace_dim(p, "width")?, height: trace_dim(p, "height")?, fit: jget_str(p, "fit") ?? "contain" }
+    if o.fit != "contain" && o.fit != "cover" && o.fit != "stretch" { return .Err(e_validation("'fit' is '${o.fit}', expected contain, cover or stretch")) }
+
+    let text: str = b.text.clone()
+    let d: svgdom.Dom = parse_checked(text)?
+    let parent: u64 = root_of(d)
+    let into: Option<str> = jget_str(p, "parent")
+    if into is .Some(id) {
+        parent = svgdom.NONE
+        for e in svgdom.elements(d) { if parent == svgdom.NONE && svgdom.attr(d, e, "id") == .Some(id.clone()) { parent = e } }
+        if parent == svgdom.NONE { return .Err(e_not_found("no element with id '${id}' to place the SVG in")) }
+    }
+    if parent == svgdom.NONE { return .Err(e_state("no document is open")) }
+    let pname: str = svgdom.local_name(d, parent)
+    if !(pname == "svg" || pname == "g" || pname == "a" || pname == "symbol" || pname == "defs") { return .Err(e_validation("parent '${into ?? "(root)"}' is <${pname}>; use an <svg>, <g>, <a>, <symbol> or <defs>")) }
+    let host: CssNames = CssNames {}
+    names_used(d, mut host)
+    let id: str = match jget_str(p, "id") {
+        .Some(i) => {
+            if !trace_id_ok(i) || i.contains(".") { return .Err(e_validation("'id' must start with a letter or _ and use only letters, digits, _ and - (at most 128)")) }
+            if svgdom.all_ids(d).contains(i) { return .Err(e_validation("duplicate id '${i}': an element with that id is already in the document").hint("Pick another id, or leave id out to get a free one.").detail("duplicate_ids", jstrs([i.clone()]))) }
+            i
+        },
+        .None => { let busy: Set<str> = to_set(host.ids); fresh_name(group_name(path), mut busy) },
+    }
+
+    // The file, with links that work in the document.
+    let source: str = match path { .Some(f) => b.read_svg(f)?, .None => given ?? "" }
+    let named: str = path.clone() ?? "svg"
+    let plain: str = match refs.without_doctype(source) { .Ok(t) => t, .Err(l) => return .Err(place_refused(l)) }
+    if svgdom.not_well_formed(plain) is .Some(m) { return .Err(e_validation("${named}: ${m}").hint("Fix the SVG where the message says; the document is unchanged.")) }
+    let gd: svgdom.Dom = parse_checked(b.relinked(plain, match path { .Some(f) => .Some(parent_dir(f)), .None => .None }))?
+    let groot: u64 = root_of(gd)
+    if groot == svgdom.NONE || svgdom.local_name(gd, groot) != "svg" { return .Err(e_validation("${named} is not an SVG: its root element is ${if groot == svgdom.NONE { "missing" } else { "<${svgdom.local_name(gd, groot)}>" }}")) }
+    let g = Guest { d: gd, root: groot, styles: Styles {}, id: id.clone(), root_id: id.clone(), extent: Extent { w: 1.0, h: 1.0 } }
+    for e in svgdom.elements(g.d) {
+        if svgdom.local_name(g.d, e) != "style" { continue }
+        let css: str = b.with_imports(without_comments(sheet_chars(g.d, e)), 0, mut g.changes)?
+        let kids: Vec<u64> = g.d.nodes[e].kids.clone()
+        if kids.len() == 0 { continue }
+        // `media` on the element holds inside the group too.
+        g.d.nodes[kids[0]].kind = svgdom.TEXT
+        g.d.nodes[kids[0]].data = css
+        g.d.nodes[e].kids = [kids[0]]
+    }
+    g.styles = read_styles(g.d, svgdom.NONE)
+    let at: Place = g.measure()?
+    let (by_root, by_svg): (bool, bool) = (false, false)
+    for r in g.styles.rules { if r.sel.parts[0].root { by_root = true } else if r.sel.parts[0].tag == .Some("svg") { by_svg = true } }
+    g.strong_root = by_root && by_svg
+    g.boxes = plain.contains("transform-box")
+    g.strip()
+    g.fix_percentages()
+    if g.root_acts() { g.root_id = "${id}-root" }
+    let renames: std.json.Value = g.choose_names(host)
+    let theirs: Vec<(str, str)> = faces_of(d)
+    for f in faces_of(g.d) { for t in theirs { if t.0 == f.0 && t.1 != f.1 { note(mut g.changes.fonts, f.0) } } }
+    let open: bool = g.styles.value(g.d, g.root, "overflow") == .Some("visible")
+    // Rules are matched against the names the file came with.
+    g.restyle()
+    g.rename()
+    let inner = std.text.Builder.new()
+    for k in g.d.nodes[g.root].kids {
+        inner.push_str(try { provide { TickStop } { svgdom.dom_element_text(g.d, k)? } } catch { svgdom.DomError.Stopped { reason } => return .Err(e_stopped(reason)), svgdom.DomError.Bad { message } => return .Err(e_validation(message)) })
+    }
+    let body: str = inner.finish()
+
+    // Where it goes: the file's page onto the box.
+    let (ux, uy): (f64, f64) = svgdom.dom_meta(d).units_per_px()
+    let (kx, ky): (f64, f64) = match (o.width, o.height) {
+        (.Some(w), .Some(h)) => (w / at.w, h / at.h),
+        (.Some(w), .None) => (w / at.w, w / at.w),
+        (.None, .Some(h)) => (h / at.h, h / at.h),
+        (.None, .None) => (ux, uy),
+    }
+    let full: (f64, f64) = (at.w * kx, at.h * ky)
+    if o.fit != "stretch" && o.width.is_some() && o.height.is_some() { let k: f64 = if o.fit == "cover" { std.num.max(kx, ky) } else { std.num.min(kx, ky) }; kx = k; ky = k }
+    let (left, top): (f64, f64) = (o.x + (full.0 - at.w * kx) / 2.0, o.y + (full.1 - at.h * ky) / 2.0)
+    let cover: bool = o.fit == "cover" && (at.w * kx > full.0 + 1e-6 || at.h * ky > full.1 + 1e-6)
+    let box: [f64; 4] = if cover { [o.x, o.y, full.0, full.1] } else { [left, top, at.w * kx, at.h * ky] }
+    let (sx, sy): (f64, f64) = (kx * at.sx, ky * at.sy)
+    let (tx, ty): (f64, f64) = (left + kx * at.tx, top + ky * at.ty)
+
+    let alone: str = "<svg xmlns=\"${TRACE_SVG_NS}\" width=\"${pnum(at.w)}\" height=\"${pnum(at.h)}\">${g.group(body, g.namespaces(d, svgdom.NONE), place_transform(at.tx, at.ty, at.sx, at.sy), .None)}</svg>"
+    if svgdom.not_well_formed(alone) is .Some(m) { return .Err(e_validation("${named}: ${m}").hint("Fix the SVG where the message says; the document is unchanged.")) }
+    let offences: Vec<str> = refs.check(alone, b.doc_dir(), b.allowed)
+    if offences.len() > 0 { return .Err(place_refused(offences)) }
+    let cut: bool = cover || (!open && (g.moves() || b.sticks_out(alone, at.w, at.h, deadline_ns)?))
+    let clip: Option<[f64; 4]> = if cut { .Some([(box[0] - tx) / sx, (box[1] - ty) / sy, box[2] / sx, box[3] / sy]) } else { .None }
+    if cover { g.edge_turns = false }
+    let extra: str = g.namespaces(d, parent)
+    for a in svgdom.ancestors(d, parent) { if svgdom.attr(d, a, "xml:space") == .Some("preserve") && svgdom.attr(g.d, g.root, "xml:space") is .None && !extra.contains("xml:space") { extra = "${extra} xml:space=\"default\"" } }
+    let mixed: str = insert_children(text, d, parent, [g.group(body, extra, place_transform(tx, ty, sx, sy), clip)])?
+    b.policy.require(parse_cost(mixed), "a document of this size")?
+
+    let whole: svgdom.Dom = parse_checked(mixed)?
+    let group: u64 = svgdom.NONE
+    for e in svgdom.elements(whole) { if group == svgdom.NONE && svgdom.attr(whole, e, "id") == .Some(id.clone()) { group = e } }
+    let (gs, ge): (u64, u64) = svgdom.elem_range(whole, group)
+    hold_look(mut whole, group, mut g.changes)
+    if Tick.stopped() != 0 { return .Err(e_stopped(Tick.stopped())) }
+    let placed: str = try { provide { TickStop } { svgdom.dom_element_text(whole, group)? } } catch { svgdom.DomError.Stopped { reason } => return .Err(e_stopped(reason)), svgdom.DomError.Bad { message } => return .Err(e_validation(message)) }
+    b.commit_text("${mixed[0..gs]}${placed}${mixed[ge..mixed.len()]}", false)?
+
+    let bx = std.json.object()
+    for i in 0..4 { bx.push(["x", "y", "width", "height"][i], jf(round6(box[i]))) }
+    let out = std.json.object()
+    out.push("id", jstr(id))
+    out.push("box", bx.finish())
+    if renames.encode() != "{}" { out.push("renamed", renames) }
+    let warnings: Vec<std.json.Value> = place_warnings(g.changes)
+    if warnings.len() > 0 { out.push("warnings", jlist(warnings)) }
+    .Ok(out.finish())
+}

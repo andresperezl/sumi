@@ -1163,6 +1163,21 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
     return el("path", a, parent);
   }
 
+  // Another SVG as one group: a file, or the text of an SVG. The same command as inkscape.place.
+  function place(source, opts) {
+    var p = without(opts, []);
+    if (/^[\s\ufeff]*</.test(source)) p.svg = String(source);
+    else p.path = String(source);
+    if (isElement(p.parent)) {
+      if (!p.parent.getAttribute("id")) p.parent.setAttribute("id", uid(p.parent.localName || "parent"));
+      p.parent = p.parent.getAttribute("id");
+    } else if (typeof p.parent === "string") p.parent = p.parent.replace(/^#/, "");
+    var r = INK.place(p);
+    (r.warnings || []).forEach(warn);
+    delete r.warnings;
+    return r;
+  }
+
   // ---- layers
 
   function layers() {
@@ -1225,6 +1240,7 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
     wrap: wrap,
     fit: fit,
     uid: uid,
+    place: place,
     layer: layer,
     layers: layers,
     style: style,

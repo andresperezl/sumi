@@ -219,6 +219,9 @@ EOF
 - Ids must be unique: `svg.el` refuses an id already in use and a round whose DOM edits create a duplicate fails
   (a duplicate would capture `url(#id)` references). `svg.uid(prefix)` gives a free id; `doc.inspect` lists
   `duplicate_ids` of files opened with them.
+- `inkscape.place {path, x, y, width, height, fit}` (`svg.place` in a script) puts another SVG, a logo or icon, in as one editable
+  group that looks as it does alone: names both files use are renamed (`renamed`), and the document's rules are kept off it
+  (`warnings` says how). Rules added later can still reach it. An `<image>` is enough for one you will not change.
 - `inkscape.trace {path, threshold | levels, turdsize, alphamax, color, id, parent, x, y, width, height}` turns a PNG or JPEG
   (ink painted in GIMP and exported) into filled `<path>` elements, one per tone level, with ids it returns. Inkscape's own
   trace crashes headless, so sumi thresholds the image and runs `potrace` on it; `sumi doctor` says whether `potrace` is
@@ -888,6 +891,7 @@ inkscape.effect.set
 inkscape.effect.delete
 inkscape.effect.flatten
 inkscape.trace
+inkscape.place
 inkscape.action.run
 inkscape.action.list
 guide
@@ -1009,6 +1013,7 @@ inkscape.effect.set: tweak, adjust, edit, corner radius, hide an effect, turn of
 inkscape.effect.delete: remove an effect, restore the original shape, get rid of, lpe
 inkscape.effect.flatten: bake, make permanent, expand appearance, convert to a plain path, lpe
 inkscape.trace: vectorize, convert an image to svg, png to svg, bitmap to vector, raster to vector, image trace, outline a picture, silhouette
+inkscape.place: insert a logo, insert an icon, add svg, import svg, embed svg, svg inside another svg, nest svg, combine two svgs, merge svg files, paste a drawing, put a logo on a poster, reuse artwork, clip art, linked file, sticker
 inkscape.action.run: menu command, verb, execute, built-in function
 inkscape.action.list: menu commands, verbs, available actions, find an action
 guide: help, manual, documentation, tutorial, getting started, learn, instructions
