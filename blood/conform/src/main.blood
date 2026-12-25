@@ -386,7 +386,7 @@ priv fn record(run: Paths, corpus: str, out_dir: str) -> u8 needs { std.os.Libc,
                     for k in 0..std.buf.len(keys) {
                         let body: str = values[k].as_str() ?? ""
                         let path: str = "${root}/${keys[k]}"
-                        std.sys.Fs.make_dir_all(std.text.replace(path, "/${std.path.file_name(path) ?? ""}", "")) catch { std.sys.IoError { .. } => {} }
+                        std.sys.Fs.make_dir_all(std.path.parent(path) ?? root) catch { std.sys.IoError { .. } => {} }
                         std.sys.write_text(path, std.text.replace(body, "<ROOT>", root)) catch { std.sys.IoError { .. } => {} }
                     }
                 }
@@ -395,7 +395,7 @@ priv fn record(run: Paths, corpus: str, out_dir: str) -> u8 needs { std.os.Libc,
                 if links is std.json.Value.Object { keys, values } {
                     for k in 0..std.buf.len(keys) {
                         let path: str = "${root}/${keys[k]}"
-                        std.sys.Fs.make_dir_all(std.text.replace(path, "/${std.path.file_name(path) ?? ""}", "")) catch { std.sys.IoError { .. } => {} }
+                        std.sys.Fs.make_dir_all(std.path.parent(path) ?? root) catch { std.sys.IoError { .. } => {} }
                         std.os.symlink(std.text.replace(values[k].as_str() ?? "", "<ROOT>", root), path) catch {
                             std.os.Errno { .. } => say("${name}: could not link ${keys[k]}\n"),
                         }
