@@ -10,30 +10,14 @@
 #   - sh blocks run in bash -e in a work dir holding copies of docs/samples/*; `sumi` is on PATH;
 #   - js blocks run as `sumi script - --root .` (the work dir) in the selected session;
 #   - each file gets a fresh runtime dir; all its sessions are stopped afterwards.
+# HOME stays yours, so nothing runs when one of the files is a README or a block in it would install or uninstall something.
 set -uo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
-bin=${SUMI_BIN:-$repo/target/sumi}
-# What GIMP, Inkscape and their libraries write (preferences, recent files, caches) stays out of your home.
-for d in CONFIG DATA CACHE STATE; do
-  export "XDG_${d}_HOME=$repo/target/test-home/$(echo "$d" | tr A-Z a-z)"
-done
-python3 "$repo/scripts/privhome.py" || exit 2
-[ -x "$bin" ] || { echo "missing $bin ((cd blood && blood build sumi.main --release -o ../target/sumi))" >&2; exit 2; }
-
 files=("$@")
 if [ ${#files[@]} -eq 0 ]; then
   files=("$repo/skills/sumi/SKILL.md" "$repo"/skills/sumi/references/*.md "$repo/blood/sumi/texts/guide.md")
 fi
-
-have_potrace=0
-[ -x "${SUMI_POTRACE_BINARY:-/usr/bin/potrace}" ] && have_potrace=1
-[ "$have_potrace" = 1 ] || echo "note: potrace is not installed; examples marked needs-potrace are skipped" >&2
-
-total=0
-passed=0
-failed=0
-leaks=0
 
 # Emits "kind<TAB>line<TAB>session<TAB>file" for each checked block, bodies in $2/N.body
 extract() {
@@ -62,6 +46,58 @@ extract() {
       if (inblk == 1) print $0 >> body
     }' "$1"
 }
+
+# Prints the line of the first block of $1 with a command that installs or uninstalls.
+installs() {
+  local dir line n rc=1
+  dir=$(mktemp -d "${TMPDIR:-/tmp}/sumi-docs.XXXXXX") || return 2
+  if have_potrace=1 extract "$1" "$dir" >"$dir/list"; then
+    while IFS=$'\t' read -r _ line _ n; do
+      # One command per line, also when it goes on after a backslash or a pipe.
+      if sed -e ':a' -e '/\\$/{N;s/\\\n/ /;ba' -e '}' -e '/|[ \t]*$/{N;s/\n/ /;ba' -e '}' "$dir/$n.body" | grep -qiE \
+        -e 'install\.sh|uninstall' \
+        -e '(curl|wget)[^a-z].*\|.*(^|[^a-z])(ba|da|z|k)?sh([^a-z]|$)' \
+        -e '(^|[^a-z])((ba|da|z|k)?sh|eval|source|\.)[ \t].*(<\(|\$\(|`)[ \t]*(curl|wget)[^a-z]'; then
+        echo "$line"
+        rc=0
+        break
+      fi
+    done <"$dir/list"
+  else
+    rc=2
+  fi
+  rm -rf "$dir"
+  return $rc
+}
+
+for f in "${files[@]}"; do
+  case "$(basename "$f" | tr A-Z a-z) $(basename "$(realpath "$f" 2>/dev/null)" | tr A-Z a-z)" in
+    readme* | *" readme"*) echo "refused, nothing was run: $f is a README, whose commands install and uninstall sumi" >&2; exit 2 ;;
+  esac
+  line=$(installs "$f")
+  case $? in
+    0) echo "refused, nothing was run: the block at $f:$line installs or uninstalls something; put <!-- no-check --> before it" >&2; exit 2 ;;
+    1) ;;
+    *) echo "refused, nothing was run: cannot read $f" >&2; exit 2 ;;
+  esac
+done
+
+bin=${SUMI_BIN:-$repo/target/sumi}
+# What GIMP, Inkscape and their libraries write (preferences, recent files, caches) stays out of your home.
+for d in CONFIG DATA CACHE STATE; do
+  export "XDG_${d}_HOME=$repo/target/test-home/$(echo "$d" | tr A-Z a-z)"
+done
+python3 "$repo/scripts/privhome.py" || exit 2
+[ -x "$bin" ] || { echo "missing $bin ((cd blood && blood build sumi.main --release -o ../target/sumi))" >&2; exit 2; }
+
+have_potrace=0
+[ -x "${SUMI_POTRACE_BINARY:-/usr/bin/potrace}" ] && have_potrace=1
+[ "$have_potrace" = 1 ] || echo "note: potrace is not installed; examples marked needs-potrace are skipped" >&2
+
+total=0
+passed=0
+failed=0
+leaks=0
 
 stop_hosts_check() {
   local rt=$1 pid

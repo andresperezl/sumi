@@ -55,10 +55,15 @@ jobs:
       - name: Install Blood ${{ env.BLOOD_VERSION }}
         timeout-minutes: 10
         run: |
-          curl -fsSL "$BLOOD_INSTALL" -o "$RUNNER_TEMP/blood-install.sh"
+          curl -fsSL --retry 5 --retry-delay 15 --retry-all-errors "$BLOOD_INSTALL" -o "$RUNNER_TEMP/blood-install.sh"
           sh "$RUNNER_TEMP/blood-install.sh" --version "$BLOOD_VERSION"
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
-          (cd blood && "$HOME/.blood/bin/blood" pkg fetch)
+          cd blood
+          for attempt in 1 2 3 4 5; do
+            "$HOME/.blood/bin/blood" pkg fetch && break
+            [ "$attempt" = 5 ] && { echo "::error::could not fetch Blood's packages"; exit 1; }
+            sleep 15
+          done
 
       - name: Build
         id: build

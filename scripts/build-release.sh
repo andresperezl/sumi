@@ -36,10 +36,15 @@ git archive HEAD | tar -x -C "$work/src"
 # Blood and its packages at their pins, the binary, the skill, the OpenCode panel, the licences of everything
 # compiled in.
 build='
-    curl -fsSL "$BLOOD_INSTALL" -o "$HOME/blood-install.sh"
+    curl -fsSL --retry 5 --retry-delay 15 --retry-all-errors "$BLOOD_INSTALL" -o "$HOME/blood-install.sh"
     sh "$HOME/blood-install.sh" --version "$BLOOD_VERSION" >/dev/null
     export PATH="$HOME/.blood/bin:$PATH"
-    (cd blood && blood pkg fetch && blood build sumi.main --release -o "$RELEASE"/bin/sumi)
+    for attempt in 1 2 3 4 5; do
+      (cd blood && blood pkg fetch) && break
+      [ "$attempt" = 5 ] && exit 1
+      sleep 15
+    done
+    (cd blood && blood build sumi.main --release -o "$RELEASE"/bin/sumi)
     mkdir -p "$RELEASE"/skills
     cp -R skills/sumi "$RELEASE"/skills/sumi
     mkdir -p "$RELEASE"/opencode-panel

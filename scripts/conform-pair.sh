@@ -22,7 +22,7 @@ work=$(cd "$work" && pwd)
 name=sumi-$version-linux-x86_64
 old="$work/$name/bin/sumi"
 if [ ! -x "$old" ]; then
-  curl -fsSL "https://github.com/andresperezl/sumi/releases/download/v$version/$name.tar.gz" -o "$work/$name.tar.gz"
+  curl -fsSL --retry 5 --retry-delay 15 --retry-all-errors "https://github.com/andresperezl/sumi/releases/download/v$version/$name.tar.gz" -o "$work/$name.tar.gz"
   echo "$sum  $work/$name.tar.gz" | sha256sum -c >/dev/null || { echo "conform-pair: $name.tar.gz does not match its pinned sum" >&2; exit 1; }
   tar -xzf "$work/$name.tar.gz" --no-same-owner -C "$work"
 fi
