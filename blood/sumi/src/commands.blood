@@ -239,12 +239,7 @@ pub fn Session.handle(mut s: Session, req: Request) -> Result<std.json.Value, Su
     if r is .Ok(_) && s.rev != rev_before && s.has_doc { s.record_round(s.rev) }
     let unrecorded: Option<SumiError> = .None
     if !quiet && !s.done {
-        if r is .Ok(_) { s.done_id = .Some(s.request.clone()) }
-        // Before the manifest: whichever rev it names when we die, the bridge has it.
-        if r is .Ok(_) && s.has_doc && s.has_backend {
-            if s.bk.holds(mut s.guard, s.rev) is .Err(e) { s.log("telling GIMP the round: ${e.message}") }
-        }
-        unrecorded = match s.sync_manifest() { .Err(e) => .Some(e), .Ok(()) => .None }
+        unrecorded = match (if r is .Ok(_) { s.record_done() } else { s.sync_manifest() }) { .Err(e) => .Some(e), .Ok(()) => .None }
         s.checkpoint_at_once()
     }
     if r is .Ok(_) { s.files.commit() } else { let _b: Vec<str> = s.files.restore() }
@@ -270,6 +265,16 @@ pub fn Session.handle(mut s: Session, req: Request) -> Result<std.json.Value, Su
         }
     }
     .Ok(v)
+}
+
+/// The request has done what it does: after this a kill does not take it back.
+pub fn Session.record_done(mut s: Session) -> Result<(), SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    s.done_id = .Some(s.request.clone())
+    // Before the manifest: whichever rev it names when we die, the bridge has it.
+    if s.has_doc && s.has_backend {
+        if s.bk.holds(mut s.guard, s.rev) is .Err(e) { s.log("telling GIMP the round: ${e.message}") }
+    }
+    s.sync_manifest()
 }
 
 priv fn Session.attempt(mut s: Session, req: Request) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
@@ -380,11 +385,7 @@ pub fn Session.missing_snapshot(s: Session, name: str) -> SumiError {
     let known: Vec<str> = []
     for n in s.named { known.push(n.name.clone()) }
     for a in s.apart { known.push(a.kept.name.clone()) }
-    let hint: str = match s.history_note() {
-        .Some(h) => if known.len() == 0 { h } else { "Run snapshot.list to see the named snapshots." },
-        .None => "Run snapshot.list to see the named snapshots.",
-    }
-    e_not_found("no snapshot named '${name}'").detail("known", jstrs(known)).hint(hint)
+    e_not_found("no snapshot named '${name}'").detail("known", jstrs(known)).hint("Run snapshot.list to see the named snapshots.")
 }
 
 /// Commits the running round; false when a cancel or another stop came first, and nothing of the round may stay.
@@ -740,6 +741,7 @@ priv fn Session.snapshot_list(s: Session) -> std.json.Value needs { std.sys.Fs, 
         let b: u64 = 0
         for x in sizes { if x.0 == n.id { b = x.1 } }
         o.push("bytes", ju(b))
+        o.push("disk_bytes", ju(n.file_bytes ?? 0))
         all.push((n.id, o.finish()))
     }
     for a in s.apart {
@@ -748,6 +750,7 @@ priv fn Session.snapshot_list(s: Session) -> std.json.Value needs { std.sys.Fs, 
         o.push("round", ju(a.kept.round))
         o.push("created_unix_ms", ju(a.kept.created_unix_ms))
         o.push("bytes", ju(0))
+        o.push("disk_bytes", ju(file_bytes(a.kept.file ?? "") ?? 0))
         o.push("problem", jstr(if a.kept.problem == .Some("damaged") { "damaged" } else { "not_loaded" }))
         o.push("file", jopt_str(a.kept.file))
         all.push((a.id, o.finish()))
@@ -757,6 +760,7 @@ priv fn Session.snapshot_list(s: Session) -> std.json.Value needs { std.sys.Fs, 
     for x in all { items.push(x.1.clone()) }
     let out = std.json.object()
     out.push("snapshots", jlist(items))
+    out.push("disk_bytes", ju(s.snapshots_on_disk()))
     out.push("undo_depth", ju(s.undo.len()))
     out.push("undo_bytes", ju(s.undo_bytes()))
     let notes: Vec<str> = []
@@ -766,14 +770,35 @@ priv fn Session.snapshot_list(s: Session) -> std.json.Value needs { std.sys.Fs, 
     out.finish()
 }
 
+/// What the snapshots' files take; two of the same state can be one file.
+priv fn Session.snapshots_on_disk(s: Session) -> u64 needs { std.sys.Fs } {
+    let files: Vec<str> = []
+    for n in s.named { files.push((n.file ?? "").clone()) }
+    for a in s.apart { files.push((a.kept.file ?? "").clone()) }
+    let seen: Vec<u64> = []
+    let sum: u64 = 0
+    for f in files {
+        let .Some(id) = file_id(f) else { continue }
+        let known: bool = false
+        for x in seen { if x == id.0 { known = true } }
+        if known { continue }
+        seen.push(id.0)
+        sum += file_bytes(f) ?? 0
+    }
+    sum
+}
+
 priv fn Session.snapshot_delete(mut s: Session, p: std.json.Value, in_round: bool) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
     let name: str = jget_str(p, "name") ?? ""
     if s.named_index(name) is .None && s.apart_index(name) is .None { return .Err(s.missing_snapshot(name)) }
     if !in_round && !s.commits() { return .Err(stopped_error()) }
-    if !s.forget_apart(name) {
-        let snap: NamedSnap = s.named.remove(s.named_index(name) ?? 0) ?? return .Err(s.missing_snapshot(name))
-        s.forget_named(snap)
-    }
+    let was: Vec<NamedSnap> = s.named.clone()
+    s.unlist(name)
+    let _g: bool = s.let_go(was)
+    let recorded: bool = s.record_snapshots(in_round) is .Ok(())
+    s.remove_kept_snapshots()
+    // On a full disk the file has to go first.
+    if !recorded { let _r: Result<(), SumiError> = s.record_snapshots(in_round) }
     let o = std.json.object()
     o.push("deleted", jstr(name))
     .Ok(o.finish())

@@ -156,6 +156,12 @@ pub struct Session {
     pub unrestored: bool = false
     pub set_aside: Option<str> = .None
     pub apart: Vec<ApartSnap> = []
+    /// `named` and `apart` as the running round found them: what it replaces or deletes goes when it lands.
+    pub before_round: Option<(Vec<NamedSnap>, Vec<ApartSnap>)> = .None
+    /// The named snapshots of a document put aside to make room, until another one is open.
+    pub released: Vec<KeptSnapshot> = []
+    /// Snapshot files not forced to disk yet.
+    pub unforced_files: Vec<str> = []
     /// Files of `apart` moved out of the way of another document, to be named in the answer.
     pub snapshots_aside: Vec<str> = []
     /// A checkpoint that turned out damaged, set aside and not told yet: what is said, and where it is.
@@ -264,6 +270,7 @@ pub fn Session.forget_document(mut s: Session) {
     s.undos = []
     s.origin = .None
     s.named = []
+    s.released = []
     s.recovery = .None
     s.checkpoint = .None
     s.ckpt_pending = false
@@ -276,6 +283,7 @@ pub fn Session.adopt_document(mut s: Session, info: std.json.Value) needs { std.
     for n in s.named { ids.push(n.id) }
     s.undo = []
     s.named = []
+    s.released = []
     s.set_snapshots_aside()
     if s.has_backend {
         for id in ids { let _r: Result<(), SumiError> = s.bk.snapshot_drop(mut s.guard, id) }
@@ -318,11 +326,18 @@ pub fn Session.begin_round(mut s: Session) -> Result<Pre, SumiError> needs { std
     let id: u64 = s.alloc_snapshot()?
     s.round_start = id
     s.round_bytes = 0
+    s.before_round = .Some((s.named.clone(), s.apart.clone()))
     .Ok(Pre { id, started_ns: std.sys.Clock.now(), dirty: s.dirty, origin: s.origin.clone(), path: s.doc_path.clone() })
 }
 
 /// Record a successful round, or drop its snapshot when nothing changed.
 pub fn Session.commit_round(mut s: Session, pre: Pre, mutated: bool, dirty_after: bool) needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    if std.mem.replace(mut s.before_round, .None) is .Some(was) {
+        if s.let_go(was.0) || was.1.len() != s.apart.len() {
+            s.stale = true
+            s.manifest_key = .None
+        }
+    }
     if !mutated {
         s.drop_snapshot(pre.id)
         return
@@ -382,32 +397,124 @@ pub fn Session.name_snapshot(mut s: Session, name: str, in_round: bool) -> Resul
                 .hint("Nothing was dropped. Delete snapshots you no longer need (largest first: ${s.largest_named()}), session.save states worth keeping, or raise SUMI_UNDO_LIMIT."))
         }
     }
+    disk_require(s.policy.disk_headroom(), s.session_dir)?
     if in_round { s.split_round() }
     let full: u64 = s.weight.document_bytes
     let id: u64 = s.alloc_snapshot()?
+    let (file, file_bytes, crc): (str, Option<u64>, Option<u32>) = match s.snapshot_file(id, in_round) {
+        .Ok(f) => f,
+        .Err(e) => {
+            if e.code != "HOST_CRASHED" { s.drop_snapshot(id) }
+            return .Err(e)
+        },
+    }
     if !in_round && !s.commits() {
         s.drop_snapshot(id)
+        remove_quiet(file)
         return .Err(stopped_error())
     }
-    let snap: NamedSnap = NamedSnap { name: name.clone(), id, round: s.round, created_unix_ms: now_ms(), full, state: if in_round { .None } else { s.history.state } }
-    match s.named_index(name) {
-        .Some(i) => {
-            let old: NamedSnap = s.named[i].clone()
-            s.named[i] = snap
-            s.forget_named(old)
-        },
-        .None => {
-            s.named.push(snap)
-            s.named.sort_by { a, b => a.name.cmp(b.name) }
-        },
+    let snap: NamedSnap = NamedSnap { name: name.clone(), id, round: s.round, created_unix_ms: now_ms(), full, state: if in_round { .None } else { s.history.state }, file: .Some(file.clone()), file_bytes, crc }
+    let (named, apart): (Vec<NamedSnap>, Vec<ApartSnap>) = (s.named.clone(), s.apart.clone())
+    s.unlist(name)
+    s.named.push(snap)
+    s.named.sort_by { a, b => a.name.cmp(b.name) }
+    if s.record_snapshots(in_round) is .Err(e) {
+        s.named = named
+        s.apart = apart
+        s.drop_snapshot(id)
+        remove_quiet(file)
+        return .Err(e)
     }
-    let _old: bool = s.forget_apart(name)
+    s.unforced_files.push(file)
+    let _g: bool = s.let_go(named)
+    s.remove_kept_snapshots()
     .Ok(())
 }
 
-pub fn Session.forget_named(mut s: Session, old: NamedSnap) needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
-    s.drop_snapshot(old.id)
-    if old.file is .Some(_) { s.stale = true }
+/// Snapshot `id` in a file nothing refers to yet: path, length and CRC-32. Outside a round a current checkpoint holds the
+/// same, and as checkpoints are replaced and never written into, a second name for it will do.
+priv fn Session.snapshot_file(mut s: Session, id: u64, in_round: bool) -> Result<(str, Option<u64>, Option<u32>), SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    let ext: str = doc_ext(s.kind ?? "gimp")
+    let k: u64 = 0
+    while exists("${s.session_dir}/named-${k}.${ext}") { k += 1 }
+    let path: str = "${s.session_dir}/named-${k}.${ext}"
+    if !in_round {
+        let current: bool = match s.checkpoint { .Some(c) => !s.ckpt_pending && c.rev == s.rev && c.bytes is .Some(_) && file_bytes(c.path) == c.bytes, .None => false }
+        if !current { s.write_checkpoint()? }
+        if s.checkpoint is .Some(c) { if hard_link(c.path, path) { return .Ok((path, c.bytes, c.crc)) } }
+    }
+    s.bk.snapshot_write(mut s.guard, id, path)?
+    .Ok((path, file_bytes(path), file_crc(path)))
+}
+
+/// Names the snapshots there are now in the manifest. During a round the rest of it stays as the last answer left it.
+pub fn Session.record_snapshots(mut s: Session, in_round: bool) -> Result<(), SumiError> needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    if !in_round { return s.write_manifest("running") }
+    let m: Manifest = Manifest { named: s.kept_snapshots(), ..match s.written { .Some(w) => w.clone(), .None => s.manifest("running") } }
+    m.write_atomic(s.layout.manifest_path(s.name))?
+    s.written = .Some(m)
+    s.unforced = true
+    .Ok(())
+}
+
+/// Takes `name` off the lists. Its file goes once no manifest names it.
+pub fn Session.unlist(mut s: Session, name: str) {
+    let named: Vec<NamedSnap> = []
+    for n in s.named { if n.name != name { named.push(n.clone()) } }
+    let apart: Vec<ApartSnap> = []
+    for a in s.apart { if a.kept.name != name { apart.push(a.clone()) } }
+    s.named = named
+    s.apart = apart
+}
+
+priv fn Session.lists(s: Session, id: u64) -> bool {
+    for n in s.named { if n.id == id { return true } }
+    for a in s.apart { if a.id == id { return true } }
+    false
+}
+
+/// The host drops those of `was` that are listed no more, unless the running round may still bring them back; whether there were any.
+pub fn Session.let_go(mut s: Session, was: Vec<NamedSnap>) -> bool needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    let any: bool = false
+    for n in was {
+        let back: bool = false
+        if s.before_round is .Some(b) { for x in b.0 { if x.id == n.id { back = true } } }
+        if back || s.lists(n.id) { continue }
+        s.drop_snapshot(n.id)
+        any = true
+    }
+    any
+}
+
+/// The snapshots there are if the running round ends here: its new ones, and what it replaced or deleted.
+priv fn Session.without_round(s: Session) -> (Vec<NamedSnap>, Vec<ApartSnap>) {
+    let .Some(was) = s.before_round else { return (s.named.clone(), s.apart.clone()) }
+    let named: Vec<NamedSnap> = []
+    let apart: Vec<ApartSnap> = []
+    let back: Vec<str> = []
+    for n in was.0 { if !s.lists(n.id) { named.push(n.clone()); back.push(n.name.clone()) } }
+    for a in was.1 { if !s.lists(a.id) { apart.push(a.clone()); back.push(a.kept.name.clone()) } }
+    for n in s.named { if !listed_in(back, n.name) { named.push(n.clone()) } }
+    for a in s.apart { if !listed_in(back, a.kept.name) { apart.push(a.clone()) } }
+    named.sort_by { a, b => a.name.cmp(b.name) }
+    (named, apart)
+}
+
+priv fn listed_in(names: Vec<str>, name: str) -> bool {
+    for n in names { if n == name { return true } }
+    false
+}
+
+/// The round came to nothing: the snapshots it replaced or deleted are back.
+priv fn Session.put_back_snapshots(mut s: Session) needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    if s.before_round is .None { return }
+    let (named, apart): (Vec<NamedSnap>, Vec<ApartSnap>) = s.without_round()
+    let was: Vec<NamedSnap> = std.mem.replace(mut s.named, named)
+    s.apart = apart
+    s.before_round = .None
+    let _g: bool = s.let_go(was)
+    s.stale = true
+    s.manifest_key = .None
 }
 
 priv fn pinned_of(p: Vec<(u64, u64)>, id: u64) -> u64 {
@@ -691,6 +798,7 @@ pub fn Session.abort_round(mut s: Session, pre: Pre, e: SumiError) -> SumiError 
     s.files.restore()
     s.origin = pre.origin.clone()
     s.doc_path = pre.path.clone()
+    s.put_back_snapshots()
     if e.code == "HOST_CRASHED" { return e.clone() }
     match s.restore_and_drop(pre) {
         .Ok(()) => e.detail("rolled_back", jbool(true)),
@@ -706,6 +814,7 @@ pub fn Session.abort_round(mut s: Session, pre: Pre, e: SumiError) -> SumiError 
 }
 
 pub fn Session.restore_and_drop(mut s: Session, pre: Pre) -> Result<(), SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    s.before_round = .None
     s.need_backend()?
     s.bk.set_doc_path(pre.path.clone())
     let info: std.json.Value = s.bk.snapshot_restore(mut s.guard, pre.id)?
@@ -731,6 +840,9 @@ pub fn Session.handle_crash(mut s: Session, e0: SumiError) -> SumiError needs { 
     s.undo = []
     s.named = []
     s.apart = []
+    s.before_round = .None
+    s.released = []
+    s.stale = true
     let reached: u64 = s.rev
     let rounds: u64 = s.round
     let undos: Vec<(u64, u64)> = s.undos.clone()
@@ -916,6 +1028,7 @@ pub fn Session.release_large_document(mut s: Session, restart: bool) -> Result<b
     if !s.has_doc || s.kind != .Some("gimp") || (!restart && held < s.guard.cache / 4) { return .Ok(false) }
     if s.checkpoint is .None || s.ckpt_pending { s.write_checkpoint()? }
     s.undo = []
+    for n in s.named { s.released.push(n.kept()) }
     s.named = []
     s.log("restarting GIMP to release a large document or change how it starts")
     let _r: Option<std.json.Value> = s.bk.recover(s.policy, mut s.guard, .None)?
@@ -927,12 +1040,15 @@ pub fn Session.reload_released(mut s: Session, e: SumiError) -> SumiError needs 
     let src: Option<Source> = match ckpt { .Some(c) => .Some(Source.Ckpt { c: c.clone() }), .None => .None }
     match s.load(src) {
         .Ok(_) => {
-            let h: str = "${e.fix_hint ?? ""} The previous document is still open, but its undo history and named snapshots are gone: it was put aside to make room."
+            let snaps: Unloaded = s.load_snapshots(std.mem.replace(mut s.released, []), true)
+            let h: str = "${e.fix_hint ?? ""} The previous document is still open, but its undo history is gone: it was put aside to make room.${snaps.said}"
             e.hint(h.trim())
         },
         .Err(x) => {
             s.has_doc = false
             s.unrestored = true
+            // They wait for the document, or are moved away with it.
+            let _w: Unloaded = s.load_snapshots(std.mem.replace(mut s.released, []), false)
             let out: SumiError = e.detail("restore_error", x.to_json())
             match ckpt { .Some(c) => out.hint(s.unrestored_hint(c, 0, x.message)), .None => out }
         },
@@ -1062,7 +1178,10 @@ pub fn Session.write_checkpoint(mut s: Session) -> Result<(), SumiError> needs {
     // not the last manifest that told of it could be written.
     if s.written is .Some(m) {
         let n: Manifest = Manifest { checkpoint: .Some(fin.clone()), next: .Some(NextCheckpoint { stamp: file_id(tmp), round: s.round, rev: s.rev, dirty: s.dirty, bytes, crc }), ..m.holding(s.checkpoint) }
-        n.write_atomic(s.layout.manifest_path(s.name))?
+        if n.write_atomic(s.layout.manifest_path(s.name)) is .Err(e) {
+            remove_quiet(tmp)
+            return .Err(e)
+        }
         s.written = .Some(n)
         s.manifest_key = .None
     }
@@ -1143,6 +1262,7 @@ pub fn Session.force_records(mut s: Session) needs { std.sys.Fs, std.sys.Clock }
         files.push(c.path.clone())
         files.push(meta_path(c.path))
     }
+    for f in std.mem.replace(mut s.unforced_files, []) { files.push(f.clone()) }
     files.push(s.layout.manifest_path(s.name))
     force_to_disk(s.session_dir, files)
     s.forced_ns = std.sys.Clock.now()
@@ -1168,49 +1288,27 @@ pub fn Session.sync_manifest(mut s: Session) -> Result<(), SumiError> needs { st
     .Ok(())
 }
 
+pub fn NamedSnap.kept(n: NamedSnap) -> KeptSnapshot {
+    KeptSnapshot { name: n.name.clone(), round: n.round, created_unix_ms: n.created_unix_ms, bytes: n.full, file: n.file.clone(), state: n.state, file_bytes: n.file_bytes, crc: n.crc }
+}
+
 pub fn Session.kept_snapshots(s: Session) -> Vec<KeptSnapshot> {
-    let out: Vec<KeptSnapshot> = []
-    for n in s.named {
-        out.push(KeptSnapshot { name: n.name.clone(), round: n.round, created_unix_ms: n.created_unix_ms, bytes: n.full, file: n.file.clone(), state: n.state, file_bytes: n.file_bytes, crc: n.crc })
-    }
-    for a in s.apart { out.push(a.kept.clone()) }
+    let (named, apart): (Vec<NamedSnap>, Vec<ApartSnap>) = s.without_round()
+    let out: Vec<KeptSnapshot> = s.released.clone()
+    for n in named { out.push(n.kept()) }
+    for a in apart { out.push(a.kept.clone()) }
     out.sort_by { a, b => a.name.cmp(b.name) }
     out
 }
 
+/// Once the manifest names the snapshots there are: the files of others go.
 pub fn Session.remove_kept_snapshots(mut s: Session) needs { std.sys.Fs } {
+    let used: Vec<str> = []
+    for k in s.kept_snapshots() { if k.file is .Some(f) { used.push(file_name(f)) } }
+    // Those of the running round, in its place or not.
+    for n in s.named { if n.file is .Some(f) { used.push(file_name(f)) } }
     let es: Vec<std.sys.DirEntry> = std.sys.Fs.list(s.session_dir) catch { std.sys.IoError { .. } => return }
-    for e in es {
-        let p: str = "${s.session_dir}/${e.name}"
-        let used: bool = false
-        for n in s.named { if n.file == .Some(p.clone()) { used = true } }
-        for a in s.apart { if a.kept.file == .Some(p.clone()) { used = true } }
-        if !used && e.name.starts_with("named-") { remove_quiet(p) }
-    }
-}
-
-/// Before the host ends in an orderly way: snapshots somebody named are not ours to drop.
-pub fn Session.keep_snapshots(mut s: Session) needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
-    if s.kind is .None { return }
-    for i in 0..s.named.len() {
-        if s.named[i].file is .Some(_) { continue }
-        let k: u64 = 0
-        let ext: str = doc_ext(s.kind ?? "gimp")
-        let path: str = "${s.session_dir}/named-${k}.${ext}"
-        while exists(path) {
-            k += 1
-            path = "${s.session_dir}/named-${k}.${ext}"
-        }
-        let id: u64 = s.named[i].id
-        match s.bk.snapshot_write(mut s.guard, id, path) {
-            .Ok(()) => {
-                s.named[i].file_bytes = file_bytes(path)
-                s.named[i].crc = file_crc(path)
-                s.named[i].file = .Some(path)
-            },
-            .Err(e) => s.log("keeping snapshot '${s.named[i].name}': ${e.message}"),
-        }
-    }
+    for e in es { if e.name.starts_with("named-") && !listed_in(used, e.name) { remove_quiet("${s.session_dir}/${e.name}") } }
 }
 
 /// Load what a host held before. A damaged file, one that does not load and, without the document (`now` is false), all of
@@ -1224,6 +1322,7 @@ pub fn Session.load_snapshots(mut s: Session, kept: Vec<KeptSnapshot>, now: bool
         if f == "" || !exists(f) {
             s.log("snapshot '${k.name}': ${if f == "" { "it was never written" } else { "${f} is gone" }}")
             out.gone += 1
+            out.said = "${out.said} The named snapshot '${k.name}' is gone: ${if f == "" { "it was only in memory" } else { "${f} is missing" }}."
             continue
         }
         let known: Option<str> = k.problem.clone()
@@ -1278,14 +1377,6 @@ priv fn loaded_snapshot(k: KeptSnapshot, id: u64) -> NamedSnap {
 pub fn Session.apart_index(s: Session, name: str) -> Option<u64> {
     for i in 0..s.apart.len() { if s.apart[i].kept.name == name { return .Some(i) } }
     .None
-}
-
-/// Deleted or replaced by name: its file goes once the manifest no longer refers to it.
-pub fn Session.forget_apart(mut s: Session, name: str) -> bool {
-    let .Some(i) = s.apart_index(name) else { return false }
-    let _old: Option<ApartSnap> = (try s.apart.remove(i)).ok()
-    s.stale = true
-    true
 }
 
 /// Where the host holds the snapshot `name`, loading it first when it is `apart`.
@@ -1376,7 +1467,7 @@ pub fn Session.init_from_manifest(mut s: Session) needs { std.os.Libc, std.sys.C
     let aside: Vec<str> = s.keep_unknown_checkpoints(ckpt)
     let es: Vec<std.sys.DirEntry> = std.sys.Fs.list(s.session_dir) catch { std.sys.IoError { .. } => [] }
     for e in es {
-        if e.name.starts_with(".goutputstream-") || e.name.starts_with("checkpoint-new") || rescue_scratch(e.name, m.pid, stranded) { remove_quiet("${s.session_dir}/${e.name}") }
+        if e.name.starts_with(".goutputstream-") || e.name.starts_with(".named-") || e.name.starts_with("checkpoint-new") || rescue_scratch(e.name, m.pid, stranded) { remove_quiet("${s.session_dir}/${e.name}") }
     }
     let kind: str = match m.backend { .Some(k) => if m.document || ckpt is .Some(_) { k } else { "" }, .None => "" }
     if kind.len() == 0 {
@@ -1462,7 +1553,8 @@ pub fn Session.init_from_manifest(mut s: Session) needs { std.os.Libc, std.sys.C
         s.doc_path = .None
         s.origin = .None
     }
-    let _w: Result<(), SumiError> = s.write_manifest("running")
+    // One written as the daemon died, before the manifest named it.
+    if s.write_manifest("running") is .Ok(()) { s.remove_kept_snapshots() }
 }
 
 /// Whether a file is a leftover of a GIMP that wrote its last round. A whole one that could not be taken over is not: that
@@ -1591,8 +1683,7 @@ pub fn Session.notice_told(mut s: Session) needs { std.sys.Fs, std.sys.Clock, st
 pub fn Session.history_note(s: Session) -> Option<str> {
     let .Some(r) = s.recovery else { return .None }
     let what: str = if jeq(r, "from", "parked") { "the session was parked after being idle and woken again" } else { "the session was restored after a crash" }
-    let head: str = if s.named.len() + s.apart.len() == 0 { "Undo history and named snapshots are" } else { "Undo history is" }
-    .Some("${head} gone because ${what} (at round ${jat(r, "round").encode()}).")
+    .Some("Undo history is gone because ${what} (at round ${jat(r, "round").encode()}).")
 }
 
 pub fn Session.checkpoint_if_busy(mut s: Session) needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
@@ -1685,7 +1776,6 @@ pub fn Session.park(mut s: Session, why: str) needs { std.os.Libc, std.sys.Clock
         }
         if ok {
             state = "parked"
-            s.keep_snapshots()
         }
     }
     let _w: Result<(), SumiError> = s.write_manifest(state)
@@ -1702,9 +1792,13 @@ pub fn Session.close(mut s: Session) needs { std.os.Libc, std.sys.Clock, std.sys
     s.has_doc = false
     s.unrestored = false
     s.named = []
+    s.released = []
+    s.before_round = .None
     s.set_snapshots_aside()
     s.notice = .None
     s.origin = .None
+    // They go in a moment.
+    s.unforced_files = []
     if s.write_manifest("stopped") is .Ok(()) {
         s.remove_checkpoint_files()
         s.remove_kept_snapshots()

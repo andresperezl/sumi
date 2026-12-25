@@ -1,7 +1,7 @@
 namespace e2e
 
-// Named snapshots reach a file only when a session is parked. A damaged one is refused and named, one that merely does not
-// load is kept and tried again, and nothing but the user's own delete or replacement removes either.
+// A named snapshot is in a file, and the manifest names it, before snapshot.save answers. A damaged one is refused and named,
+// one that merely does not load is kept and tried again, and nothing but the user's own delete or replacement removes either.
 
 fn session_file(env: Env, s: str, name: str) -> str { "${env.rt_path()}/sessions/${s}/${name}" }
 
@@ -229,4 +229,308 @@ test "a_snapshot_that_cannot_be_moved_stops_no_close_and_is_named" { provide { s
         for x in [again, c] { check(x.encode().contains(f), "${s}: named again: ${x.encode()}") }
         check(read_bytes(f) == held, "${s}: nothing removes it")
     } }
+} }
+
+fn save(env: Env, s: str, name: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.test.Asserts } fails { Stop } {
+    let _s = env.ok(s, "snapshot.save", "{\"name\": ${q(name)}, \"overwrite\": true}")?
+}
+
+/// Goes back to `name` and looks for what it holds and what it does not.
+fn holds(env: Env, s: str, name: str, there: Vec<str>, gone: Vec<str>) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.test.Asserts } fails { Stop } {
+    let _r = env.ok(s, "snapshot.restore", "{\"name\": ${q(name)}}")?
+    nothing_lost(env, s, there, gone, "${s}: ${name}")?
+}
+
+fn file_of_snapshot(env: Env, s: str, name: str) -> str needs { std.sys.Fs } {
+    for n in items_at(jparse(read_file(session_file(env, s, "manifest.json"))), "named") { if str_at(n, "name") == name { return str_at(n, "file") } }
+    ""
+}
+
+fn dies(env: Env, s: str, who: str, after: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.test.Asserts } fails { Stop } {
+    let host: u64 = host_pid(env, s)?
+    let daemon: u64 = pid_of_daemon(env, s)
+    if who != "sumi" { kill9(host)? }
+    if who != "host" { kill9_wait(daemon)? }
+    let _told: Out = env.cmd(s, "doc.inspect", "{}")?
+    check(env.cmd(s, "doc.inspect", "{}")?.ok(), "${s}: goes on after ${after}")
+}
+
+/// Whatever dies right after an answer, that answer stays true: saved, replaced and deleted ones, from a command, a script and its post step.
+@tag("e2e")
+test "a_saved_snapshot_outlives_whatever_dies_next" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    for b in ["inkscape", "gimp"] { for who in ["host", "sumi", "both"] {
+        let s: str = "dies-${b}-${who}"
+        small_doc(env, s, b)?
+        round(env, s, b, "é-one")?
+        save(env, s, "a")?
+        dies(env, s, who, "a save")?
+        check(listed(env, s)? == "a", "${s}: saved: ${listed(env, s)?}")
+        holds(env, s, "a", ["é-one"], [])?
+        round(env, s, b, "é-two")?
+        save(env, s, "a")?
+        dies(env, s, who, "a replacement")?
+        check(listed(env, s)? == "a" && session_files(env, s, "named-").len() == 1, "${s}: replaced, with one file")
+        holds(env, s, "a", ["é-one", "é-two"], [])?
+        let r = env.ok(s, "script.run", "{\"code\": ${q("${layer(b, "é-mid")} sumi.snapshot.save({name: 'mid'}); ${layer(b, "é-end")} return 1")}, \"post\": {\"snapshot\": \"post\"}}")?
+        check(str_at(r, "post/snapshot") == "post", "${s}: ${r.encode()}")
+        dies(env, s, who, "a script")?
+        check(listed(env, s)? == "a mid post", "${s}: from the script: ${listed(env, s)?}")
+        holds(env, s, "mid", ["é-two", "é-mid"], ["é-end"])?
+        holds(env, s, "post", ["é-mid", "é-end"], [])?
+        let _d = env.ok(s, "snapshot.delete", "{\"name\": \"mid\"}")?
+        dies(env, s, who, "a deletion")?
+        check(listed(env, s)? == "a post" && session_files(env, s, "named-").len() == 2, "${s}: deleted for good, file and all")
+        park(env, s)?
+        check(listed(env, s)? == "a post", "${s}: parked and woken")
+        holds(env, s, "a", ["é-one", "é-two"], ["é-mid"])?
+        let _c = env.ok(s, "session.close", "{}")?
+        check(session_files(env, s, "named-").len() == 0, "${s}: closed")
+    } }
+} }
+
+/// A script that fails, is stopped or dies costs no snapshot there was before; the new names it saved stay.
+@tag("e2e")
+test "a_failed_script_costs_no_snapshot" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    for b in ["inkscape", "gimp"] { for how in ["throws", "timeout", "sumi", "host", "only the host"] {
+        // sumi holds Inkscape's document, so its death ends no script.
+        if b == "inkscape" && how == "only the host" { continue }
+        let s: str = "fails-${b}-${how.len()}-${how[0..1]}"
+        small_doc(env, s, b)?
+        round(env, s, b, "é-one")?
+        save(env, s, "kept")?
+        save(env, s, "gone")?
+        let end: str = if how == "throws" { "throw new Error('no')" } else if how == "only the host" { "for (;;) sumi.doc.inspect({})" } else { "for (;;) {}" }
+        let code: str = "${layer(b, "é-x")} sumi.snapshot.save({name: 'kept', overwrite: true}); sumi.snapshot.save({name: 'kept', overwrite: true}); sumi.snapshot.delete({name: 'gone'}); sumi.snapshot.save({name: 'new'}); ${end}"
+        let p: str = "{\"code\": ${q(code)}, \"timeout_ms\": ${if how == "timeout" { "3000" } else { "60000" }}}"
+        if how != "throws" && how != "timeout" {
+            let host: u64 = host_pid(env, s)?
+            let daemon: u64 = pid_of_daemon(env, s)
+            let job: Running = env.start(s, "script.run", p)?
+            let until: u64 = now_ms() + 30_000
+            while file_of_snapshot(env, s, "new") == "" && now_ms() < until { sleep_ms(20) }
+            check(file_of_snapshot(env, s, "new") != "" && file_of_snapshot(env, s, "gone") != "", "${s}: the record has the new one and still the deleted one")
+            if how != "sumi" { let _h: Result<(), Stop> = try kill9(host) }
+            if how != "only the host" { let _k: Result<(), Stop> = try kill9_wait(daemon) }
+            let _o: Out = Running.finish(move job)
+        } else { check(!env.cmd(s, "script.run", p)?.ok(), "${s}: the script failed") }
+        let _told: Out = env.cmd(s, "doc.inspect", "{}")?
+        check(listed(env, s)? == "gone kept new" || listed(env, s)? == "kept gone new", "${s}: all three: ${listed(env, s)?}")
+        check(session_files(env, s, "named-").len() == 3, "${s}: and a file for each: ${std.text.join(session_files(env, s, "named-"), " ")}")
+        holds(env, s, "kept", ["é-one"], ["é-x"])?
+        holds(env, s, "gone", ["é-one"], ["é-x"])?
+        holds(env, s, "new", ["é-one", "é-x"], [])?
+        let _c = env.ok(s, "session.close", "{}")?
+    } }
+} }
+
+/// The file of a snapshot can be the checkpoint's: nothing sumi does to the one changes the other.
+@tag("e2e")
+test "nothing_done_to_a_checkpoint_changes_a_snapshot" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    for b in ["inkscape", "gimp"] {
+        let s: str = "linked-${b}"
+        small_doc(env, s, b)?
+        round(env, s, b, "é-one")?
+        save(env, s, "a")?
+        save(env, s, "b")?
+        let (f, ckpt): (str, str) = (file_of_snapshot(env, s, "a"), checkpoint_of(env, s, b))
+        check(sh("stat -c %i '${f}'")? == sh("stat -c %i '${ckpt}'")?, "${s}: one file with two names")
+        let l = env.ok(s, "snapshot.list", "{}")?
+        let size: u64 = read_bytes(f).len()
+        check(u64_at(l, "disk_bytes") == size && u64_at(items_at(l, "snapshots")[0], "disk_bytes") == size, "${s}: and counted once: ${l.encode()}")
+        let held: Vec<u8> = read_bytes(f)
+        round(env, s, b, "é-two")?
+        wait_checkpointed(env, s)
+        check(read_bytes(f) == held, "${s}: unchanged after a new checkpoint")
+        let _u = env.ok(s, "snapshot.undo", "{}")?
+        check(read_bytes(f) == held, "${s}: unchanged after an undo")
+        let to: str = env.path("${s}.${if b == "gimp" { "xcf" } else { "svg" }}")
+        let _v = env.ok(s, "session.save", "{\"path\": ${q(to)}}")?
+        check(read_bytes(f) == held, "${s}: unchanged after a save")
+        save(env, s, "b")?
+        round(env, s, b, "é-three")?
+        kill9_wait(pid_of_daemon(env, s))?
+        let _t: Out = env.cmd(s, "doc.inspect", "{}")?
+        nothing_lost(env, s, ["é-one", "é-three"], ["é-two"], "${s}: GIMP's last round was taken over")?
+        check(read_bytes(f) == held, "${s}: unchanged after a death of sumi")
+        kill9_wait(host_pid(env, s)?)?
+        let _h: Out = env.cmd(s, "doc.inspect", "{}")?
+        round(env, s, b, "é-four")?
+        park(env, s)?
+        check(read_bytes(f) == held, "${s}: unchanged after parking")
+        let _w: Out = env.cmd(s, "doc.inspect", "{}")?
+        check(read_bytes(f) == held, "${s}: unchanged after waking")
+        let _d = env.ok(s, "snapshot.delete", "{\"name\": \"b\"}")?
+        check(exists(ckpt) && read_bytes(f) == held, "${s}: deleting one leaves the checkpoint and the other")
+        let _c = env.ok(s, "session.close", "{}")?
+    }
+} }
+
+/// What a session does with a full disk under its files.
+@tag("e2e", "small-disk")
+test "a_full_disk_costs_no_snapshot" { provide { std.sys.Host, std.os.Libc } {
+    for b in ["inkscape", "gimp"] {
+        let env: Env = small_disk(300, "off")?
+        defer env.cleanup()
+        env.rt = env.path("disk/rt")
+        let _m = env.on_disk("mkdir -m 700 '${env.rt}'")?
+        let s: str = "full"
+        let files: str = "ls -A '${env.rt}/sessions/${s}' | grep -c named-"
+        small_doc(env, s, b)?
+        round(env, s, b, "é-one")?
+        // Too much to be squeezed into the last free bytes.
+        let big: str = if b == "gimp" { "gimp.layer.new({name: 'n', width: 2000, height: 1500, fill: '#808080'}); gimp.filter.apply({layer: 'n', op: 'gegl:noise-rgb'}); return 1" } else { "svg.el('desc', {id: 'n'}).textContent = 'é0123456789'.repeat(600000); return 1" }
+        check(env.script(s, big, "")?.ok(), "${b}: a large one")
+        save(env, s, "old")?
+        for left in ["3M", "0"] {
+            let _f = env.on_disk("cat /dev/zero > disk/other 2>/dev/null; truncate -s -${left} disk/other; true")?
+            round(env, s, b, "é-${left}")?
+            for p in ["{\"name\": \"new\"}", "{\"name\": \"old\", \"overwrite\": true}"] {
+                let o: Out = env.cmd(s, "snapshot.save", p)?
+                let said: str = first_chars(o.stdout, 900)
+                check(!o.ok() && str_at(o.err()?, "details/reason") == "disk" && str_at(o.err()?, "message").contains("full") && !o.stdout.contains("os error 28"), "${b}, ${left} left: refused, and why: ${said}")
+            }
+            let sc: Out = env.script(s, "sumi.snapshot.save({name: 'old', overwrite: true}); return 1", "")?
+            check(!sc.ok() && sc.stdout.contains("full"), "${b}, ${left} left: in a script: ${first_chars(sc.stdout, 700)}")
+            check(env.on_disk(files)? == "1", "${b}, ${left} left: nothing half-written stays")
+            let daemon: u64 = pid_in(env.on_disk("cat '${env.rt}/sessions/${s}/daemon.pid'")?)
+            if left == "0" { kill9_wait(daemon)? } else {
+                let _k = run("/usr/bin/kill", ["-TERM", "${daemon}"], "/", .None, 10)?
+                check(wait_dead(daemon, 30_000), "${b}: parked")
+            }
+            let _r = env.on_disk("rm disk/other")?
+            let _t: Out = env.cmd(s, "doc.inspect", "{}")?
+            check(listed(env, s)? == "old", "${b}, ${left} left: the old one is there: ${listed(env, s)?}")
+            holds(env, s, "old", ["é-one"], ["é-${left}"])?
+        }
+        // Deleting makes room even when nothing can be written.
+        round(env, s, b, "é-last")?
+        let _f = env.on_disk("cat /dev/zero > disk/other 2>/dev/null; true")?
+        let _d: Out = env.cmd(s, "snapshot.delete", "{\"name\": \"old\"}")?
+        check(_d.ok() && listed(env, s)? == "" && env.on_disk("${files}; true")? == "0", "${b}: deleted on a full disk: ${_d.stdout}")
+    }
+} }
+
+fn pid_in(text: str) -> u64 { std.text.parse_u64(text.trim()) catch { _ => 0 } }
+
+/// Where a file cannot have two names, the snapshot gets one of its own.
+@tag("e2e", "small-disk")
+test "without_hard_links_a_snapshot_is_written" { provide { std.sys.Host, std.os.Libc } {
+    for b in ["inkscape", "gimp"] {
+        let env: Env = small_disk(300, "off")?
+        defer env.cleanup()
+        env.rt = env.path("disk/rt")
+        let _m = env.on_disk("mkdir -m 700 '${env.rt}'")?
+        let s: str = "nolink"
+        let dir: str = "${env.rt}/sessions/${s}"
+        let ckpt: str = checkpoint_of(env, s, b)
+        small_doc(env, s, b)?
+        round(env, s, b, "é-one")?
+        save(env, s, "linked")?
+        check(env.on_disk("stat -c %h '${ckpt}'")? == "2", "${b}: linked where that works")
+        // A mount of its own: link(2) does not cross one.
+        let _b = env.on_disk("mount --bind '${ckpt}' '${ckpt}'")?
+        save(env, s, "written")?
+        let _u = env.on_disk("umount '${ckpt}'")?
+        check(env.on_disk("stat -c %h '${ckpt}'")? == "2" && env.on_disk("ls '${dir}' | grep -c named-")? == "2", "${b}: a file of its own")
+        kill9_wait(pid_in(env.on_disk("cat '${dir}/daemon.pid'")?))?
+        let _t: Out = env.cmd(s, "doc.inspect", "{}")?
+        holds(env, s, "written", ["é-one"], [])?
+    }
+} }
+
+/// GIMP restarts for a file that then does not open, and the document put aside for it does not load at once either.
+@tag("e2e")
+test "snapshots_of_a_document_put_aside_wait_with_it" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = with_dying_gimp(Env.new()?)?
+    defer env.cleanup()
+    let junk: str = env.path("junk.png")
+    write_file(junk, "no image")?
+    for then in ["back", "killed", "closed", "new"] {
+        let s: str = "aside-${then}"
+        small_doc(env, s, "gimp")?
+        round(env, s, "gimp", "é-one")?
+        save(env, s, "a")?
+        round(env, s, "gimp", "é-two")?
+        save(env, s, "b")?
+        // The file, and three tries of the document; the others go on failing.
+        let n: u64 = if then == "closed" || then == "new" { 20 } else { 4 }
+        let often: Vec<str> = []
+        for _ in 0..n { often.push("refuse") }
+        write_file(env.path("dies"), std.text.join(often, " "))?
+        let o: Out = env.cmd(s, "session.open", "{\"path\": ${q(junk)}, \"backend\": \"gimp\", \"reproducible\": true}")?
+        check(!o.ok() && str_at(o.err()?, "fix_hint").contains("no document for now"), "${s}: neither is open: ${first_chars(o.stdout, 900)}")
+        check(session_files(env, s, "named-").len() == 2, "${s}: both files are there")
+        if then == "killed" { kill9_wait(pid_of_daemon(env, s))? }
+        if then == "back" || then == "killed" {
+            if then == "killed" { let _t: Out = env.cmd(s, "doc.inspect", "{}")? }
+            check(listed(env, s)? == "a b", "${s}: both are back, once: ${listed(env, s)?}")
+            holds(env, s, "a", ["é-one"], ["é-two"])?
+            holds(env, s, "b", ["é-one", "é-two"], [])?
+            check(items_at(jparse(read_file(session_file(env, s, "manifest.json"))), "named").len() == 2, "${s}: the record names each once")
+            round(env, s, "gimp", "é-three")?
+            save(env, s, "a")?
+            let _d = env.ok(s, "snapshot.delete", "{\"name\": \"b\"}")?
+            check(listed(env, s)? == "a" && session_files(env, s, "named-").len() == 1, "${s}: one replaced, one deleted")
+            kill9_wait(pid_of_daemon(env, s))?
+            let _t: Out = env.cmd(s, "doc.inspect", "{}")?
+            check(listed(env, s)? == "a" && session_files(env, s, "named-").len() == 1, "${s}: and a kill brings neither old one back: ${listed(env, s)?}")
+            holds(env, s, "a", ["é-one", "é-two", "é-three"], [])?
+        } else {
+            if then == "new" { let _u = sh("rm '${env.path("dies")}'")? }
+            let r = if then == "new" { env.ok(s, "session.new", "{\"backend\": \"gimp\", \"width\": 9, \"height\": 9}")? } else { env.ok(s, "session.close", "{}")? }
+            check(str_at(r, "unrestored") != "" && items_at(r, "unrestored_snapshots").len() == 2, "${s}: all three are named: ${r.encode()}")
+            for k in items_at(r, "unrestored_snapshots") { check(exists(k.as_str() ?? ""), "${s}: and kept") }
+        }
+        let _u = sh("rm -f '${env.path("dies")}'")?
+        let _c: Out = env.cmd(s, "session.close", "{}")?
+    }
+} }
+
+/// The GIMP an Inkscape session starts for a GIF or WebP leaves the session's snapshots alone, however it ends.
+@tag("e2e")
+test "an_animated_export_touches_no_snapshot" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    for how in ["finishes", "cancelled", "gimp", "sumi"] {
+        let s: str = "movie-${how}"
+        motion_open(env, s, SPINNER)?
+        round(env, s, "inkscape", "é-one")?
+        save(env, s, "a")?
+        round(env, s, "inkscape", "é-two")?
+        save(env, s, "b")?
+        let (f, g): (str, str) = (file_of_snapshot(env, s, "a"), file_of_snapshot(env, s, "b"))
+        let (a, b): (Vec<u8>, Vec<u8>) = (read_bytes(f), read_bytes(g))
+        let big: str = if how == "finishes" { "" } else { ", \"width\": 2400, \"fps\": 50" }
+        let run: Running = env.start(s, "doc.export", "{\"path\": ${q(env.path("${s}.webp"))}, \"animate\": true${big}}")?
+        let daemon: u64 = pid_of_daemon(env, s)
+        let gimps: str = "for p in $$(pgrep '^gimp'); do tr '\\0' '\\n' < /proc/$$p/environ 2>/dev/null | grep -qx SUMI_DAEMON_PID=${daemon} && echo $$p; done; true"
+        let seen: bool = how == "finishes"
+        if !seen {
+            let until: u64 = now_ms() + 90_000
+            while !seen && now_ms() < until { sleep_ms(50); seen = gimps_of(env, s) > 0 }
+            sleep_ms(1500)
+            seen = seen && gimps_of(env, s) > 0
+            let _k: Result<str, Stop> = try sh(if how == "sumi" { "kill -9 ${daemon}" } else if how == "gimp" { "{ ${gimps}; } | xargs -r kill -9" } else { "true" })
+            if how == "cancelled" { let _c: Result<Out, Stop> = try env.cmd(s, "session.cancel", "{}") }
+        }
+        let o: Out = run.finish()
+        check(seen && o.ok() == (how == "finishes"), "${s}: GIMP was writing, and it ended as meant: ${first_chars(o.stdout, 700)}")
+        check(how != "cancelled" || o.err_code()? == "CANCELLED", "${s}: ${first_chars(o.stdout, 700)}")
+        let until: u64 = now_ms() + 30_000
+        while sh(gimps)? != "" && now_ms() < until { sleep_ms(50) }
+        check(sh(gimps)? == "", "${s}: no GIMP is left")
+        let _t: Out = env.cmd(s, "doc.inspect", "{}")?
+        check(listed(env, s)? == "a b", "${s}: both are listed: ${listed(env, s)?}")
+        for x in session_files(env, s, "rescue") { check(!x.ends_with(".xcf"), "${s}: that GIMP had no round to rescue: ${x}") }
+        check(read_bytes(f) == a && read_bytes(g) == b, "${s}: and their files are as they were")
+        holds(env, s, "a", ["é-one"], ["é-two"])?
+        holds(env, s, "b", ["é-one", "é-two"], [])?
+        let _c = env.ok(s, "session.close", "{}")?
+    }
 } }

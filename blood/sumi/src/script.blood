@@ -1096,6 +1096,8 @@ pub fn Session.script_round(mut s: Session, params: std.json.Value) -> Result<st
                 },
                 _ => match s.reg.get("snapshot.save") {
                     .Some(spec) => {
+                        // Its checkpoint and manifest hold this round, so that has to be on record first.
+                        let _d: Result<(), SumiError> = s.record_done()
                         let o = std.json.object()
                         o.push("name", p.clone())
                         o.push("overwrite", jbool(true))

@@ -155,10 +155,10 @@ reaches only the script root; GIMP procedures and Inkscape actions are allowlist
 
 - **Only `session.save` keeps work for good.** Undo (20 steps, no redo) lives in memory and ends with a crash or ten idle minutes; the
   document itself comes back.
-- A fault inside sumi (a bug that ends its process for the session) costs the round it happens in, the undo history and the named snapshots.
+- A fault inside sumi (a bug that ends its process for the session) costs the round it happens in and the undo history.
   Earlier rounds, the files and the session stay, unless GIMP dies or hangs with it: then its last rounds can be lost too.
 - If GIMP crashes, the last round or rounds can be lost; Inkscape crashes lose no round. sumi says what was lost.
-- A power cut can cost the rounds of the last 10 s, and in GIMP those since its last checkpoint; sumi may not notice.
+- A power cut can cost the rounds and named snapshots of the last 10 s, and in GIMP the rounds since its last checkpoint; sumi may not notice.
 - One document per session and one round at a time; `session.ping` answers while a round runs, with what is running. Use
   more sessions for more documents.
 - GIMP has no adjustment layers, and sumi cannot find objects in photos or fill in missing content.

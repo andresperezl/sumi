@@ -458,10 +458,17 @@ pub fn Gimp.snapshot_drop(mut b: Gimp, mut g: GuardState, id: u64) -> Result<(),
     .Ok(())
 }
 
+/// Why, looked at while what there is of the file still fills the disk; then it goes.
+priv fn not_written(part: str, e: SumiError) -> SumiError needs { std.sys.Fs, CSys, std.os.Libc, std.sys.ProcSys } {
+    let said: SumiError = disk_explain(e, [parent_dir(part)])
+    remove_quiet(part)
+    said
+}
+
 pub fn Gimp.snapshot_write(mut b: Gimp, mut g: GuardState, id: u64, path: str) -> Result<(), SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
     let part: str = part_path(path)
     let p: std.json.Value = jset(id_params(id), "path", jstr(part))
-    let _v: std.json.Value = b.op(mut g, "_snapshot.write", p)?
+    if b.op(mut g, "_snapshot.write", p) is .Err(e) { return .Err(not_written(part, e)) }
     std.sys.Fs.rename(part, path) catch { std.sys.IoError { kind, path: q } => return .Err(io_error(kind, q)) }
     .Ok(())
 }
@@ -491,7 +498,7 @@ pub fn Gimp.checkpoint_write(mut b: Gimp, mut g: GuardState, path: str) -> Resul
     remove_quiet(part)
     let o = std.json.object()
     o.push("path", jstr(part))
-    let _v: std.json.Value = b.op(mut g, "_doc.save", o.finish())?
+    if b.op(mut g, "_doc.save", o.finish()) is .Err(e) { return .Err(not_written(part, e)) }
     if part != path { std.sys.Fs.rename(part, path) catch { std.sys.IoError { kind, path: q } => return .Err(io_error(kind, q)) } }
     let meta: str = meta_path(path)
     let m = std.json.object()

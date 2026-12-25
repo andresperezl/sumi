@@ -17,6 +17,7 @@
   `icons: true` or `icons: [16, 32]`: each size enlarged pixel by pixel and at its own size, on light and on dark. The answer names the
   straight edges that fall between pixels and so look blurred. `pixel_grid: 16` lays the pixels of a 16 px icon over the sharp drawing, and
   `grid: true` shows lines in document units with their numbers.
+- **`snapshot.list` shows the size on disk,** `disk_bytes`, for each snapshot and for all together.
 
 ### Fixed
 
@@ -31,6 +32,16 @@
 - **GIMP text that its box cuts off is reported.** "Summer sale starts on Friday" could become "Summer" without a word. `gimp.text.new`,
   `gimp.text.set`, previews and exports now warn `text_overflow`, as Inkscape sessions do, and name the box that has room for all of it.
   `fail_on: ["text_overflow"]` rolls such a round back.
+- **Named snapshots survive a crash.** They were only in memory until the session parked: when GIMP or sumi died, all of them were
+  gone, and replacing one with `overwrite` could cost the old one and the new one. Now each is in a file on disk before `snapshot.save` answers, and
+  a replaced one goes only once the new one is kept. That takes no longer for most saves; one inside a script, or in GIMP right after an
+  edit, writes the document first: about 0.1 s for 30 MB, 0.5 to 0.8 s for 215 MB, more while the disk is busy.
+- **A full disk no longer loses a snapshot silently.** Snapshots that did not fit while a session parked were gone. Now `snapshot.save`
+  fails when it is asked, says that the disk is full, and what was there before stays.
+- **A script that fails no longer costs the snapshots it replaced or deleted.** They are back, whether it threw, was cancelled or died.
+- **A snapshot saved in the middle of an Inkscape script holds what the script has done so far.** It held the document as it was before
+  the script.
+- **Errors say that the disk is full** instead of "os error 28".
 
 ## 0.6.2
 

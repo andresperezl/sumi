@@ -71,13 +71,14 @@ fn costs_the_round(env: Env, backend: str, site: str, kind: str) needs { std.sys
     if o.ok() { fail stop("${what}: nothing trapped; is SUMI_BIN from scripts/trap-build.sh? ${first_chars(o.stdout, 200)}") }
     check(o.ms < ANSWER_MS, "${what}: answered after ${o.ms} ms (< ${ANSWER_MS})")
     check_fault(o.err()?, kind, fault_words(kind), what)
-    check(str_at(o.err()?, "fix_hint").contains("Its undo history and 1 named snapshot(s) are gone") && at_path(o.err()?, "details/lost_snapshots").as_u64() == .Some(1), "${what}: the error says that the undo history and the snapshot are gone: ${o.stdout}")
+    check(str_at(o.err()?, "fix_hint").contains("Its undo history is gone") && at_path(o.err()?, "details/lost_snapshots").as_u64() == .Some(0), "${what}: the error says that the undo history is gone, and no snapshot: ${o.stdout}")
     if site != "command" { check(read_file(old) == "before" && !exists(new), "${what}: the files are as before when the answer comes") }
     // The caller knows already, so the next call runs.
     let i: Out = env.cmd(s, "doc.inspect", "{}")?
     check(i.ok(), "${what}: the next call runs: ${first_chars(i.stdout, 500)}")
     let doc: str = (if i.ok() { i } else { env.cmd(s, "doc.inspect", "{}")? }).json.encode()
     check(doc.contains("é-kept") && !doc.contains("gone") && !doc.contains("${ask} copy") && (backend == "gimp" || !doc.contains("path")), "${what}: the document holds the finished rounds only: ${first_chars(doc, 500)}")
+    check(env.ok(s, "snapshot.list", "{}")?.encode().contains("\"before\""), "${what}: the snapshot is there")
     let r = env.script_ok(s, "${layer(backend, "ñ-later")} return 1", "")?
     check(u64_at(r, "round") == 3, "${what}: the next round is the third: ${first_chars(r.encode(), 200)}")
     check(read_file(old) == "before" && !exists(new), "${what}: the files are as before")

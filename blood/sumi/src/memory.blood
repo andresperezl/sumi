@@ -347,7 +347,7 @@ pub fn memory_warnings(p: MemoryPolicy, l: Layout, host_tmp: str) -> Vec<str> ne
     if p.problem is .Some(x) { out.push("${x}; using the default") }
     if !p.guarded() { out.push("SUMI_MEMORY_RESERVE=off: nothing stops GIMP or Inkscape from using up this machine's memory") }
     if memory_backed(l.root) {
-        out.push("the runtime directory ${l.root} is in memory (tmpfs): checkpoints and previews use RAM; prefer a directory on disk")
+        out.push("the runtime directory ${l.root} is in memory (tmpfs): checkpoints, named snapshots and previews use RAM; prefer a directory on disk")
     }
     if memory_backed(host_tmp) {
         out.push("GIMP's swap directory ${host_tmp} is in memory (tmpfs): set SUMI_SCRATCH_DIR to a directory on disk")

@@ -125,13 +125,15 @@ pub fn io_kind_text(kind: std.sys.IoKind) -> str {
         .BrokenPipe => "Broken pipe (os error 32)",
         .UnexpectedEof => "failed to fill whole buffer",
         .WouldBlock => "Resource temporarily unavailable (os error 11)",
+        .Other(28) => "the disk is full",
+        .Other(122) => "the disk quota is used up",
         .Other(code) => "os error ${code}",
     }
 }
 
 pub fn io_error(kind: std.sys.IoKind, path: str) -> SumiError {
-    if path.len() == 0 { return e_io(io_kind_text(kind)) }
-    e_io("${path}: ${io_kind_text(kind)}")
+    let e: SumiError = e_io(if path.len() == 0 { io_kind_text(kind) } else { "${path}: ${io_kind_text(kind)}" })
+    match kind { .Other(28) | .Other(122) => e.hint("Free some space on it, then try again.").detail("reason", jstr("disk")), _ => e }
 }
 
 pub fn io_err(e: std.sys.IoError) -> SumiError { io_error(e.kind, e.path) }

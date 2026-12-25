@@ -495,17 +495,22 @@ stops an agent from installing by habit, not one determined to.
   whatever a host does with it: a refusal, a crash or a kill can each come from a lack of memory or disk, and only the words of a message, in any
   language, would tell. Each command tries it again and says what the host answered, until `session.open`, `new` or `close` moves it away and
   names it. A manifest without a checksum (0.6.0's) goes by the length alone.
-- **Named snapshots go by the same rule** (`look_at`; `file_bytes` and `crc` in their manifest entries, which 0.6.1 did not write). One that is
+- **Named snapshots are files too.** Before `snapshot.save` answers, `named-N` is whole and the manifest names it; what it replaces is deleted
+  after that, and a file no manifest names is swept at the next start. Outside a round the file is a second name (hard link) of the checkpoint,
+  which is written first when it is not current: checkpoints are only ever replaced by a rename, never written into, so nothing reaches a
+  snapshot through it. Where links do not work, and inside a round, whose state no checkpoint holds, the host writes one. A round's replaced and deleted
+  snapshots stay in the manifest until it lands (`before_round`), so one that fails gives them back; new names it saved stay. After a host
+  or daemon death they load from their files like after parking. They get to disk (`fsync`) with the checkpoint.
+- **Damaged named snapshots go by the same rule** (`look_at`; `file_bytes` and `crc` in their manifest entries, which 0.6.1 did not write). One that is
   damaged, that did not load, or that waits for a document that did not, is `apart`: listed with its `problem`, its file untouched. It is told once,
   when it is found. A start does not try one again that failed to load, as GIMP may have died of it; `snapshot.restore` does. Deleting or replacing it by
   name removes the file; a new document or a close renames it to `unrestored-N` and names it (`unrestored_snapshots`). One
   that cannot be renamed is named where it is, and the manifest keeps it on the list, so that nothing sweeps it.
 - **Faults.** Whoever waited for a daemon that died reads the runtime's last line from its log (`fault.blood`), waits for GIMP's file, puts the
-  round's files back and answers `INTERNAL_ERROR` with `reason: fault`, not retryable. Named snapshots a daemon had not yet written
-  are gone; when that is all that is lost, this answer is the notice. `scripts/trap-build.sh` builds a sumi that faults on
+  round's files back and answers `INTERNAL_ERROR` with `reason: fault`, not retryable. `scripts/trap-build.sh` builds a sumi that faults on
   demand, for `blood/e2e/src/trap_tests.blood`, and that waits at a place of a round, for `cancel_tests.blood`.
 - Host crash (HOST_CRASHED from any backend call): the daemon calls `recover(checkpoint)`,
-  clears snapshots and the ring, returns the original error with `details.recovered: bool`,
+  clears the ring, loads the named snapshots from their files, returns the original error with `details.recovered: bool`,
   `details.recovered_round` and `details.lost_rounds`, and session.info carries `recovery`. Inkscape's document and history are in
   the daemon, so its crash loses nothing. A whole checkpoint that does not load stays (`unrestored`): each
   following command tries again, and `session.new`/`open`/`close` move it to `unrestored-N.*` in the session directory, which
@@ -587,7 +592,7 @@ more it exits with status 0: a client that leaves is the ordinary end of a serve
 - Idle (default 600 s, `SUMI_IDLE_TIMEOUT_SECS`, 0 = never): with a document, write checkpoint,
   manifest state `parked` (doc_path, dirty, round), exit. Without one, state `stopped`, exit.
 - Wake: a new daemon finding `parked` restores the checkpoint via `recover`, keeps `dirty`/`round`,
-  sets `recovery: {from: "parked", checkpoint, round}`; named snapshots were written to `named-N.*` and come back, the undo
+  sets `recovery: {from: "parked", checkpoint, round}`; named snapshots come back from their files, the undo
   history is gone.
 - Watching ([docs/watch.md](docs/watch.md)): the round task appends each committed change to `history/changes.jsonl` after the answer is out
   (`Session.publish`), and `session.watch` is served from there. The states are numbered by `seq`, not `rev`:
@@ -741,7 +746,7 @@ the buffer and piece sizes (host lines 256 MiB, Inkscape history pieces 128 KiB)
 - GIMP GUI or Inkscape GUI attachment, live viewing of an open desktop window.
 - Containing the host processes (bubblewrap/landlock/seccomp): they run with the user's rights (§6.6).
 - Multiple open documents per session (use more sessions).
-- Redo; named snapshots that survive crashes.
+- Redo.
 - SMIL animation, CMYK and PDF/X, color management settings.
 - Script-Fu, Python-Fu or Inkscape Python extensions exposed to agents.
 - GPU, remote/farm execution. This build is for Linux.
@@ -762,7 +767,7 @@ What a user meets first is in the [README](README.md#limits). Further, by area:
 
 **State and recovery**
 - Manifest and checkpoint are forced to disk (`fsync`) when a session has been quiet for 2 s, and after an answer when the last time was 10 s
-  ago. A power cut can thus cost the rounds answered in the last 10 s before it, or before the round that was running, and sumi may not
+  ago. A power cut can thus cost the rounds and named snapshots answered in the last 10 s before it, or before the round that was running, and sumi may not
   notice. GIMP dies too and writes nothing then: its rounds since the last checkpoint go as well (§7), which are counted if the
   manifest that names them got to disk.
 - A disk that is completely full when the daemon is killed can lose the last rounds unnoticed as well; the answer before that carries `record_warning`.

@@ -120,15 +120,15 @@ return inkscape.query({ids: ["sun", "box"]}).items;
   `SCRIPT_ERROR` and the real code is `details.cause.code`; read `details.stack` and `details.logs`, fix, rerun.
   (A command error is a normal JS exception with `.code`; `try/catch` it to carry on instead.)
 - A timeout inside one long GIMP operation (a huge filter) can only be ended by stopping GIMP: finished rounds come back from
-  the checkpoint, snapshots and undo do not. The error says what was kept.
+  the checkpoint, named snapshots from their files; undo is gone. The error says what was kept.
 - Files created by `post` (previews, exports) and renders persist. `post` failures land in `post.error`; the round stands.
 - Every warning of a script (its helpers, commands and `post` steps) is in its top-level `warnings`; steps keep their own copies too.
 - `fail_on: ["missing_image", "text_overflow"]` (or `["all"]`) turns those warnings into a rollback: `VALIDATION_ERROR` with `details.warnings`. They are checked before commit, as a preview of the whole document would give them; a warning only a `post` step gives is reported, not failed on.
 - `--rollback` probes without changing anything: run, return what you measured, look at `post.preview`, all is restored.
 - Each committed round is one undo step (20 kept); a top-level mutating command such as `sumi gimp.layer.new` is a
   round too. Undo lives in memory only: idle parking (10 minutes), a crash of the host or of sumi, `session.open` and `session.new` clear
-  it. Named snapshots survive parking, not a crash, and `snapshot.save` with `overwrite` gives up the old one at once:
-  keep what matters in a file of its own (`session.save`, `doc.export`).
+  it. Named snapshots are on disk when `snapshot.save` answers and survive all of that but `session.open` and `session.new`; those of
+  large documents take room there (`disk_bytes` in `snapshot.list`), so delete what you are done with. Work to keep: `session.save`.
 
 ```sh
 sumi --session photo snapshot.save --name graded
@@ -206,7 +206,7 @@ committed or was loading a document. During a round `session.ping` answers at on
 command with its document and named snapshots intact (undo is gone; `session.info` shows `recovery`). After a host
 crash the daemon restores the last checkpoint and returns `HOST_CRASHED`; its `fix:` says which rounds to redo. If the checkpoint is
 damaged, you are back at the saved or blank document and `details.unrestored` names the kept file. A fault inside sumi (`INTERNAL_ERROR`,
-`details.reason` `fault`) costs the round, the undo history and the named snapshots; earlier rounds stay, or `details.lost_rounds` counts them. If something
+`details.reason` `fault`) costs the round and the undo history; earlier rounds stay, or `details.lost_rounds` counts them. If something
 died between two commands, the next one does not run but says so first (`details.executed: false`, `lost_rounds`),
 even when it is `session.new`, `session.open` or `session.close`: send it again to go ahead. Agents sharing a session
 each set their own `SUMI_CLIENT`, so each is told of the rounds it lost. When
@@ -241,7 +241,7 @@ it again (`references/mcp.md`, "After a disconnect").
 | `session.close` is NOT_FOUND | The session is not running; nothing to close |
 | `CANCELLED` | A cancel, a close or SIGTERM ended the round; it was rolled back like a failed one. Run it again if it is still wanted. If it says that earlier rounds are lost, the next command tells which |
 | `HOST_CRASHED` with `details.reason` `daemon` | The round did not end 5 s after it was told to stop, so its daemon ended; the document is back without it. Run it again if it is still wanted |
-| `INTERNAL_ERROR: a fault inside sumi …` | A bug in sumi ended the round; files and document are as before it, undo and named snapshots are gone. Do not repeat the call: do it another way, and tell the user `details.fault` and `details.at` |
+| `INTERNAL_ERROR: a fault inside sumi …` | A bug in sumi ended the round; files and document are as before it, undo is gone. Do not repeat the call: do it another way, and tell the user `details.fault` and `details.at` |
 | A GIMP preview is smaller than `max_size` | GIMP previews never upscale: a small image stays small. Zoom with `region: {x, y, width, height}`; Inkscape previews scale to `max_size` |
 | An icon looks blurred at 16 px | `render.preview --icons true` shows it at real sizes and names the edges between pixels; see "See it as an icon" in `references/svg.md` |
 | A large sheet preview came out smaller | `max_size` is the longest side (default 1024, up to 4096): for 1:1 pixels pass the page's longest side |

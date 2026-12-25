@@ -48,6 +48,7 @@ pub fn Client.close(c: Client) needs { std.os.Libc } { std.os.close_quiet(std.os
 
 /// Rust's text for an errno: "Connection refused (os error 111)".
 pub fn errno_text(code: i32) -> str {
+    if code == 28 { return "the disk is full" }
     let m: str = match code {
         2 => "No such file or directory",
         11 => "Resource temporarily unavailable",
@@ -280,21 +281,13 @@ priv fn daemon_died(rt: Layout, session: str, req: Request) -> Option<SumiError>
     m.await_rescue()
     // The next daemon would do this; the caller looks at its files first.
     let dir: str = rt.session_dir(session)
-    let gone_snapshots: u64 = 0
-    for n in m.named { if n.file is .None { gone_snapshots += 1 } }
-    if journal_pending(dir) || gone_snapshots > 0 {
+    if journal_pending(dir) {
         if try_lock_file(rt.lock_path(session)) is .Some(fd) {
             let _back: Vec<str> = journal_recover(dir, m.done)
-            // This answer says that they are gone, so the next command has nothing to tell.
-            if gone_snapshots > 0 && !m.untold_loss().any() {
-                let kept: Vec<KeptSnapshot> = []
-                for n in m.named { if n.file is .Some(_) { kept.push(n.clone()) } }
-                let _w: Result<(), SumiError> = Manifest { named: kept, ..m.clone() }.write_atomic(path)
-            }
             unlock_file(fd)
         }
     }
-    let history: str = if gone_snapshots == 0 { "Its undo history is gone." } else { "Its undo history and ${gone_snapshots} named snapshot(s) are gone." }
+    let history: str = "Its undo history is gone."
     let cmd: str = req.cmd
     let carried_out: bool = match (req.id, m.done) {
         (.Some(id), .Some(d)) => match (try d.rfind("@")).ok() {
@@ -326,13 +319,13 @@ priv fn daemon_died(rt: Layout, session: str, req: Request) -> Option<SumiError>
     if fault_in(log[from..log.len()]) is .Some(f) {
         let e: SumiError = f.error(cmd, what)
         return .Some(e.detail("executed", jbool(carried_out)).detail("recovered", jbool(false))
-            .detail("lost_rounds", ju(lost)).detail("lost_snapshots", ju(gone_snapshots)).hint("${e.fix_hint ?? ""} ${next}"))
+            .detail("lost_rounds", ju(lost)).detail("lost_snapshots", ju(0)).hint("${e.fix_hint ?? ""} ${next}"))
     }
     .Some(e_host_crashed("sumi's daemon for session '${session}' ${outcome} ${cmd}; ${what}")
         .detail("reason", jstr("daemon"))
         .detail("executed", jbool(carried_out))
         .detail("recovered", jbool(false))
-        .detail("lost_rounds", ju(lost)).detail("lost_snapshots", ju(gone_snapshots))
+        .detail("lost_rounds", ju(lost)).detail("lost_snapshots", ju(0))
         .hint(next))
 }
 

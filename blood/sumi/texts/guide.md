@@ -36,7 +36,7 @@ exact parameters and results; this guide gives the model and the traps.
 - The daemon starts on the first command. `session.open` / `session.new` start the right host
   (backend from the file extension, or `backend`) and **replace** the document, clearing snapshots and undo.
 - State lives under `$SUMI_RUNTIME_DIR` (default `~/.sumi`). Set a short directory if socket paths get too long. On a
-  memory-backed directory (tmpfs) the checkpoints count as memory in use.
+  memory-backed directory (tmpfs) the checkpoints and named snapshots count as memory in use.
 - `SUMI_SESSION_BASE` (default `$XDG_RUNTIME_DIR`) is where sumi sessions on one machine register to share memory and
   short socket links; sessions with different bases don't see each other. Give a set of sessions a private one (mode
   0700) to keep it apart.
@@ -46,8 +46,8 @@ exact parameters and results; this guide gives the model and the traps.
 - If GIMP crashes the daemon restores the last checkpoint: taken after 2 quiet seconds, and
   before a round starts if finished rounds are in none yet. Only when writing one takes over a quarter of a second (tens of
   megapixels) does that wait until the finished work took twice as long. The failing call returns `HOST_CRASHED`;
-  `fix_hint` says which round the document is back at, `details.lost_rounds` how many to redo. Snapshots and undo
-  are gone. If Inkscape crashes nothing is lost: the document and its history live in sumi. A damaged checkpoint (not what sumi
+  `fix_hint` says which round the document is back at, `details.lost_rounds` how many to redo. Undo is
+  gone, named snapshots are not. If Inkscape crashes nothing is lost: the document and its history live in sumi. A damaged checkpoint (not what sumi
   wrote) is set aside: the document goes back to the saved or blank one, the error names the kept file (`details.unrestored`) and counts the lost
   rounds, and the next command runs. An intact one that GIMP or Inkscape does not load, for lack of memory or disk or for any other reason, is
   never given up: each command tries again and says what the program answered, until `session.open`, `session.new` or `session.close`
@@ -55,7 +55,7 @@ exact parameters and results; this guide gives the model and the traps.
   memory guard or SIGTERM), or 5 s past its `timeout_ms`, ends its daemon: the call gets the memory guard's
   `RESOURCE_LIMIT` or the script's `TIMEOUT` when one of those ended it, otherwise `HOST_CRASHED` with `details.reason`
   `daemon`, and the next command brings the document back without that round.
-- A fault inside sumi itself (a bug that ends the session's daemon) costs the round, the undo history and the named snapshots. The call
+- A fault inside sumi itself (a bug that ends the session's daemon) costs the round and the undo history. The call
   returns `INTERNAL_ERROR` with `details.reason` `fault`, `details.fault` (what went wrong) and `details.at`; files and document are as
   before the round, and the next command runs. Do not send the same call again, it would meet the same bug: do the work
   another way. Every round answered before it is kept: Inkscape's document is written before each answer, and GIMP writes its last round when
@@ -66,7 +66,7 @@ exact parameters and results; this guide gives the model and the traps.
 - sumi never goes on silently with a document older than its last answer left. Whatever died in between (GIMP while idle,
   sumi's own daemon), the next command does not run but returns `HOST_CRASHED` with `details.executed: false` and
   `lost_rounds` (rounds you had undone do not count): look at the document, redo what is missing, go on. It is said once; until then
-  `session.info` shows it as `notice`. `lost_rounds: 0` with `lost_snapshots` means only those are gone. `session.new`,
+  `session.info` shows it as `notice`. `lost_snapshots` counts named snapshots that did not come back whole; `fix_hint` names them. `session.new`,
   `session.open` and `session.close` are refused like any other command, so a loss is never discarded unseen: sending
   them again goes ahead. When several agents share a session, give each its own `SUMI_CLIENT` (MCP does this itself): every
   client that made a lost round is then told once, on its next call. Unnamed callers share one notice, which the first gets.
@@ -273,11 +273,14 @@ EOF
   `script.run` `post.snapshot` saves one after the commit.
 - A named snapshot is never dropped to save room. It costs what changes after it (`bytes` in `snapshot.list`) and counts towards
   `SUMI_UNDO_LIMIT`: undo steps give way first, a warning comes at half the limit, and `snapshot.save` is refused once named
-  snapshots alone fill it. Delete those you are done with.
-- Undo history lives in memory only: parking, crashes, `session.open` and `session.new` clear it. Named snapshots survive
-  parking, but not a crash of GIMP or of sumi. `session.save` is what survives everything. Replacing one (`snapshot.save` with
-  `overwrite`) gives up the old one at once: what you want to keep belongs in a file of its own (`session.save` or `doc.export`).
-- A snapshot that did not come back whole after parking is said once and marked in `snapshot.list`: `problem` is `damaged` (its file is
+  snapshots alone fill it.
+- Its file is on disk before `snapshot.save` answers, so it survives parking and a crash of GIMP, Inkscape or sumi, and replacing one gives
+  up the old one only once the new one is kept. On a full disk `snapshot.save` fails, says so, and the old one stays. Snapshots of large
+  documents take room on disk (`disk_bytes` in `snapshot.list`): delete those you are done with.
+- Undo history lives in memory only: parking, crashes, `session.open` and `session.new` clear it. Named snapshots
+  end with their document: `session.save` is what survives everything. A power cut can cost one saved in the last 10 s.
+- A snapshot saved in a script that then fails stays, unless its name was taken: then the old one is back, as is one the script deleted.
+- A snapshot that did not come back whole after parking or a crash is said once and marked in `snapshot.list`: `problem` is `damaged` (its file is
   not what sumi wrote; `snapshot.restore` refuses it) or `not_loaded` (`snapshot.restore` tries again), and `file` is where it is.
   Only `snapshot.delete`, or `snapshot.save` with `overwrite`, removes that file; `session.close`, `new` and `open` move it away and name it
   (`unrestored_snapshots`).
@@ -325,11 +328,11 @@ sumi image.stats --path guide-out.png
 
 - sumi keeps part of the machine's memory free (a sixteenth plus 256 MiB, at most a fifth). In a container or under a cgroup limit "the machine" is that
   limit: `limit_is` in `session.info` and `sumi doctor` says which; run `doctor` where the sessions run. Files on a memory-backed
-  directory are memory too: with `SUMI_RUNTIME_DIR` on tmpfs, the checkpoints count as memory in use.
+  directory are memory too: with `SUMI_RUNTIME_DIR` on tmpfs, the checkpoints and named snapshots count as memory in use.
 - When a step would use that up, sumi stops the one command that is growing, not the machine: the error names the command,
   the document, what it used and what was left, and the document comes back from its checkpoint. Other sessions carry on.
 - Disk: GIMP keeps what does not fit in memory in a swap file, as it always does, and closing the session gives it back. With
-  less than a sixteenth of the disk free (at most 1 GiB) sumi starts no round, export or `fs.write` there (`details.reason: "disk"`); previews, `snapshot.undo` and
+  less than a sixteenth of the disk free (at most 1 GiB) sumi starts no round, export, `snapshot.save` or `fs.write` there (`details.reason: "disk"`); previews, `snapshot.undo` and
   `session.save` still work. A disk that fills up during a step fails that step, and the document comes back.
 - On a huge image a timeout is the likelier end than a memory error: GIMP moves what does not fit to its swap file, so heavy
   work gets slow and meets `timeout_ms` first. The TIMEOUT error says what was kept (`recovered_round`, `lost_rounds`); raise
@@ -374,7 +377,7 @@ and `error: CODE: message` / `fix:` on stderr, and exits with the code's status:
   `details.stack` and `details.logs` locate it, `details.files_restored` lists the files put back.
 - `HOST_CRASHED`: GIMP or Inkscape died; `details.recovered` says whether the document is back, `details.reason` why
   (`memory`, `disk`, `timeout`, `killed`, `exited`, `daemon`). Repeating the same step unchanged usually fails the same way.
-- `INTERNAL_ERROR` with `details.reason` `fault`: a bug in sumi ended the round. Do it another way; undo and named snapshots are gone.
+- `INTERNAL_ERROR` with `details.reason` `fault`: a bug in sumi ended the round. Do it another way; undo is gone.
 
 ## Containment
 
