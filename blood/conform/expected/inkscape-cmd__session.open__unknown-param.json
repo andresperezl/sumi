@@ -1,6 +1,0 @@
-{
- "#why": "new command font.add, fonts of a session (CHANGELOG.md, 0.8.0)",
- ".result.out.error.message": "session.open: params: unknown property 'bogus' (known: path, backend, strict, reproducible, fonts)",
- ".result.out.error.details.errors[0]": "params: unknown property 'bogus' (known: path, backend, strict, reproducible, fonts)",
- ".result.stderr": "error: VALIDATION_ERROR: session.open: params: unknown property 'bogus' (known: path, backend, strict, reproducible, fonts)\nfix: Run `sumi describe session.open` for the parameters.\n"
-}

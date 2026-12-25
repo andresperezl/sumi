@@ -1,4 +1,0 @@
-{
- "#why": "inkscape.trace in colours (CHANGELOG.md, 0.8.0)",
- ".result.text": "inkscape.trace path:str threshold?:num levels?:[{threshold,color,opacity}] colors?:str|int|[str] turdsize?:int opttolerance?:num id?:str parent?:str width?:num height?:num background=\"keep\" max_shapes=1000 source=\"luma\" alpha_blend=\"auto\" invert=false alphamax=1.0 optimize_curves=true color=\"#000000\" x=0 y=0 -> {ids,items,skipped,box,image,potrace,...}\nTrace a PNG or JPEG into filled path elements (potrace), by tone or in its colours\ne.g. {\"path\":\"/work/ink.png\",\"threshold\":0.55,\"turdsize\":4,\"color\":\"#1a1816\",\"id\":\"ink\",\"x\":0,\"y\":0,\"width\":480}  (Trace dark ink in a PNG into one path, 480 units wide)\nMore: sumi describe inkscape.trace --full; sumi guide\n"
-}

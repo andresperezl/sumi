@@ -1,4 +1,0 @@
-{
- "#why": "new command font.add, fonts of a session (CHANGELOG.md, 0.8.0)",
- ".result.out.result.properties.fonts.items.description": "{family, styles: [{weight 100-900, style: normal|italic|oblique, stretch?}], variable_weight?: [min, max], color_bitmap?, from?: \"session\" for one of font.add}"
-}

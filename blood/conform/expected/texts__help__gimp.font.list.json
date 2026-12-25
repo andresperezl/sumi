@@ -1,4 +1,0 @@
-{
- "#why": "new command font.add, fonts of a session (CHANGELOG.md, 0.8.0)",
- ".result.text": "gimp.font.list query?:str limit=50 -> {fonts,total,from_session}\nList installed fonts\nMore: sumi describe gimp.font.list --full; sumi guide\n"
-}

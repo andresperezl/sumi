@@ -1,4 +1,0 @@
-{
- "#why": "missing_font names font.add (CHANGELOG.md, 0.8.0)",
- ".result.out.warnings[0].message": "font-family 'Nope Sans' is not installed: drawn with 'Noto Sans'. inkscape.font.list shows what is; font.add brings in a font file."
-}
