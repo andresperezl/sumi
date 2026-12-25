@@ -30,7 +30,7 @@ priv fn maybe_odd(s: str) -> bool {
         } else if v[i] == '(' {
             let from: u64 = name_end_back(v, i)
             if i - from >= 3 && i - from <= 10 { let w: str = ascii_lower(s[from..i].clone()); for x in COLOUR_WORDS { if x == w { return true } } }
-        } else if (v[i] == 't' || v[i] == 'T') && i + 11 <= v.len() && (v[i + 1] == 'r' || v[i + 1] == 'R') && ascii_lower(s[i..i + 11].clone()) == "transparent" { return true }
+        } else if (v[i] == 't' || v[i] == 'T') && lower_at(s, i, 11) == "transparent" { return true }
     }
     false
 }
@@ -325,8 +325,8 @@ priv fn colours_in(text: str) -> Set<str> {
     let out: Set<str> = Set.new()
     let v: [u8] = text
     for i in 0..v.len() {
-        if v[i] == '#' && i + 7 <= v.len() { out.insert(ascii_lower(text[i..i + 7].clone())) }
-        if v[i] == '(' && i >= 3 && (v[i - 1] == 'b' || v[i - 1] == 'l') {
+        if v[i] == '#' { out.insert(lower_at(text, i, 7)) }
+        if v[i] == '(' && i >= 3 && (lower_at(text, i - 3, 3) == "rgb" || lower_at(text, i - 3, 3) == "hsl") {
             let end: u64 = css_until(v, i, [')', ';', '"', '<'])
             if end < v.len() && v[end] == ')' { if read_colour(text[i - 3..end + 1].clone()) is .Some(c) { out.insert(c.0) } }
         }
@@ -416,7 +416,7 @@ pub fn unmarked(text: str, m: Marks) -> Result<str, SumiError> needs { Tick } {
         let own: Vec<(str, str)> = variables_of(d, e, st, style)
         let hits: Vec<StyleHit> = st.hits(d, e, true)
         if (try style.find("solid-color:#")).ok() is .Some(at) {
-            if at + 19 <= style.len() { if kept.get_cloned(style[at..at + 19].clone()) is .Some(value) {
+            if kept.get_cloned(lower_at(style, at, 19)) is .Some(value) {
                 let before: str = style[0..at].clone()
                 let after: str = style[at + 19..style.len()].clone()
                 if before.ends_with(";") { before = before[0..at - 1].clone() } else if after.starts_with(";") { after = after[1..after.len()].clone() }
@@ -433,7 +433,7 @@ pub fn unmarked(text: str, m: Marks) -> Result<str, SumiError> needs { Tick } {
                     while css_space(bytes[from - 1]) { from -= 1 }
                     edits.push(svgdom.Edit { start: from, end: span.1 + 1, with: "" })
                 }
-            } }
+            }
         }
         reach.insert(e, variables_over(outer, own))
     }
@@ -461,7 +461,7 @@ priv fn colours_back(text: str, marks: Vec<Mark>) -> str {
     let (from, i): (u64, u64) = (0, 0)
     while i + 7 <= v.len() {
         if v[i] == '#' && !(i + 7 < v.len() && std.text.is_ascii_hexdigit(v[i + 7])) {
-            if of.get_cloned(ascii_lower(text[i..i + 7].clone())) is .Some(value) { out.push_str(text[from..i]); out.push_str(value); i += 7; from = i; continue }
+            if of.get_cloned(lower_at(text, i, 7)) is .Some(value) { out.push_str(text[from..i]); out.push_str(value); i += 7; from = i; continue }
         }
         i += 1
     }

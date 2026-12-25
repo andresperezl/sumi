@@ -1,0 +1,51 @@
+{
+ "#why": "0.8.0 failed on letters outside plain English (CHANGELOG.md, Unreleased)",
+ ".result": {
+  "exit": "0",
+  "out": {
+   "result": [
+    [
+     "Votre ",
+     "propriété"
+    ],
+    [
+     "Extra ",
+     "jalapeño"
+    ],
+    [
+     "Metro 北",
+     "京南站"
+    ]
+   ],
+   "logs": [],
+   "logs_truncated": false,
+   "round": 1,
+   "mutated": true,
+   "elapsed_ms": 59.886109,
+   "files_written": [],
+   "host_calls": 7,
+   "previews": [],
+   "warnings": [
+    {
+     "code": "glyph_fallback",
+     "ids": [
+      "text3"
+     ],
+     "message": "'DejaVu Sans' (weight 400, normal) has no glyph for some characters, so fontconfig draws them with other fonts: '北京南站' (U+5317 U+4EAC U+5357 U+7AD9) by 'WenQuanYi Zen Hei'. Pick a family that has them, or list one after it in font-family."
+    },
+    {
+     "code": "glyph_fallback",
+     "ids": [],
+     "message": "'DejaVu Sans' (weight 400, normal) has no glyph for some characters, so fontconfig draws them with other fonts: '北京南站' (U+5317 U+4EAC U+5357 U+7AD9) by 'WenQuanYi Zen Hei'. Pick a family that has them, or list one after it in font-family."
+    }
+   ],
+   "memory": {
+    "session_bytes": 47259648,
+    "available_bytes": 1706142368,
+    "document_bytes": 863,
+    "undo_bytes": 203,
+    "snapshot_bytes": 0
+   }
+  }
+ }
+}

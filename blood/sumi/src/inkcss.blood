@@ -37,8 +37,7 @@ pub fn css_kept(before: str, after: str, m: Marks) -> Result<(), SumiError> need
     for e in svgdom.elements(d) {
         let style: str = svgdom.attr(d, e, "style") ?? ""
         let .Some(at) = (try style.find("solid-color:#")).ok() else { continue }
-        if at + 19 > style.len() { continue }
-        let .Some(x) = of.get_cloned(style[at + 12..at + 19].clone()) else { continue }
+        let .Some(x) = of.get_cloned(lower_at(style, at + 12, 7)) else { continue }
         seen.insert(x.hex.clone())
         let names: Set<str> = declared_names(style)
         for n in x.css { if !names.contains(n) { short.insert(x.hex.clone()) } }

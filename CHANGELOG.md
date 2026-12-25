@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Inkscape documents with letters outside plain English no longer fail with `INTERNAL_ERROR (utf8 boundary)`.** In 0.8.0, a text such as
+  "Straße am Übergang", "Extra jalapeño" or "Metro 北京南站" broke previews, PNG and PDF exports, `doc.inspect`, `inkscape.object.to_path` and
+  `svg.text` with a `width`. It depended on the letters between `tr` and the next such character. Style sheets with a class such as `.größe`
+  broke `inkscape.place` and previews with `time`, already in 0.7.0, and next to a modern colour other commands too. No document was damaged:
+  opening, saving and recovering worked.
+
 ## 0.8.0
 
 Close your 0.7.0 sessions before updating: 0.8.0 does not carry them on, and the installer refuses to switch while one runs or

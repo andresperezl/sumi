@@ -86,3 +86,27 @@ test "colours: what a group's class, style and attributes say with variables out
             "<svg>${css}<a style=\"stroke-width:var(--w);opacity:var(--o);--b:#a0a\"/><b class=\"w\" style=\"opacity:var(--o);--b:#a0a\"/></svg>")
     }
 }
+
+/// Texts are searched at fixed distances; whatever character lies there, none is cut in two.
+test "characters of several bytes are never cut" {
+    let rn = Renames {}
+    for c in ["\u{df}", "\u{6587}", "\u{1f600}"] {
+        // From 0 to 11 bytes away, so each byte of the character is once at every distance.
+        for n in 0..12 {
+            let x: str = "${std.text.repeat("a", n)}${c}"
+            assert !maybe_odd("tr${x}")
+            assert maybe_odd("tr${x} Transparent${c}")
+            assert colours_in("#${x} #A1B2C3${c}").contains("#a1b2c3")
+            let _b: Set<str> = colours_in("(${x}b(1) ${x}l(1))")
+            let mark = Mark { hex: "#a1b2c3", value: "var(--v)", decls: false }
+            assert colours_back("#${x} #A1B2C3${c}", [mark]) == "#${x} var(--v)${c}"
+            assert css_items(".${x}{fill:red}<!--${x}{}-->").len() == 2
+            assert css_items("${x}{fill:red}")[0].head == x
+            let seen = CssNames {}
+            let v: str = "'${x}',var(--${x}),URL(#${x})"
+            assert map_value(v, rn, mut seen) == v
+            assert seen.vars == ["--${x}"] && seen.ids == [x.clone()]
+            assert hsl_nums("hsl(${x}") is .None
+        }
+    }
+}

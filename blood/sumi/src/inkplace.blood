@@ -127,7 +127,7 @@ priv fn Inkscape.with_imports(b: Inkscape, css: str, depth: u64, mut ch: Changes
         let k: u64 = if rest.len() > 0 && (rv[0] == '"' || rv[0] == '\'') { css_until(rv, 1, [rv[0]]) + 1 } else { css_until(rv, css_until(rv, 0, ['(']) + 1, [')']) + 1 }
         let cut: u64 = std.num.min(k, rest.len())
         let target: str = rest[0..cut].clone()
-        if ascii_lower(target).starts_with("url(") { target = std.text.trim(target[4..std.num.max(target.len() - 1, 4)]) }
+        if ascii_lower(target).starts_with("url(") && target.ends_with(")") { target = std.text.trim(target[4..target.len() - 1]) }
         out.push_str(css[from..j])
         out.push_str(b.imported(trim_quotes(std.text.trim(target)), std.text.trim(rest[cut..rest.len()]), depth, mut ch)?)
         from = std.num.min(end + 1, v.len())

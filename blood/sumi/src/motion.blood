@@ -464,7 +464,8 @@ pub fn parse_value(prop: str, s: str, whole: f64, b: BoxSize) -> Option<Val> {
 /// `hsl()` with commas or without, as red, green, blue to 255 and opacity.
 priv fn hsl_nums(l: str) -> Option<Vec<f64>> {
     let open: u64 = (try l.find("(")).ok()?
-    let inner: str = l[open + 1..std.num.max(l.len(), open + 2) - 1].clone()
+    if !l.ends_with(")") { return .None }
+    let inner: str = l[open + 1..l.len() - 1].clone()
     let a: Vec<str> = fn_args(std.text.replace(inner, "/", " "))
     if a.len() != 3 && a.len() != 4 { return .None }
     let turn: f64 = angle_of(a[0])? / 360.0

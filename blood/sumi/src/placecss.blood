@@ -40,6 +40,12 @@ priv struct CssNames {
 
 priv fn note(mut l: Vec<str>, s: str) { if !l.contains(s) { l.push(s.clone()) } }
 
+/// The `n` bytes of `s` from `i` on in lower case, or nothing when they would end inside a character.
+priv fn lower_at(s: str, i: u64, n: u64) -> str {
+    if i + n > s.len() || !s.is_char_boundary(i) || !s.is_char_boundary(i + n) { return "" }
+    ascii_lower(s[i..i + n].clone())
+}
+
 /// The first of `stops` from `from` on, outside strings, brackets and escapes; the end if there is none.
 priv fn css_until(v: [u8], from: u64, stops: [u8]) -> u64 {
     let depth: u64 = 0
@@ -85,8 +91,8 @@ priv fn css_items(css: str) -> Vec<CssItem> {
     let i: u64 = 0
     while i < v.len() {
         if css_space(v[i]) || v[i] == ';' || v[i] == '}' { i += 1; continue }
-        if css[i..std.num.min(i + 4, v.len())] == "<!--" { i += 4; continue }
-        if css[i..std.num.min(i + 3, v.len())] == "-->" { i += 3; continue }
+        if lower_at(css, i, 4) == "<!--" { i += 4; continue }
+        if lower_at(css, i, 3) == "-->" { i += 3; continue }
         let at: bool = v[i] == '@'
         let j: u64 = if at { css_until(v, i, ['{', ';']) } else { css_until(v, i, ['{']) }
         let head: str = std.text.trim(css[i..j])
@@ -239,7 +245,7 @@ priv fn map_value(s: str, rn: Renames, mut seen: CssNames) -> str {
             i = end
             continue
         }
-        if i + 4 <= v.len() && low[i..i + 4] == "url(" {
+        if lower_at(s, i, 4) == "url(" {
             let end: u64 = css_until(v, i + 4, [')'])
             let raw: str = trim_quotes(std.text.trim(s[i + 4..end]))
             if raw.starts_with("#") {

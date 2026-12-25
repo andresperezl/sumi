@@ -297,7 +297,7 @@ priv fn Motion.read_anims(mut m: Motion, e: u64) {
             for one in css_split(v, [',']) { let p: [str; 8] = shorthand(one); for i in 0..8 { lists[i].push(p[i].clone()) } }
             continue
         }
-        let part: str = if x.prop.len() > 10 { x.prop[10..x.prop.len()].clone() } else { "" }
+        let part: str = strip_prefix(x.prop, "animation-") ?? ""
         let known: bool = false
         for i in 0..8 { if PARTS[i] == part { known = true; lists[i] = css_split(v, [',']); if i == 0 { for k in 0..lists[0].len() { lists[0][k] = trim_quotes(lists[0][k]) } } } }
         if !known && !(v == "replace" || v == "auto" || v == "normal" || v == "none") { extra = .Some(x.clone()) }

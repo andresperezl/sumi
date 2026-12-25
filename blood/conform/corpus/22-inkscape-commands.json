@@ -3389,5 +3389,148 @@
   "argv": [
    "inkscape.nope"
   ]
+ },
+ {
+  "name": "inkscape-cmd/letters/inspect",
+  "from": "a fixed-length look at the text cut a character in two in 0.8.0",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"300\" height=\"60\"><style>.a { stroke: red }</style><text id=\"t\" class=\"a\" x=\"5\" y=\"40\" font-family=\"DejaVu Sans\" fill=\"red\">Straße am Übergang</text></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "doc.inspect",
+  "params": {}
+ },
+ {
+  "name": "inkscape-cmd/letters/export-pdf",
+  "from": "a fixed-length look at the text cut a character in two in 0.8.0",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"300\" height=\"60\"><style>.a { stroke: red }</style><text id=\"t\" class=\"a\" x=\"5\" y=\"40\" font-family=\"DejaVu Sans\" fill=\"red\">Straße am Übergang</text></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "doc.export",
+  "params": {
+   "path": "<ROOT>/a.pdf"
+  }
+ },
+ {
+  "name": "inkscape-cmd/letters/to-path",
+  "from": "a fixed-length look at the text cut a character in two in 0.8.0",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"300\" height=\"60\"><style>.a { stroke: red }</style><text id=\"t\" class=\"a\" x=\"5\" y=\"40\" font-family=\"DejaVu Sans\" fill=\"red\">Straße am Übergang</text></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.object.to_path",
+  "params": {
+   "ids": [
+    "t"
+   ]
+  }
+ },
+ {
+  "name": "inkscape-cmd/letters/svg-text-width",
+  "from": "a fixed-length look at the text cut a character in two in 0.8.0",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"300\" height=\"60\"><style>.a { stroke: red }</style><text id=\"t\" class=\"a\" x=\"5\" y=\"40\" font-family=\"DejaVu Sans\" fill=\"red\">Straße am Übergang</text></svg>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "script.run",
+  "params": {
+   "code": "return ['Votre propriété', 'Extra jalapeño', 'Metro 北京南站'].map(t => [...svg.text(t, {x: 5, y: 20, width: 60, 'font-size': 12, 'font-family': 'DejaVu Sans'}).childNodes].map(l => l.textContent))"
+  }
+ },
+ {
+  "name": "inkscape-cmd/letters/class-inspect",
+  "from": "a fixed-length look at the text cut a character in two in 0.8.0",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"300\" height=\"60\"><style>.größe { stroke: red }</style><text id=\"t\" class=\"größe\" x=\"5\" y=\"40\" font-family=\"DejaVu Sans\" fill=\"rgba(0,0,255,.5)\">Platz #12 Größe</text></svg>",
+   "e.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"9\" height=\"9\"/>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "doc.inspect",
+  "params": {}
+ },
+ {
+  "name": "inkscape-cmd/letters/hash-to-path",
+  "from": "a fixed-length look at the text cut a character in two in 0.8.0",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"300\" height=\"60\"><style>.größe { stroke: red }</style><text id=\"t\" class=\"größe\" x=\"5\" y=\"40\" font-family=\"DejaVu Sans\" fill=\"rgba(0,0,255,.5)\">Platz #12 Größe</text></svg>",
+   "e.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"9\" height=\"9\"/>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/d.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.object.to_path",
+  "params": {
+   "ids": [
+    "t"
+   ]
+  }
+ },
+ {
+  "name": "inkscape-cmd/letters/class-place",
+  "from": "a fixed-length look at the text cut a character in two in 0.8.0",
+  "session": "i",
+  "files": {
+   "d.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"300\" height=\"60\"><style>.größe { stroke: red }</style><text id=\"t\" class=\"größe\" x=\"5\" y=\"40\" font-family=\"DejaVu Sans\" fill=\"rgba(0,0,255,.5)\">Platz #12 Größe</text></svg>",
+   "e.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"9\" height=\"9\"/>"
+  },
+  "setup": [
+   [
+    "session.open",
+    {
+     "path": "<ROOT>/e.svg"
+    }
+   ]
+  ],
+  "cmd": "inkscape.place",
+  "params": {
+   "path": "<ROOT>/d.svg"
+  }
  }
 ]

@@ -1,0 +1,36 @@
+{
+ "#why": "0.8.0 failed on letters outside plain English (CHANGELOG.md, Unreleased)",
+ ".result": {
+  "exit": "0",
+  "out": {
+   "width": 300,
+   "height": 60,
+   "viewBox": [
+    0,
+    0,
+    300,
+    60
+   ],
+   "units_per_px": 1,
+   "elements": [
+    {
+     "id": null,
+     "tag": "style",
+     "bbox": null
+    },
+    {
+     "id": "t",
+     "tag": "text",
+     "bbox": {
+      "x": 5.67773,
+      "y": 30.3828,
+      "width": 97.3164,
+      "height": 10.2871
+     },
+     "text": "Platz #12 Größe"
+    }
+   ],
+   "truncated": false
+  }
+ }
+}
