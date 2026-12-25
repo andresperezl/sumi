@@ -206,6 +206,7 @@ EOF
 - `doc` is the SVG as a W3C DOM; edit it like a web page. `svg.el(tag, attrs, parent)`, `svg.text`, `svg.path`,
   `svg.byId`, `svg.$`, `svg.$$`, `svg.layer(label)`, `svg.layers()`, `svg.style(el, {prop: value|null})`,
   `svg.bbox(elOrId)`, `svg.size()`, `svg.uid(prefix)`, `svg.toString()`. Elements made with `svg.el` get an id.
+  A bold or coloured word inside a text: `svg.text(["Fresh ", {text: "bread", "font-weight": 800}, " daily"], {x, y, width})`.
 - Anything that needs geometry goes to `inkscape.*`: `query` (visual boxes incl. stroke and text metrics),
   `path.boolean`, `path.break_apart`, `path.simplify`, `path.stroke_to_path`, `object.to_path`, `object.align`,
   `object.distribute`, and the allowlisted `action.run`. The editing ones return `ids` and `removed`; `query` returns `items`.

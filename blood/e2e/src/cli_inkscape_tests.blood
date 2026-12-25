@@ -259,6 +259,31 @@ test "right_to_left_text_anchored_off_the_page_warns" { provide { std.sys.Host }
     }
 } }
 
+/// Runs of colour alone change nothing in shaping or breaking, so the lines are those of the plain string.
+@tag("e2e")
+test "text_with_mixed_styles_wraps_like_plain_text" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    new_ink(env, "runs")?
+    let same: str = "const lines = t => [...t.children].map(l => l.textContent);\nreturn params.t.map(runs => [60, 90, 140, 200].every(width => {\n  const a = {'font-family': 'DejaVu Sans', 'font-size': 14, width};\n  const plain = lines(svg.text(runs.join(''), a)), mixed = lines(svg.text(runs.map((text, i) => i % 2 ? {text, fill: '#c00'} : text), a));\n  return plain.length > 1 && JSON.stringify(plain) === JSON.stringify(mixed);\n}));"
+    let t: str = "[[\"The quick brown fox (see \", \"the me\", \"nu), runs over the lazy dog\"], [\"我们每周烘焙两次，\", \"新鲜的面包\", \"。每天早上七点开门，欢迎光临。每天早上七点\"], [\"مرحبا بكم في المهر\", \"جان الكبير\", \" هذا المساء مع الأصدقاء والجيران\"], [\"เรา\\u200bอบ\\u200bขนม\", \"ปัง\\u200bสด\\u200b\", \"ใหม่\\u200bทุก\\u200bเช้า\\u200bยินดี\\u200bต้อนรับ\\u200bทุก\\u200bคน\\u200bทุก\\u200bวัน\"], [\"Extra\\u00ador\", \"din\\u00adary wood\", \"\\u00adwork\\u00ading lessons for all\"]]"
+    let o: Out = env.cmd("runs", "script.run", "{\"code\": ${q(same)}, \"params\": {\"t\": ${t}}}")?
+    check(je(o.json, "result", "[true,true,true,true,true]"), o.stdout)
+
+    let shape: str = "const t = svg.text(['a < b ', {text: 'big one', 'font-size': '2em', class: 'k'}, ' c\\n\\n', {text: 'd', style: {'font-weight': 700}}], {id: 't', x: 5, y: 40, 'font-size': 10, line_height: 1.5});\nconst u = svg.text(['one ', {text: 'two', 'font-size': 30}], {x: 5, y: 90, width: 30}, svg.el('g', {style: 'font-size:10px'}));\nreturn [t.getAttribute('xml:space'), [...t.children].map(l => l.getAttribute('dy')), [svg.$('#t .k').outerHTML], t.textContent, u.children[1].getAttribute('dy'), svg.text('plain', {id: 'p'}).outerHTML];"
+    let s = env.script("runs", shape, "")?
+    check(je(s.json, "result", "[\"preserve\",[null,\"3em\"],[\"<tspan font-size=\\\"2em\\\" class=\\\"k\\\">big one</tspan>\"],\"a < b big one c\\n\\nd\",\"3.75em\",\"<text id=\\\"p\\\">plain</text>\"]"), s.stdout)
+
+    // The space at the edge of a run has its width, and the run its weight.
+    let m = env.ok("runs", "inkscape.text.measure", "{\"items\": [{\"text\": \"nn nn\"}, {\"runs\": [\"nn\", {\"text\": \" nn\", \"fill\": \"red\"}]}, {\"runs\": [\"nn \", {\"text\": \"nn\", \"font-size\": \"3em\"}]}]}")?
+    check((f64_at(m, "items/0/width") - f64_at(m, "items/1/width")).abs() < 0.01 && f64_at(m, "items/2/width") > 1.5 * f64_at(m, "items/0/width"), m.encode())
+
+    let bad: str = "return [[], ['a', 'b'], ['a', {fill: 'red'}], [{text: 'a', id: 'x'}], [{text: 'a', colour: 'red'}], [{text: 'a', fill: {}}]].map(r => { try { svg.text(r, {}); return 'drawn'; } catch (e) { return e.message; } });"
+    let e = env.script("runs", bad, "")?
+    let wants: [str; 6] = ["the list is empty", "strings only", "run 2 has no text", "use class", "unknown 'colour'", "'fill' must be"]
+    for i in 0..wants.len() { check(str_at(e.json, "result/${i}").contains(wants[i]), e.stdout) }
+} }
+
 fn fail_on_params(env: Env, code: str, fail_on: str) -> str {
     "{\"code\": ${q(code)}, \"root\": ${q(env.work)}, \"fail_on\": ${fail_on}, \"post\": {\"preview\": {\"max_size\": 64}}}"
 }

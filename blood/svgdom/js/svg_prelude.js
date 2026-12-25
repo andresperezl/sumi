@@ -166,14 +166,105 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
     p.appendChild(e);
     return e;
   }
+  var RUN_KEYS = ("fill fill-opacity stroke stroke-width stroke-opacity stroke-linejoin stroke-dasharray paint-order opacity " +
+    "font-family font-size font-weight font-style font-variant font-stretch letter-spacing word-spacing text-decoration " +
+    "baseline-shift visibility lang xml:lang class style").split(" ");
+  // A list of strings and {text, ...attributes}, checked: [{text, attrs: [[name, value]], own: the run for measuring}].
+  function runsOf(list, what) {
+    if (!list.length) throw new Error(what + ": the list is empty; give strings and {text: \"...\", fill: ...}");
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+      var r = list[i], at = what + ": run " + (i + 1);
+      if (typeof r === "string") {
+        out.push({ text: r, attrs: [], own: {} });
+        continue;
+      }
+      if (!r || typeof r !== "object" || typeof r.text !== "string") {
+        throw new Error(at + " has no text; give a string or {text: \"...\", fill: ...}");
+      }
+      var own = {};
+      keys(r).forEach(function (k) {
+        if (k === "text" || !given(r[k])) return;
+        if (k === "id") throw new Error(at + ": a run takes no id, as it can become several <tspan>s; use class");
+        if (RUN_KEYS.indexOf(k) < 0) {
+          throw new Error(at + ": unknown '" + k + "'; a run takes text, " + RUN_KEYS.join(", ") + " (other CSS goes in style)");
+        }
+        if (typeof r[k] === "object" && (k !== "style" || Array.isArray(r[k]))) {
+          throw new Error(at + ": '" + k + "' must be a string or a number");
+        }
+        own[k] = k === "style" && typeof r[k] === "object" ? styleText(r[k]) : String(r[k]);
+      });
+      out.push({ text: r.text, attrs: keys(own).map(function (k) { return [k, own[k]]; }), own: own });
+    }
+    if (list.length > 1 && list.every(function (r) { return typeof r === "string"; })) {
+      throw new Error(what + ": a list of strings only; for lines join them with \"\\n\" into one string, " +
+        "for mixed styles give a part as {text: \"...\", fill: ...}");
+    }
+    return out;
+  }
+  // The text of the runs as paragraphs {s, of}: `of` has the run of each character. Spaces collapse across runs.
+  function paragraphs(runs, keep) {
+    var out = [{ s: "", of: [] }];
+    runs.forEach(function (run, r) {
+      run.text.split(SOFT + HYPHEN).join(SOFT).split("").forEach(function (c) {
+        var p = out[out.length - 1];
+        if (c === "\n") return out.push({ s: "", of: [] });
+        if (!keep && /[ \t\r\f\v]/.test(c)) {
+          if (!p.s || p.s.slice(-1) === " ") return;
+          c = " ";
+        }
+        p.s += c;
+        p.of.push(r);
+      });
+    });
+    if (!keep) out.forEach(function (p) { p.s = p.s.replace(/ $/, ""); });
+    return out;
+  }
+  // Part of a paragraph as text that can be compared: JSON of [run, characters].
+  function slice(p, from, to, end) {
+    var out = [];
+    for (var i = from; i < to; i++) {
+      if (i === from || p.of[i] !== p.of[i - 1]) out.push([p.of[i], ""]);
+      out[out.length - 1][1] += p.s[i];
+    }
+    if (end) out[out.length - 1][1] += end;
+    return JSON.stringify(out);
+  }
+  function plain(line) {
+    return JSON.parse(line).map(function (part) { return part[1]; }).join("");
+  }
+  function fontSize(entries) {
+    var v = null;
+    entries.forEach(function (a) {
+      if (a[0] === "font-size" && v === null && given(a[1])) v = String(a[1]);
+      if (a[0] === "style") parseStyle(typeof a[1] === "object" ? styleText(a[1]) : String(a[1])).forEach(function (d) {
+        if (d[0] === "font-size") v = d[1];
+      });
+    });
+    return v;
+  }
+  // The largest font size in a line, as a multiple of the size of `e` and at least 1.
+  function largest(line, runs, e) {
+    var size = null;
+    for (var n = e; isElement(n) && !size; n = n.parentNode) {
+      size = fontSize([["font-size", n.getAttribute("font-size")], ["style", n.getAttribute("style") || ""]]);
+    }
+    var base = length(size || "16");
+    return JSON.parse(line).reduce(function (most, part) {
+      var v = fontSize(runs[part[0]].attrs), rel = /^([\d.]+)(em|%)$/.exec(v || ""), px = length(v);
+      var times = rel ? rel[1] / (rel[2] === "%" ? 100 : 1) : px && base && base.px > 0 ? px.px / base.px : 1;
+      return Math.max(most, times);
+    }, 1);
+  }
   // With `width` (user units) or `line_height` (multiples of the font size) the text is set as
-  // one tspan per line.
+  // one tspan per line; so is a list of runs, each run in a tspan of its own.
   function text(content, attrs, parent) {
+    var runs = Array.isArray(content) ? runsOf(content, "svg.text") : null;
     var own = without(attrs, ["width", "line_height"]);
     var width = attrs && attrs.width, lh = attrs && attrs.line_height;
     var p = given(parent) ? resolve(parent, "parent must be an element or an id") : null;
     var e = el("text", own, p);
-    if (!given(width) && !given(lh)) {
+    if (!runs && !given(width) && !given(lh)) {
       e.textContent = String(content);
       return e;
     }
@@ -181,7 +272,10 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
     var lines;
     try {
       lines = given(width)
-        ? wrapLines(content, width, own, p)
+        ? wrapLines(content, width, own, p, runs)
+        : runs ? paragraphs(runs, keep).map(function (l) {
+            return { text: l.s && slice(l, 0, l.s.length), end: "\n" };
+          })
         : String(content).split("\n").map(function (l) {
             return { text: keep ? l : collapse(l), end: "\n" };
           });
@@ -199,15 +293,29 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
         continue;
       }
       var span = D().createElementNS(SVG_NS, qname("tspan"));
-      var dy = ((e.firstChild ? 1 : 0) + skipped) * (given(lh) ? Number(lh) : 1.25);
+      var step = runs ? largest(lines[i].text, runs, e) : 1;
+      var dy = ((e.firstChild ? step : 0) + skipped) * (given(lh) ? Number(lh) : 1.25);
       setAttrs(span, dy ? [["x", x], ["dy", +dy.toFixed(4) + "em"]] : [["x", x]]);
-      span.textContent = lines[i].text;
+      if (runs) fill(span, lines[i].text, runs);
+      else span.textContent = lines[i].text;
       if (last) separate(e, last);
       e.appendChild(span);
       last = { span: span, end: lines[i].end };
       skipped = 0;
     }
+    // Inkscape drops a space at the edge of a tspan otherwise.
+    if (runs) e.setAttribute("xml:space", "preserve");
     return e;
+  }
+  function fill(span, line, runs) {
+    JSON.parse(line).forEach(function (part) {
+      var run = runs[part[0]], t = D().createTextNode(part[1]);
+      if (!run.attrs.length) return span.appendChild(t);
+      var s = D().createElementNS(SVG_NS, qname("tspan"));
+      setAttrs(s, run.attrs);
+      s.appendChild(t);
+      span.appendChild(s);
+    });
   }
   // What stood between two lines goes, at no size, after the first: textContent keeps the words
   // apart, and each line is shaped on its own (Arabic would join across the break).
@@ -327,30 +435,58 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
     if (to < u.length && s.charAt(s.length - 1) === SOFT) s += HYPHEN;
     return s;
   }
+  // The same for a paragraph of runs, where `t` and joined lines are slices.
+  function runUnits(p) {
+    var out = [], glue = " ", at = 0;
+    pieces(p.s).forEach(function (piece) {
+      var t = piece.replace(/ +$/, "");
+      if (t) out.push({ t: slice(p, at, at + t.length), glue: glue, from: at, to: at + t.length, p: p });
+      glue = t === piece ? "" : " ";
+      at += piece.length;
+    });
+    return out;
+  }
+  function runJoin(u, from, to) {
+    var end = u[to - 1].to, p = u[from].p;
+    return slice(p, u[from].from, end, to < u.length && p.s[end - 1] === SOFT ? HYPHEN : "");
+  }
+  function measureRuns(list, runs, attrs, path) {
+    var shared = measureAttrs(attrs);
+    return measureItems(list.map(function (line) {
+      var item = { attrs: shared, runs: JSON.parse(line).map(function (part) {
+        var run = runs[part[0]], o = without(run.own, []);
+        o.text = part[1];
+        return run.attrs.length ? o : part[1];
+      }) };
+      if (path) item.parent = path;
+      return item;
+    }));
+  }
   // Greedy wrapping. Line ends are first estimated from the unit widths, then every line and
   // "line plus one more" is measured for real until both agree; a unit wider than `width` gets
   // a line of its own.
-  function wrapLines(content, width, attrs, parent) {
+  function wrapLines(content, width, attrs, parent, runs) {
     if (!(Number(width) > 0)) throw new Error("svg.wrap: width must be a positive number");
     width = Number(width);
     var path = parentPath(parent);
+    var joined = runs ? runJoin : join;
     function sizesOf(list) {
-      return measureStrings(list, attrs, path);
+      return runs ? measureRuns(list, runs, attrs, path) : measureStrings(list, attrs, path);
     }
     // Text read back from an earlier wrap has the drawn hyphens in it.
-    content = String(content).split(SOFT + HYPHEN).join(SOFT);
+    content = (runs ? runs.map(function (r) { return r.text; }).join("") : String(content)).split(SOFT + HYPHEN).join(SOFT);
     if (UNBROKEN.test(content)) {
       warn({ code: "wrap_unsupported_script", ids: [], message: "svg.wrap has no word-break model for " +
         "this script (Tai Le, New Tai Lue, Tai Tham, Tai Viet, Ahom): check the lines, or break them with \\n" });
     }
-    var paras = content.split("\n").map(units);
+    var paras = runs ? paragraphs(runs).map(runUnits) : content.split("\n").map(units);
     var words = [];
     paras.forEach(function (u) {
       u.forEach(function (w) {
         words.push(w.t);
       });
     });
-    var sizes = sizesOf(words.concat(["n n", "nn"]));
+    var sizes = sizesOf(words.concat(runs ? ['[[0,"n n"]]', '[[0,"nn"]]'] : ["n n", "nn"]));
     var space = sizes[words.length].width - sizes[words.length + 1].width;
     function estimate(u, w, from) {
       var ends = [];
@@ -383,8 +519,8 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
       var ask = [];
       state.forEach(function (p) {
         for (var k = p.done, i = k ? p.ends[k - 1] : 0; k < p.ends.length; i = p.ends[k++]) {
-          need(ask, join(p.u, i, p.ends[k]));
-          if (p.ends[k] < p.u.length) need(ask, join(p.u, i, p.ends[k] + 1));
+          need(ask, joined(p.u, i, p.ends[k]));
+          if (p.ends[k] < p.u.length) need(ask, joined(p.u, i, p.ends[k] + 1));
         }
       });
       var got = sizesOf(ask);
@@ -396,8 +532,8 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
         var i = p.done ? p.ends[p.done - 1] : 0;
         while (p.done < p.ends.length) {
           var end = p.ends[p.done];
-          if (end - i > 1 && known.get(join(p.u, i, end)) > width) end--;
-          else if (end < p.u.length && known.get(join(p.u, i, end + 1)) <= width) end++;
+          if (end - i > 1 && known.get(joined(p.u, i, end)) > width) end--;
+          else if (end < p.u.length && known.get(joined(p.u, i, end + 1)) <= width) end++;
           else {
             p.done++;
             i = end;
@@ -415,14 +551,14 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
     state.forEach(function (p) {
       if (!p.u.length) lines.push({ text: "", end: "\n" });
       for (var k = 0, i = 0; k < p.ends.length; i = p.ends[k++]) {
-        var end = p.ends[k], line = join(p.u, i, end);
+        var end = p.ends[k], line = joined(p.u, i, end);
         lines.push({ text: line, end: end < p.u.length ? p.u[end].glue : "\n" });
         if (known.has(line) ? known.get(line) > width : p.w[i] > width) wide.push(line);
       }
     });
     if (wide.length) {
       warn({ code: "wrap_overflow", ids: [], message: wide.length + " line(s) are wider than " + width +
-        " because they have no break point, e.g. '" + wide[0].slice(0, 40) + "'" });
+        " because they have no break point, e.g. '" + (runs ? plain(wide[0]) : wide[0]).slice(0, 40) + "'" });
     }
     return lines;
   }

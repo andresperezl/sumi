@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **`svg.text` takes mixed styles in one text:** `svg.text(["Fresh ", {text: "bread", "font-weight": 800}, " daily"], {width: 300})`. Bold,
+  coloured or larger words wrap with the rest, spaces beside them are kept, and lines with larger words get more room.
+  `inkscape.text.measure` takes the same list as `runs`. A list of strings only, which was drawn with commas, is now refused.
+
 ## 0.8.1
 
 Save and close your 0.8.0 sessions before updating: 0.8.1 does not carry them on, and the installer refuses to switch while one runs or

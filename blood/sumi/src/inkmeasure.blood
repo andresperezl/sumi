@@ -85,6 +85,19 @@ priv fn measure_attrs(attrs: std.json.Value) -> Result<str, SumiError> {
     .Ok(out.finish())
 }
 
+/// The words of a list of strings and {text, ...attributes}, bare and with a tspan for each object.
+priv fn run_markup(runs: std.json.Value) -> Result<(str, str), SumiError> {
+    let words = std.text.Builder.new()
+    let out = std.text.Builder.new()
+    for r in jitems(runs) {
+        if r is std.json.Value.Str { value } { words.push_str(value); out.push_str(svgdom.xml_escape(value)); continue }
+        let .Some(t) = jget_str(r, "text") else { return .Err(e_validation("each run is a string or {text, ...attributes}")) }
+        words.push_str(t)
+        out.push_str("<tspan${measure_attrs(jremove(r, "text"))?}>${svgdom.xml_escape(t)}</tspan>")
+    }
+    .Ok((words.finish(), out.finish()))
+}
+
 priv fn root_of(d: svgdom.Dom) -> u64 {
     for k in d.nodes[0].kids { if d.nodes[k].kind == svgdom.ELEMENT { return k } }
     svgdom.NONE
@@ -179,6 +192,7 @@ priv fn wrapper(text: str, d: svgdom.Dom, e: u64, in_text: bool) -> (str, str) {
 
 priv struct MLine {
     content: str
+    markup: str
     attrs: str
 }
 
@@ -191,9 +205,12 @@ priv struct MGroup {
     targets: Vec<u64> = []
 }
 
-priv fn MGroup.line(mut g: MGroup, content: str, attrs: str) -> u64 {
-    for i in 0..g.lines.len() { if g.lines[i].content == content && g.lines[i].attrs == attrs { return i } }
-    g.lines.push(MLine { content: content.clone(), attrs: attrs.clone() })
+priv fn MGroup.line(mut g: MGroup, content: str, attrs: str) -> u64 { g.styled(content, svgdom.xml_escape(content), attrs) }
+
+/// A line whose parts have styles of their own: `markup` is its text with the tspans.
+priv fn MGroup.styled(mut g: MGroup, content: str, markup: str, attrs: str) -> u64 {
+    for i in 0..g.lines.len() { if g.lines[i].markup == markup && g.lines[i].attrs == attrs { return i } }
+    g.lines.push(MLine { content: content.clone(), markup: markup.clone(), attrs: attrs.clone() })
     g.lines.len() - 1
 }
 
@@ -253,7 +270,7 @@ priv fn MGroup.scratch(g: MGroup, text: str, d: svgdom.Dom) -> Result<(str, Vec<
     for w in outer { out.push_str(w.0) }
     for i in 0..g.lines.len() {
         let id: str = "${MEASURE_PREFIX}${i}"
-        let content: str = svgdom.xml_escape(g.lines[i].content)
+        let content: str = g.lines[i].markup.clone()
         if inner.len() == 0 {
             out.push_str("<text xmlns=\"http://www.w3.org/2000/svg\" id=\"${id}\" x=\"0\" y=\"0\"${g.lines[i].attrs}>${content}</text>")
         } else {
@@ -429,10 +446,18 @@ pub fn Inkscape.text_measure(mut b: Inkscape, params: std.json.Value, deadline_n
             asks.push(Ask { group: at, index: groups[at].tops.len() - 1, element: true })
             continue
         }
-        let .Some(content) = jget_str(item, "text") else { return .Err(e_validation("each item needs 'text' or 'element'")) }
+        let (content, markup): (str, str) = match jget(item, "runs") {
+            .Some(r) => run_markup(r)?,
+            .None => match jget_str(item, "text") {
+                .Some(t) => (t.clone(), svgdom.xml_escape(t)),
+                .None => return .Err(e_validation("each item needs 'text', 'runs' or 'element'")),
+            },
+        }
         if !jhas(item, "parent") && unstyled(d, jat(item, "attrs")) { without_parent = true }
         let attrs: str = measure_attrs(jat(item, "attrs"))?
-        let line: u64 = groups[at].line(content, attrs)
+        // Inkscape drops a space at the edge of a tspan otherwise.
+        if jhas(item, "runs") && !attrs.contains(" xml:space=") { attrs = "${attrs} xml:space=\"preserve\"" }
+        let line: u64 = groups[at].styled(content, markup, attrs)
         let trimmed: str = content.trim().clone()
         let suspects: Vec<str> = []
         for c in emoji_clusters(trimmed) { if colour.suspect(c) { suspects.push(c.clone()) } }
@@ -443,7 +468,7 @@ pub fn Inkscape.text_measure(mut b: Inkscape, params: std.json.Value, deadline_n
                 alone.push(groups[at].line(c, attrs))
                 framed.push(groups[at].line("H${c}H", attrs))
             }
-            let whole: u64 = groups[at].line("H${trimmed}H", attrs)
+            let whole: u64 = groups[at].styled("H${trimmed}H", "H${markup.trim()}H", attrs)
             let frame: [u64; 3] = [groups[at].line("HH", attrs), groups[at].line("HHH", attrs), groups[at].line("H", attrs)]
             emoji.push(EmojiAsk { item: index, clusters: suspects, alone, framed, whole, frame })
         }

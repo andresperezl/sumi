@@ -229,6 +229,7 @@ of the same name, undo does not take it away, and `session.close` removes it, so
 | `svg.wrap(text, width, attrs, parent)` | array of lines no wider than `width` (greedy; `\n` starts a paragraph) |
 | `svg.fit(text, width, attrs, parent)` | largest `font-size` at which every line of `text` fits `width` |
 | `svg.text(text, {..., width, line_height}, parent)` | the wrapped text as one `<tspan>` per line, measured for that `parent`; `line_height` is in multiples of the font size (default 1.25) |
+| `svg.text([run, run, ...], {...}, parent)` | one text with mixed styles, wrapped or not: see *Mixed styles* |
 
 - **Say where the text goes.** `attrs` are the `<text>` attributes you will draw with; a font set by a group or layer counts
   only when you pass that `parent` (element, id or `"#id"`), with whatever stylesheet rules reach through it. Without one you
@@ -250,9 +251,15 @@ of the same name, undo does not take it away, and `session.close` removes it, so
   `svg.wrap(...).length` is at most the lines the cell holds.
 - **Lines** break as Unicode (UAX #14) says, strict for Japanese: after spaces and hyphens, between CJK characters but not
   after an opening bracket or before small kana, at U+200B, and at soft hyphens (a hyphen is drawn only there). Thai, Lao,
-  Khmer and Burmese are split at words by a model, which may split a compound; Korean only at spaces. Wrap does not hyphenate.
+  Khmer and Burmese break only at spaces and U+200B, Korean only at spaces. Wrap does not hyphenate.
   Ideographs that belong together, such as the numeral 二十, may be split like any other two; put U+2060 (word joiner)
   between them.
+- **Mixed styles.** Give a list: a string has the text's own style, an object is `{text, ...attributes}` (`fill`, `font-*`,
+  `letter-spacing`, `text-decoration`, `class`, `style`, ...). Strings are literal, so `<` and `&` need no escaping; `"\n"` starts
+  a line. `svg.text(["Fresh ", {text: "bread", "font-weight": 800, fill: "#d8572a"}, " daily"], {x: 40, y: 90, "font-size": 52})`.
+  A run that wraps becomes a `<tspan>` on each line, so it takes no `id`: give it a `class` and find it with `svg.$$("#body .link")`.
+  A larger run moves its line down by `line_height` times its own size, unless only a stylesheet sets that size. A price at the
+  right margin is a second text with `text-anchor: "end"`. A list of strings only is refused: join lines with `"\n"`.
 - `textContent` of wrapped text keeps the spaces and paragraph breaks (in `tspan`s of size 0), so it can be wrapped again.
 - **`warnings` in the `script.run` result** name anything a helper could not get right: `measured_without_parent`,
   `measured_as_text` (a `"#id"` nobody has), `not_measured`, `emoji_not_measured`, `wrap_overflow` (a line wider than asked)
