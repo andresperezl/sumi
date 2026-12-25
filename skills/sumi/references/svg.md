@@ -519,6 +519,37 @@ sumi --session ref-print doc.export --path card-back.svg --page 2 --overwrite
 sumi --session ref-print session.close
 ```
 
+## See it as an icon
+
+`render.preview` (and `post.preview`) shows an Inkscape document as the icons it will be, or under a grid. One of the three at a time:
+
+| Parameter | Shows |
+|---|---|
+| `icons: true` or `[16, 32]` | each size (true: 16, 24, 32, 48) enlarged pixel by pixel and at its own size, on light and on dark |
+| `pixel_grid: 16` | the sharp drawing under the pixels of a 16 px icon |
+| `grid: true` or a step | lines in document units, their numbers above and to the left |
+
+- `icons` answers per size with `units_per_px` and `blurred`, such as `"card: left and top edge; line: bottom edge"`: straight edges that
+  fall between pixels. Move them to multiples of `units_per_px`. Curves and slanted edges are always smoothed and are not named.
+- An icon is square: a drawing of another shape is centred with room beside it, never squashed.
+- `region` and `page` work with all three. The picture is at most 768 px, which MCP attaches unscaled. For many or large sizes pass
+  `max_size: 2000` with `attach: "full"`.
+- `pixel_grid` over about 128 needs a `region`; the refusal names one.
+
+```sh
+cat > badge.svg <<'EOF'
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <rect id="card" x="6" y="10" width="52" height="44" rx="6" fill="#1d3557"/>
+  <path id="line" d="M14 28H50" stroke="#fff"/>
+</svg>
+EOF
+sumi --session ref-icon session.open --path badge.svg
+sumi --session ref-icon render.preview --icons '[16, 32]'
+sumi --session ref-icon script.run --code "svg.byId('card').setAttribute('x', '4'); svg.byId('card').setAttribute('width', '56')" --post '{"preview": {"icons": [16]}}'
+sumi --session ref-icon render.preview --pixel_grid 16
+sumi --session ref-icon render.preview --grid 8
+```
+
 ## See an animation
 
 `render.preview` (and `post.preview`) shows the CSS animation of an Inkscape document. The document does not change.

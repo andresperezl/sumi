@@ -62,7 +62,7 @@ pub fn may_move(text: str) -> bool {
 }
 
 priv const DRAWN_SHAPES: [str; 7] = ["path", "line", "polyline", "polygon", "rect", "circle", "ellipse"]
-priv fn is_shape(tag: str) -> bool { for s in DRAWN_SHAPES { if s == tag { return true } }; false }
+pub fn is_shape(tag: str) -> bool { for s in DRAWN_SHAPES { if s == tag { return true } }; false }
 
 /// `-webkit-animation` and so on are the same properties.
 priv fn plain_prop(p: str) -> str { if p.starts_with("-webkit-") { p[8..p.len()].clone() } else { p.clone() } }
@@ -391,6 +391,9 @@ priv struct Now {
 
 pub fn at_key(e: u64, prop: str) -> str { "${e} ${prop}" }
 
+/// Nothing moved.
+pub fn Motion.at_rest(_m: Motion) -> Now { Now {} }
+
 /// The value `prop` has on `e` now: animated, declared, attribute, inherited, or the one CSS starts with.
 pub fn Motion.value(mut m: Motion, now: Now, e: u64, prop: str) -> str {
     let n: u64 = e
@@ -523,7 +526,7 @@ priv fn Motion.length_of(mut m: Motion, now: Now, e: u64, name: str) -> Option<f
     if v == "" || v == "auto" { .None } else { css_length(v, m.whole_for(name)) }
 }
 
-priv fn Motion.outlines(mut m: Motion, now: Now, e: u64) -> Option<Vec<Outline>> {
+pub fn Motion.outlines(mut m: Motion, now: Now, e: u64) -> Option<Vec<Outline>> {
     let tag: str = svgdom.local_name(m.d, e)
     if tag == "path" { return path_outlines(svgdom.attr(m.d, e, "d") ?? "") }
     let got: Map<str, f64> = Map.new()

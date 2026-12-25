@@ -511,9 +511,11 @@ pub struct PreviewOut {
     /// Whether and how long the drawing moves, and the moments shown.
     pub animation: Option<std.json.Value> = .None
     pub times: Vec<f64> = []
+    /// What an icon sheet or a grid says of itself, by the name of its parameter.
+    pub facts: Vec<(str, std.json.Value)> = []
 }
 
-pub fn Inkscape.preview(mut b: Inkscape, mut _g: GuardState, path: str, max_size: u64, area_in: Option<std.json.Value>, page: Option<u64>, background: Option<str>, apart: bool, ask: Option<FrameAsk>) -> Result<PreviewOut, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+pub fn Inkscape.preview(mut b: Inkscape, mut _g: GuardState, path: str, max_size: u64, area_in: Option<std.json.Value>, page: Option<u64>, background: Option<str>, apart: bool, ask: Option<FrameAsk>, look: Option<IconView>) -> Result<PreviewOut, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
     let m: svgdom.Meta = b.meta()?
     let (ux, uy): (f64, f64) = m.units_per_px()
     let (ox, oy): (f64, f64) = m.user_origin()
@@ -553,6 +555,18 @@ pub fn Inkscape.preview(mut b: Inkscape, mut _g: GuardState, path: str, max_size
     }
     let animation: Option<std.json.Value> = if apart { .None } else { b.motion_note()? }
     let whole: Option<str> = whole_dashes(b.text)?
+    if look is .Some(l) {
+        let home: [f64; 4] = match page { .Some(_) => area, .None => [0.0, 0.0, m.width_px, m.height_px] }
+        let loaded: Result<Vec<str>, SumiError> = match whole { .Some(t) => b.load_scratch(t), .None => .Ok([]) }
+        let r: Result<(u64, u64, Vec<(str, std.json.Value)>), SumiError> = match loaded {
+            .Ok(_) => b.draw_look(l, e, home, area, if max_size == 0 { .None } else { .Some(max_size) }, path),
+            .Err(x) => .Err(x),
+        }
+        if whole is .Some(_) { b.loaded_gen = .None }
+        remove_quiet(out)
+        let (w, h, facts): (u64, u64, Vec<(str, std.json.Value)>) = r?
+        return .Ok(PreviewOut { width: w, height: h, warnings, animation, facts })
+    }
     let drawn: Result<ShellOutput, SumiError> = match whole {
         .Some(t) => match b.load_scratch(t) { .Ok(_) => b.run_export(e, .None), .Err(x) => .Err(x) },
         .None => b.run_export(e, .None),

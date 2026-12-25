@@ -1,0 +1,119 @@
+namespace sumi
+
+// Straight edges of a drawing that fall between the pixels of an icon, read from its shapes: a picture cannot tell a
+// blurred edge from a curve.
+
+pub struct Edge {
+    /// The element's id, or its tag.
+    pub of: str
+    pub side: str
+    /// Whether it stands upright, so that `at` is an x; in page pixels.
+    pub upright: bool
+    pub at: f64
+    /// From where to where its straight pieces run, in the other direction.
+    pub runs: Vec<(f64, f64)>
+}
+
+priv const HIDDEN_IN: [str; 7] = ["defs", "clipPath", "mask", "symbol", "marker", "pattern", "filter"]
+
+/// The outer edges of rects and straight lines, and of any shape a straight edge of which lies along its box.
+pub fn straight_edges(text: str, meta: svgdom.Meta) -> Result<Vec<Edge>, SumiError> needs { Tick } {
+    let m: Motion = read_motion(text)?
+    let now: Now = m.at_rest()
+    let out: Vec<Edge> = []
+    let (ux, uy): (f64, f64) = meta.units_per_px()
+    let (ox, oy): (f64, f64) = meta.user_origin()
+    for e in svgdom.elements(m.d) {
+        heard_stop()?
+        if !is_shape(svgdom.local_name(m.d, e)) || m.value(now, e, "visibility") == "hidden" { continue }
+        let by: svg.Transform = svg.tf_identity()
+        let seen: bool = true
+        for a in svgdom.ancestors(m.d, e) {
+            let tag: str = svgdom.local_name(m.d, a)
+            for h in HIDDEN_IN { if h == tag { seen = false } }
+            if (tag == "svg" && a != m.root) || m.value(now, a, "display") == "none" || m.value(now, a, "opacity") == "0" { seen = false }
+            if a != m.root { if m.transform(now, a) is .Some(t) { by = svg.tf_mul(t, by) } }
+        }
+        let l: Vec<Outline> = if seen { m.outlines(now, e) ?? [] } else { [] }
+        let .Some(box) = outline_box(l, by) else { continue }
+        let stroked: bool = m.value(now, e, "stroke") != "none"
+        let filled: bool = m.value(now, e, "fill") != "none" && box[2] - box[0] > 1e-6 && box[3] - box[1] > 1e-6
+        if !stroked && !filled { continue }
+        // Only a stroke that is as wide across as down can be placed without more ado.
+        let half: f64 = if stroked { (css_length(m.value(now, e, "stroke-width"), 1.0) ?? 1.0) / 2.0 * ((by.a * by.d - by.b * by.c).abs()).sqrt() } else { 0.0 }
+        let of: str = svgdom.attr(m.d, e, "id") ?? "<${svgdom.local_name(m.d, e)}>"
+        for k in 0..4 {
+            let upright: bool = k % 2 == 0
+            let (o, u): (f64, f64) = if upright { (oy, uy) } else { (ox, ux) }
+            let runs: Vec<(f64, f64)> = []
+            for q in runs_along(l, by, box[k], upright) { runs.push(((q.0 - o) / u, (q.1 - o) / u)) }
+            if runs.len() == 0 { continue }
+            let v: f64 = box[k] + (if k < 2 { -half } else { half })
+            out.push(Edge { of: of.clone(), side: ["left", "top", "right", "bottom"][k].clone(), upright, at: if upright { (v - ox) / ux } else { (v - oy) / uy }, runs })
+        }
+    }
+    .Ok(out)
+}
+
+priv fn runs_along(l: Vec<Outline>, by: svg.Transform, at: f64, upright: bool) -> Vec<(f64, f64)> {
+    let out: Vec<(f64, f64)> = []
+    for o in l { for q in o.pieces {
+        if !q.line { continue }
+        let (a, b): ((f64, f64), (f64, f64)) = (seen_through(by, q.p[0], q.p[1]), seen_through(by, q.p[6], q.p[7]))
+        let (u, v, from, to): (f64, f64, f64, f64) = if upright { (a.0, b.0, a.1, b.1) } else { (a.1, b.1, a.0, b.0) }
+        if (u - at).abs() < 1e-6 && (v - at).abs() < 1e-6 && (from - to).abs() > 1e-6 { out.push((std.num.min(from, to), std.num.max(from, to))) }
+    } }
+    out
+}
+
+/// Whether a piece of the edge lies in `area`, with its shape on the inner side: a neighbour that only touches the border does not.
+priv fn Edge.is_in(e: Edge, area: [f64; 4]) -> bool {
+    let (across, along): (u64, u64) = if e.upright { (0, 1) } else { (1, 0) }
+    let (lo, hi): (f64, f64) = (area[across], area[across + 2])
+    let starts: bool = e.side == "left" || e.side == "top"
+    if starts && (e.at < lo - 1e-6 || e.at > hi - 1e-6) || !starts && (e.at < lo + 1e-6 || e.at > hi + 1e-6) { return false }
+    for q in e.runs { if q.1 > area[along] + 1e-6 && q.0 < area[along + 2] - 1e-6 { return true } }
+    false
+}
+
+/// "card: left and top edge; line: bottom edge; and 3 more edges", or nothing when every edge is on a pixel.
+pub fn between_pixels(edges: Vec<Edge>, f: Fit, area: [f64; 4]) -> Option<str> {
+    let whole: [f64; 4] = f.area(area)
+    let shapes: Vec<(str, Vec<str>)> = []
+    let more: u64 = 0
+    for x in edges {
+        let at: f64 = if x.upright { (x.at - whole[0]) * f.scale.0 } else { (x.at - whole[1]) * f.scale.1 }
+        // A tenth of a pixel is hardly a tint.
+        if (at - at.round()).abs() <= 0.1 || !x.is_in(area) { continue }
+        let known: bool = false
+        for s in 0..shapes.len() { if shapes[s].0 == x.of { shapes[s].1.push(x.side.clone()); known = true } }
+        if known { continue }
+        if shapes.len() == 4 { more += 1 } else { shapes.push((x.of.clone(), [x.side.clone()])) }
+    }
+    if shapes.len() == 0 { return .None }
+    let out: Vec<str> = []
+    for s in shapes {
+        let n: u64 = s.1.len()
+        out.push(if n == 4 { "${s.0}: every edge" } else if n == 1 { "${s.0}: ${s.1[0]} edge" } else { "${s.0}: ${std.text.join(s.1[0..n - 1].to_vec(), ", ")} and ${s.1[n - 1]} edge" })
+    }
+    if more > 0 { out.push("and ${more} more edge${if more == 1 { "" } else { "s" }}") }
+    .Some(std.text.join(out, "; "))
+}
+
+test "edges between pixels are named, circles and hidden shapes are not" { provide { Tick.Quiet } {
+    let text: str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\" viewBox=\"0 0 64 64\"><defs><rect id=\"no\" x=\"1\" width=\"5\" height=\"5\"/></defs><rect id=\"card\" x=\"6\" y=\"10\" width=\"52\" height=\"44\" rx=\"6\"/><g transform=\"translate(4 0)\"><rect id=\"on\" x=\"4\" y=\"32\" width=\"8\" height=\"16\"/></g><circle id=\"dot\" cx=\"42\" cy=\"40\" r=\"7\"/><path id=\"line\" d=\"M16 28H48\" stroke=\"#fff\" stroke-width=\"1\"/></svg>"
+    let edges: Vec<Edge> = match straight_edges(text, svgdom.dom_meta(svgdom.dom_parse(text) catch { _ => svgdom.dom_new() })) { .Ok(l) => l, .Err(_) => [] }
+    let page: [f64; 4] = [0.0, 0.0, 64.0, 64.0]
+    assert(between_pixels(edges, fit_drawing(64.0, 64.0, 16, 16, 0.0), page) == .Some("card: every edge; line: top and bottom edge"))
+    assert(between_pixels(edges, fit_drawing(64.0, 64.0, 128, 128, 0.0), page) is .None)
+    // Of the upper half alone, fitted with room above and below, only what is in it counts.
+    assert(between_pixels(edges, fit_drawing(64.0, 30.0, 16, 16, 0.0), [0.0, 0.0, 64.0, 30.0]) == .Some("card: left, top and right edge; line: top and bottom edge"))
+} }
+
+test "a shape beside the picture has no edges in it" { provide { Tick.Quiet } {
+    let text: str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"90\"><rect id=\"a\" width=\"100\" height=\"90\"/><rect id=\"b\" x=\"120\" width=\"64\" height=\"64\"/><rect id=\"c\" x=\"136\" y=\"16\" width=\"32\" height=\"32\"/><rect id=\"under\" y=\"90\" width=\"50\" height=\"9\"/><path id=\"gap\" d=\"M-30 20H-10V30H110V20H130V50H-30Z\"/></svg>"
+    let edges: Vec<Edge> = match straight_edges(text, svgdom.dom_meta(svgdom.dom_parse(text) catch { _ => svgdom.dom_new() })) { .Ok(l) => l, .Err(_) => [] }
+    // `gap` has its top on both sides of the page only; `under` touches the page from below.
+    assert(between_pixels(edges, fit_drawing(100.0, 90.0, 16, 16, 0.0), [0.0, 0.0, 100.0, 90.0]) == .Some("a: bottom edge"))
+    assert(between_pixels(edges, fit_drawing(64.0, 64.0, 24, 24, 0.0), [120.0, 0.0, 184.0, 64.0]) == .Some("gap: top, right and bottom edge"))
+} }

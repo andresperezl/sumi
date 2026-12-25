@@ -537,6 +537,11 @@ its own that writes the file (`_movie.write`) and is killed afterwards, whatever
 guard counts it, and unlike a session's GIMP it is killed at once on a cancel: it holds no document. Times are rounded from the start of the
 animation, not frame by frame, so the whole keeps its length; the answer's times are read back from the file.
 
+**Icons and grids** (`icons`, `pixel_grid`, `grid`; Inkscape only, `icons.blood`). Inkscape draws every icon at its real size, placed by
+`fit.blood`, and sumi enlarges it by a whole number, so the pixels are those of the file. The sheet stays within 768 px, the most MCP attaches
+unscaled, unless `max_size` allows more. Edges between pixels are read from the shapes (`edges.blood`), because a picture cannot tell a blurred
+edge from a curve: only straight upright or level edges on the box of a shape count, whether or not another shape covers them.
+
 MCP (`sumi mcp`, stdio JSON-RPC 2.0, newline-delimited): `initialize` (server info, short
 instructions from the guide's Model section), `tools/list`, `tools/call`, `ping`. Tools: every spec
 with `mcp_tool: true` (name with `_`), plus `sumi_exec {session?, command, params}` for any other

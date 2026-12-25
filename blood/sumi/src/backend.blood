@@ -60,9 +60,9 @@ pub fn Backend.export(mut b: Backend, mut g: GuardState, path: str, format: str,
     if b.ink_kind { b.ink.export(mut g, path, format, options) } else { b.gimp.export(mut g, path, format, options) }
 }
 
-/// `page` and `ask` are for Inkscape documents only.
-pub fn Backend.preview(mut b: Backend, mut g: GuardState, path: str, max_size: u64, area: Option<std.json.Value>, page: Option<u64>, background: Option<str>, apart: bool, ask: Option<FrameAsk>) -> Result<PreviewOut, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
-    if b.ink_kind { return b.ink.preview(mut g, path, max_size, area, page, background, apart, ask) }
+/// `page`, `ask` and `look` are for Inkscape documents only.
+pub fn Backend.preview(mut b: Backend, mut g: GuardState, path: str, max_size: u64, area: Option<std.json.Value>, page: Option<u64>, background: Option<str>, apart: bool, ask: Option<FrameAsk>, look: Option<IconView>) -> Result<PreviewOut, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    if b.ink_kind { return b.ink.preview(mut g, path, max_size, area, page, background, apart, ask, look) }
     b.gimp.preview(mut g, path, max_size, area, background, apart)
 }
 

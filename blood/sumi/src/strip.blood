@@ -4,14 +4,15 @@ namespace sumi
 
 pub const MAX_FRAMES: u64 = 100
 
-/// Ten digits, the point, `s` and `-`, five wide and seven high, a row per number.
-priv const GLYPHS: [[u8; 7]; 13] = [[14, 17, 19, 21, 25, 17, 14], [4, 12, 4, 4, 4, 4, 14], [14, 17, 1, 2, 4, 8, 31], [31, 2, 4, 2, 1, 17, 14], [2, 6, 10, 18, 31, 2, 2],
+/// Ten digits, the point, `s`, `-`, `p` and `x`, five wide and seven high, a row per number.
+priv const GLYPHS: [[u8; 7]; 15] = [[14, 17, 19, 21, 25, 17, 14], [4, 12, 4, 4, 4, 4, 14], [14, 17, 1, 2, 4, 8, 31], [31, 2, 4, 2, 1, 17, 14], [2, 6, 10, 18, 31, 2, 2],
     [31, 16, 30, 1, 1, 17, 14], [6, 8, 16, 30, 17, 17, 14], [31, 1, 2, 4, 8, 8, 8], [14, 17, 17, 14, 17, 17, 14], [14, 17, 17, 15, 1, 2, 12],
-    [0, 0, 0, 0, 0, 12, 12], [0, 0, 14, 16, 14, 1, 30], [0, 0, 0, 31, 0, 0, 0]]
+    [0, 0, 0, 0, 0, 12, 12], [0, 0, 14, 16, 14, 1, 30], [0, 0, 0, 31, 0, 0, 0], [0, 0, 30, 17, 30, 16, 16],
+    [0, 0, 17, 10, 4, 10, 17]]
 
 priv fn glyph(c: u8) -> Option<u64> {
     if c >= '0' && c <= '9' { return .Some((c - '0').to_u64()) }
-    if c == '.' { .Some(10) } else if c == 's' { .Some(11) } else if c == '-' { .Some(12) } else { .None }
+    if c == '.' { .Some(10) } else if c == 's' { .Some(11) } else if c == '-' { .Some(12) } else if c == 'p' { .Some(13) } else if c == 'x' { .Some(14) } else { .None }
 }
 
 /// Where the frames go: columns, the size of one, and the height of the line above it.
@@ -60,13 +61,20 @@ pub fn Strip.new(plan: StripPlan) -> Strip {
     Strip { plan: plan.clone(), img: image.Image { w: w.to_u32(), h: h.to_u32(), pixels: Vec.filled(w * h * 4, 224u8) } }
 }
 
-priv fn Strip.grey(mut s: Strip, x: u64, y: u64, v: u8) {
-    let i: u64 = (y * s.img.w.to_u64() + x) * 4
-    if i + 3 >= s.img.pixels.len() || x >= s.img.w.to_u64() { return }
-    s.img.pixels[i] = v
-    s.img.pixels[i + 1] = v
-    s.img.pixels[i + 2] = v
-    s.img.pixels[i + 3] = 255u8
+/// `s` in black from `x`, `y`, each dot of a letter `k` pixels wide, up to `end`. Letters it has no picture of are gaps.
+pub fn put_words(mut img: image.Image, s: str, x0: u64, y0: u64, k: u64, end: u64) {
+    let (x, width): (u64, u64) = (x0, img.w.to_u64())
+    for c in std.bytes.of_str(s) {
+        if glyph(c) is .Some(g) {
+            for row in 0..7 * k { for col in 0..5 * k {
+                if (GLYPHS[g][row / k] >> (4 - col / k).to_u8()) & 1 == 0 || x + col >= std.num.min(end, width) || y0 + row >= img.h.to_u64() { continue }
+                let i: u64 = ((y0 + row) * width + x + col) * 4
+                for b in 0..3 { img.pixels[i + b] = 0u8 }
+                img.pixels[i + 3] = 255u8
+            } }
+        }
+        x += 6 * k
+    }
 }
 
 /// Frame `n` with its label.
@@ -75,15 +83,7 @@ pub fn Strip.put(mut s: Strip, n: u64, t: f64, frame: image.Image) {
     let x0: u64 = p.gap + (n % p.cols) * (p.w + p.gap)
     let y0: u64 = p.gap + (n / p.cols) * (p.h + p.band + p.gap)
     let k: u64 = p.scale
-    let x: u64 = x0 + k
-    for c in std.bytes.of_str(time_label(t)) {
-        let .Some(g) = glyph(c) else { continue }
-        for row in 0..7 { for col in 0..5 {
-            if (GLYPHS[g][row] >> (4 - col).to_u8()) & 1 == 0 || x + col * k + k > x0 + p.w { continue }
-            for dy in 0..k { for dx in 0..k { s.grey(x + col * k + dx, y0 + 2 * k + row * k + dy, 0u8) } }
-        } }
-        x += 6 * k
-    }
+    put_words(mut s.img, time_label(t), x0 + k, y0 + 2 * k, k, x0 + p.w)
     let (fw, fh): (u64, u64) = (frame.w.to_u64(), frame.h.to_u64())
     let width: u64 = s.img.w.to_u64()
     for y in 0..p.h {

@@ -243,6 +243,7 @@ it again (`references/mcp.md`, "After a disconnect").
 | `HOST_CRASHED` with `details.reason` `daemon` | The round did not end 5 s after it was told to stop, so its daemon ended; the document is back without it. Run it again if it is still wanted |
 | `INTERNAL_ERROR: a fault inside sumi …` | A bug in sumi ended the round; files and document are as before it, undo and named snapshots are gone. Do not repeat the call: do it another way, and tell the user `details.fault` and `details.at` |
 | A GIMP preview is smaller than `max_size` | GIMP previews never upscale: a small image stays small. Zoom with `region: {x, y, width, height}`; Inkscape previews scale to `max_size` |
+| An icon looks blurred at 16 px | `render.preview --icons true` shows it at real sizes and names the edges between pixels; see "See it as an icon" in `references/svg.md` |
 | A large sheet preview came out smaller | `max_size` is the longest side (default 1024, up to 4096): for 1:1 pixels pass the page's longest side |
 | `stale element` error | You wrote through a handle taken before an `inkscape.*` command; re-find it with `svg.byId` |
 | `id '…' is already used` / `duplicate id` | Ids must be unique (a duplicate captures `url(#id)`); use `svg.uid(prefix)` |

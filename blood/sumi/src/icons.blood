@@ -1,0 +1,312 @@
+namespace sumi
+
+// A drawing as the icons it will be, and under a grid: pictures to judge pixels and positions by.
+
+/// What a model gets over MCP at most; one more pixel and it would be scaled, and blurred.
+priv const LOOK_SIDE: u64 = 768
+priv const LIGHT: u8 = 255
+priv const DARK: u8 = 30
+priv const BAND: u8 = 224
+/// Fewer screen pixels per icon pixel, and the grid hides the drawing.
+priv const PIXEL_ZOOM: u64 = 6
+
+pub enum IconView {
+    Icons { sizes: Vec<u64> }
+    Pixels { n: u64 }
+    /// .None: a step that suits the picture.
+    Lines { step: Option<f64> }
+}
+
+/// `icons`, `pixel_grid` or `grid` of a preview.
+pub fn look_wanted(p: std.json.Value) -> Result<Option<IconView>, SumiError> {
+    let given: Vec<str> = []
+    for k in ["icons", "pixel_grid", "grid"] { if jhas(p, k) && !jat(p, k).is_null() && jat(p, k).as_bool() != .Some(false) { given.push(k.clone()) } }
+    if given.len() == 0 { return .Ok(.None) }
+    for k in ["time", "times", "frames"] { if jhas(p, k) && !jat(p, k).is_null() { given.push(k.clone()) } }
+    if given.len() > 1 { return .Err(e_validation("'${given[0]}' and '${given[1]}' cannot be combined").hint("Each is a picture of its own: ask for one at a time.")) }
+    if given[0] == "pixel_grid" {
+        return match jget_u64(p, "pixel_grid") { .Some(n) if n >= 8 && n <= 512 => .Ok(.Some(IconView.Pixels { n })), _ => .Err(e_validation("pixel_grid is the size of the icon, 8 to 512 pixels, such as 16")) }
+    }
+    if given[0] == "grid" {
+        if jat(p, "grid").as_bool() == .Some(true) { return .Ok(.Some(IconView.Lines { step: .None })) }
+        return match jget_f64(p, "grid") { .Some(s) if s > 0.0 && s.is_finite() => .Ok(.Some(IconView.Lines { step: .Some(s) })), _ => .Err(e_validation("grid is true, or the distance of the lines in document units")) }
+    }
+    if jhas(p, "background") { return .Err(e_validation("icons are shown on light and on dark").hint("Leave background out, or draw the background into the document.")) }
+    if jat(p, "icons").as_bool() == .Some(true) { return .Ok(.Some(IconView.Icons { sizes: [16, 24, 32, 48] })) }
+    let sizes: Vec<u64> = []
+    for x in jitems(jat(p, "icons")) { match x.as_u64() { .Some(n) if n >= 8 && n <= 256 && !sizes.contains(n) => sizes.push(n), _ => return .Err(e_validation("icons takes true, or different sizes from 8 to 256 pixels, such as [16, 32]")) } }
+    if sizes.len() < 1 || sizes.len() > 12 { return .Err(e_validation("icons takes 1 to 12 sizes")) }
+    .Ok(.Some(IconView.Icons { sizes }))
+}
+
+pub struct IconCell {
+    pub size: u64
+    pub zoom: u64
+    pub x: u64
+}
+
+/// The upper half; the lower one is the same on dark.
+pub struct IconSheet {
+    pub cells: Vec<IconCell>
+    pub width: u64
+    pub half: u64
+    pub letters: u64
+    pub band: u64
+    pub gap: u64
+    /// Where the icons at their own size begin.
+    pub small_y: u64
+}
+
+priv fn icon_label(size: u64, zoom: u64) -> str { if zoom == 1 { "${size} px" } else { "${size} px x${zoom}" } }
+
+/// Every size enlarged by the whole number that suits it, as large as `side` allows; .None when it has no room for them.
+pub fn plan_icons(sizes: Vec<u64>, side: u64) -> Option<IconSheet> {
+    for t in 0..side {
+        for letters in [2u64, 1] {
+            let (tall, gap, band): (u64, u64, u64) = (side - t, 8, 11 * letters)
+            let cells: Vec<IconCell> = []
+            let (x, big, small): (u64, u64, u64) = (gap, 0, 0)
+            for n in sizes {
+                let zoom: u64 = std.num.max(tall / n, 1)
+                cells.push(IconCell { size: n, zoom, x })
+                x += std.num.max(n * zoom, icon_label(n, zoom).len() * 6 * letters) + gap
+                big = std.num.max(big, n * zoom)
+                if zoom > 1 { small = std.num.max(small, n + gap) }
+            }
+            let half: u64 = band + gap + big + gap + small
+            if x <= side && half * 2 <= side { return .Some(IconSheet { cells, width: x, half, letters, band, gap, small_y: band + gap + big + gap }) }
+        }
+    }
+    .None
+}
+
+priv fn paint(mut img: image.Image, x: u64, y: u64, w: u64, h: u64, v: u8) {
+    let wide: u64 = img.w.to_u64()
+    for r in y..std.num.min(y + h, img.h.to_u64()) { for c in x..std.num.min(x + w, wide) {
+        let i: u64 = (r * wide + c) * 4
+        for k in 0..3 { img.pixels[i + k] = v }
+        img.pixels[i + 3] = 255u8
+    } }
+}
+
+/// `icon` at `x`, `y`, each pixel a square of `zoom`, over what is there (which is opaque).
+priv fn stamp(mut img: image.Image, icon: image.Image, x: u64, y: u64, zoom: u64) {
+    let (wide, n): (u64, u64) = (img.w.to_u64(), icon.w.to_u64())
+    for r in 0..icon.h.to_u64() * zoom { for c in 0..n * zoom {
+        let (from, to): (u64, u64) = ((r / zoom * n + c / zoom) * 4, ((y + r) * wide + x + c) * 4)
+        let a: u64 = icon.pixels[from + 3].to_u64()
+        for k in 0..3 { img.pixels[to + k] = ((icon.pixels[from + k].to_u64() * a + img.pixels[to + k].to_u64() * (255 - a) + 127) / 255).to_u8() }
+    } }
+}
+
+pub fn IconSheet.draw(s: IconSheet, icons: Vec<image.Image>) -> image.Image {
+    let img: image.Image = image.Image { w: s.width.to_u32(), h: (s.half * 2).to_u32(), pixels: Vec.filled(s.width * s.half * 8, 255u8) }
+    for half in 0..2 {
+        let y: u64 = half * s.half
+        paint(mut img, 0, y, s.width, s.band, BAND)
+        paint(mut img, 0, y + s.band, s.width, s.half - s.band, if half == 0 { LIGHT } else { DARK })
+        for i in 0..s.cells.len() {
+            let c: IconCell = s.cells[i].clone()
+            put_words(mut img, icon_label(c.size, c.zoom), c.x, y + 2 * s.letters, s.letters, s.width)
+            stamp(mut img, icons[i], c.x, y + s.band + s.gap, c.zoom)
+            if c.zoom > 1 { stamp(mut img, icons[i], c.x, y + s.small_y, 1) }
+        }
+    }
+    img
+}
+
+/// The document as Inkscape draws `e`, in memory.
+priv fn Inkscape.drawn(mut b: Inkscape, e: Exp) -> Result<image.Image, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    b.run_export(e, .None)?
+    load_rgba(e.out)
+}
+
+/// The icon sheet, the pixel grid or the unit grid of `area` (page pixels) at `path`; what it says of itself.
+pub fn Inkscape.draw_look(mut b: Inkscape, look: IconView, e: Exp, page: [f64; 4], area: [f64; 4], side_asked: Option<u64>, path: str) -> Result<(u64, u64, Vec<(str, std.json.Value)>), SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    let side: u64 = std.num.min(std.num.max(side_asked ?? LOOK_SIDE, 16), 4096)
+    let m: svgdom.Meta = b.meta()?
+    let facts: Vec<(str, std.json.Value)> = []
+    let img: image.Image = match look {
+        .Icons { sizes } => {
+            let .Some(sheet) = plan_icons(sizes, side) else { return .Err(e_validation("these icons do not fit in ${side} px").hint("Ask for fewer or smaller sizes, or a larger max_size (over MCP with attach: \"full\", up to 2000).")) }
+            let (w, h): (f64, f64) = (area[2] - area[0], area[3] - area[1])
+            let (icons, told): (Vec<image.Image>, Vec<std.json.Value>) = ([], [])
+            let edges: Vec<Edge> = straight_edges(b.text, m)?
+            for c in sheet.cells {
+                heard_stop()?
+                let f: Fit = fit_drawing(w, h, c.size, c.size, 0.0)
+                let icon: image.Image = b.drawn(Exp { area: .Some(f.area(area)), width: .Some(c.size), height: .Some(c.size), ..e.clone() })?
+                f.clear_room(mut icon, [0u8, 0, 0, 0])
+                icons.push(icon)
+                let o = std.json.object()
+                o.push("size", ju(c.size))
+                o.push("zoom", ju(c.zoom))
+                o.push("units_per_px", jnum((m.units_per_px().0 / f.scale.0 * 1000.0).round() / 1000.0))
+                if between_pixels(edges, f, area) is .Some(s) { o.push("blurred", jstr(s)) }
+                told.push(o.finish())
+            }
+            facts.push(("icons", jlist(told)))
+            sheet.draw(icons)
+        },
+        .Pixels { n } => b.pixel_grid(n, e, page, area, side, m, mut facts)?,
+        .Lines { step } => b.unit_grid(step, e, area, side, m, mut facts)?,
+    }
+    let (w, h): (u64, u64) = (img.w.to_u64(), img.h.to_u64())
+    save_png_in_round(move img, path)?
+    .Ok((w, h, facts))
+}
+
+/// The sharp drawing under the pixel edges of the `n` px icon the whole page becomes.
+priv fn Inkscape.pixel_grid(mut b: Inkscape, n: u64, e: Exp, page: [f64; 4], area: [f64; 4], side: u64, m: svgdom.Meta, mut facts: Vec<(str, std.json.Value)>) -> Result<image.Image, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    let f: Fit = fit_drawing(page[2] - page[0], page[3] - page[1], n, n, 0.0)
+    let (sx, sy): (f64, f64) = f.scale
+    let whole: [f64; 4] = f.area(page)
+    // The icon pixels the area touches; without a region, all of them.
+    let all: bool = area == page
+    let last: f64 = n.to_f64()
+    let from: (f64, f64) = if all { (0.0, 0.0) } else { (clamp_f(((area[0] - whole[0]) * sx + 1e-6).floor(), 0.0, last - 1.0), clamp_f(((area[1] - whole[1]) * sy + 1e-6).floor(), 0.0, last - 1.0)) }
+    let to: (f64, f64) = if all { (last, last) } else { (clamp_f(((area[2] - whole[0]) * sx - 1e-6).ceil(), from.0 + 1.0, last), clamp_f(((area[3] - whole[1]) * sy - 1e-6).ceil(), from.1 + 1.0, last)) }
+    let (cols, rows): (u64, u64) = ((to.0 - from.0).to_u64(), (to.1 - from.1).to_u64())
+    let zoom: u64 = side / std.num.max(cols, rows)
+    if zoom < PIXEL_ZOOM {
+        let (ux, uy): (f64, f64) = m.units_per_px()
+        let (ox, oy): (f64, f64) = m.user_origin()
+        let some: f64 = std.num.min((side / PIXEL_ZOOM).to_f64(), n.to_f64())
+        let part_of: str = "region: {x: ${short_num(whole[0] * ux + ox)}, y: ${short_num(whole[1] * uy + oy)}, width: ${short_num(some / sx * ux)}, height: ${short_num(some / sy * uy)}}"
+        return .Err(e_validation("${std.num.max(cols, rows)} icon pixels in ${side} px leave ${zoom} px for each, and the grid needs ${PIXEL_ZOOM}").hint("Look at a part, such as ${part_of}, or pass a larger max_size."))
+    }
+    let part: [f64; 4] = [whole[0] + from.0 / sx, whole[1] + from.1 / sy, whole[0] + to.0 / sx, whole[1] + to.1 / sy]
+    let img: image.Image = b.drawn(Exp { area: .Some(part), width: .Some(cols * zoom), height: .Some(rows * zoom), ..e.clone() })?
+    let wide: u64 = cols * zoom
+    for y in 0..rows * zoom { for x in 0..wide {
+        let (px, py): (u64, u64) = (from.0.to_u64() + x / zoom, from.1.to_u64() + y / zoom)
+        let i: u64 = (y * wide + x) * 4
+        if (px < f.x || px >= f.x + f.w || py < f.y || py >= f.y + f.h) && e.bg is .None { for k in 0..4 { img.pixels[i + k] = 0u8 } }
+        if x % zoom == 0 || y % zoom == 0 { rule_over(mut img, i) }
+    } }
+    let o = std.json.object()
+    o.push("size", ju(n))
+    o.push("zoom", ju(zoom))
+    o.push("units_per_px", jnum((m.units_per_px().0 / sx * 1000.0).round() / 1000.0))
+    facts.push(("pixel_grid", o.finish()))
+    .Ok(img)
+}
+
+/// A line that shows on light, on dark and on nothing.
+priv fn rule_over(mut img: image.Image, i: u64) {
+    let (r, g, b, a): (u64, u64, u64, u64) = (img.pixels[i].to_u64(), img.pixels[i + 1].to_u64(), img.pixels[i + 2].to_u64(), img.pixels[i + 3].to_u64())
+    if a < 128 { for k in 0..3 { img.pixels[i + k] = 160u8 }; img.pixels[i + 3] = 255u8; return }
+    let bright: bool = r * 3 + g * 6 + b > 1100
+    for k in 0..3 { let v: u64 = img.pixels[i + k].to_u64(); img.pixels[i + k] = (if bright { v * 11 / 20 } else { v + (255 - v) * 9 / 20 }).to_u8() }
+    img.pixels[i + 3] = 255u8
+}
+
+priv fn short_num(v: f64) -> str { svgdom.fmt_num((v * 1000.0).round() / 1000.0) }
+
+/// 1, 2 or 5 times a power of ten, at least `least`.
+priv fn round_step(least: f64) -> f64 {
+    let ten: f64 = 1.0
+    while ten > least { ten = ten / 10.0 }
+    while ten * 10.0 <= least { ten = ten * 10.0 }
+    for k in [1.0f64, 2.0, 5.0] { if ten * k >= least { return ten * k } }
+    ten * 10.0
+}
+
+/// Lines every `step` document units, their numbers in a band above and to the left.
+priv fn Inkscape.unit_grid(mut b: Inkscape, step_asked: Option<f64>, e: Exp, area: [f64; 4], side: u64, m: svgdom.Meta, mut facts: Vec<(str, std.json.Value)>) -> Result<image.Image, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    let (ux, uy): (f64, f64) = m.units_per_px()
+    let (ox, oy): (f64, f64) = m.user_origin()
+    let (aw, ah): (f64, f64) = (area[2] - area[0], area[3] - area[1])
+    let letters: u64 = if side >= 700 { 2 } else { 1 }
+    let room: f64 = side.to_f64() - (44 * letters).to_f64()
+    if room < 100.0 { return .Err(e_validation("a grid needs a max_size of at least 160")) }
+    let scale: f64 = std.num.min(room / aw, room / ah)
+    let (w, h): (u64, u64) = (std.num.max((aw * scale).round().to_u64(), 1), std.num.max((ah * scale).round().to_u64(), 1))
+    // Pixels per user unit.
+    let (px, py): (f64, f64) = (scale / ux, scale / uy)
+    let step: f64 = step_asked ?? round_step(48.0 / std.num.min(px, py))
+    if step * std.num.min(px, py) < 5.0 { return .Err(e_validation("lines every ${svgdom.fmt_num(step)} units would be under 5 px apart").hint("Use a step from ${svgdom.fmt_num(round_step(5.0 / std.num.min(px, py)))}, grid: true, or a region.")) }
+    let (left, top): (f64, f64) = (area[0] * ux + ox, area[1] * uy + oy)
+    let marks: Vec<Vec<(u64, str)>> = [grid_marks(left, step, px, w), grid_marks(top, step, py, h)]
+    let widest: u64 = 0
+    for k in marks[1] { widest = std.num.max(widest, k.1.len()) }
+    let (bx, by): (u64, u64) = ((widest * 6 + 2) * letters, 11 * letters)
+    let drawn: image.Image = b.drawn(Exp { area: .Some(area), width: .Some(w), height: .Some(h), ..e.clone() })?
+    let img: image.Image = image.Image { w: (bx + w).to_u32(), h: (by + h).to_u32(), pixels: Vec.filled((bx + w) * (by + h) * 4, 0u8) }
+    let wide: u64 = bx + w
+    for y in 0..h { for x in 0..w { for k in 0..4 { img.pixels[((by + y) * wide + bx + x) * 4 + k] = drawn.pixels[(y * w + x) * 4 + k] } } }
+    let lines: Map<u64, bool> = Map.new()
+    for k in marks[0] { for y in 0..h { lines.insert(((by + y) * wide + bx + k.0) * 4, true) } }
+    for k in marks[1] { for x in 0..w { lines.insert(((by + k.0) * wide + bx + x) * 4, true) } }
+    for i in lines.keys() { rule_over(mut img, i) }
+    paint(mut img, 0, 0, wide, by, BAND)
+    paint(mut img, 0, 0, bx, by + h, BAND)
+    // A number stands beside its line; the next is left out where it would touch.
+    let free: u64 = 0
+    for k in marks[0] {
+        let len: u64 = k.1.len() * 6 * letters
+        let at: u64 = bx + k.0
+        if at < free || at + len > wide { continue }
+        put_words(mut img, k.1, at, 2 * letters, letters, wide)
+        free = at + len + 4 * letters
+    }
+    free = 0
+    for k in marks[1] {
+        let at: u64 = by + k.0
+        if at < free || at + 7 * letters > by + h { continue }
+        put_words(mut img, k.1, letters, at, letters, bx)
+        free = at + 9 * letters
+    }
+    facts.push(("grid", jnum(step)))
+    .Ok(img)
+}
+
+/// Pixel and number of each line in `len` pixels that begin at `from`.
+priv fn grid_marks(from: f64, step: f64, scale: f64, len: u64) -> Vec<(u64, str)> {
+    let out: Vec<(u64, str)> = []
+    let k: f64 = (from / step - 1e-6).ceil()
+    loop {
+        let at: f64 = ((k * step - from) * scale).round()
+        if at >= len.to_f64() { return out }
+        let v: f64 = (k * step * 1e6).round() / 1e6
+        out.push((std.num.max(at, 0.0).to_u64(), svgdom.fmt_num(if v == 0.0 { 0.0 } else { v })))
+        k += 1.0
+    }
+    out
+}
+
+test "icons are whole-number enlargements that MCP need not scale" {
+    let ask: IconSheet = parse_sizes([16, 24, 32, 48])
+    assert(ask.width <= 768 && ask.half * 2 <= 768 && ask.cells[0].zoom == 11 && ask.cells[3].zoom == 3)
+    let one: IconSheet = parse_sizes([16])
+    assert(one.half * 2 <= 768 && one.cells[0].zoom > 15)
+    let big: IconSheet = parse_sizes([256])
+    assert(big.cells[0].zoom == 1 && big.half * 2 <= 768)
+    assert(plan_icons([256, 256, 256], 768) is .None)
+}
+
+priv fn parse_sizes(l: Vec<u64>) -> IconSheet { plan_icons(l, 768) ?? IconSheet { cells: [], width: 9999, half: 0, letters: 0, band: 0, gap: 0, small_y: 0 } }
+
+test "an icon is enlarged without smoothing over light and dark" {
+    let dot: image.Image = image.Image { w: 8, h: 8, pixels: Vec.filled(256, 0u8) }
+    dot.pixels[0] = 200u8; dot.pixels[3] = 255u8
+    let s: IconSheet = plan_icons([8], 200) ?? parse_sizes([])
+    let img: image.Image = s.draw([dot])
+    let px: Vec<u64> = []
+    let z: u64 = s.cells[0].zoom
+    for p in [(8u64, 0u64), (8 + z - 1, z - 1), (8 + z, 0)] { px.push(img.pixels[((s.band + s.gap + p.1) * s.width + p.0) * 4].to_u64()) }
+    assert(px == [200, 200, 255] && img.pixels[((s.half + s.band + s.gap) * s.width + 8 + z) * 4] == DARK)
+}
+
+test "a grid has round steps and its numbers where the lines are" {
+    assert(round_step(0.3) == 0.5 && round_step(7.0) == 10.0 && round_step(13.0) == 20.0 && round_step(1.0) == 1.0)
+    assert(grid_marks(-10.0, 10.0, 2.0, 41) == [(0, "-10"), (20, "0"), (40, "10")])
+    assert(grid_marks(3.0, 5.0, 1.0, 10) == [(2, "5"), (7, "10")])
+}
+
+test "previews of this kind are asked for one at a time" {
+    for bad in ["{\"icons\":true,\"grid\":true}", "{\"icons\":true,\"time\":1}", "{\"icons\":[4]}", "{\"icons\":[]}", "{\"pixel_grid\":4}", "{\"grid\":0}", "{\"icons\":true,\"background\":\"#fff\"}"] {
+        assert(look_wanted(jparse(bad) ?? jempty()) is .Err(_))
+    }
+    assert(look_wanted(jparse("{\"icons\":false}") ?? jempty()) is .Ok(.None) && look_wanted(jparse("{\"grid\":2.5}") ?? jempty()) is .Ok(.Some(_)))
+}

@@ -13,6 +13,10 @@
 - **CSS animations export as GIF and WebP.** `doc.export` from an Inkscape document takes `animate: true`, with `fps`, `duration` and `loop`.
   An endless animation becomes a loop without a jump; one that ends plays once and stays on its last picture. The answer says how long
   each frame really lasts. What cannot be shown is refused by name.
+- **A drawing can be judged as an icon before it is exported.** `render.preview` and `post.preview` on an Inkscape document take
+  `icons: true` or `icons: [16, 32]`: each size enlarged pixel by pixel and at its own size, on light and on dark. The answer names the
+  straight edges that fall between pixels and so look blurred. `pixel_grid: 16` lays the pixels of a 16 px icon over the sharp drawing, and
+  `grid: true` shows lines in document units with their numbers.
 
 ### Fixed
 

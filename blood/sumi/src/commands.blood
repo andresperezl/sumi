@@ -841,6 +841,12 @@ pub fn Session.render_preview(mut s: Session, p: std.json.Value, mut cx: Cx) -> 
     if ask is .Some(_) && s.kind == .Some("gimp") {
         return .Err(e_validation("time, times and frames are for the CSS animations of Inkscape documents").hint("In GIMP the frames are layers: region or a layer's visibility shows one."))
     }
+    let look: Option<IconView> = look_wanted(p)?
+    if look is .Some(_) {
+        if s.kind == .Some("gimp") { return .Err(e_validation("icons, pixel_grid and grid are for Inkscape documents").hint("In GIMP, region with a small width enlarges a part.")) }
+        // 0: the size that suits it.
+        max_size = jget_u64(p, "max_size") ?? 0
+    }
     let path: str = match jget_str(p, "path") {
         .Some(x) => {
             if exists(x) && !jflag(p, "overwrite", false) {
@@ -855,7 +861,7 @@ pub fn Session.render_preview(mut s: Session, p: std.json.Value, mut cx: Cx) -> 
     let file: Output = s.files.output(path)?
     let part: str = file.part.clone()
     s.need_backend()?
-    let shown: PreviewOut = match s.bk.preview(mut s.guard, part, max_size, area, page.as_u64(), jget_str(p, "background"), false, ask) {
+    let shown: PreviewOut = match s.bk.preview(mut s.guard, part, max_size, area, page.as_u64(), jget_str(p, "background"), false, ask, look) {
         .Ok(x) => x,
         .Err(e) => {
             file.abandon()
@@ -874,6 +880,7 @@ pub fn Session.render_preview(mut s: Session, p: std.json.Value, mut cx: Cx) -> 
         for t in shown.times { at.push(jnum(t)) }
         out.push("times", jlist(at))
     }
+    for f in shown.facts { out.push(f.0, f.1) }
     if shown.animation is .Some(a) { out.push("animation", a) }
     if shown.warnings.len() > 0 { out.push("warnings", jlist(shown.warnings)) }
     let v: std.json.Value = out.finish()
@@ -882,7 +889,7 @@ pub fn Session.render_preview(mut s: Session, p: std.json.Value, mut cx: Cx) -> 
         v = jset(v, "reference", s.compare_to(path, reference, sibling_png(path, "diff"), sibling_png(path, "cmp"), 8)?)
     }
     cx.previews.push(path.clone())
-    let whole: bool = area is .None && page.is_null() && ask is .None && !jhas(p, "background")
+    let whole: bool = area is .None && page.is_null() && ask is .None && look is .None && !jhas(p, "background")
     let side: u64 = std.num.max(shown.width, shown.height)
     let size: f64 = if s.weight.width > s.weight.height { s.weight.width } else { s.weight.height }
     if whole && !cx.in_script && (side >= 512 || (s.kind == .Some("gimp") && side.to_f64() >= size)) {

@@ -17,7 +17,7 @@ pub struct Outline {
 
 priv fn line_piece(x0: f64, y0: f64, x1: f64, y1: f64) -> Curve { Curve { p: [x0, y0, x0, y0, x1, y1, x1, y1], line: true } }
 
-priv fn seen_through(m: svg.Transform, x: f64, y: f64) -> (f64, f64) { (m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f) }
+pub fn seen_through(m: svg.Transform, x: f64, y: f64) -> (f64, f64) { (m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f) }
 
 /// An SVG arc as curves of at most a quarter turn.
 priv fn arc_pieces(x0: f64, y0: f64, a: Vec<f64>, x1: f64, y1: f64) -> Vec<Curve> {
