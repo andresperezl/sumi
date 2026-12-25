@@ -16,7 +16,7 @@ from . import rescue, util
 
 OP_MODULES = (
     "ops_doc", "ops_image", "ops_layer", "ops_text", "ops_select", "ops_path",
-    "ops_draw", "ops_filter", "ops_live", "ops_color", "ops_pixels", "ops_pdb",
+    "ops_draw", "ops_filter", "ops_live", "ops_color", "ops_pixels", "ops_pdb", "ops_movie",
 )
 
 

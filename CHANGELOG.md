@@ -10,6 +10,9 @@
 - **CSS animations can be seen.** `render.preview` and `post.preview` on an Inkscape document take `time: 0.4` for one moment, and
   `frames: 8` or `times: [...]` for a strip with the time above each frame. Colours, opacity, line drawing, moving, turning and scaling are
   shown with their easing as a browser shows them; `warnings` names what is not, such as `<animate>`, and what to write instead.
+- **CSS animations export as GIF and WebP.** `doc.export` from an Inkscape document takes `animate: true`, with `fps`, `duration` and `loop`.
+  An endless animation becomes a loop without a jump; one that ends plays once and stays on its last picture. The answer says how long
+  each frame really lasts. What cannot be shown is refused by name.
 
 ### Fixed
 

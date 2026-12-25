@@ -310,7 +310,7 @@ sumi --session guide-g snapshot.list
   time, more the more of it is colour conversion. Give noise filters a `seed`; brushes in `gimp.brush.list` `random` have
   none and defeat it. GIMP PNG takes `compression` and `colors` (indexed palette, also GIF) with `dither`. GIMP exports
   keep the image's colour profile unless it is built-in sRGB; `srgb: true` converts the file for the web; `metadata: true` adds
-  EXIF/IPTC/XMP without the location (`keep_location: true` keeps it); `animate: true` writes layers as GIF/WebP frames. `session.save` writes the native format (`.xcf`, `.xcf.gz`,
+  EXIF/IPTC/XMP without the location (`keep_location: true` keeps it); `animate: true` writes layers as GIF/WebP frames, in Inkscape the CSS animation. `session.save` writes the native format (`.xcf`, `.xcf.gz`,
   `.svg`).
 
 ```sh

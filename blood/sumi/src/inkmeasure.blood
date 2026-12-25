@@ -330,7 +330,7 @@ priv fn right_to_left(t: str) -> bool {
     false
 }
 
-priv fn mwarning(code: str, ids: Vec<str>, message: str) -> std.json.Value {
+pub fn mwarning(code: str, ids: Vec<str>, message: str) -> std.json.Value {
     let o = std.json.object()
     o.push("code", jstr(code))
     o.push("ids", jstrs(ids))

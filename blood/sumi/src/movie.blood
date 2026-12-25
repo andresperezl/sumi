@@ -1,0 +1,316 @@
+namespace sumi
+
+// A moving Inkscape document as an animated GIF or WebP: Inkscape draws the moments, a GIMP started for it writes the file.
+
+/// Viewers slow a frame shorter than this down to a tenth of a second.
+priv const SHORTEST_MS: f64 = 20.0
+priv const MAX_MOVIE: u64 = 1500
+
+pub struct Movie {
+    times: Vec<f64>
+    /// What each picture stays, in ms.
+    delays: Vec<u64>
+    loops: bool
+    /// The last picture is the last state, not the one before the start.
+    ends: bool
+    /// How long that one stays before the start comes again.
+    hold: Option<u64> = .None
+    jump: Option<str> = .None
+}
+
+/// `unit`: the steps the format counts time in, in ms.
+pub fn movie_plan(span: Span, o: std.json.Value, unit: u64) -> Result<Movie, SumiError> {
+    if jhas(o, "fps") && jhas(o, "delay_ms") { return .Err(e_validation("'fps' and 'delay_ms' cannot be combined").hint("Both say how long a frame stays: give one.")) }
+    let step: f64 = jget_f64(o, "delay_ms") ?? 1000.0 / (jget_f64(o, "fps") ?? 25.0)
+    if step < SHORTEST_MS { return .Err(e_validation("frames of ${svgdom.fmt_num(step)} ms: viewers show anything under 20 ms much slower").hint("Use fps up to 50, or delay_ms from 20.")) }
+    let loops: bool = jget_bool(o, "loop") ?? !span.ends
+    let hold: Option<u64> = jget_u64(o, "hold_ms")
+    if hold is .Some(_) && !(span.ends && loops) {
+        return .Err(e_validation(if span.ends { "hold_ms is for a loop; played once, the last picture stays anyway" } else { "hold_ms is for an animation that ends; this one goes on without a break" }).hint(if span.ends { "Pass loop: true with it, or leave it out." } else { "Leave hold_ms out." }))
+    }
+    let closes: bool = loops && !span.ends
+    let start: f64 = if closes { span.from } else { 0.0 }
+    let length: f64 = jget_f64(o, "duration") ?? (if span.ends || closes { span.duration } else { span.from + span.duration })
+    let whole: f64 = length * 1000.0
+    let n: u64 = std.num.max((whole / step).round().to_u64(), 1)
+    if n > 1 && whole / n.to_f64() < SHORTEST_MS { n = std.num.max((whole / SHORTEST_MS).floor().to_u64(), 1) }
+    if n > MAX_MOVIE { return .Err(e_validation("${n} frames; an animation can have ${MAX_MOVIE}").hint("Lower fps to ${svgdom.fmt_num((MAX_MOVIE.to_f64() / length * 10.0).floor() / 10.0)} or less, or give a shorter duration.")) }
+    let (times, delays): (Vec<f64>, Vec<u64>) = ([], [])
+    let before: u64 = 0
+    for i in 0..n {
+        times.push(start + length * i.to_f64() / n.to_f64())
+        // Counted from the start, so that rounding never adds up.
+        let after: u64 = (whole * (i + 1).to_f64() / n.to_f64() / unit.to_f64()).round().to_u64() * unit
+        delays.push(std.num.max(after - before, unit))
+        before = after
+    }
+    let held: Option<u64> = if span.ends && loops { .Some(hold ?? 2000) } else { .None }
+    if !closes {
+        let last: u64 = delays[delays.len() - 1]
+        times.push(start + length)
+        delays.push(match held { .Some(h) => std.num.max(h / unit * unit, last), .None => last })
+    }
+    let rounds: f64 = length / span.duration
+    let jump: Option<str> = if !closes { .None }
+        else if span.uneven { .Some("The animations have no common cycle up to 60 s, so the loop jumps where it starts again. Give them durations that fit into one another, or pass the duration to show.") }
+        else if (rounds - rounds.round()).abs() * span.duration > 0.0005 || rounds < 0.5 { .Some("The animation repeats every ${svgdom.fmt_num(span.duration)} s, so a loop of ${svgdom.fmt_num(length)} s jumps where it starts again. Use a multiple of ${svgdom.fmt_num(span.duration)}, or leave duration out.") }
+        else { .None }
+    .Ok(Movie { times, delays, loops, ends: !closes, hold: held, jump })
+}
+
+priv fn other_side(side: u64, by: f64) -> u64 { std.num.max((side.to_f64() * by).round().to_u64(), 1) }
+
+/// The pixels of a picture of `area`; a `width` and `height` of another shape are refused, never stretched to.
+pub fn movie_size(area: [f64; 4], o: std.json.Value) -> Result<(u64, u64), SumiError> {
+    let (w, h): (f64, f64) = (area[2] - area[0], area[3] - area[1])
+    if !(w > 0.0 && h > 0.0) { return .Err(e_validation("there is nothing to export: the area is empty")) }
+    match (jget_u64(o, "width"), jget_u64(o, "height")) {
+        (.Some(x), .Some(y)) => {
+            let (fit_y, fit_x): (u64, u64) = (other_side(x, h / w), other_side(y, w / h))
+            if (y.to_f64() - x.to_f64() * h / w).abs() > 1.0 && (x.to_f64() - y.to_f64() * w / h).abs() > 1.0 {
+                return .Err(e_validation("${x}x${y} is not the shape of the exported area, which would be stretched")
+                    .hint("Use ${x}x${fit_y} or ${fit_x}x${y}, or give only width or height."))
+            }
+            .Ok((x, y))
+        },
+        (.Some(x), .None) => .Ok((x, other_side(x, h / w))),
+        (.None, .Some(y)) => .Ok((other_side(y, w / h), y)),
+        (.None, .None) => .Ok((std.num.max(w.round().to_u64(), 1), std.num.max(h.round().to_u64(), 1))),
+    }
+}
+
+/// What must stop an export: something moves by itself that the pictures do not show.
+priv fn missing_motion(m: Motion) -> Result<(), SumiError> {
+    let bad: Vec<std.json.Value> = []
+    let first: Option<Unshown> = .None
+    for u in m.unshown {
+        if u.waits() || u.about_rules() { continue }
+        if first is .None { first = .Some(u.clone()) }
+        bad.push(u.to_json())
+    }
+    let .Some(u) = first else { return .Ok(()) }
+    let more: str = if bad.len() > 1 { " (and ${bad.len() - 1} more, see details.warnings)" } else { "" }
+    .Err(e_validation("part of the animation cannot be exported: ${if u.ids.len() > 0 { "${std.text.join(u.ids, ", ")}: " } else { "" }}${u.message}${more}")
+        .hint("Change what is named and export again. render.preview with frames shows the rest meanwhile.")
+        .detail("warnings", jlist(bad)))
+}
+
+/// (path, ms) of each picture, none twice in a row, and whether a GIF loses soft edges.
+priv fn Inkscape.draw_movie(mut b: Inkscape, mut mo: Motion, plan: Movie, e: Exp, dir: str, gif: bool) -> Result<(Vec<(str, u64)>, bool), SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    let files: Vec<(str, u64)> = []
+    let hard: bool = false
+    let before: str = ""
+    for i in 0..plan.times.len() {
+        heard_stop()?
+        let still: str = mo.still(.Some(plan.times[i]))? ?? b.text.clone()
+        missing_motion(mo)?
+        if files.len() > 0 && still == before { files[files.len() - 1].1 += plan.delays[i]; continue }
+        b.load_scratch(still)?
+        let to: str = "${dir}/${files.len()}.png"
+        b.run_export(Exp { out: to.clone(), ..e.clone() }, .None)?
+        if gif && !hard { hard = has_soft_edges(load_rgba(to)?) }
+        files.push((to, plan.delays[i]))
+        before = still
+    }
+    .Ok((files, hard))
+}
+
+priv fn has_soft_edges(img: image.Image) -> bool {
+    let i: u64 = 3
+    while i < img.pixels.len() {
+        if img.pixels[i] != 0u8 && img.pixels[i] != 255u8 { return true }
+        i += 4
+    }
+    false
+}
+
+/// Writes the file with a GIMP of its own, which is gone afterwards whatever happens.
+priv fn Inkscape.write_movie(b: Inkscape, p: MemoryPolicy, mut g: GuardState, params: std.json.Value) -> Result<(), SumiError> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Unix, std.sys.Net, std.os.Libc, CSys, Tick } {
+    let writer: Gimp = Gimp { env: b.env.clone(), reproducible: b.reproducible }
+    let r: Result<std.json.Value, SumiError> = match writer.start(p, mut g) {
+        .Ok(()) => {
+            writer.heed_stop()
+            writer.op(mut g, "_movie.write", params)
+        },
+        .Err(e) => .Err(e),
+    }
+    // It holds nothing worth an orderly end.
+    writer.drop_host(mut g, "not_started")
+    std.sys.Fs.remove_tree(b.env.layout.gimp_profile_dir(b.env.session)) catch { std.sys.IoError { .. } => {} }
+    heard_stop()?
+    match r {
+        .Ok(_) => .Ok(()),
+        // The session's own host is Inkscape, and it lives.
+        .Err(e0) => {
+            let e: SumiError = SumiError { message: std.text.replace(std.text.replace(e0.message, "while running _movie.write", "while writing the animation"), "did not answer _movie.write", "did not finish the animation"), ..e0.clone() }
+            .Err(if e.code != "HOST_CRASHED" { e } else if jeq(e.details, "reason", "memory") || jeq(e.details, "reason", "disk") || jeq(e.details, "reason", "timeout") {
+            SumiError { code: "RESOURCE_LIMIT", retryable: false, ..e.clone() }.hint("Nothing was written and the document is as it was. Export smaller (width), or with fewer frames (fps, duration).")
+        } else {
+            SumiError { code: "HOST_ERROR", retryable: true, message: "the GIMP that writes the file stopped: ${e.message}", ..e.clone() }.hint("Nothing was written and the document is as it was. Export again.")
+            })
+        },
+    }
+}
+
+pub fn Inkscape.export_movie(mut b: Inkscape, p: MemoryPolicy, mut g: GuardState, path: str, format: str, o: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Unix, std.sys.Net, std.os.Libc, CSys, Tick } {
+    let gif: bool = format == "gif"
+    let lossless: bool = jget_bool(o, "lossless") ?? true
+    if lossless && jhas(o, "quality") { return .Err(e_validation("'quality' needs lossless: false").hint("An animated WebP keeps every pixel unless lossless is false.")) }
+    let ids: Vec<str> = str_list(o, "ids")
+    b.require_ids(ids)?
+    let mo: Motion = read_motion(b.text)?
+    let span: Span = mo.span()
+    if !span.moves {
+        missing_motion(mo)?
+        return .Err(e_validation("nothing in the document moves by CSS @keyframes").hint("Export png for a still picture, or add an animation (see `sumi guide`, or references/svg.md)."))
+    }
+    let plan: Movie = movie_plan(span, o, if gif { 10 } else { 1 })?
+    let m: svgdom.Meta = b.meta()?
+    let only: Option<Vec<str>> = if ids.len() > 0 { .Some(ids.clone()) } else { .None }
+    let warnings: Vec<std.json.Value> = b.text_findings(.None)?.on_page(page_wanted(o)?).warnings(PURPOSE_RENDER, only)
+    b.ensure_synced()?
+    for w in b.image_warnings_for(ids)? { warnings.push(w.clone()) }
+    let area: [f64; 4] = b.export_area(o, m, ids)?
+    let (w, h): (u64, u64) = movie_size(area, o)?
+    let side: u64 = if gif { 32767 } else { 16383 }
+    if std.num.max(w, h) > side { return .Err(e_resource("${w}x${h} pixels: an animated ${format} can have ${side} on a side").hint("Give a smaller width or height.")) }
+    movie_room(p.document_limit(b.env.host_tmp), plan.times.len(), w, h)?
+    let e = Exp { ty: "png", out: "", area: .Some(area), width: .Some(w), height: .Some(h), bg: bg_of(jget_str(o, "background"))?, ids: ids.clone(), id_only: jflag(o, "id_only", false), compression: 1 }
+    let dir: str = "${b.scratch_dir()?}/movie"
+    std.sys.Fs.remove_tree(dir) catch { std.sys.IoError { .. } => {} }
+    mkdirs(dir)?
+    let r: Result<bool, SumiError> = b.movie_into(mut mo, plan, e, dir, p, mut g, path, format, o, (w, h))
+    b.loaded_gen = .None
+    std.sys.Fs.remove_tree(dir) catch { std.sys.IoError { .. } => {} }
+    let hard: bool = r?
+    if gif { gif_optimize(path)? }
+    let data: Vec<u8> = std.sys.Fs.read(path) catch { std.sys.IoError { kind, path: at } => return .Err(io_error(kind, at)) }
+    let written: Vec<u64> = if gif { gif_delays(data) } else { webp_delays(data) }
+    // A WebP whose pictures are all alike has no frames of its own.
+    if written.len() == 0 { let all: u64 = 0; for d in plan.delays { all += d }; written.push(all) }
+
+    for u in mo.unshown { if u.about_rules() { warnings.push(u.to_json()) } }
+    if hard { warnings.push(mwarning("hard_edges", [], "GIF has no half-transparent pixels, so edges on the transparent background are hard. Export webp or svg, or give a background.")) }
+    if plan.jump is .Some(j) { warnings.push(mwarning("loop_jump", [], j)) }
+    let out = std.json.object()
+    out.push("path", jstr(path))
+    out.push("bytes", ju(data.len()))
+    out.push("width", ju(w))
+    out.push("height", ju(h))
+    movie_facts(plan, written, mut out)
+    if warnings.len() > 0 { out.push("warnings", jlist(warnings)) }
+    .Ok(out.finish())
+}
+
+priv fn Inkscape.movie_into(mut b: Inkscape, mut mo: Motion, plan: Movie, e: Exp, dir: str, p: MemoryPolicy, mut g: GuardState, path: str, format: str, o: std.json.Value, size: (u64, u64)) -> Result<bool, SumiError> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Unix, std.sys.Net, std.os.Libc, CSys, Tick } {
+    let (files, hard): (Vec<(str, u64)>, bool) = b.draw_movie(mut mo, plan, e, dir, format == "gif")?
+    let list: Vec<std.json.Value> = []
+    for f in files { list.push(jlist([jstr(f.0), ju(f.1)])) }
+    let q = std.json.object()
+    q.push("path", jstr(path))
+    q.push("format", jstr(format))
+    q.push("frames", jlist(list))
+    q.push("width", ju(size.0))
+    q.push("height", ju(size.1))
+    q.push("loop", jbool(plan.loops))
+    q.push("lossless", jbool(jget_bool(o, "lossless") ?? true))
+    for k in ["quality", "colors", "dither"] { if jget(o, k) is .Some(v) { q.push(k, v) } }
+    b.write_movie(p, mut g, q.finish())?
+    .Ok(hard)
+}
+
+/// GIMP holds every frame at once, in memory and its swap file.
+priv fn movie_room(limit: Option<u64>, n: u64, w: u64, h: u64) -> Result<(), SumiError> {
+    let .Some(most) = limit else { return .Ok(()) }
+    let need: u64 = n * w * h * 4
+    if need <= most { return .Ok(()) }
+    let less: f64 = (most.to_f64() / need.to_f64()).sqrt()
+    .Err(e_resource("${n} frames of ${w}x${h} take ${human_size(need)}, and this machine has room for ${human_size(most)} in memory and GIMP's swap file together")
+        .detail("needed_bytes", ju(need)).detail("limit_bytes", ju(most))
+        .hint("Use width ${std.num.max((w.to_f64() * less).floor().to_u64(), 1)} or less, a lower fps or a shorter duration. Nothing was changed."))
+}
+
+/// What is in the file, as it says itself.
+priv fn movie_facts(plan: Movie, written: Vec<u64>, mut out: std.json.ObjectBuilder) {
+    let all: u64 = 0
+    for d in written { all += d }
+    // The last picture of an animation that ends stays by its own rule.
+    let same: Vec<u64> = if plan.ends && written.len() > 1 { written[0..written.len() - 1].to_vec() } else { written.clone() }
+    let (low, high): (u64, u64) = (same[0], same[0])
+    for d in same { low = std.num.min(low, d); high = std.num.max(high, d) }
+    if !plan.loops { all -= std.num.min(plan.delays[plan.delays.len() - 1], all) }
+    out.push("frames", ju(written.len()))
+    out.push("delay_ms", if low == high { ju(low) } else { jlist([ju(low), ju(high)]) })
+    if plan.hold is .Some(_) { out.push("hold_ms", ju(written[written.len() - 1])) }
+    out.push("duration", jnum(all.to_f64() / 1000.0))
+    out.push("loop", jbool(plan.loops))
+}
+
+/// The time of each frame, in ms; none when it cannot be read.
+pub fn gif_delays(b: Vec<u8>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if b.len() < 14 { return out }
+    let delay: u64 = 0
+    let i: u64 = 13 + gif_table(b[10])
+    while i + 10 < b.len() && b[i] != 0x3bu8 {
+        if b[i] == 0x21u8 {
+            if b[i + 1] == 0xf9u8 { delay = (b[i + 4].to_u64() + b[i + 5].to_u64() * 256) * 10 }
+            i += 2
+        } else {
+            out.push(delay)
+            i += 11 + gif_table(b[i + 9])
+        }
+        while i < b.len() && b[i] != 0u8 { i += b[i].to_u64() + 1 }
+        i += 1
+    }
+    out
+}
+
+priv fn gif_table(flags: u8) -> u64 { if flags & 0x80u8 == 0u8 { 0 } else { 3 << ((flags & 7u8).to_u64() + 1) } }
+
+pub fn webp_delays(b: Vec<u8>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let i: u64 = 12
+    while i + 24 <= b.len() {
+        let n: u64 = b[i + 4].to_u64() + (b[i + 5].to_u64() << 8) + (b[i + 6].to_u64() << 16) + (b[i + 7].to_u64() << 24)
+        if b[i] == 'A' && b[i + 1] == 'N' && b[i + 2] == 'M' && b[i + 3] == 'F' { out.push(b[i + 20].to_u64() + (b[i + 21].to_u64() << 8) + (b[i + 22].to_u64() << 16)) }
+        i += 8 + n + (n & 1)
+    }
+    out
+}
+
+priv fn t_plan(s: Span, o: str, unit: u64) -> Result<Movie, SumiError> { movie_plan(s, jparse(o) ?? jempty(), unit) }
+
+priv fn t_size(o: str) -> Result<(u64, u64), SumiError> { movie_size([0.0, 0.0, 300.0, 100.0], jparse(o) ?? jempty()) }
+
+test "a loop closes, an ending animation holds its last picture" {
+    let spin: Span = Span { moves: true, ends: false, duration: 1.2 }
+    let a: Movie = match t_plan(spin, "{\"fps\": 30}", 10) { .Ok(m) => m, .Err(_) => { assert(false); return } }
+    let all: u64 = 0
+    for d in a.delays { assert(d == 30 || d == 40); all += d }
+    assert(a.times.len() == 36 && all == 1200 && a.loops && a.jump is .None && a.times[35] < 1.2)
+    let led: Movie = match t_plan(Span { from: 0.5, ..spin.clone() }, "{}", 1) { .Ok(m) => m, .Err(_) => { assert(false); return } }
+    assert(led.times[0] == 0.5 && led.times.len() == 30)
+    let once: Movie = match t_plan(Span { from: 0.5, ..spin.clone() }, "{\"loop\": false}", 1) { .Ok(m) => m, .Err(_) => { assert(false); return } }
+    assert(once.times[0] == 0.0 && (once.times[once.times.len() - 1] - 1.7).abs() < 1e-9)
+    let odd: Movie = match t_plan(spin, "{\"duration\": 2}", 1) { .Ok(m) => m, .Err(_) => { assert(false); return } }
+    assert(odd.jump is .Some(_))
+
+    let logo: Span = Span { moves: true, duration: 2.6 }
+    let b: Movie = match t_plan(logo, "{}", 10) { .Ok(m) => m, .Err(_) => { assert(false); return } }
+    assert(!b.loops && b.hold is .None && b.times.len() == 66 && b.times[65] == 2.6)
+    let c: Movie = match t_plan(logo, "{\"loop\": true}", 10) { .Ok(m) => m, .Err(_) => { assert(false); return } }
+    assert(c.loops && c.hold == .Some(2000) && c.delays[65] == 2000)
+    assert(t_plan(spin, "{\"hold_ms\": 5}", 10) is .Err(_) && t_plan(logo, "{\"hold_ms\": 5}", 10) is .Err(_))
+    assert(t_plan(spin, "{\"fps\": 5, \"delay_ms\": 200}", 10) is .Err(_) && t_plan(spin, "{\"fps\": 60}", 10) is .Err(_) && t_plan(Span { duration: 60.0, ..spin.clone() }, "{\"fps\": 50}", 10) is .Err(_))
+}
+
+test "an animated export is never stretched" {
+    assert(t_size("{}") is .Ok((300, 100)) && t_size("{\"width\": 100}") is .Ok((100, 33)) && t_size("{\"height\": 50}") is .Ok((150, 50)) && t_size("{\"width\": 100, \"height\": 33}") is .Ok((100, 33)) && t_size("{\"width\": 100, \"height\": 34}") is .Ok((100, 34)))
+    match t_size("{\"width\": 90, \"height\": 90}") { .Err(e) => assert((e.fix_hint ?? "").contains("90x30 or 270x90")), .Ok(_) => assert(false) }
+}
+
+test "too many big frames are refused with a width that fits" {
+    assert(movie_room(.Some(1000), 1, 10, 10) is .Ok(_) && movie_room(.None, 1500, 9000, 9000) is .Ok(_))
+    match movie_room(.Some(100), 1, 10, 10) { .Err(e) => assert((e.fix_hint ?? "").contains("width 5 ")), .Ok(_) => assert(false) }
+}

@@ -555,8 +555,27 @@ EOF
 sumi --session ref-move session.open --path draw.svg
 sumi --session ref-move render.preview --frames 6
 sumi --session ref-move render.preview --time 0.9 --max_size 480
+```
+
+### Export it as GIF or WebP
+
+A browser plays the SVG itself, sharp at every size, so hand that over where it can be used. For mail, chat and slides:
+
+```sh
+sumi --session ref-move doc.export --path draw.webp --animate --width 480
+sumi --session ref-move doc.export --path draw.gif --animate --width 240 --background '#ffffff' --loop --hold_ms 1500
 sumi --session ref-move session.close
 ```
+
+- An endless animation becomes one cycle that closes without a jump; what it does once at its start is left out (`loop: false` shows it).
+  One that ends plays once and stays on its last picture; with `loop: true` it holds that picture for `hold_ms` (2000) and starts again.
+- `fps` (25, up to 50) or `delay_ms`; `duration` in seconds. `delay_ms` in the answer is what the file holds: GIF counts in 10 ms, so
+  30 fps gives `[30, 40]`, and the whole still lasts as long as it should.
+- `width` or `height` sets the size; both together must fit the shape. `area`, `page`, `ids` and `id_only` work as for PNG and look at
+  the drawing at rest: give a frame rect in `ids` when something moves out of it.
+- WebP keeps every pixel (`lossless: false` with `quality` for photos). GIF has at most 256 colours and no soft edges: on a transparent
+  background they turn hard (`hard_edges` in `warnings`), so give a `background` or use WebP.
+- Motion that cannot be shown is refused by name, never left out. Rules on `:hover` and transitions do not count.
 
 ## Where browsers differ
 

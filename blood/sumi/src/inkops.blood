@@ -100,7 +100,7 @@ priv fn host_errors(out: ShellOutput) -> Result<(), SumiError> {
     .Err(e_host("Inkscape rejected the actions: ${std.text.join(bad, "; ")}").detail("host_message", jstrs(out.err)))
 }
 
-priv fn Inkscape.require_ids(b: Inkscape, ids: Vec<str>) -> Result<(), SumiError> needs { Tick } {
+pub fn Inkscape.require_ids(b: Inkscape, ids: Vec<str>) -> Result<(), SumiError> needs { Tick } {
     let have: Map<str, bool> = svgdom.all_ids(parse_checked(b.text)?)
     let missing: Vec<str> = []
     for i in ids { if !have.contains(i) { missing.push(i.clone()) } }
@@ -429,7 +429,7 @@ pub fn parse_color(s: str) -> Option<(str, f64)> {
     .Some(("#${std.enc.hex_str(rgb.view_of())}", (packed & 255).to_f64() / 255.0))
 }
 
-priv fn bg_of(c: Option<str>) -> Result<Option<(str, f64)>, SumiError> {
+pub fn bg_of(c: Option<str>) -> Result<Option<(str, f64)>, SumiError> {
     match c {
         .Some(x) => match parse_color(x) { .Some(v) => .Ok(.Some(v)), .None => .Err(e_validation("'${x}' is not a CSS colour")) },
         .None => .Ok(.None),
@@ -564,7 +564,7 @@ pub fn Inkscape.preview(mut b: Inkscape, mut _g: GuardState, path: str, max_size
     .Ok(PreviewOut { width: w, height: h, warnings, animation })
 }
 
-priv fn Inkscape.image_warnings_for(b: Inkscape, only: Vec<str>) -> Result<Vec<std.json.Value>, SumiError> needs { std.sys.Fs , Tick} {
+pub fn Inkscape.image_warnings_for(b: Inkscape, only: Vec<str>) -> Result<Vec<std.json.Value>, SumiError> needs { std.sys.Fs , Tick} {
     image_warnings(b.text, b.doc_dir(), decode_failures(b.load_errors), only)
 }
 
@@ -717,7 +717,7 @@ priv fn Inkscape.export_doc(mut b: Inkscape, path: str, fmt: str, o: std.json.Va
 }
 
 /// What to export, in page pixels.
-priv fn Inkscape.export_area(mut b: Inkscape, o: std.json.Value, m: svgdom.Meta, ids: Vec<str>) -> Result<[f64; 4], SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+pub fn Inkscape.export_area(mut b: Inkscape, o: std.json.Value, m: svgdom.Meta, ids: Vec<str>) -> Result<[f64; 4], SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
     if page_wanted(o)? is .Some(n) { return page_px_area(m, b.text, n) }
     if ids.len() > 0 {
         let boxes: Vec<PxBox> = b.query_px(.None)?

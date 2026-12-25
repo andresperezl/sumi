@@ -113,16 +113,17 @@ pub fn export_option_applies(kind: str, format: str, key: str) -> bool {
     let g: bool = kind == "gimp"
     let ink: bool = kind == "inkscape"
     match key {
-        "quality" => g && (format == "jpg" || format == "webp"),
+        "quality" => format == "webp" || (g && format == "jpg"),
         "layer" | "crop_to_layer" => g,
         "metadata" | "keep_location" | "copyright" | "creator" => g && (format == "jpg" || format == "png" || format == "webp" || format == "tif"),
         "srgb" => g,
-        "animate" | "delay_ms" | "loop" => g && (format == "gif" || format == "webp"),
-        "lossless" => g && format == "webp",
+        "animate" | "delay_ms" | "loop" => format == "gif" || format == "webp",
+        "fps" | "duration" | "hold_ms" => ink && (format == "gif" || format == "webp"),
+        "lossless" => format == "webp",
         "compression" => g && format == "png",
-        "colors" | "dither" => g && (format == "png" || format == "gif"),
-        "width" | "height" => g || (ink && format == "png"),
-        "background" => ink && format == "png",
+        "colors" | "dither" => format == "gif" || (g && format == "png"),
+        "width" | "height" => g || (ink && (format == "png" || format == "gif" || format == "webp")),
+        "background" => ink && (format == "png" || format == "gif" || format == "webp"),
         "dpi" => ink && (format == "png" || format == "pdf" || format == "eps" || format == "ps"),
         "area" | "ids" | "id_only" | "page" => ink,
         "trim" | "bleed" | "date" => ink && format == "pdf",
@@ -918,13 +919,17 @@ priv fn Session.compare_to(mut s: Session, a: str, b: str, diff: str, out: str, 
     .Ok(jset(jset(r, "diff_path", jstr(diff)), "path", jstr(out)))
 }
 
-priv fn Session.doc_export(mut s: Session, p: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+priv fn Session.doc_export(mut s: Session, p: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
     let .Some(kind) = s.kind else { return .Err(e_state("no document is open")) }
     let path: str = jget_str(p, "path") ?? ""
     let overwrite: bool = jflag(p, "overwrite", false)
     let format: str = match jget_str(p, "format") { .Some(f) => f, .None => export_format_from_ext(path)? }
     let allowed: Vec<str> = if kind == "gimp" { ["png", "jpg", "webp", "tif", "bmp", "gif"] } else { ["png", "pdf", "svg", "plain-svg", "eps", "ps"] }
-    let fine: bool = false
+    let movie: bool = kind == "inkscape" && (format == "gif" || format == "webp")
+    if movie && jget_bool(p, "animate") != .Some(true) {
+        return .Err(e_validation("inkscape sessions export ${format} only as an animation").hint("Pass animate: true to write its CSS animation, or export png."))
+    }
+    let fine: bool = movie
     for a in allowed { if a == format { fine = true } }
     if !fine {
         return .Err(e_validation("${kind} sessions cannot export '${format}'").hint("Formats for ${kind}: ${std.text.join(allowed, " ")}."))
@@ -947,7 +952,7 @@ priv fn Session.doc_export(mut s: Session, p: std.json.Value) -> Result<std.json
             return .Err(e_validation("'${key}' needs clean: true").hint("Pass clean: true with it, or leave it out."))
         }
     }
-    if export_option_applies(kind, format, "quality") && !jhas(options, "quality") { options = jset(options, "quality", ju(90)) }
+    if !movie && export_option_applies(kind, format, "quality") && !jhas(options, "quality") { options = jset(options, "quality", ju(90)) }
     if export_option_applies(kind, format, "area") && !jhas(options, "area") { options = jset(options, "area", jstr("page")) }
     if export_option_applies(kind, format, "text_to_path") && !jhas(options, "text_to_path") { options = jset(options, "text_to_path", jbool(false)) }
     if jhas(options, "ids") && !jhas(options, "id_only") { options = jset(options, "id_only", jbool(false)) }
@@ -958,7 +963,8 @@ priv fn Session.doc_export(mut s: Session, p: std.json.Value) -> Result<std.json
     let file: Output = s.files.output(path)?
     let part: str = file.part.clone()
     s.need_backend()?
-    let r: std.json.Value = match s.bk.export(mut s.guard, part, format, options) {
+    let written: Result<std.json.Value, SumiError> = if movie { s.bk.ink.export_movie(s.policy, mut s.guard, part, format, options) } else { s.bk.export(mut s.guard, part, format, options) }
+    let r: std.json.Value = match written {
         .Ok(x) => x,
         .Err(e) => {
             file.abandon()
@@ -974,6 +980,7 @@ priv fn Session.doc_export(mut s: Session, p: std.json.Value) -> Result<std.json
     if jget(r, "location") is .Some(l) { out.push("location", l) }
     if jget_u64(r, "width") is .Some(w) { out.push("width", ju(w)) }
     if jget_u64(r, "height") is .Some(h) { out.push("height", ju(h)) }
+    for k in ["frames", "delay_ms", "hold_ms", "duration", "loop"] { if jget(r, k) is .Some(v) { out.push(k, v) } }
     if jitems(jat(r, "warnings")).len() > 0 { out.push("warnings", jat(r, "warnings")) }
     .Ok(out.finish())
 }

@@ -532,6 +532,10 @@ that of one frame and the strip. What cannot be worked out stands still and is n
 values Chromium computes for every property and easing.
 Inkscape also loses pieces of a dash that runs over a corner, so stills carry the dashes as cut paths (`outline.blood`); ordinary previews and
 PNG exports do so only for the shapes it gets wrong. PDF, EPS and PS are as Inkscape writes them.
+`doc.export` with `animate: true` (`movie.blood`) draws the frames the same way into the session's scratch directory, then starts a GIMP of
+its own that writes the file (`_movie.write`) and is killed afterwards, whatever happened. It is the daemon's child like any host, so the memory
+guard counts it, and unlike a session's GIMP it is killed at once on a cancel: it holds no document. Times are rounded from the start of the
+animation, not frame by frame, so the whole keeps its length; the answer's times are read back from the file.
 
 MCP (`sumi mcp`, stdio JSON-RPC 2.0, newline-delimited): `initialize` (server info, short
 instructions from the guide's Model section), `tools/list`, `tools/call`, `ping`. Tools: every spec

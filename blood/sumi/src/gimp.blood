@@ -299,6 +299,12 @@ pub fn Gimp.request(mut b: Gimp, mut g: GuardState, op: str, params: std.json.Va
     r
 }
 
+/// For a GIMP that holds no document: told to stop, a request ends at once and GIMP with it.
+pub fn Gimp.heed_stop(mut b: Gimp) {
+    let taken: Option<Host> = std.mem.replace(mut b.host, .None)
+    if taken is .Some(h) { h.heeds_stop = true; b.host = .Some(h) }
+}
+
 pub fn Gimp.op(mut b: Gimp, mut g: GuardState, op: str, params: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
     b.request(mut g, op, params, b.env.op_timeout_ms)
 }

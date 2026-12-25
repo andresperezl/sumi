@@ -10,6 +10,21 @@ pub struct Unshown {
     pub message: str
 }
 
+pub fn Unshown.to_json(u: Unshown) -> std.json.Value {
+    let o = std.json.object()
+    o.push("code", jstr("animation_not_shown"))
+    o.push("ids", jstrs(u.ids))
+    o.push("property", jstr(u.property))
+    o.push("message", jstr(u.message))
+    o.finish()
+}
+
+/// Rules that are left out, or an animation a browser does not run either: worth a word, no missing motion.
+pub fn Unshown.about_rules(u: Unshown) -> bool { u.property.starts_with("@") || u.property == "nesting" || u.property == "animation-name" }
+
+/// Something that waits for somebody to use the drawing.
+pub fn Unshown.waits(u: Unshown) -> bool { u.property == "transition" || u.message.contains("only holds while") }
+
 priv struct Key {
     at: f64
     ease: Option<Easing>
@@ -799,13 +814,6 @@ priv fn Motion.root_transform(mut m: Motion, now: Now) -> Option<svg.Transform> 
 /// What the picture of a moment leaves out, as warnings.
 pub fn Motion.warnings(m: Motion) -> Vec<std.json.Value> {
     let out: Vec<std.json.Value> = []
-    for u in m.unshown {
-        let o = std.json.object()
-        o.push("code", jstr("animation_not_shown"))
-        o.push("ids", jstrs(u.ids))
-        o.push("property", jstr(u.property))
-        o.push("message", jstr(u.message))
-        out.push(o.finish())
-    }
+    for u in m.unshown { out.push(u.to_json()) }
     out
 }

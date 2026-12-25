@@ -1,0 +1,123 @@
+namespace e2e
+
+// A CSS animation written as GIF and WebP: Inkscape draws the frames, a GIMP started for it writes the file.
+
+const SPINNER: str = """
+<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40" viewBox="0 0 60 40"><style>#s { transform-origin: 30px 20px; animation: spin 1.2s linear infinite } @keyframes spin { to { transform: rotate(360deg) } }</style>
+<path id="s" d="M30 6A14 14 0 0 1 44 20" fill="none" stroke="#06c" stroke-width="5"/></svg>
+"""
+
+/// What `magick identify` says of each frame's time, in 10 ms.
+fn gif_times(p: str) -> str needs { std.sys.Process } fails { Stop } { sh("magick identify -format '%T ' '${p}'")?.trim().clone() }
+
+/// GIMP processes the session's daemon started that still live.
+fn gimps_of(env: Env, s: str) -> u64 needs { std.sys.Fs } {
+    let me: u64 = pid_of_daemon(env, s)
+    let n: u64 = 0
+    let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list("/proc") catch { std.sys.IoError { .. } => return 0 }
+    for d in entries {
+        let pid: u64 = std.text.parse_u64(d.name) catch { _ => continue }
+        if !read_file("/proc/${pid}/comm").starts_with("gimp") { continue }
+        let had: Vec<u8> = std.sys.Fs.read("/proc/${pid}/environ") catch { std.sys.IoError { .. } => continue }
+        if text(had).contains("SUMI_DAEMON_PID=${me}") && pid_alive(pid) { n += 1 }
+    }
+    n
+}
+
+@tag("e2e")
+test "a_css_animation_exports_as_gif_and_webp" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    motion_open(env, "m", SPINNER)?
+    let before: str = motion_state(env, "m")?
+    let (gif, webp): (str, str) = (env.path("s.gif"), env.path("s.webp"))
+    let g = env.ok("m", "doc.export", "{\"path\": ${q(gif)}, \"animate\": true, \"fps\": 30}")?
+    check(u64_at(g, "frames") == 36 && je(g, "delay_ms", "[30,40]") && je(g, "duration", "1.2") && je(g, "loop", "true") && u64_at(g, "bytes") == read_bytes(gif).len(), g.encode())
+    check(str_at(items_at(g, "warnings")[0], "code") == "hard_edges", g.encode())
+    let times: str = gif_times(gif)?
+    check(times.starts_with("3 4 3 3 4") || times.starts_with("3 4 3 "), times)
+
+    let w = env.ok("m", "doc.export", "{\"path\": ${q(webp)}, \"animate\": true, \"width\": 120}")?
+    check(u64_at(w, "frames") == 30 && je(w, "delay_ms", "40") && u64_at(w, "bytes") > 2000 && u64_at(w, "height") == 80 && !has(w, "warnings"), w.encode())
+    // Lossless: each frame is what a preview of its moment shows.
+    magick([webp, "-coalesce", "-background", "#ffffff", "-alpha", "remove"], env.path("w_%d.png"))?
+    for k in [0u64, 7, 29] {
+        let still: str = str_at(env.ok("m", "render.preview", "{\"time\": ${k.to_f64() * 0.04}, \"max_size\": 120, \"background\": \"#ffffff\"}")?, "path")
+        let off: f64 = compare(env.path("w_${k}.png"), still)?.rmse
+        check(off < 1.0, "frame ${k}: ${off}")
+    }
+    check(motion_state(env, "m")? == before, "the document changed")
+    check(gimps_of(env, "m") == 0, "a GIMP is left")
+
+    motion_open(env, "e", DRAWN)?
+    let once = env.ok("e", "doc.export", "{\"path\": ${q(env.path("once.gif"))}, \"animate\": true, \"background\": \"#ffffff\"}")?
+    check(je(once, "loop", "false") && je(once, "duration", "1.5") && !has(once, "hold_ms") && !has(once, "warnings"), once.encode())
+    let held = env.ok("e", "doc.export", "{\"path\": ${q(env.path("held.webp"))}, \"animate\": true, \"loop\": true, \"hold_ms\": 700}")?
+    check(je(held, "loop", "true") && f64_at(held, "duration") >= 2.2 && f64_at(held, "duration") < 2.21 && u64_at(held, "hold_ms") >= 700, held.encode())
+} }
+
+@tag("e2e")
+test "an_animated_export_is_refused_rather_than_wrong" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    motion_open(env, "o", ODD)?
+    let gif: str = env.path("o.gif")
+    write_file(gif, "mine")?
+    let bad = env.cmd("o", "doc.export", "{\"path\": ${q(gif)}, \"animate\": true, \"overwrite\": true}")?
+    check(bad.err_code()? == "VALIDATION_ERROR" && str_at(bad.err()?, "message").contains("a, ") == false && bad.err()?.encode().contains("filter") && !bad.err()?.encode().contains("transition"), bad.err()?.encode())
+    check(read_file(gif) == "mine", "a refused export touched the file")
+    let _png = env.ok("o", "doc.export", "{\"path\": ${q(env.path("o.png"))}}")?
+
+    motion_open(env, "m", SPINNER)?
+    let other: str = env.path("n.gif")
+    let square = env.cmd("m", "doc.export", "{\"path\": ${q(other)}, \"animate\": true, \"width\": 90, \"height\": 90}")?
+    check(square.err_code()? == "VALIDATION_ERROR" && str_at(square.err()?, "fix_hint").contains("90x60 or 135x90"), square.err()?.encode())
+    let still = env.cmd("m", "doc.export", "{\"path\": ${q(other)}}")?
+    check(str_at(still.err()?, "fix_hint").contains("animate: true"), still.err()?.encode())
+    let odd = env.ok("m", "doc.export", "{\"path\": ${q(other)}, \"animate\": true, \"duration\": 0.5, \"background\": \"#fff\"}")?
+    check(str_at(items_at(odd, "warnings")[0], "code") == "loop_jump", odd.encode())
+} }
+
+@tag("e2e")
+test "a_cancel_while_gimp_writes_an_animation_leaves_nothing" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    motion_open(env, "c", SPINNER)?
+    let before: str = motion_state(env, "c")?
+    let dir: str = env.path("out")
+    std.sys.Fs.create_dir(dir) catch { std.sys.IoError { .. } => fail stop("no directory") }
+    let h: Hub = Hub.new()
+    let (a, b): (u64, u64) = (h.open(env, "c")?, h.open(env, "c")?)
+    let sent: (str, u64) = h.send(a, "doc.export", "{\"path\": ${q("${dir}/c.webp")}, \"animate\": true, \"width\": 2400, \"fps\": 50}")?
+    let until: u64 = now_ms() + 90000
+    while gimps_of(env, "c") == 0 && now_ms() < until { h.pump(50) }
+    check(gimps_of(env, "c") > 0, "no GIMP came")
+    h.pump(1500)
+    let t0: u64 = now_ms()
+    let c = h.call(b, "session.cancel", cancel_params(sent.0), 5000)?.1
+    let f: Frame = h.answer(a, sent.0, 60000)
+    check(bool_at(c, "result/cancelled") && str_at(f.v, "error/code") == "CANCELLED", "${c.encode()} ${first_chars(f.v.encode(), 300)}")
+    check(since(t0, f.t) < 3000, "ended ${since(t0, f.t)} ms after the ask")
+    h.close_all()
+    let left: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => [] }
+    check(left.len() == 0 && gimps_of(env, "c") == 0, "left: ${left.len()} files, ${gimps_of(env, "c")} GIMPs")
+    check(motion_state(env, "c")? == before, "the document changed")
+} }
+
+@tag("e2e")
+test "a_gimp_that_dies_writing_an_animation_costs_nothing_else" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    motion_open(env, "k", SPINNER)?
+    let before: str = motion_state(env, "k")?
+    let run: Running = env.start("k", "doc.export", "{\"path\": ${q(env.path("k.webp"))}, \"animate\": true, \"width\": 2400, \"fps\": 50}")?
+    let until: u64 = now_ms() + 90000
+    while gimps_of(env, "k") == 0 && now_ms() < until { sleep_ms(50) }
+    sleep_ms(1500)
+    let me: u64 = pid_of_daemon(env, "k")
+    let _k: Result<str, Stop> = try sh("for p in $$(pgrep '^gimp'); do tr '\\0' '\\n' < /proc/$$p/environ 2>/dev/null | grep -qx SUMI_DAEMON_PID=${me} && kill -9 $$p; done; true")
+    let o: Out = run.finish()
+    check(o.err_code()? == "HOST_ERROR" && o.err()?.encode().contains("document is as it was"), o.err()?.encode())
+    check(!exists(env.path("k.webp")) && gimps_of(env, "k") == 0, "something is left")
+    check(motion_state(env, "k")? == before, "the document changed")
+} }

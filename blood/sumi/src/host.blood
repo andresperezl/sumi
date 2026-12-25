@@ -200,6 +200,8 @@ pub fn log_tail(path: str) -> str needs { std.sys.Fs } {
 
 /// One running gimp-console process and its bridge connection.
 pub struct Host {
+    /// Whether a wait for an answer ends when the round is told to stop.
+    pub heeds_stop: bool = false
     pub proc: Proc
     pub fd: i32 = -1
     pub pending: std.bytes.Bytes
@@ -443,6 +445,7 @@ pub fn host_launch(spec: LaunchSpec) -> Result<Host, SumiError> needs { std.sys.
 }
 
 pub enum ReadFail {
+    Stopped
     Timeout
     Closed
     Exited { status: i32 }
@@ -494,6 +497,7 @@ pub fn Host.read_line(mut h: Host, deadline: u64) -> Result<str, ReadFail> needs
         scanned = h.pending.len()
         if h.pending.len() > MAX_LINE { return .Err(ReadFail.Io { message: "bridge response too large" }) }
         let now: u64 = std.sys.Clock.now()
+        if h.heeds_stop && Tick.stopped() != STOP_NONE { return .Err(ReadFail.Stopped) }
         if now >= deadline { return .Err(ReadFail.Timeout) }
         if h.fd < 0 { return .Err(ReadFail.Io { message: "the bridge is not connected" }) }
         // Blocks only until the guard's next look: a host can fill its room in well under a second.
@@ -566,6 +570,10 @@ pub fn Host.request(mut h: Host, mut g: GuardState, op: str, params: std.json.Va
             h.kill_group()
             return .Err(e_host_crashed("GIMP did not answer ${op} within ${timeout_ms} ms and was killed")
                 .detail("reason", jstr("timeout")).detail("op", jstr(op)).detail("timeout_ms", ju(timeout_ms)))
+        },
+        .Err(ReadFail.Stopped) => {
+            h.kill_group()
+            return .Err(stopped_error())
         },
         .Err(ReadFail.Closed) => return .Err(h.crashed(mut g, op, .None, "connection closed")),
         .Err(ReadFail.Exited { status }) => return .Err(h.crashed(mut g, op, .Some(status), "")),
