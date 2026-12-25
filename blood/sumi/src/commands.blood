@@ -71,7 +71,7 @@ priv fn needs_doc(spec: std.json.Value) -> bool {
     let n: str = spec_name(spec)
     match spec_scope(spec) {
         "gimp" | "inkscape" => true,
-        "session" => n.starts_with("snapshot.") || n == "session.save" || n == "script.run" || n == "ext.run" || n == "render.preview" || n == "doc.export" || n == "doc.inspect",
+        "session" => n.starts_with("snapshot.") || n == "session.save" || n == "script.run" || n == "ext.run" || n == "render.preview" || n == "doc.export" || n == "doc.inspect" || n == "font.add",
         _ => false,
     }
 }
@@ -448,8 +448,8 @@ pub fn add_warning(mut ws: Vec<std.json.Value>, w: std.json.Value) {
 
 priv fn Session.exec_command(mut s: Session, spec: std.json.Value, params: std.json.Value, mut cx: Cx) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
     match spec_name(spec) {
-        "session.new" => s.session_new(params),
-        "session.open" => s.session_open(params),
+        "session.new" => s.load_command(false, params),
+        "session.open" => s.load_command(true, params),
         "session.info" => s.session_info(),
         "session.ping" => {
             let o = std.json.object()
@@ -478,6 +478,7 @@ priv fn Session.exec_command(mut s: Session, spec: std.json.Value, params: std.j
             .Ok(o.finish())
         },
         "script.run" | "ext.run" => .Err(e_internal("a script run reached exec")),
+        "font.add" => s.font_add(params),
         "snapshot.save" => s.snapshot_save(params, cx.in_script),
         "snapshot.restore" => s.snapshot_restore(params, mut cx),
         "snapshot.list" => .Ok(s.snapshot_list()),
@@ -517,15 +518,26 @@ priv fn Session.backend_command(mut s: Session, spec: std.json.Value, params: st
         cx.mutated = true
         cx.saved_clean = false
     }
+    if name == "gimp.font.list" && r is .Ok(v) { return .Ok(s.mark_fonts(v)) }
     match r { .Ok(v) => .Ok(if jhas(v, "_mutated") { jremove(v, "_mutated") } else { v }), .Err(e) => .Err(e) }
 }
 
 // ---- session.new / open / info / save
 
+/// A session.new or session.open that fails takes the fonts it brought with it.
+priv fn Session.load_command(mut s: Session, open: bool, p: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
+    match if open { s.session_open(p) } else { s.session_new(p) } {
+        .Ok(v) => { s.keep_fonts(); .Ok(v) },
+        .Err(e) => .Err(s.fonts_back(e)),
+    }
+}
+
 priv fn Session.session_new(mut s: Session, p: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
     let kind: str = jget_str(p, "backend") ?? ""
     if kind != "gimp" && kind != "inkscape" { return .Err(e_validation("backend must be gimp or inkscape")) }
+    let fonts: Option<StagedFonts> = s.stage_fonts(font_paths(p, "fonts"))?
     s.commit_before_load()?
+    s.use_fonts(fonts)?
     let req: NewDocument = NewDocument {
         width: jget_f64(p, "width") ?? 0.0, height: jget_f64(p, "height") ?? 0.0, background: jget_str(p, "background"),
         resolution: .Some(jget_f64(p, "resolution") ?? 72.0), mode: .Some(jget_str(p, "mode") ?? "rgb"), units: .Some(jget_str(p, "units") ?? "px"),
@@ -542,7 +554,7 @@ priv fn Session.session_new(mut s: Session, p: std.json.Value) -> Result<std.jso
     s.adopt_document(info)
     s.weigh()
     s.origin = .Some(Origin.New { doc: req, rev: s.rev })
-    .Ok(info)
+    s.with_fonts(info, fonts)
 }
 
 /// Apply the `reproducible` option; GIMP reads it when it starts. True when that put the open
@@ -575,7 +587,9 @@ priv fn Session.session_open(mut s: Session, p: std.json.Value) -> Result<std.js
         },
     }
     if !is_file(path) { return .Err(e_not_found("${path} is not a file")) }
+    let fonts: Option<StagedFonts> = s.stage_fonts(font_paths(p, "fonts"))?
     s.commit_before_load()?
+    s.use_fonts(fonts)?
     let released: bool = s.set_reproducible(p, kind)? || (kind == "gimp" && s.release_large_document(false)?)
     let strict: bool = jflag(p, "strict", false)
     // Into the other program: the old document stays until the new one is loaded.
@@ -594,7 +608,12 @@ priv fn Session.session_open(mut s: Session, p: std.json.Value) -> Result<std.js
     s.adopt_document(info)
     s.weigh()
     s.origin = .Some(Origin.File { f: saved_file_new(path, 0, s.rev) })
-    .Ok(info)
+    s.with_fonts(info, fonts)
+}
+
+priv fn Session.with_fonts(mut s: Session, info: std.json.Value, fonts: Option<StagedFonts>) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    let .Some(f) = fonts else { return .Ok(info.clone()) }
+    .Ok(jset(info, "fonts", s.describe_fonts(f.added)?))
 }
 
 /// A host that has begun loading has dropped the old document, so session.new and session.open

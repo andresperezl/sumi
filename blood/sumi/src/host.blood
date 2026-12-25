@@ -231,6 +231,8 @@ pub struct LaunchSpec {
     pub session_limit: Option<u64> = .None
     /// Where its bridge leaves the last round should this daemon die.
     pub session_dir: Option<str> = .None
+    /// The session's FONTCONFIG_FILE setting.
+    pub font_conf: Option<str> = .None
 }
 
 pub fn gimp_console_args(bridge_dir: str) -> Vec<str> {
@@ -378,6 +380,7 @@ pub fn host_launch(spec: LaunchSpec) -> Result<Host, SumiError> needs { std.sys.
     ]
     if std.sys.Env.var("BABL_LUT") is .None { env.push("BABL_LUT=0") }
     if std.sys.Env.var("BABL_PATH_LENGTH") is .None { env.push("BABL_PATH_LENGTH=2") }
+    if spec.font_conf is .Some(c) { env.push(c.clone()) }
     if spec.reproducible { env.push("BABL_TOLERANCE=-1") }
     if spec.session_dir is .Some(d) {
         env.push("SUMI_SESSION_DIR=${d}")

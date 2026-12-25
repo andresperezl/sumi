@@ -613,7 +613,7 @@ priv fn mcp_absolutize(spec: std.json.Value, params: std.json.Value, cwd: str) -
     }
     for k in jkeys(props) {
         let v: std.json.Value = jat(props, k)
-        if jeq(v, "type", "array") && jhas(jat(v, "items"), "x-sumi-path") { out = abs_items(out, k, cwd) }
+        if jhas(jat(v, "items"), "x-sumi-path") { out = abs_items(out, k, cwd) }
     }
     if is_run(spec_name(spec)) {
         out = abs_key(out, "root", cwd)

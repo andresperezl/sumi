@@ -27,7 +27,7 @@ fn round_trip(mut m: Mcp, work: str, imgs: str) needs { std.sys.Fs, std.sys.Cloc
     let tools: Vec<std.json.Value> = items_at(m.rpc("tools/list", jparse("{}")), "result/tools")
     let names: Vec<str> = []
     for t in tools { names.push(str_at(t, "name")) }
-    check(tools.len() == 17, "${names}")
+    check(tools.len() == 18, "${names}")
     for n in ["session_new", "script_run", "render_preview", "snapshot_undo", "sumi_exec", "doc_export", "session_close", "session_cancel", "session_list", "sumi_describe"] {
         check(contains_str(names, n), "missing tool ${n}: ${names}")
     }

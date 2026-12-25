@@ -1,0 +1,411 @@
+namespace sumi
+
+// Fonts the user supplies for one session. They lie in its directory with a fontconfig file that adds them to the
+// machine's, which GIMP, Inkscape and fc-list are given. Nothing is installed, and the cache is the session's too.
+
+priv const MAX_FONT_BYTES: u64 = 67108864
+priv const UNPACK_MS: u64 = 60000
+priv const FACE_FORMAT: str = "%{file}\t%{style}\t%{fullname}\t"
+
+/// Holds a directory for each time fonts were added. fontconfig tells a changed directory by the second only, so none is
+/// ever changed.
+pub fn Layout.fonts_dir(l: Layout, n: str) -> str { "${l.session_dir(n)}/fonts" }
+pub fn Layout.fonts_conf(l: Layout, n: str) -> str { "${l.session_dir(n)}/fonts.conf" }
+priv fn Layout.fonts_cache(l: Layout, n: str) -> str { "${l.session_dir(n)}/font-cache" }
+priv fn Layout.fonts_list(l: Layout, n: str) -> str { "${l.session_dir(n)}/fonts.json" }
+
+/// A font of the session, as `fonts.json` keeps it.
+pub struct SessionFont {
+    /// In its directory of `fonts`.
+    pub dir: str
+    pub file: str
+    pub families: Vec<str>
+    pub weights: Vec<u64>
+    pub variable: bool = false
+    pub styles: Vec<str>
+    /// What GIMP may call its faces.
+    pub names: Vec<str>
+    /// Installed families hidden while it is here.
+    pub hides: Vec<str> = []
+    pub warning: Option<str> = .None
+}
+
+pub fn SessionFont.to_json(f: SessionFont) -> std.json.Value {
+    let o = std.json.object()
+    o.push("dir", jstr(f.dir))
+    o.push("file", jstr(f.file))
+    o.push("families", jstrs(f.families))
+    let w: Vec<std.json.Value> = []
+    for x in f.weights { w.push(ju(x)) }
+    o.push("weights", jlist(w))
+    o.push("variable", jbool(f.variable))
+    o.push("styles", jstrs(f.styles))
+    o.push("names", jstrs(f.names))
+    o.push("hides", jstrs(f.hides))
+    if f.warning is .Some(t) { o.push("warning", jstr(t)) }
+    o.finish()
+}
+
+priv fn strings(v: std.json.Value) -> Vec<str> { let out: Vec<str> = []; for x in jitems(v) { if x.as_str() is .Some(s) { out.push(s) } }; out }
+
+priv fn font_from(v: std.json.Value) -> Option<SessionFont> {
+    let weights: Vec<u64> = []
+    for x in jitems(jat(v, "weights")) { if x.as_u64() is .Some(n) { weights.push(n) } }
+    .Some(SessionFont { dir: jget_str(v, "dir")?, file: jget_str(v, "file")?, families: strings(jat(v, "families")), weights, variable: jflag(v, "variable", false), styles: strings(jat(v, "styles")), names: strings(jat(v, "names")), hides: strings(jat(v, "hides")), warning: jget_str(v, "warning") })
+}
+
+/// The session's fonts, and the files not to use: installed ones of the same name, and earlier ones of the session's.
+priv fn read_fonts(l: Layout, session: str) -> (Vec<SessionFont>, Vec<str>) needs { std.sys.Fs } {
+    let v: std.json.Value = jparse(read_text(l.fonts_list(session)) ?? "") ?? jempty()
+    let out: Vec<SessionFont> = []
+    for x in jitems(jat(v, "fonts")) { if font_from(x) is .Some(f) { out.push(f) } }
+    (out, strings(jat(v, "hidden_files")))
+}
+
+pub fn session_fonts(l: Layout, session: str) -> Vec<SessionFont> needs { std.sys.Fs } { read_fonts(l, session).0 }
+
+priv fn conf_text(cache: str, machine: str, hidden: Vec<str>, dirs: Vec<str>) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("<?xml version=\"1.0\"?>\n<!DOCTYPE fontconfig SYSTEM \"urn:fontconfig:fonts.dtd\">\n<fontconfig>\n")
+    // The first cache directory is the one written to.
+    out.push_str("<cachedir>${svgdom.xml_escape(cache)}</cachedir>\n<include ignore_missing=\"yes\">${svgdom.xml_escape(machine)}</include>\n")
+    if hidden.len() > 0 {
+        out.push_str("<selectfont><rejectfont>\n")
+        for h in hidden { out.push_str("<glob>${svgdom.xml_escape(h)}</glob>\n") }
+        out.push_str("</rejectfont></selectfont>\n")
+    }
+    for d in dirs { out.push_str("<dir>${svgdom.xml_escape(d)}</dir>\n") }
+    out.push_str("</fontconfig>\n")
+    out.finish()
+}
+
+priv fn write_record(path: str, text: str) -> Result<(), SumiError> needs { std.sys.Fs } {
+    write_quick("${path}.tmp", std.bytes.of_str(text)) catch { std.sys.IoError { kind, path: p } => return .Err(io_error(kind, p)) }
+    std.sys.Fs.rename("${path}.tmp", path) catch { std.sys.IoError { kind, path: p } => return .Err(io_error(kind, p)) }
+    .Ok(())
+}
+
+/// The user's own configuration, or the name fontconfig looks for.
+priv fn machine_conf() -> str needs { std.sys.Env } { std.sys.Env.var_non_empty("FONTCONFIG_FILE") ?? "fonts.conf" }
+
+/// Before a host starts: the session's fontconfig file, which is its answer. GIMP reads it again at each refresh, so it is
+/// there from the start, without fonts too.
+pub fn font_setup(l: Layout, session: str) -> Result<str, SumiError> needs { std.sys.Fs, std.sys.Env } {
+    let dir: str = l.fonts_dir(session)
+    mkdirs(dir)?
+    mkdirs(l.fonts_cache(session))?
+    let (fonts, hidden): (Vec<SessionFont>, Vec<str>) = read_fonts(l, session)
+    let dirs: Vec<str> = []
+    for f in fonts { add_name(mut dirs, "${dir}/${f.dir}") }
+    write_record(l.fonts_conf(session), conf_text(l.fonts_cache(session), machine_conf(), hidden, dirs))?
+    .Ok("FONTCONFIG_FILE=${l.fonts_conf(session)}")
+}
+
+/// `env` for a fontconfig program that sees what `conf` says.
+pub fn with_conf(env: Vec<str>, conf: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for kv in env { if !kv.starts_with("FONTCONFIG_FILE=") { out.push(kv.clone()) } }
+    out.push(conf.clone())
+    out
+}
+
+pub fn remove_fonts(l: Layout, session: str) needs { std.sys.Fs } {
+    for d in [l.fonts_dir(session), l.fonts_cache(session)] { std.sys.Fs.remove_tree(d) catch { std.sys.IoError { .. } => {} } }
+    for f in [l.fonts_conf(session), l.fonts_list(session)] { remove_quiet(f) }
+}
+
+// ---- the file itself
+
+priv fn be(b: [u8], at: u64, n: u64) -> u64 { let v: u64 = 0; for i in 0..n { v = v * 256 + b[at + i].to_u64() }; v }
+
+priv fn tag_at(b: [u8], at: u64) -> str { std.text.from_utf8_lossy(b[at..at + 4]) }
+
+/// What is wrong with a font file, or its embedding flags. fontconfig takes one that is cut short, and it then draws nothing.
+priv fn check_sfnt(b: [u8]) -> Result<u64, str> {
+    if b.len() < 12 { return .Err("it is not a font") }
+    let kind: str = tag_at(b, 0)
+    if kind == "ttcf" { return .Err("it is a collection of several fonts; give one as .ttf or .otf") }
+    if kind == "wOFF" { return .Err("it is a WOFF 1 file; give the .ttf, .otf or .woff2") }
+    if be(b, 0, 4) != 0x10000 && kind != "OTTO" && kind != "true" { return .Err("it is not a font") }
+    let n: u64 = be(b, 4, 2)
+    if n == 0 || b.len() < 12 + n * 16 { return .Err("it is cut short") }
+    let tags: Vec<str> = []
+    let flags: u64 = 0
+    for i in 0..n {
+        let r: u64 = 12 + i * 16
+        let (from, len): (u64, u64) = (be(b, r + 8, 4), be(b, r + 12, 4))
+        if from + len > b.len() { return .Err("it is cut short or damaged") }
+        let t: str = tag_at(b, r)
+        if t == "OS/2" && len >= 10 { flags = be(b, from + 8, 2) }
+        tags.push(t)
+    }
+    for t in ["cmap", "head", "hhea", "hmtx", "maxp"] { if !tags.contains(t) { return .Err("it is damaged: its '${t}' table is missing") } }
+    if !((tags.contains("glyf") && tags.contains("loca")) || tags.contains("CFF ") || tags.contains("CFF2")) { return .Err("it has no outlines, only pictures of letters") }
+    .Ok(flags)
+}
+
+priv fn font_error(path: str, why: str) -> SumiError {
+    e_validation("${path} cannot be used as a font: ${why}").hint("Nothing has changed. Get the file again, or give the font as an undamaged .ttf or .otf.")
+}
+
+priv fn read_font(path: str) -> Result<Vec<u8>, SumiError> needs { std.sys.Fs } {
+    let .Some(len) = file_bytes(path) else { return .Err(e_not_found("${path} is not a file")) }
+    if len > MAX_FONT_BYTES { return .Err(e_resource("${path} is larger than ${MAX_FONT_BYTES / 1048576} MiB")) }
+    .Ok(std.sys.Fs.read(path) catch { std.sys.IoError { kind, .. } => return .Err(io_error(kind, path)) })
+}
+
+/// Copies the font at `path` into `dir`, unpacked; its name there and its embedding flags.
+priv fn stage_file(path: str, dir: str) -> Result<(str, u64), SumiError> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Clock, Tick } {
+    let raw: Vec<u8> = read_font(path)?
+    let name: str = file_name(path)
+    if raw.len() >= 4 && tag_at(raw, 0) == "wOF2" {
+        // GIMP and Inkscape skip packed fonts.
+        let tool: str = default_binary("SUMI_WOFF2_BINARY")
+        let packed: str = "${dir}/unpack.woff2"
+        write_quick(packed, raw) catch { std.sys.IoError { kind, path: p } => return .Err(io_error(kind, p)) }
+        let end: HelperEnd = run_helper(tool, [packed.clone()], ["LC_ALL=C.UTF-8"], UNPACK_MS, 65536)
+        remove_quiet(packed)
+        match end {
+            .Done { ok: true, .. } => {},
+            .Stopped { reason } => return .Err(e_stopped(reason)),
+            .NotRun { .. } => return .Err(e_host_unavailable("${path} is a .woff2, and ${tool}, which unpacks it, is not there")
+                .hint("Give the font as .ttf or .otf, or install woff2 (`pacman -S woff2`, `apt install woff2`) or point SUMI_WOFF2_BINARY at its woff2_decompress.")),
+            _ => return .Err(font_error(path, "woff2_decompress could not unpack it")),
+        }
+        raw = read_font("${dir}/unpack.ttf")?
+        remove_quiet("${dir}/unpack.ttf")
+        name = "${match strip_suffix_ci(name, ".woff2") { .Some(s) => s, .None => name }}.${if raw.len() >= 4 && tag_at(raw, 0) == "OTTO" { "otf" } else { "ttf" }}"
+    }
+    let flags: u64 = match check_sfnt(raw) { .Ok(f) => f, .Err(why) => return .Err(font_error(path, why)) }
+    if exists("${dir}/${name}") { return .Err(e_validation("two of the fonts are called ${name}").hint("Give them names of their own.")) }
+    write_quick("${dir}/${name}", raw) catch { std.sys.IoError { kind, path: p } => return .Err(io_error(kind, p)) }
+    .Ok((name, flags))
+}
+
+priv fn strip_suffix_ci(s: str, end: str) -> Option<str> { if ascii_lower(s).ends_with(end) { .Some(s[0..s.len() - end.len()].clone()) } else { .None } }
+
+// ---- adding
+
+/// Checked fonts, not in use yet.
+pub struct StagedFonts {
+    pub added: Vec<SessionFont>
+    pub all: Vec<SessionFont>
+    pub hidden: Vec<str>
+}
+
+priv fn share_name(a: Vec<str>, b: Vec<str>) -> bool {
+    for x in a { for y in b { if ascii_lower(x) == ascii_lower(y) { return true } } }
+    false
+}
+
+priv fn add_name(mut l: Vec<str>, s: str) { if s != "" && !l.contains(s) { l.push(s.clone()) } }
+
+/// The fonts of `names` (new files) among what fc-list said, and the installed files `all` hides.
+priv fn sort_faces(lines: Vec<str>, new_dir: str, names: Vec<(str, u64)>, before: Vec<SessionFont>, was_hidden: Vec<str>) -> Result<StagedFonts, SumiError> {
+    let installed: Vec<(str, Face)> = []
+    let added: Vec<SessionFont> = []
+    for n in names { added.push(SessionFont { dir: file_name(new_dir), file: n.0.clone(), families: [], weights: [], styles: [], names: [], warning: if n.1 & 0xf == 2 { .Some("its maker forbids embedding it; PDF files made here hold the letters used all the same") } else { .None } }) }
+    for l in lines {
+        let p: Vec<str> = std.text.split(l, "\t")
+        if p.len() < 4 { continue }
+        let .Some(face) = parse_face(std.text.join(p[3..p.len()].to_vec(), "\t")) else { continue }
+        let own: Option<str> = strip_prefix(p[0], "${new_dir}/")
+        let .Some(name) = own else { installed.push((p[0].clone(), face)); continue }
+        for i in 0..added.len() {
+            if added[i].file != name || !face.outline { continue }
+            for f in face.families { add_name(mut added[i].families, f) }
+            add_name(mut added[i].styles, face.style)
+            for w in [face.weight_lo, face.weight_hi] { if !added[i].weights.contains(w) { added[i].weights.push(w) } }
+            if face.weight_lo != face.weight_hi { added[i].variable = true }
+            for f in face.families { for s in std.text.split(p[1], ",") { add_name(mut added[i].names, "${f} ${s}") } }
+            for s in std.text.split(p[2], ",") { add_name(mut added[i].names, s) }
+        }
+    }
+    for a in added {
+        if a.families.len() == 0 { return .Err(font_error(a.file, "fontconfig finds no outline font in it")) }
+    }
+    // A later file for the same face takes the place of the earlier one.
+    let all: Vec<SessionFont> = []
+    let own: str = "${parent_dir(new_dir)}/"
+    let hidden: Vec<str> = []
+    for h in was_hidden { if h.starts_with(own) { hidden.push(h.clone()) } }
+    for b in before {
+        let again: bool = false
+        for a in added { if a.families == b.families && a.weights == b.weights && a.styles == b.styles { again = true } }
+        if again { hidden.push("${own}${b.dir}/${b.file}") } else { all.push(b.clone()) }
+    }
+    for i in 0..added.len() {
+        added[i].weights.sort()
+        if added[i].variable { added[i].weights = [added[i].weights[0], added[i].weights[added[i].weights.len() - 1]] }
+        for x in installed { if share_name(x.1.families, added[i].families) { add_name(mut added[i].hides, x.1.families[0]) } }
+        all.push(added[i].clone())
+    }
+    for f in all { for x in installed { if share_name(x.1.families, f.families) { add_name(mut hidden, x.0) } } }
+    .Ok(StagedFonts { added, all, hidden })
+}
+
+/// Copies and checks the fonts at `paths`. The session has none of them until `use_fonts`.
+pub fn Session.stage_fonts(s: Session, paths: Vec<str>) -> Result<Option<StagedFonts>, SumiError> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Clock, Tick } {
+    if paths.len() == 0 { return .Ok(.None) }
+    let dir: str = "${s.layout.fonts_dir(s.name)}/${now_ns()}"
+    mkdirs(dir)?
+    mkdirs(s.layout.fonts_cache(s.name))?
+    let r: Result<StagedFonts, SumiError> = s.check_staged(paths, dir)
+    if r is .Err(_) { std.sys.Fs.remove_tree(dir) catch { std.sys.IoError { .. } => {} } }
+    .Ok(.Some(r?))
+}
+
+priv fn Session.check_staged(s: Session, paths: Vec<str>, dir: str) -> Result<StagedFonts, SumiError> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Clock, Tick } {
+    let names: Vec<(str, u64)> = []
+    for p in paths { names.push(stage_file(p, dir)?) }
+    let conf: str = "${s.session_dir}/fonts-check.conf"
+    write_record(conf, conf_text(s.layout.fonts_cache(s.name), machine_conf(), [], [dir.clone()]))?
+    let (fc, env): (str, Vec<str>) = fc_setup()
+    let said: str = fc_run_as(fc, "${FACE_FORMAT}${FC_FORMAT}", with_conf(env, "FONTCONFIG_FILE=${conf}"))?
+    remove_quiet(conf)
+    let (before, hidden): (Vec<SessionFont>, Vec<str>) = read_fonts(s.layout, s.name)
+    sort_faces(std.text.lines(said), dir, names, before, hidden)
+}
+
+/// Puts staged fonts to use, in a host that runs too. The earlier ones stay on disk until `keep_fonts` or `fonts_back`.
+pub fn Session.use_fonts(mut s: Session, staged: Option<StagedFonts>) -> Result<(), SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, CSys, Tick } {
+    let .Some(f) = staged else { return .Ok(()) }
+    let l: Vec<std.json.Value> = []
+    for x in f.all { l.push(x.to_json()) }
+    let o = std.json.object()
+    o.push("fonts", jlist(l))
+    o.push("hidden_files", jstrs(f.hidden))
+    s.fonts_before = .Some(read_text(s.layout.fonts_list(s.name)) ?? "{}")
+    s.set_fonts(o.finish().encode())
+}
+
+priv fn Session.set_fonts(mut s: Session, list: str) -> Result<(), SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, CSys, Tick } {
+    write_record(s.layout.fonts_list(s.name), list)?
+    let _c: str = font_setup(s.layout, s.name)?
+    if !s.has_backend { return .Ok(()) }
+    if s.bk.ink_kind { s.bk.ink.fonts_changed(); return .Ok(()) }
+    // A GIMP that is gone or goes now is no error: the next one reads them when it starts.
+    if s.bk.gimp.is_alive() { if s.bk.gimp.op(mut s.guard, "_fonts.refresh", jempty()) is .Err(e) { if s.bk.gimp.is_alive() { return .Err(e) } } }
+    .Ok(())
+}
+
+/// The fonts are here to stay: what they replaced goes, and what a daemon was copying when it died.
+pub fn Session.keep_fonts(mut s: Session) needs { std.sys.Fs } {
+    s.fonts_before = .None
+    let dir: str = s.layout.fonts_dir(s.name)
+    let used: Vec<str> = []
+    for f in session_fonts(s.layout, s.name) { used.push(f.dir.clone()) }
+    for e in std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => [] } {
+        if !used.contains(e.name) { std.sys.Fs.remove_tree("${dir}/${e.name}") catch { std.sys.IoError { .. } => {} } }
+    }
+}
+
+/// After a command failed with `e`: the fonts from before it, once.
+pub fn Session.fonts_back(mut s: Session, e: SumiError) -> SumiError needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, CSys, Tick } {
+    if std.mem.replace(mut s.fonts_before, .None) is .Some(list) {
+        if s.set_fonts(list) is .Err(x) {
+            return SumiError { message: "${e.message}. The fonts of this call could not be taken out again either: ${x.message}", ..e.clone() }.detail("fonts_error", x.to_json())
+        }
+    }
+    s.keep_fonts()
+    e.clone()
+}
+
+/// What an agent is told of `fonts`: the names to write in the program that is open.
+pub fn Session.describe_fonts(mut s: Session, fonts: Vec<SessionFont>) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    let gimp: bool = s.has_backend && !s.bk.ink_kind
+    let known: Vec<str> = if gimp { strings(jat(s.bk.gimp.op(mut s.guard, "_fonts.names", jempty())?, "names")) } else { [] }
+    let out: Vec<std.json.Value> = []
+    for f in fonts {
+        let o = std.json.object()
+        o.push("file", jstr(f.file))
+        o.push("family", jstr(f.families[0]))
+        let w: Vec<std.json.Value> = []
+        for x in f.weights { w.push(ju(x)) }
+        o.push(if f.variable { "variable_weight" } else { "weights" }, jlist(w))
+        o.push("styles", jstrs(f.styles))
+        let u = std.json.object()
+        if gimp {
+            let names: Vec<str> = []
+            for n in f.names { if known.contains(n) { names.push(n.clone()) } }
+            if names.len() == 0 { return .Err(e_host("GIMP does not list the font ${f.file}")) }
+            u.push("font", jstr(if names.contains("${f.families[0]} Regular") { "${f.families[0]} Regular" } else { names[0].clone() }))
+            if names.len() > 1 { o.push("names", jstrs(names)) }
+        } else {
+            u.push("font-family", jstr(f.families[0]))
+            u.push("font-weight", ju(if f.variable && f.weights[0] <= 400 && f.weights[1] >= 400 { 400 } else { f.weights[0] }))
+            if f.styles[0] != "normal" { u.push("font-style", jstr(f.styles[0])) }
+        }
+        o.push("use", u.finish())
+        if f.hides.len() > 0 { o.push("hides", jstrs(f.hides)) }
+        if f.warning is .Some(t) { o.push("warning", jstr(t)) }
+        out.push(o.finish())
+    }
+    .Ok(jlist(out))
+}
+
+/// GIMP's list of names, with those of the session's fonts named apart.
+pub fn Session.mark_fonts(s: Session, listed: std.json.Value) -> std.json.Value needs { std.sys.Fs } {
+    let shown: Vec<str> = strings(jat(listed, "fonts"))
+    let own: Vec<str> = []
+    for f in session_fonts(s.layout, s.name) { for n in f.names { if shown.contains(n) { add_name(mut own, n) } } }
+    if own.len() == 0 { listed.clone() } else { jset(listed, "from_session", jstrs(own)) }
+}
+
+pub fn font_paths(p: std.json.Value, key: str) -> Vec<str> { match jget_str(p, key) { .Some(x) => [x], .None => strings(jat(p, key)) } }
+
+pub fn Session.font_add(mut s: Session, p: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, CSys, Tick } {
+    s.need_backend()?
+    let .Some(f) = s.stage_fonts(font_paths(p, "path"))? else { return .Err(e_validation("path is empty: give a font file or a list of them")) }
+    if !s.commits() { return .Err(stopped_error()) }
+    if s.use_fonts(.Some(f.clone())) is .Err(e) { return .Err(s.fonts_back(e)) }
+    s.keep_fonts()
+    let o = std.json.object()
+    o.push("fonts", s.describe_fonts(f.added)?)
+    .Ok(o.finish())
+}
+
+priv fn t_sfnt(tags: Vec<str>, cut: u64) -> Vec<u8> {
+    let b: Vec<u8> = [0u8, 1, 0, 0, 0, tags.len().to_u8(), 0, 0, 0, 0, 0, 0]
+    for t in tags {
+        for c in std.bytes.of_str(t) { b.push(c) }
+        for x in [0u64, (12 + tags.len() * 16), 12] { for k in 0..4 { b.push(((x >> ((3 - k) * 8).to_u8()) & 255).to_u8()) } }
+    }
+    for i in 0..12 - cut { b.push(if i == 9 { 2u8 } else { 0u8 }) }
+    b
+}
+
+test "a font file is checked by its tables" {
+    let whole: Vec<str> = ["OS/2", "cmap", "glyf", "head", "hhea", "hmtx", "loca", "maxp"]
+    assert(check_sfnt(t_sfnt(whole, 0)) is .Ok(2))
+    assert(check_sfnt(t_sfnt(whole, 1)) is .Err(_) && check_sfnt(t_sfnt(whole, 0)[0..40]) is .Err(_) && check_sfnt(std.bytes.of_str("not a font at all")) is .Err(_))
+    match check_sfnt(t_sfnt(["cmap", "head", "hhea", "hmtx", "maxp"], 0)) { .Err(m) => assert(m.contains("no outlines")), .Ok(_) => assert(false) }
+    match check_sfnt(t_sfnt(["OS/2", "glyf", "loca"], 0)) { .Err(m) => assert(m.contains("'cmap'")), .Ok(_) => assert(false) }
+}
+
+priv fn t_face(f: str, w: str) -> str { "${f}\ten\t${w}\t0\t100\tFalse\tTrue\t20-7e" }
+
+test "a session's font hides the installed family and replaces its own earlier file" {
+    let lines: Vec<str> = ["/usr/a/Brand-Bold.ttf\tBold\tBrand Bold\t${t_face("Brand", "200")}", "/usr/a/Brand.ttf\tRegular\tBrand\t${t_face("Brand", "80")}", "/usr/a/Other.ttf\tRegular\tOther\t${t_face("Other", "80")}",
+        "/s/new/b2.ttf\tBold\tBRAND Bold\t${t_face("BRAND", "200")}"]
+    let old: SessionFont = SessionFont { dir: "1", file: "b1.ttf", families: ["BRAND"], weights: [700], styles: ["normal"], names: [] }
+    let kept: SessionFont = SessionFont { dir: "1", file: "o.ttf", families: ["Other"], weights: [900], styles: ["normal"], names: [] }
+    match sort_faces(lines, "/s/new", [("b2.ttf", 0)], [old, kept.clone()], ["/s/0/b0.ttf", "/usr/a/Gone.ttf"]) {
+        .Ok(r) => {
+            assert(r.added.len() == 1 && r.added[0].weights == [700] && r.added[0].names == ["BRAND Bold"] && r.added[0].hides == ["Brand"])
+            assert(r.all.len() == 2 && r.all[0].file == "o.ttf" && r.all[1].file == "b2.ttf")
+            assert(r.hidden == ["/s/0/b0.ttf", "/s/1/b1.ttf", "/usr/a/Other.ttf", "/usr/a/Brand-Bold.ttf", "/usr/a/Brand.ttf"])
+        },
+        .Err(_) => assert(false),
+    }
+    assert(sort_faces(lines, "/s/new", [("b3.ttf", 0)], [], []) is .Err(_))
+    let back: Option<SessionFont> = font_from(kept.to_json())
+    assert(back is .Some(k) && k.file == "o.ttf" && k.weights == [900])
+}
+
+test "the session's fontconfig file escapes what it names" {
+    let t: str = conf_text("/a & b/cache", "fonts.conf", ["/x/<1>.ttf"], ["/a & b/fonts"])
+    assert(t.contains("<dir>/a &amp; b/fonts</dir>") && t.contains("<glob>/x/&lt;1&gt;.ttf</glob>"))
+    assert((std.text.find(t, "<cachedir>") catch { _ => 999 }) < (std.text.find(t, "<include") catch { _ => 0 }))
+    assert(!conf_text("/c", "fonts.conf", [], ["/d"]).contains("rejectfont"))
+}

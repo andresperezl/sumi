@@ -233,8 +233,8 @@ pub fn absolutize_paths(spec: std.json.Value, params: std.json.Value, cwd: str) 
     for k in jkeys(props) {
         let .Some(v) = jget(out, k) else { continue }
         let prop: std.json.Value = jat(props, k)
-        if jhas(prop, "x-sumi-path") {
-            if v.as_str() is .Some(s) { out = jset(out, k, jstr(absolutize(s, cwd))) }
+        if v.as_str() is .Some(s) {
+            if jhas(prop, "x-sumi-path") { out = jset(out, k, jstr(absolutize(s, cwd))) }
         } else if item_is_path(prop) && v.is_array() {
             let items: Vec<std.json.Value> = []
             for it in jitems(v) {

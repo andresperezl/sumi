@@ -215,6 +215,9 @@ used where fonts are missing (or export with `text_to_path: true` and keep the l
 **Fonts.** `inkscape.font.list {query?, text?, limit?}` lists what `font-family` can name, with each family's weights and
 styles; `text` keeps only families that have every character. It needs no document. A weight that is not listed renders as
 a nearby installed face; `variable_weight` marks a variable font (check a preview, in-between weights can look alike).
+A font you have as a file: `font.add {path}` (`.ttf`, `.otf`, `.woff2`; a list for several weights), or `fonts: [...]` with
+`session.new` and `session.open`. The answer's `use` is what to write. The font belongs to this session: it hides an installed family
+of the same name, undo does not take it away, and `session.close` removes it, so give it again when you open the file anew.
 
 **Measuring and wrapping.** SVG has no automatic line breaks, so use these (in `script.run`):
 
@@ -256,7 +259,7 @@ a nearby installed face; `variable_weight` marks a variable font (check a previe
 - **A `font-family` that is not installed** is replaced silently by Inkscape: `missing_font` (in preview, export, measuring and,
   once per change, a `script.run` that changes the document) names it and what is drawn. `Inter, sans-serif` warns when
   Inter is missing; a generic family alone, or a stack with a later installed family, does not. Aliases such as `Helvetica`
-  count. A broken linked image is reported by the same rounds.
+  count. Bring the font in with `font.add`. A broken linked image is reported by the same rounds.
 - **Characters the family lacks** are drawn by fontconfig from another font, which differs in look and metrics: `glyph_fallback`
   (same rounds as `missing_font`) names the text ids, the characters (with code points) and the family that draws each; Roboto
   Black has no `→`, so DejaVu Sans draws it. It checks the face the weight and style pick, from the font listing already read

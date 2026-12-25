@@ -97,7 +97,7 @@ class TextTest(unittest.TestCase):
         for change in ({"text": "x"}, {"color": "#ff0000"}, {"size": 20}, {"box": {"width": 90, "height": 90}}):
             e = b.error("gimp.text.set", dict(change, layer="brand"))
             self.assertEqual(e["code"], "INVALID_STATE")
-            self.assertRegex(e["message"], r"'brand' uses '(Zq)+Z?', not installed")
+            self.assertRegex(e["message"], r"'brand' uses '(Zq)+Z?', which this session does not have")
             self.assertIn("font", e["details"]["fix"])
         self.assertIn("flatten", b.error("gimp.image.convert", {"mode": "gray"})["details"]["fix"])
         self.assertEqual(state(), before)

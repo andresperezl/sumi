@@ -10,6 +10,7 @@ pub fn default_binary(var: str) -> str needs { std.sys.Env } {
         "SUMI_INKSCAPE_BINARY" => "/usr/bin/inkscape",
         "SUMI_POTRACE_BINARY" => "/usr/bin/potrace",
         "SUMI_FC_LIST_BINARY" => "/usr/bin/fc-list",
+        "SUMI_WOFF2_BINARY" => "/usr/bin/woff2_decompress",
         _ => var.clone(),
     }
 }
@@ -133,6 +134,11 @@ priv fn fc_list_check(bin: str) -> std.json.Value needs { std.sys.Fs } {
     optional_check("fc-list", ok, detail)
 }
 
+priv fn woff2_check(bin: str) -> std.json.Value needs { std.sys.Fs } {
+    let ok: bool = bin.starts_with("/") && is_file(bin)
+    optional_check("woff2", ok, if ok { "${bin} (font.add takes .woff2)" } else { "${bin} is not there; font.add takes only .ttf and .otf (install woff2 or set SUMI_WOFF2_BINARY)" })
+}
+
 /// The report and whether every required check passed.
 pub fn doctor(rt: Layout) -> (std.json.Value, bool) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.os.Libc, CSys, std.sys.Unix, std.sys.Clock } {
     let runtime: std.json.Value = match mkdirs(rt.sessions_dir()) {
@@ -146,6 +152,7 @@ pub fn doctor(rt: Layout) -> (std.json.Value, bool) needs { std.sys.Env, std.sys
         potrace_check(default_binary("SUMI_POTRACE_BINARY")),
         memory_check(rt),
         fc_list_check(default_binary("SUMI_FC_LIST_BINARY")),
+        woff2_check(default_binary("SUMI_WOFF2_BINARY")),
     ]
     // Optional checks back single features, so their absence does not fail the check.
     let ok: bool = true

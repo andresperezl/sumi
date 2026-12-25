@@ -3,7 +3,7 @@ namespace sumi
 // Installed fonts as fontconfig's `fc-list` reports them. The command line is fixed: nothing from the
 // agent or the document reaches it, filtering happens here.
 
-priv const FC_FORMAT: str = "%{family}\t%{familylang}\t%{weight}\t%{slant}\t%{width}\t%{color}\t%{outline}\t%{charset}\n"
+pub const FC_FORMAT: str = "%{family}\t%{familylang}\t%{weight}\t%{slant}\t%{width}\t%{color}\t%{outline}\t%{charset}\n"
 priv const FC_TIMEOUT_MS: u64 = 20000
 priv const FC_MAX_OUT: u64 = 67108864
 /// Without these fontconfig would not see the fonts Inkscape sees.
@@ -154,9 +154,11 @@ pub fn fc_setup() -> (str, Vec<str>) needs { std.sys.Env } {
     (default_binary("SUMI_FC_LIST_BINARY"), env)
 }
 
-priv fn fc_run(binary: str, env: Vec<str>) -> Result<str, SumiError> needs { std.sys.Process, std.sys.ProcSys, std.sys.Clock, Tick } {
+priv fn fc_run(binary: str, env: Vec<str>) -> Result<str, SumiError> needs { std.sys.Process, std.sys.ProcSys, std.sys.Clock, Tick } { fc_run_as(binary, FC_FORMAT, env) }
+
+pub fn fc_run_as(binary: str, format: str, env: Vec<str>) -> Result<str, SumiError> needs { std.sys.Process, std.sys.ProcSys, std.sys.Clock, Tick } {
     if !binary.starts_with("/") { return .Err(fc_unavailable(binary, "${binary} is not an absolute path")) }
-    match run_helper(binary, ["--format", FC_FORMAT], env, FC_TIMEOUT_MS, FC_MAX_OUT) {
+    match run_helper(binary, ["--format", format.clone()], env, FC_TIMEOUT_MS, FC_MAX_OUT) {
         .Done { ok, stdout, cut } => {
             if cut { return .Err(fc_unavailable(binary, "it printed too much")) }
             if !ok { return .Err(fc_unavailable(binary, "it failed")) }
@@ -269,13 +271,15 @@ pub fn font_families(faces: Vec<Face>, query: Option<str>, text: Option<str>) ->
 
 priv fn nonempty_str(p: std.json.Value, k: str) -> Option<str> { match jget_str(p, k) { .Some(s) if s.len() > 0 => .Some(s), _ => .None } }
 
-pub fn Inkscape.font_list(mut b: Inkscape, params: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.sys.Process, Tick, std.sys.Clock, std.sys.ProcSys } {
+pub fn Inkscape.font_list(mut b: Inkscape, params: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Process, Tick, std.sys.Clock, std.sys.ProcSys } {
     let limit: u64 = jget_u64(params, "limit") ?? 40
     let faces: Vec<Face> = b.installed_fonts()?
     let fonts: Vec<std.json.Value> = font_families(faces, nonempty_str(params, "query"), nonempty_str(params, "text"))
+    let own: Vec<str> = []
+    for f in session_fonts(b.env.layout, b.env.session) { for n in f.families { own.push(n.clone()) } }
     let total: u64 = fonts.len()
     let shown: Vec<std.json.Value> = []
-    for f in fonts { if shown.len() < limit { shown.push(f.clone()) } }
+    for f in fonts { if shown.len() < limit { shown.push(if own.contains(jget_str(f, "family") ?? "") { jset(f, "from", jstr("session")) } else { f.clone() }) } }
     let o = std.json.object()
     o.push("fonts", jlist(shown))
     o.push("total", ju(total))

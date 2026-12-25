@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- **A font file can be used without installing it.** `font.add {path}`, or `fonts: [...]` with `session.new` and `session.open`, takes
+  `.ttf`, `.otf` and `.woff2` files into one session, for GIMP and Inkscape. The answer says what to write as the font. It stays through
+  undo, parking and crashes until `session.close`, and hides an installed font of the same name. Damaged files are refused.
+
 ### Fixed
 
 - **`gimp.text.set` no longer reports success on text that has become pixels.** Scaling, transforming, filtering or painting on a text

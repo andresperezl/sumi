@@ -321,6 +321,7 @@ pub fn Gimp.start_host(mut b: Gimp, p: MemoryPolicy, mut g: GuardState) -> Resul
         startup_timeout_ms: b.env.startup_timeout_ms, host_tmp: b.env.host_tmp.clone(),
         data_home: b.env.layout.host_data_home()?, doc_limit: p.document_limit(b.env.host_tmp),
         scoped: p.scoped(), session_limit: p.session_limit, session_dir: .Some(b.env.session_dir.clone()),
+        font_conf: .Some(font_setup(b.env.layout, b.env.session)?),
     })?
     b.told_rev = .None
     if h.load_errors is .Some(errs) {

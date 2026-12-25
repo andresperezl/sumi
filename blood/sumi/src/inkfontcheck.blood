@@ -66,7 +66,7 @@ pub fn FontMiss.warning(m: FontMiss, named: bool) -> std.json.Value {
     if m.glyphs { return m.fallback_warning(ids) }
     let drawn: str = match m.drawn { .Some(d) => "drawn with '${d}'", .None => "which font is drawn instead could not be found out; it is asked again next time" }
     let stack: str = if m.stack == m.family { "" } else { " (in '${m.stack}')" }
-    font_warning("missing_font", ids, "font-family '${m.family}'${stack} is not installed: ${drawn}. inkscape.font.list shows what is.")
+    font_warning("missing_font", ids, "font-family '${m.family}'${stack} is not installed: ${drawn}. inkscape.font.list shows what is; font.add brings in a font file.")
 }
 
 priv fn FontMiss.fallback_warning(m: FontMiss, ids: Vec<str>) -> std.json.Value {

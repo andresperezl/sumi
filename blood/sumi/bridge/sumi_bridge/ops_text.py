@@ -32,12 +32,31 @@ def _font(name):
 def lost_fonts(layer, retyped=False):
     """Names of the fonts of a text layer that are not here, or None when all are. `retyped`: its text is replaced, which drops the markup."""
     font = layer.get_font()
-    if font and font.get_name() and (retyped or not re.search(r'<[^>]*\bfont=""', layer.get_markup() or "")):
+    now = font.get_name() if font else ""
+    if now and Gimp.Font.get_by_name(now) is None:   # hidden since by a font of the session's
+        return [now]
+    if now and (retyped or not re.search(r'<[^>]*\bfont=""', layer.get_markup() or "")):
         return None
     # What the file says stays with the layer until it is drawn anew.
     kept = layer.get_parasite("gimp-text-layer")
     names = re.findall(r'\(fullname "((?:[^"\\]|\\.)*)"', bytes(kept.get_data()).decode("utf-8", "replace")) if kept else []
     return [n for n in dict.fromkeys(names) if Gimp.Font.get_by_name(n) is None]
+
+
+_reread = False   # whether this GIMP has read its fonts again
+
+
+def renew_fonts(layer):
+    """Before a text layer is drawn anew: once GIMP has read its fonts again, older layers name theirs right and draw with any other."""
+    if not _reread or layer.is_rasterized():
+        return
+    font = layer.get_font()
+    font = Gimp.Font.get_by_name(font.get_name()) if font and font.get_name() else None
+    if font:
+        layer.set_font(font)
+    markup = layer.get_markup()
+    if markup and re.search(r"<[^>]*\bfont=", markup):
+        layer.set_markup(markup)
 
 
 def need_fonts(layers, more="", retyped=False):
@@ -47,19 +66,23 @@ def need_fonts(layers, more="", retyped=False):
             continue
         lost = lost_fonts(layer, retyped)
         if lost is None:
+            renew_fonts(layer)
             continue
         name = layer.get_name()
         which = "uses " + ", ".join(f"'{n}'" for n in lost) if lost else "uses a font its file does not name"
-        raise OpError("INVALID_STATE", f"text layer '{name}' {which}, not installed here: GIMP would draw it in another font",
+        raise OpError("INVALID_STATE", f"text layer '{name}' {which}, which this session does not have: GIMP would draw it in another font",
                       {"layer": name, "fonts": lost,
-                       "fix": f"Install the font and open the file again, or choose another with gimp.text.set {{layer, font}}{more}."})
+                       "fix": f"Open the file again with the font (session.open {{path, fonts: [FONT FILE]}}, or installed), or choose another with gimp.text.set {{layer, font}}{more}."})
 
 
 def keep_lost_text(img):
     """In a copy about to be converted: text whose font is not here stays as the pixels it has."""
     for layer in all_layers(img):
-        if isinstance(layer, Gimp.TextLayer) and lost_fonts(layer) is not None:
-            layer.rasterize()
+        if isinstance(layer, Gimp.TextLayer):
+            if lost_fonts(layer) is None:
+                renew_fonts(layer)
+            else:
+                layer.rasterize()
 
 
 def _justify(name):
@@ -159,6 +182,8 @@ class _Whole:
         self.image.set_resolution(key[-3], key[-3])
         self.copy = Gimp.Layer.new_from_drawable(layer, self.image)
         self.image.insert_layer(self.copy, None, 0)
+        if isinstance(self.copy, Gimp.TextLayer):
+            renew_fonts(self.copy)
 
     def fits_in(self, w, h):
         """Gives the copy this box; False when it is too large to try. GIMP refuses once the layer was scaled or painted on."""
@@ -318,7 +343,8 @@ def _need_text(layer):
                f"In a shell: `sumi {session}gimp.pdb.run --json {shlex.quote(call)}`. "
                "Then repeat gimp.text.set, with a new size if wanted.")
     else:
-        fix = "Its font is not here either, so it cannot be made text again: delete the layer and write the text anew with gimp.text.new."
+        fix = ("Its font is not here either, so it cannot be made text again. Open the file again with the font (session.open {path, fonts: [FONT FILE]}, "
+               "or installed), or delete the layer and write the text anew with gimp.text.new.")
     raise OpError("INVALID_STATE", f"text layer '{name}' is pixels since it was scaled, transformed, filtered or painted on: its text cannot be changed",
                   {"layer": name, "fix": fix})
 
@@ -332,6 +358,8 @@ def text_set(p):
         _need_text(layer)
         if p.get("font") is None:
             need_fonts([layer], retyped=p.get("text") is not None)
+        else:
+            renew_fonts(layer)
     _apply(layer, p, False)
     return _out(layer)
 
@@ -342,3 +370,19 @@ def font_list(p):
     names = [n for n in _font_names() if q in n.lower()]
     limit = int(p.get("limit", 50))
     return {"fonts": names[:limit], "total": len(names)}
+
+
+@op("_fonts.refresh", mutating=False)
+def fonts_refresh(_p):
+    """Reads the session's fontconfig file and its fonts again; text layers keep theirs."""
+    global _reread
+    _reread = True
+    if not Gimp.fonts_refresh():
+        raise OpError("HOST_ERROR", "GIMP could not read the fonts again")
+    _rooms.clear()   # the same name may now be another font
+    return {}
+
+
+@op("_fonts.names", mutating=False)
+def fonts_names(_p):
+    return {"names": _font_names()}

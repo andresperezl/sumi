@@ -450,6 +450,7 @@ test "a_gimp_that_does_not_start_again_costs_no_document" { provide { std.sys.Ho
     let env: Env = with_dying_gimp(Env.new()?)?
     defer env.cleanup()
     let png: str = env.path("other.png")
+    let (regular, wide): (str, str) = (fonts_in(env)?.0, wide_font(env)?)
     let _n = env.ok("other", "session.new", "{\"backend\": \"gimp\", \"width\": 9, \"height\": 9}")?
     let _x = env.ok("other", "doc.export", "{\"path\": ${q(png)}}")?
     let starts: str = "${env.path("dies")}.start"
@@ -457,18 +458,21 @@ test "a_gimp_that_does_not_start_again_costs_no_document" { provide { std.sys.Ho
         let (how, n): (str, u64) = c
         let s: str = "${how}-${n}"
         small_doc(env, s, "gimp")?
+        let _f = env.ok(s, "font.add", "{\"path\": ${q(regular)}}")?
+        let _t = env.ok(s, "gimp.text.new", "{\"text\": \"ab\", \"name\": \"t\", \"font\": \"Sumi Block Regular\", \"size\": 40}")?
         round(env, s, "gimp", "é-one")?
         save(env, s, "a")?
         round(env, s, "gimp", "é-two")?
         let lines: str = ""
         for _ in 0..n { lines = "${lines}x\n" }
         write_file(starts, lines)?
-        let o: Out = if how == "open" { env.cmd(s, "session.open", "{\"path\": ${q(png)}, \"reproducible\": true}")? } else { env.cmd(s, "session.new", "{\"backend\": \"gimp\", \"width\": 9, \"height\": 9, \"reproducible\": true}")? }
+        let o: Out = if how == "open" { env.cmd(s, "session.open", "{\"path\": ${q(png)}, \"reproducible\": true, \"fonts\": ${if n == 1 { "[]" } else { "[${q(wide)}]" }}}")? } else { env.cmd(s, "session.new", "{\"backend\": \"gimp\", \"width\": 9, \"height\": 9, \"reproducible\": true}")? }
         let hint: str = str_at(o.err()?, "fix_hint")
         check(!o.ok() && hint.contains(if n == 1 { "still open" } else { "no document for now" }), "${s}: says where the document is: ${first_chars(o.stdout, 900)}")
         let _r = sh("rm -f '${starts}'")?
         let i: Out = env.cmd(s, "doc.inspect", "{}")?
         check(i.ok() && i.stdout.contains("é-one") && i.stdout.contains("é-two"), "${s}: the document is back: ${first_chars(i.stdout, 900)}")
+        check(je(env.ok(s, "gimp.text.set", "{\"layer\": \"t\", \"text\": \"b\"}")?, "width", "16") && dark_box_of(env, s, ", \"layer\": \"t\"")? == (12, 28), "${s}: its text changes in the font it had")
         check(listed(env, s)? == "a", "${s}: and its snapshot: ${listed(env, s)?}")
         holds(env, s, "a", ["é-one"], ["é-two"])?
         let _c = env.ok(s, "session.close", "{}")?

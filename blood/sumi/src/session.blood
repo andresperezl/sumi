@@ -137,6 +137,8 @@ pub struct Session {
     /// The last doc of session.info, and what the watchers were last told the session holds.
     pub last_doc: std.json.Value = std.json.Value.Null
     pub told_named: str = ""
+    /// `fonts.json` as it was, while a command that brings fonts can still fail.
+    pub fonts_before: Option<str> = .None
     /// Somebody watches: the present state gets a picture once the session is quiet.
     pub watched: bool = false
     pub done_id: Option<str> = .None
@@ -1039,6 +1041,8 @@ pub fn Session.release_large_document(mut s: Session, restart: bool) -> Result<b
 }
 
 pub fn Session.reload_released(mut s: Session, e: SumiError) -> SumiError needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
+    // Loaded with the fonts it had: GIMP gives text another font for good when its own is not there.
+    let e: SumiError = s.fonts_back(e)
     let ckpt: Option<Checkpoint> = s.checkpoint.clone()
     let src: Option<Source> = match ckpt { .Some(c) => .Some(Source.Ckpt { c: c.clone() }), .None => .None }
     match s.load(src) {
@@ -1806,6 +1810,7 @@ pub fn Session.close(mut s: Session) needs { std.os.Libc, std.sys.Clock, std.sys
         s.remove_checkpoint_files()
         s.remove_kept_snapshots()
     }
+    remove_fonts(s.layout, s.name)
     s.remove_runtime_files()
     s.done = true
 }

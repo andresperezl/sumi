@@ -35,7 +35,8 @@ Releases are not signed.
 
 sumi runs `/usr/bin/gimp-console` and `/usr/bin/inkscape`; `SUMI_GIMP_BINARY` and `SUMI_INKSCAPE_BINARY` point it elsewhere.
 `potrace` 1.16 is optional, for tracing pictures into paths (`/usr/bin/potrace`, or `SUMI_POTRACE_BINARY`), and so is
-`prlimit` from util-linux, which puts potrace under CPU-time and memory limits as well. Memory limits use the systemd user
+`prlimit` from util-linux, which puts potrace under CPU-time and memory limits as well. `woff2_decompress` (or
+`SUMI_WOFF2_BINARY`) is needed only for `.woff2` fonts. Memory limits use the systemd user
 manager when it runs. Sessions live in `~/.sumi` (or `SUMI_RUNTIME_DIR`; on a memory-backed directory such as tmpfs, their
 checkpoints count as memory in use). The first GIMP session takes about 6 s, later ones about 1.5 s.
 

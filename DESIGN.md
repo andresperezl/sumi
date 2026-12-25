@@ -87,6 +87,11 @@ Behaviour of the hosts and libraries that the code depends on, seen with GIMP 3.
   sumi sessions on one machine register to share memory and keep their short socket links; sessions with different bases
   do not see each other. It is not `XDG_RUNTIME_DIR` itself because `systemd-run --user` needs the real one.
 - A client waits for a stopping daemon to release `daemon.lock` before it starts a new one.
+- Fonts the user supplies (`blood/sumi/src/fonts.blood`) lie in the session's directory, with a fontconfig file that includes the machine's,
+  hides installed files of the same families and puts the cache in the session. Every host starts with it, since GIMP reads the same file again when a
+  font is added. Inkscape is restarted. Each call gets a directory of its own that never changes, because fontconfig sees changes by the second.
+  So a `session.open` or `session.new` that fails can put the earlier list back, which happens before the old document is loaded again.
+  sumi checks a font's tables itself: fontconfig accepts a file cut short, which then draws nothing.
 - `session.ping` does not count as activity, so `session.list` never postpones parking.
 - Catalogue commands (`gimp.filter.list`, `gimp.filter.describe`, `gimp.font.list`, `gimp.brush.list`, `gimp.pdb.search`, `gimp.pdb.describe`,
   `inkscape.action.list`) run without a document.
@@ -138,7 +143,7 @@ Spec flags: `scope` (session | gimp | inkscape | local), `effect` (read | mutate
 
 **Both backends** — session.new, session.open, session.info, session.save, session.close,
 session.ping · script.run · snapshot.save, snapshot.restore, snapshot.list, snapshot.delete,
-snapshot.undo · ext.run (§6.7) · render.preview · doc.export (GIMP: raster formats only; PDF, SVG, EPS and PS come from Inkscape), doc.inspect · image.stats, image.compare.
+snapshot.undo · font.add · ext.run (§6.7) · render.preview · doc.export (GIMP: raster formats only; PDF, SVG, EPS and PS come from Inkscape), doc.inspect · image.stats, image.compare.
 
 **GIMP** (`gimp.*`, coordinates in pixels, layers by unique name; drawing ops respect a non-empty
 selection; an empty one left by a select call is refused) — image: resize_canvas, scale, crop, flip, rotate, flatten, convert · layer: new,

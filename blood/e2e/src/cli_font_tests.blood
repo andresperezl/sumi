@@ -1,0 +1,156 @@
+namespace e2e
+
+// A font file the user supplies: `font.add` and `fonts` in session.new and session.open.
+
+// Fonts of rectangles, drawn for these tests: `a` is 500 units high, `b` 700.
+/// Sumi Block, 300 units wide.
+const BLOCK_TTF: str = "AAEAAAAKAIAAAwAgT1MvMkT8Q84AAAEoAAAAYGNtYXAAtQA8AAABlAAAADxnbHlmg0WiSwAAAdwAAABOaGVhZGCmQ5wAAACsAAAANmhoZWEEsgD8AAAA5AAAACRobXR4AcIAZAAAAYgAAAAKbG9jYQA0ACcAAAHQAAAACm1heHAABgAGAAABCAAAACBuYW1lyAHShQAAAiwAAAEacG9zdAADAAAAAANIAAAAIAABAAAAAQAAtPied18PPPUAAwPoAAAAAAAAAAAAAAAAAAAAAAAyAAABXgK8AAAAAwACAAAAAAAAAAEAAAMg/zgAAAGQADIAMgFeAAEAAAAAAAAAAAAAAAAAAAABAAEAAAAEAAQAAQAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAwGQAZAABQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAPz8/PwBAACAAYgMg/zgAAAMgAMgAAAAAAAAAAAAAAAAAAAAgAAABkAAyAAAAMgAyAAAAAAACAAAAAwAAABQAAwABAAAAFAAEACgAAAAGAAQAAQACACAAYv//AAAAIABh////4f+hAAEAAAAAAAAAAAANAA0AGgAnAAAAAQAyAAABXgK8AAMAADMRIREyASwCvP1EAAABADIAAAFeAfQAAwAAMxEhETIBLAH0/gwAAAEAMgAAAV4CvAADAAAzESERMgEsArz9RAAAAAAAAAoAfgABAAAAAAABAAoAAAABAAAAAAACAAcACgABAAAAAAADABEAEQABAAAAAAAEABIAIgABAAAAAAAGABEAEQADAAEECQABABQANAADAAEECQACAA4ASAADAAEECQADACIAVgADAAEECQAEACQAeAADAAEECQAGACIAVlN1bWkgQmxvY2tSZWd1bGFyU3VtaUJsb2NrLVJlZ3VsYXJTdW1pIEJsb2NrIFJlZ3VsYXIAUwB1AG0AaQAgAEIAbABvAGMAawBSAGUAZwB1AGwAYQByAFMAdQBtAGkAQgBsAG8AYwBrAC0AUgBlAGcAdQBsAGEAcgBTAHUAbQBpACAAQgBsAG8AYwBrACAAUgBlAGcAdQBsAGEAcgAAAAMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+/// Sumi Block Bold, 700 units wide, with CFF outlines.
+const BLOCK_BOLD_OTF: str = "T1RUTwAJAIAAAwAQQ0ZGIO7Hy10AAAK8AAAAek9TLzJGKkU+AAABAAAAAGBjbWFwALUAPAAAAmAAAAA8aGVhZGI3Q5wAAACcAAAANmhoZWEGQgKMAAAA1AAAACRobXR4A1IAZAAAAzgAAAAKbWF4cAAEUAAAAAD4AAAABm5hbWUMHkdFAAABYAAAAP9wb3N0AAMAAAAAApwAAAAgAAEAAAABAACLq//sXw889QADA+gAAAAAAAAAAAAAAAAAAAAAADIAAALuArwAAQADAAIAAAAAAAAAAQAAAyD/OAAAAyAAMgAyAu4AAQAAAAAAAAAAAAAAAAAAAAEAAFAAAAQAAAADAyACvAAFAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAA/Pz8/ACAAIABiAyD/OAAAAyAAyAAAAAAAAAAAAAAAAAAAACAAAAAAAAoAfgABAAAAAAABAAoAAAABAAAAAAACAAQACgABAAAAAAADAA4ADgABAAAAAAAEAA8AHAABAAAAAAAGAA4ADgADAAEECQABABQAKwADAAEECQACAAgAPwADAAEECQADABwARwADAAEECQAEAB4AYwADAAEECQAGABwAR1N1bWkgQmxvY2tCb2xkU3VtaUJsb2NrLUJvbGRTdW1pIEJsb2NrIEJvbGQAUwB1AG0AaQAgAEIAbABvAGMAawBCAG8AbABkAFMAdQBtAGkAQgBsAG8AYwBrAC0AQgBvAGwAZABTAHUAbQBpACAAQgBsAG8AYwBrACAAQgBvAGwAZAAAAAACAAAAAwAAABQAAwABAAAAFAAEACgAAAAGAAQAAQACACAAYv//AAAAIABh////4f+hAAEAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEABAEAAQEBD1N1bWlCbG9jay1Cb2xkAAEBARP4GwK9i/mC+VAFzw+L9w4S1hEAAQEBEFN1bWkgQmxvY2sgQm9sZAAAAAABAEIAQwAEAQENEBwo+bS9FvlQ+VD9UAcO+bQO+bS9FviI+VD8iAcO+bS9FvlQ+VD9UAcOAAADIAAyAAAAMgAyAAA="
+
+fn fonts_in(env: Env) -> (str, str) needs { std.sys.Fs } fails { Stop } {
+    (save_bytes(env.path("block.ttf"), b64_decode(BLOCK_TTF))?, save_bytes(env.path("bold.otf"), b64_decode(BLOCK_BOLD_OTF))?)
+}
+
+/// `b` with every `from` replaced by `to`, which is as long.
+priv fn swapped(b: Vec<u8>, from: Vec<u8>, to: Vec<u8>) -> Vec<u8> {
+    let out: Vec<u8> = b.clone()
+    for i in 0..b.len() - from.len() { if b[i..i + from.len()] == from[0..from.len()] { for k in 0..to.len() { out[i + k] = to[k] } } }
+    out
+}
+
+/// Sumi Block again, with letters 600 units wide.
+fn wide_font(env: Env) -> str needs { std.sys.Fs } fails { Stop } { save_bytes(env.path("wide.ttf"), swapped(b64_decode(BLOCK_TTF), [1, 44], [2, 88]))? }
+
+/// A font of the family Sumi Plain.
+priv fn plain_font(env: Env, name: str, b64: str) -> str needs { std.sys.Fs } fails { Stop } {
+    let utf16 = swapped(b64_decode(b64), [0, 66, 0, 108, 0, 111, 0, 99, 0, 107], [0, 80, 0, 108, 0, 97, 0, 105, 0, 110])
+    save_bytes(env.path(name), swapped(utf16, std.bytes.of_str("Block"), std.bytes.of_str("Plain")))?
+}
+
+fn dark_box(env: Env, s: str) -> (u64, u64) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } { dark_box_of(env, s, "")? }
+
+/// Width and height of what is dark in the picture of `s`, or of what `only` (more of doc.export's JSON) chooses.
+fn dark_box_of(env: Env, s: str, only: str) -> (u64, u64) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    let r = env.ok(s, "doc.export", "{\"path\": ${q(env.path("${s}.png"))}, \"overwrite\": true${only}}")?
+    let img: image.Image = load_rgba(str_at(r, "path"))?
+    let (w, h): (u64, u64) = (img.w.to_u64(), img.h.to_u64())
+    let (x0, y0, x1, y1): (u64, u64, u64, u64) = (w, h, 0, 0)
+    for y in 0..h { for x in 0..w {
+        let i: u64 = (y * w + x) * 4
+        if img.pixels[i + 3] < 128 || img.pixels[i] > 127 { continue }
+        if x < x0 { x0 = x }
+        if y < y0 { y0 = y }
+        if x + 1 > x1 { x1 = x + 1 }
+        if y + 1 > y1 { y1 = y + 1 }
+    } }
+    if x1 == 0 { (0, 0) } else { (x1 - x0, y1 - y0) }
+}
+
+@tag("e2e")
+test "a_drawing_uses_a_font_file_until_the_session_closes" { provide { std.sys.Host } {
+    let env: Env = Env.new()?.with_env("SUMI_IDLE_TIMEOUT_SECS", "4")
+    defer env.cleanup()
+    let (regular, bold): (str, str) = fonts_in(env)?
+    env.ok("i", "session.new", "{\"backend\": \"inkscape\", \"width\": 200, \"height\": 100}")?
+    let drawn = env.script_ok("i", "svg.text('ab', {id: 't', x: 0, y: 90, 'font-size': 100, 'font-family': 'Sumi Block'})", "")?
+    check(drawn.encode().contains("missing_font"), drawn.encode())
+    env.ok("i", "snapshot.save", "{\"name\": \"one\"}")?
+    let r = env.ok("i", "font.add", "{\"path\": [${q(regular)}, ${q(bold)}]}")?
+    check(je(r, "fonts/0/use", "{\"font-family\": \"Sumi Block\", \"font-weight\": 400}") && je(r, "fonts/1/weights", "[700]") && has(r, "fonts/1/warning"), r.encode())
+    check(dark_box(env, "i")? == (70, 70), "regular")
+    let two = env.script_ok("i", "svg.byId('t').setAttribute('font-weight', '700')", "")?
+    check(!two.encode().contains("missing_font") && dark_box(env, "i")? == (150, 70), "bold: ${two.encode()}")
+    check(str_at(env.ok("i", "inkscape.font.list", "{\"query\": \"sumi block\"}")?, "fonts/0/from") == "session", "not marked")
+    // History from before the font is still there, and the font is not part of it.
+    env.ok("i", "snapshot.undo", "{}")?
+    env.ok("i", "snapshot.restore", "{\"name\": \"one\"}")?
+    check(dark_box(env, "i")? == (70, 70), "after undo and restore")
+    // A file cut short is refused, with the good one beside it.
+    let whole: Vec<u8> = b64_decode(BLOCK_TTF)
+    let cut: str = save_bytes(env.path("cut.ttf"), whole[0..500].to_vec())?
+    check(env.cmd("i", "font.add", "{\"path\": [${q(bold)}, ${q(cut)}]}")?.err_code()? == "VALIDATION_ERROR", "cut font taken")
+    check(dark_box(env, "i")? == (70, 70), "after the refusal")
+    sleep_ms(8000)
+    check(state_of(env, "i")? == "parked", "not parked")
+    check(dark_box(env, "i")? == (70, 70), "after parking")
+    env.ok("i", "session.close", "{}")?
+    for n in list_names("${env.rt_path()}/sessions/i") { check(!n.starts_with("font"), "left behind: ${n}") }
+    env.ok("i", "session.new", "{\"backend\": \"inkscape\", \"width\": 20, \"height\": 20}")?
+    check(je(env.ok("i", "inkscape.font.list", "{\"query\": \"sumi block\"}")?, "total", "0"), "font outlived its session")
+} }
+
+@tag("e2e")
+test "gimp_takes_a_font_file_while_it_runs_and_after_a_crash" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let (regular, bold): (str, str) = fonts_in(env)?
+    env.ok("g", "session.new", "{\"backend\": \"gimp\", \"width\": 200, \"height\": 120, \"background\": \"white\", \"fonts\": [${q(regular)}]}")?
+    env.ok("g", "gimp.text.new", "{\"text\": \"ab\", \"name\": \"t\", \"font\": \"Sumi Block Regular\", \"size\": 100}")?
+    check(dark_box(env, "g")? == (70, 70), "regular")
+    let host: u64 = host_pid(env, "g")?
+    let r = env.ok("g", "font.add", "{\"path\": ${q(bold)}}")?
+    check(je(r, "fonts/0/use", "{\"font\": \"Sumi Block Bold\"}") && host_pid(env, "g")? == host, r.encode())
+    env.ok("g", "gimp.text.set", "{\"layer\": \"t\", \"font\": \"Sumi Block Bold\"}")?
+    check(dark_box(env, "g")? == (150, 70), "bold")
+    env.ok("g", "snapshot.undo", "{}")?
+    env.ok("g", "gimp.text.set", "{\"layer\": \"t\", \"text\": \"b\"}")?
+    check(dark_box(env, "g")? == (30, 70), "undone, then set anew")
+    // GIMP numbers its fonts anew at each addition, and layers from before keep the old number: by chance the right one, so often.
+    for i in 0..5 {
+        env.ok("g", "font.add", "{\"path\": ${q(if i % 2 == 0 { regular } else { bold })}}")?
+        env.ok("g", "gimp.text.set", "{\"layer\": \"t\", \"text\": \"${if i % 2 == 0 { "ab" } else { "b" }}\"}")?
+        check(dark_box(env, "g")? == (if i % 2 == 0 { 70 } else { 30 }, 70), "older layer drawn after addition ${i}")
+    }
+    // Text that was pixels meanwhile is drawn when it becomes text again.
+    for i in 0..5 {
+        env.ok("g", "gimp.pdb.run", "{\"procedure\": \"gimp-rasterizable-rasterize\", \"args\": {\"item\": \"t\"}}")?
+        env.ok("g", "font.add", "{\"path\": ${q(if i % 2 == 0 { bold } else { regular })}}")?
+        env.ok("g", "gimp.pdb.run", "{\"procedure\": \"gimp-rasterizable-restore\", \"args\": {\"item\": \"t\"}}")?
+        check(dark_box(env, "g")? == (70, 70), "text made text again after addition ${i}")
+    }
+    env.ok("g", "gimp.text.set", "{\"layer\": \"t\", \"text\": \"b\"}")?
+    let file: str = env.path("t.xcf")
+    env.ok("g", "session.save", "{\"path\": ${q(file)}}")?
+    kill9_wait(host)?
+    check(env.cmd("g", "gimp.text.set", "{\"layer\": \"t\", \"text\": \"ab\"}")?.err_code()? == "HOST_CRASHED", "crash not told")
+    env.ok("g", "gimp.text.set", "{\"layer\": \"t\", \"text\": \"ab\"}")?
+    check(dark_box(env, "g")? == (70, 70), "after the crash")
+    // Another session has the font only when given it.
+    env.ok("h", "session.open", "{\"path\": ${q(file)}}")?
+    let no = env.cmd("h", "gimp.text.set", "{\"layer\": \"t\", \"text\": \"ab\"}")?
+    check(no.err_code()? == "INVALID_STATE" && no.err()?.encode().contains("Sumi Block Regular"), no.err()?.encode())
+    env.ok("h", "session.open", "{\"path\": ${q(file)}, \"fonts\": [${q(regular)}]}")?
+    env.ok("h", "gimp.text.set", "{\"layer\": \"t\", \"text\": \"ab\"}")?
+    check(dark_box(env, "h")? == (70, 70), "opened with the font")
+} }
+
+@tag("e2e")
+test "a_failed_open_takes_its_fonts_with_it" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let conf: str = env.path("fonts.conf")
+    mkdirs(env.path("installed"))?
+    let _p: str = plain_font(env, "installed/plain.ttf", BLOCK_TTF)?
+    write_file(conf, "<fontconfig><include>/etc/fonts/fonts.conf</include><dir>${env.path("installed")}</dir></fontconfig>")?
+    env = env.with_env("FONTCONFIG_FILE", conf)
+    let (regular, wide, fake): (str, str, str) = (fonts_in(env)?.0, wide_font(env)?, plain_font(env, "fake.otf", BLOCK_BOLD_OTF)?)
+    for backend in ["gimp", "inkscape"] { for c in [("Sumi Block", wide.clone()), ("Sumi Plain", fake.clone())] {
+        let (family, bad): (str, str) = c
+        let gimp: bool = backend == "gimp"
+        let junk: str = env.path(if gimp { "junk.png" } else { "junk.svg" })
+        write_file(junk, "<svg")?
+        env.ok("f", "session.new", "{\"backend\": ${q(backend)}, \"width\": 200, \"height\": 120, \"background\": \"white\", \"fonts\": [${q(regular)}]}")?
+        if gimp { env.ok("f", "gimp.text.new", "{\"text\": \"ab\", \"name\": \"t\", \"font\": \"${family} Regular\", \"size\": 100}")? } else { env.script_ok("f", "svg.text('ab', {x: 0, y: 90, 'font-size': 100, 'font-family': '${family}'})", "")? }
+        check(dark_box(env, "f")? == (70, 70), "${backend}, ${family}: before")
+        for call in [("session.open", "{\"path\": ${q(junk)}, "), ("session.new", "{\"backend\": \"inkscape\", \"width\": 9, \"height\": 9, \"reproducible\": true, ")] {
+            check(!env.cmd("f", call.0, "${call.1}\"fonts\": [${q(bad)}]}")?.ok(), "${call.0} was to fail")
+            if gimp { env.ok("f", "gimp.text.set", "{\"layer\": \"t\", \"color\": \"#101010\"}")? }
+            check(dark_box(env, "f")? == (70, 70), "${backend}, ${family}: after a failed ${call.0}")
+        }
+        env.ok("f", "font.add", "{\"path\": ${q(bad)}}")?
+        if gimp && bad == wide { env.ok("f", "gimp.text.set", "{\"layer\": \"t\", \"color\": \"#101010\"}")? }
+        check(dark_box(env, "f")? != (70, 70) || (gimp && bad == fake), "${backend}, ${family}: the font would show")
+        env.ok("f", "session.close", "{}")?
+    } }
+} }

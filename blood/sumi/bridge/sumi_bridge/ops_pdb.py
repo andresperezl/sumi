@@ -28,7 +28,7 @@ import re
 from gi.repository import GObject
 
 from .ops_color import css_color as color
-from .ops_text import need_fonts
+from .ops_text import need_fonts, renew_fonts
 from .util import (Gegl, Gimp, OpError, all_layers, color_hex, find_layer, find_path, op,
                    reads_only, require_image, settle_empty_groups)
 
@@ -481,13 +481,15 @@ def _run_method(canon, given):
         try:
             need_fonts([layer])
         except OpError as e:   # gimp.text.set does nothing to rasterized text
-            e.details["fix"] = "Install the font and open the file again, or write the text anew with gimp.text.new."
+            e.details["fix"] = "Open the file again with the font (session.open {path, fonts: [FONT FILE]}, or installed), or write the text anew with gimp.text.new."
             raise
     done = getattr(layer, _METHODS[canon])()
     if reads_only(canon):
         return {"values": [bool(done)], "_mutated": False}
     if not done:
         raise OpError("HOST_ERROR", f"{canon} failed: {_pdb().get_last_error() or 'GIMP gives no reason'}", {"procedure": canon})
+    if canon == "gimp-rasterizable-restore" and isinstance(layer, Gimp.TextLayer):
+        renew_fonts(layer)
     return {"values": []}
 
 
@@ -535,6 +537,10 @@ def pdb_run(p):
     if missing:
         raise OpError("VALIDATION_ERROR", f"missing required argument(s): {', '.join(missing)}",
                       {"missing": missing, "fix": f"gimp.pdb.describe {{procedure: \"{canon}\"}} lists them"})
+    if canon.startswith("gimp-text-layer-set-"):
+        layer = find_layer(given["layer"])
+        if isinstance(layer, Gimp.TextLayer):
+            renew_fonts(layer)
     result = pr.run(cfg)
     status = result.index(0)
     if int(status) != int(Gimp.PDBStatusType.SUCCESS):

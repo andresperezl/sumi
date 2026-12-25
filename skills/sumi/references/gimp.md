@@ -108,8 +108,11 @@ EOF
   are part of the font name (`"Sans-serif Bold"`). Text `size` is pixels. `x`, `y` place the layer's top-left;
   `baseline: Y` instead puts the first line's baseline on `Y`. The result gives `width`, `height` and `baseline` (px from
   the layer's top), enough to centre it: `gimp.layer.set({layer, x: (W - width) / 2})`.
+  A font you have as a file: `font.add {path}` (`.ttf`, `.otf`, `.woff2`; a list for several weights), or `fonts: [...]` with
+  `session.new` and `session.open`; write the name its answer gives in `use`. It stays until `session.close` and hides an installed
+  family of the same name.
   Text whose font is not installed keeps its look until it is drawn anew, so `gimp.text.set` without `font`, and
-  `gimp.image.convert`, refuse it and name the font.
+  `gimp.image.convert`, refuse it and name the font. Open the file with `fonts` then.
   Scaling (also of the whole image), transforming, filtering or painting on a text layer makes it pixels: `gimp.text.set` then refuses, and
   the error gives the call that makes it text again, without those changes.
 - GIMP cuts off text that its `box` does not hold. `gimp.text.new`, `gimp.text.set`, previews and exports then warn `text_overflow`, with
