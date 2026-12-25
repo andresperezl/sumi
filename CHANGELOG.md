@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.8.0
+
+Close your 0.7.0 sessions before updating: 0.8.0 does not carry them on, and the installer refuses to switch while one runs or
+is parked. Then replace the copy of the skill your agent uses.
+
+If you used `inkscape.object.to_path` or `selection-` actions with 0.7.0 or earlier, check those files: see the first and the last entry under Fixed.
 
 ### Added
 
