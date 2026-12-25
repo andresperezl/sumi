@@ -26,6 +26,9 @@
   Now the previous document and its named snapshots are loaded again, and the error says so.
 - **`font: 800 46px "Open Sans"` no longer warns `missing_font` about a font that is there.** Weights as numbers, sizes as words, `/line-height`
   and `font: caption` are now read as CSS says. A missing font after a size such as `large` is now reported; it was not.
+- **`selection-ungroup` and its like change the document.** Through `inkscape.action.run`, the `selection-` actions (ungroup, group, raise,
+  lower, top, bottom, hide, lock and others) reported success, but the change stayed in Inkscape and was missing from the document. It
+  could then appear with a later command. `selection-link` is now refused, because it crashes Inkscape.
 
 ## 0.7.0
 

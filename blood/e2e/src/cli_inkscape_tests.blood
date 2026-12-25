@@ -299,3 +299,23 @@ test "fail_on_rolls_back_a_round_with_those_warnings" { provide { std.sys.Host }
         check(je(ox.err()?, "details/warnings/0/ids", "[\"arrow\"]"), ox.stdout)
     }
 } }
+
+@tag("e2e")
+test "actions_on_the_selection_change_the_document_at_once" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let path: str = env.path("u.svg")
+    write_file(path, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\"><g id=\"g\" transform=\"translate(5,7)\"><rect id=\"a\" width=\"10\" height=\"10\"/><g id=\"n\"><rect id=\"b\" width=\"10\" height=\"10\"/></g></g><rect id=\"c\" width=\"10\" height=\"10\"/></svg>")?
+    env.ok("u", "session.open", "{\"path\": ${q(path)}}")?
+    let order: str = "return Array.from(doc.querySelectorAll('g, rect')).map(e => e.id + '<' + (e.parentNode.id === doc.documentElement.id ? '' : e.parentNode.id)).join(' ')"
+    let state = env.script_ok("u", order, "")?
+    check(str_at(state, "result") == "g< a<g n<g b<n c<", state.encode())
+    for c in [("select-by-id:g\", \"selection-ungroup", "a< n< b<n c<"), ("select-by-id:a\", \"selection-top", "n< b<n c< a<"), ("select-by-id:b\", \"selection-ungroup-pop", "")] {
+        env.ok("u", "inkscape.action.run", "{\"actions\": [\"${c.0}\"]}")?
+        let now = env.script_ok("u", order, "")?
+        check(if c.1 == "" { str_at(now, "result").contains("b<") && !str_at(now, "result").contains("b<n") } else { str_at(now, "result") == c.1 }, "${c.0}: ${now.encode()}")
+    }
+    check(f64_at(bbox(env, "u", "a")?, "y") == 7.0, "the group's place is kept")
+    env.ok("u", "snapshot.undo", "{\"steps\": 3}")?
+    check(str_at(env.script_ok("u", order, "")?, "result") == "g< a<g n<g b<n c<", "undo")
+} }

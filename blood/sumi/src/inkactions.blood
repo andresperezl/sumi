@@ -5,7 +5,7 @@ namespace sumi
 // dialog-*, quit*, app-*, *-preferences, the clipboard, extensions, verbs that start processes or
 // write files (element-a-open-link, element-image-edit, selection-make-bitmap-copy, object-trace) and
 // the print-and-exit verbs.
-priv const ALLOWED_ACTIONS: [str; 106] = [
+priv const ALLOWED_ACTIONS: [str; 105] = [
     "clone", "clone-link", "clone-link-lpe", "clone-unlink", "clone-unlink-recursively", "delete",
     "delete-selection", "duplicate", "duplicate-transform", "edit-remove-filter", "fit-canvas-to-selection",
     "object-add-corners-lpe", "object-align", "object-align-text", "object-distribute", "object-distribute-text",
@@ -20,7 +20,7 @@ priv const ALLOWED_ACTIONS: [str; 106] = [
     "query-height", "query-width", "query-x", "query-y", "remove-path-effect", "select", "select-all",
     "select-by-class", "select-by-element", "select-by-id", "select-by-selector", "select-clear", "select-invert",
     "select-list", "select-original", "selection-bottom", "selection-empty-backup", "selection-group",
-    "selection-hide", "selection-link", "selection-lock", "selection-lower", "selection-raise",
+    "selection-hide", "selection-lock", "selection-lower", "selection-raise",
     "selection-restore-backup", "selection-set-backup", "selection-stack-down", "selection-stack-up",
     "selection-top", "selection-ungroup", "selection-ungroup-pop", "selection-unhide", "selection-unhide-below",
     "selection-unlock", "selection-unlock-below", "swap-fill-and-stroke", "text-flow-into-frame",
@@ -110,8 +110,18 @@ pub fn action_refusal(action: str) -> Option<str> {
     .None
 }
 
+/// Whether the document stays as it is, so that nothing is read back. Most `selection-` actions change it.
 pub fn action_read_only(name: str) -> bool {
-    name.starts_with("query-") || name.starts_with("select") || name == "unselect" || name == "unselect-by-id"
+    match name {
+        "select" | "unselect" | "unselect-by-id" | "selection-empty-backup" | "selection-restore-backup" | "selection-set-backup" => true,
+        _ => name.starts_with("query-") || name.starts_with("select-"),
+    }
+}
+
+test "actions on the selected objects are read back" {
+    for a in ALLOWED_ACTIONS { if a.starts_with("selection-") { assert(action_read_only(a) == a.ends_with("-backup")) } }
+    for a in ["select", "select-by-id", "select-clear", "query-all", "unselect"] { assert(action_read_only(a)) }
+    for a in ["object-flip-horizontal", "path-union", "unhide-all"] { assert(!action_read_only(a)) }
 }
 
 test "the action allowlist decides as before" {
