@@ -1,0 +1,125 @@
+namespace sumi
+
+// Inkscape drops these from every `style` it writes again, so a command that would lose one is refused.
+
+priv fn lost_in_style(tag: str, x: CssDecl, placed: bool) -> bool {
+    let p: str = ascii_lower(x.prop)
+    if x.value.contains("var(") { return false }
+    if css_transform_prop(p) { return ascii_lower(x.value) != "none" || p == "transform" && placed }
+    if p == "cursor" || p == "pointer-events" { return true }
+    if is_geometry(p) { return takes(tag, p) }
+    for k in ["animation", "transition", "offset"] { if p == k || plain_prop(p).starts_with("${k}-") || plain_prop(p) == k { return ascii_lower(x.value) != "none" } }
+    false
+}
+
+/// The elements with such declarations in their `style`, and which.
+pub fn css_only(d: svgdom.Dom) -> Result<Map<u64, Vec<str>>, SumiError> needs { Tick } {
+    let out: Map<u64, Vec<str>> = Map.new()
+    for e in svgdom.elements(d) {
+        heard_stop()?
+        let Some(s) = svgdom.attr(d, e, "style") else { continue }
+        if d.nodes[e].parent == 0 { continue }
+        let names: Vec<str> = []
+        for x in css_decls(s) { if lost_in_style(svgdom.local_name(d, e), x, svgdom.attr(d, e, "transform") is .Some(_)) && !names.contains(x.prop) { names.push(x.prop.clone()) } }
+        if names.len() > 0 { out.insert(e, names) }
+    }
+    .Ok(out)
+}
+
+/// Fails when Inkscape made `after` of `before` without some of them. An element that is gone was deleted on purpose
+/// or went into another one.
+pub fn css_kept(before: str, after: str, m: Marks) -> Result<(), SumiError> needs { Tick } {
+    let of: Map<str, Mark> = Map.new()
+    for x in m.list { if x.css.len() > 0 { of.insert(x.hex.clone(), x.clone()) } }
+    if of.len() == 0 { return .Ok(()) }
+    let d: svgdom.Dom = parse_checked(after)?
+    let (seen, short): (Set<str>, Set<str>) = (Set.new(), Set.new())
+    for e in svgdom.elements(d) {
+        let style: str = svgdom.attr(d, e, "style") ?? ""
+        let .Some(at) = (try style.find("solid-color:#")).ok() else { continue }
+        if at + 19 > style.len() { continue }
+        let .Some(x) = of.get_cloned(style[at + 12..at + 19].clone()) else { continue }
+        seen.insert(x.hex.clone())
+        let names: Set<str> = declared_names(style)
+        for n in x.css { if !names.contains(n) { short.insert(x.hex.clone()) } }
+    }
+    let lost: Vec<Mark> = []
+    for x in m.list { if x.css.len() > 0 && (short.contains(x.hex) || !seen.contains(x.hex) && !m.deletes) { lost.push(x.clone()) } }
+    if lost.len() == 0 { return .Ok(()) }
+    .Err(css_refusal(before, lost)?)
+}
+
+priv fn css_refusal(text: str, lost: Vec<Mark>) -> Result<SumiError, SumiError> needs { Tick } {
+    let m: Motion = read_motion(text)?
+    let all: Vec<u64> = svgdom.elements(m.d)
+    let (said, ways, items): (Vec<str>, Vec<str>, Vec<std.json.Value>) = ([], [], [])
+    for x in lost {
+        let n: u64 = 0
+        while all[n] != x.e { n += 1 }
+        let id: Option<str> = svgdom.attr(m.d, x.e, "id")
+        let who: str = match id { .Some(i) => "'${i}'", .None => "a <${svgdom.local_name(m.d, x.e)}> without id" }
+        if said.len() < 5 {
+            said.push("${std.text.join(x.css, ", ")} of ${who}")
+            ways.push(match m.way_out(x.e, n, x.css) { .Ok(code) => "{ ${code} }", .Err(why) => "// ${who}: no exact replacement, ${why}" })
+        }
+        let o = std.json.object()
+        o.push("id", match id { .Some(i) => jstr(i), .None => .Null })
+        o.push("properties", jstrs(x.css))
+        items.push(o.finish())
+    }
+    let more: str = if lost.len() > said.len() { ", and of ${lost.len() - said.len()} more" } else { "" }
+    .Ok(e_validation("Inkscape would delete CSS from 'style': ${std.text.join(said, "; ")}${more}. Nothing was changed.")
+        .hint("Move it out of 'style' in a script first, then run the command again:\n${std.text.join(ways, "\n")}").detail("lost", jlist(items)))
+}
+
+/// Browsers ignore a `transform` with such a number; sumi reads it as px or deg.
+priv fn without_unit(x: CssDecl) -> bool {
+    if x.value.contains("calc(") { return false }
+    for part in std.text.split(x.value, ")") {
+        let f: Vec<str> = std.text.split(part, "(")
+        let name: str = ascii_lower(std.text.trim(if f.len() > 1 { f[0] } else { x.prop }))
+        if !(name.starts_with("translate") || name.starts_with("rotate") || name.starts_with("skew")) { continue }
+        for a in css_split(f[f.len() - 1], [' ', ',']) { if css_quantity(std.text.trim(a)) is .Some(q) { if q.1 == "" && q.0 != 0.0 { return true } } }
+    }
+    false
+}
+
+/// Code that says the same outside `style`, or why there is none.
+priv fn Motion.way_out(mut m: Motion, e: u64, n: u64, css: Vec<str>) -> Result<str, str> {
+    let (names, all): (Vec<str>, bool) = (css.clone(), false)
+    for x in css { if css_transform_prop(x) { all = true } }
+    for x in css_decls(svgdom.attr(m.d, e, "style") ?? "") { if all && css_transform_prop(x.prop) && !names.contains(x.prop) { names.push(x.prop.clone()) } }
+    for h in m.styles.hits(m.d, e, true) {
+        if h.level != 1 { continue }
+        for x in names { if h.decl.prop == x || css_transform_prop(x) && css_transform_prop(h.decl.prop) { return .Err("a style rule sets its ${h.decl.prop} too") } }
+    }
+    let moves: bool = false
+    for a in m.anims { if a.e == e { moves = true } }
+    let (code, rule, turns): (str, Vec<str>, bool) = ("", [], false)
+    for x in names {
+        let .Some(v) = m.own(e, plain_prop(x)) else { continue }
+        code = "${code} el.style.removeProperty(${jstr(x).encode()});"
+        if css_transform_prop(x) && !(moves && (names.contains("transform-origin") || names.contains("transform-box"))) {
+            if without_unit(v) { return .Err("browsers ignore '${x}: ${v.value}', which lacks a unit such as px or deg") }
+            turns = true
+        } else if is_geometry(ascii_lower(x)) || x == "cursor" || x == "pointer-events" { code = "${code} el.setAttribute(${jstr(x).encode()}, ${jstr(v.value).encode()});" }
+        else { rule.push("${x}: ${v.value}${if v.important { " !important" } else { "" }}") }
+    }
+    if turns {
+        let told: u64 = m.unshown.len()
+        let t: Option<svg.Transform> = m.transform(m.at_rest(), e)
+        if m.unshown.len() > told { return .Err(m.unshown[told].message.clone()) }
+        code = match t {
+            .Some(x) => "${code} el.setAttribute(\"transform\", \"${if x.a == 1.0 && x.b == 0.0 && x.c == 0.0 && x.d == 1.0 { "translate(${pnum9(x.e)} ${pnum9(x.f)})" } else { matrix_text(x) }}\");",
+            .None => "${code} el.removeAttribute(\"transform\");",
+        }
+        for k in ["transform-origin", "transform-box"] { if svgdom.attr(m.d, e, k) is .Some(_) { code = "${code} el.removeAttribute(\"${k}\");" } }
+    }
+    let id: Option<str> = svgdom.attr(m.d, e, "id")
+    if rule.len() > 0 {
+        let name: str = id ?? "moved-${n}"
+        if id is .None { code = "${code} el.id = \"${name}\";" }
+        code = "${code} const s = doc.createElementNS(\"http://www.w3.org/2000/svg\", \"style\"); s.textContent = ${jstr("[id=\"${name}\"]{${std.text.join(rule, ";")}}").encode()}; doc.documentElement.appendChild(s);"
+    }
+    .Ok("const el = ${match id { .Some(i) => "svg.byId(${jstr(i).encode()})", .None => "doc.querySelectorAll(\"*\")[${n}]" }};${code}")
+}

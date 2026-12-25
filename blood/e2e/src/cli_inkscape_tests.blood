@@ -349,3 +349,29 @@ test "modern_colours_are_drawn_and_survive_geometry" { provide { std.sys.Host } 
     let out: str = read_file(env.path("out.svg"))
     check(out.contains("fill:var(--c)") && out.contains("--c:#0a0") && !out.contains("solid-color"), out)
 } }
+
+@tag("e2e")
+test "a_command_that_would_delete_css_is_refused_with_a_way_out" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    write_file(env.path("t.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"200\"><style>#r{transform:scale(2)}</style><g id=\"g\" style=\"transform:rotate(.25turn);transform-origin:50px 50px\"><rect id=\"a\" width=\"20\" height=\"10\" transform=\"scale(3)\" style=\"transform:translate(60px, 50%);cursor:pointer\"/></g><rect id=\"r\" width=\"9\" height=\"9\"/><rect id=\"n\" width=\"9\" height=\"9\" style=\"transform:none\"/><rect id=\"b\" width=\"9\" height=\"9\" style=\"transform:scale(2);animation:m 1s\"/><rect id=\"u\" width=\"9\" height=\"9\" style=\"transform:translate(60,0)\"/></svg>")?
+    env.ok("s", "session.open", "{\"path\": ${q(env.path("t.svg"))}}")?
+    env.ok("s", "session.save", "{\"path\": ${q(env.path("before.svg"))}}")?
+    let ungroup: str = "{\"actions\": [\"select-by-id:g\", \"selection-ungroup\"]}"
+    for c in [("inkscape.object.to_path", "{\"ids\": [\"g\"]}"), ("inkscape.object.align", "{\"ids\": [\"a\"], \"h\": \"right\", \"relative_to\": \"page\"}"), ("inkscape.path.boolean", "{\"op\": \"union\", \"ids\": [\"r\", \"b\"]}"), ("inkscape.action.run", "{\"actions\": [\"select-all:all\", \"transform-translate:5,5\"]}"), ("inkscape.action.run", ungroup.clone())] {
+        let e: std.json.Value = env.cmd("s", c.0, c.1)?.err()?
+        check(str_at(e, "code") == "VALIDATION_ERROR" && str_at(e, "message").contains("would delete CSS"), e.encode())
+        env.ok("s", "session.save", "{\"path\": ${q(env.path("after.svg"))}, \"overwrite\": true}")?
+        check(read_file(env.path("after.svg")) == read_file(env.path("before.svg")), "${c.0} changed the document")
+    }
+    let unit: std.json.Value = env.cmd("s", "inkscape.object.to_path", "{\"ids\": [\"u\"]}")?.err()?
+    check(str_at(unit, "fix_hint").contains("no exact replacement") && !str_at(unit, "fix_hint").contains("setAttribute"), unit.encode())
+    env.ok("s", "inkscape.object.to_path", "{\"ids\": [\"r\", \"n\"]}")?
+    env.ok("s", "inkscape.action.run", "{\"actions\": [\"select-by-id:b\", \"delete\"]}")?
+    let hint: str = str_at(env.cmd("s", "inkscape.action.run", ungroup)?.err()?, "fix_hint")
+    check(hint.contains("matrix(0 1 -1 0 100 0)") && hint.contains("translate(60 100)"), hint)
+    env.script_ok("s", hint[(try hint.find("\n")).ok() ?? 0..hint.len()].clone(), "")?
+    env.ok("s", "inkscape.action.run", ungroup)?
+    let a: std.json.Value = env.script_ok("s", "const b = svg.bbox('a'); return [svg.byId('a').getAttribute('cursor'), b.x, b.y, b.width, b.height].map(v => typeof v == 'number' ? Math.round(v) : v).join()", "")?
+    check(str_at(a, "result") == "pointer,-10,60,10,20", a.encode())
+} }

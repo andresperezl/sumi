@@ -28,6 +28,10 @@ If you used `inkscape.object.to_path` or `selection-` actions with 0.7.0 or earl
 - **Geometry commands and `inkscape.action.run` keep `var()`, variables and modern colours.** `inkscape.object.to_path` deleted a `fill` or
   `stroke` with one, and variables set on the element, so the shape turned black. `inkscape.path.stroke_to_path` left out a stroke with
   one and reported success. Now they come back as written, also on the paths a command makes of the element.
+- **Geometry commands and `inkscape.action.run` no longer delete `transform` from `style`.** Inkscape drops it, and `translate`, `rotate`,
+  `scale`, `animation`, `transition`, `cursor`, `pointer-events` and sizes such as `rx`, whenever it writes a `style` again, so
+  `inkscape.object.to_path`, `align` or `selection-ungroup` moved shapes in browsers and reported success. Such a command is now refused
+  before the document changes, and the answer has the code that says the same outside `style`.
 - **`gimp.text.set` no longer reports success on text that has become pixels.** Scaling, transforming, filtering or painting on a text
   layer makes it pixels, and GIMP then ignores changes to its text. The command now refuses, leaves the layer as it is and gives the call
   that makes it text again, without those changes. If the font is missing, it points to `gimp.text.new`.

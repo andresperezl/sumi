@@ -88,7 +88,8 @@ Behaviour that differs from a browser and is not an error:
 
 - Collections (`children`, `childNodes`, `attributes`, `querySelectorAll`, `getElementsBy*`) are plain arrays: index them with `[i]`. They are snapshots, so query again after edits.
 - An attribute (`attributes[i]`, `getAttributeNode`) has `name`, `value` (live), `ownerElement` and `localName`; it is not a Node.
-- `el.style.x = v` works for the SVG style properties (fill, stroke, opacity, strokeWidth, fontSize, transform, display, …); any other name goes through `el.style.setProperty(name, value)`.
+- `el.style.x = v` works for the SVG style properties (fill, stroke, opacity, strokeWidth, fontSize, display, …); any other name goes through `el.style.setProperty(name, value)`.
+- Move an element with the attribute, `el.setAttribute('transform', 'translate(60 0)')`, not with `transform` in `style` or a rule: only browsers read that, so previews, PNG, PDF and `svg.bbox` show the element unmoved. Geometry commands would delete it from `style`, as they would `animation`, `cursor` and `rx` there; they refuse and give the replacement.
 - Element objects are handles: the same element is the same object within a run, and properties a script sets on one do not survive into the next run.
 - A `<!DOCTYPE …>`, with the line break before it, and processing instructions such as `<?xml-stylesheet …?>` are kept as written.
 - Within one run, sumi keeps the trees replaced by `inkscape.*` commands only up to a size limit (about 200 000 nodes in total; for small documents, every one). Reading through a handle whose tree is gone throws: stale element: it belongs to a document that later inkscape.* commands in this run replaced, and that tree is no longer kept; look the element up again after the command, e.g. svg.byId(id) (as an `Error`, not a `SumiError`).

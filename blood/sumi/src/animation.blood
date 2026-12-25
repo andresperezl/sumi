@@ -225,7 +225,7 @@ priv fn Motion.declared(mut m: Motion, e: u64) -> Vec<CssDecl> {
 }
 
 /// The strongest declaration of `prop` on `e`, with `var()` filled in.
-priv fn Motion.own(mut m: Motion, e: u64, prop: str) -> Option<CssDecl> {
+pub fn Motion.own(mut m: Motion, e: u64, prop: str) -> Option<CssDecl> {
     let l: Vec<CssDecl> = m.declared(e)
     let i: u64 = l.len()
     while i > 0 {

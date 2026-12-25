@@ -120,9 +120,9 @@ priv fn odd_values(text: str, d: svgdom.Dom, all: bool) -> Result<Vec<Odd>, Sumi
 
 /// Whether a copy of `text` that comes back needs marks.
 pub fn odd_colors(text: str) -> Result<bool, SumiError> needs { Tick } {
-    if !maybe_odd(text) { return .Ok(false) }
+    if !maybe_odd(text) && !text.contains("style") { return .Ok(false) }
     let d: svgdom.Dom = parse_checked(text)?
-    .Ok(odd_values(text, d, false)?.len() > 0 || variables_kept(text, d)?.len() > 0)
+    .Ok(css_only(d)?.len() > 0 || maybe_odd(text) && (odd_values(text, d, false)?.len() > 0 || variables_kept(text, d)?.len() > 0))
 }
 
 // ---- the copy that is drawn
@@ -235,12 +235,17 @@ pub struct Mark {
     pub value: str
     /// `value` are declarations, and the mark is in `solid-color`: Inkscape keeps that and draws nothing with it.
     pub decls: bool
+    /// The element's own declarations that must come back with the mark.
+    pub e: u64 = 0
+    pub css: Vec<str> = []
 }
 
 pub struct Marks {
     pub list: Vec<Mark> = []
     /// The colours the document and the command have.
     pub known: Set<str> = Set.new()
+    /// The command deletes elements.
+    pub deletes: bool = false
 }
 
 /// `(name, declaration)` for the variables and the values made of them in a `style`, colours aside.
@@ -332,7 +337,6 @@ priv fn colours_in(text: str) -> Set<str> {
 /// `text` with a mark for each value Inkscape does not read, and the marks. No mark is a colour in `text` or `more`.
 pub fn marked_colors(text: str, more: str) -> Result<(str, Marks), SumiError> needs { Tick } {
     let marks: Vec<Mark> = []
-    if !maybe_odd(text) { return .Ok((text.clone(), Marks {})) }
     let taken: Set<str> = Set.new()
     let of: Map<str, str> = Map.new()
     let (next, tries): (u64, u64) = (0x0a1b2c, 0)
@@ -340,13 +344,17 @@ pub fn marked_colors(text: str, more: str) -> Result<(str, Marks), SumiError> ne
     let d: svgdom.Dom = parse_checked(text)?
     let wanted: Vec<(str, bool, Option<Odd>, u64)> = []
     for o in odd_values(text, d, false)? { wanted.push((o.value.clone(), false, .Some(o.clone()), o.e)) }
-    for k in variables_kept(text, d)? { wanted.push((k.1.clone(), true, .None, k.0)) }
+    let css: Map<u64, Vec<str>> = css_only(d)?
+    let named: Set<u64> = Set.new()
+    for k in variables_kept(text, d)? { wanted.push((k.1.clone(), true, .None, k.0)); named.insert(k.0) }
+    for e in svgdom.elements(d) { if css.contains(e) && !named.contains(e) { wanted.push(("", true, .None, e)) } }
     if wanted.len() == 0 { return .Ok((text.clone(), Marks {})) }
     taken = colours_in("${text} ${more}")
     for o in odd_values(text, d, true)? { if !odd_value(o.value) { if read_colour(o.value) is .Some(c) { taken.insert(c.0) } } }
     for w in css_split(more, [' ', ':', ',']) { if read_colour(w) is .Some(c) { taken.insert(c.0) } }
     for w in wanted {
-        let key: str = "${w.1} ${w.0}"
+        let own: Vec<str> = if w.1 { css.get_cloned(w.3) ?? [] } else { [] }
+        let key: str = "${w.1} ${w.0}${if own.len() > 0 { " ${w.3}" } else { "" }}"
         let hex: Option<str> = of.get_cloned(key)
         if hex is .None {
             loop {
@@ -354,7 +362,7 @@ pub fn marked_colors(text: str, more: str) -> Result<(str, Marks), SumiError> ne
                 tries += 1
                 if tries > 0xffffff { return .Err(e_validation("the document uses every colour there is")) }
                 let h: str = "#${hex16(next)[10..16]}"
-                if !taken.contains(h) && !(h[1..2] == h[2..3] && h[3..4] == h[4..5] && h[5..6] == h[6..7]) { of.insert(key.clone(), h.clone()); hex = .Some(h.clone()); marks.push(Mark { hex: h, value: std.text.replace(w.0, "\"", "&quot;"), decls: w.1 }); break }
+                if !taken.contains(h) && !(h[1..2] == h[2..3] && h[3..4] == h[4..5] && h[5..6] == h[6..7]) { of.insert(key.clone(), h.clone()); hex = .Some(h.clone()); marks.push(Mark { hex: h, value: std.text.replace(w.0, "\"", "&quot;"), decls: w.1, e: w.3, css: own }); break }
             }
         }
         edits.push(match w.2 {
@@ -362,7 +370,7 @@ pub fn marked_colors(text: str, more: str) -> Result<(str, Marks), SumiError> ne
             .None => style_edit(text, d, w.3, "solid-color:${hex ?? ""}"),
         })
     }
-    .Ok((svgdom.apply_edits(text, edits), Marks { list: marks, known: taken }))
+    .Ok((svgdom.apply_edits(text, edits), Marks { list: marks, known: taken, deletes: more.contains("delete") }))
 }
 
 /// Apart by rounding only.
@@ -381,7 +389,10 @@ pub fn unmarked(text: str, m: Marks) -> Result<str, SumiError> needs { Tick } {
     let of: Map<str, str> = Map.new()
     for x in marks { of.insert(x.hex.clone(), if x.decls { "" } else { x.value.clone() }) }
     let written: Vec<svgdom.Edit> = []
-    for o in odd_values(colours, parse_checked(colours)?, true)? {
+    let painted: bool = false
+    for x in marks { if !x.decls { painted = true } }
+    let all: Vec<Odd> = if painted { odd_values(colours, parse_checked(colours)?, true)? } else { [] }
+    for o in all {
         let .Some((hex, alpha)) = read_colour(o.value) else { continue }
         if of.get_cloned(hex) is .Some(v) {
             if v.len() > 0 && alpha == 1.0 { written.push(svgdom.Edit { start: o.start, end: o.end, with: v }); continue }
