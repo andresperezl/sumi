@@ -163,7 +163,7 @@ pub fn TextFindings.warnings(f: TextFindings, purpose: u8, only: Option<Vec<str>
             out.push(tc_warning("text_off_page", el_ids(off), "${std.text.join(list, "; ")}, so a page export or preview cuts it off. Check x, y, width and text-anchor.${hint}${if f.bled { " Ignore this if the cut is meant." } else { "" }}"))
         }
     }
-    for m in f.fonts { if m.hit(only) { out.push(m.warning(true)) } }
+    for m in f.fonts { if m.within(only) is .Some(x) { out.push(x.warning(true)) } }
     if f.note is .Some(n) { out.push(tc_warning("text_check_incomplete", [], n)) }
     out
 }

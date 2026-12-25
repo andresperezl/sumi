@@ -24,6 +24,11 @@
   `width` to make up for `scale(2)` has to pass the plain width now. `svg.measure` still gives the box after the transform.
 - **A script that exports many single elements is about five times as fast.** 200 icon PNGs (`ids` with `id_only`) took 2.6 s and take 0.4 s.
 
+### Fixed
+
+- **An export of single elements names only their texts in `missing_font` and `glyph_fallback`.** With `ids`, the warnings listed every text of
+  the document with that font, 20 at most, and could leave out the exported one.
+
 ## 0.8.1
 
 Save and close your 0.8.0 sessions before updating: 0.8.1 does not carry them on, and the installer refuses to switch while one runs or

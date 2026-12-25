@@ -238,3 +238,20 @@ test "pictures_of_single_elements_are_those_of_a_fresh_session" { provide { std.
     env.ok("n", "doc.export", "{\"path\": ${q(env.path("fresh.png"))}, \"overwrite\": true, \"ids\": [\"a\"], \"id_only\": true, \"sizes\": [90]}")?
     check(visible_pixels(env.path("fresh.png"))?.pixels == visible_pixels(env.path("now-a-90.png"))?.pixels, "after an edit without text")
 } }
+
+@tag("e2e")
+test "an_export_of_single_elements_names_only_their_texts" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let (regular, _b): (str, str) = fonts_in(env)?
+    env.ok("s", "session.new", "{\"backend\": \"inkscape\", \"width\": 400, \"height\": 400, \"fonts\": [${q(regular)}]}")?
+    // More texts than a warning names, and characters Sumi Block does not have.
+    env.script_ok("s", "const all = svg.el('g', {id: 'all', 'font-family': 'Nope Sans'}); for (let i = 0; i < 25; i++) { const g = svg.el('g', {id: 'g' + i}, all); svg.el('text', {id: 't' + i, x: 9, y: 9 + i * 9}, g).textContent = 'a'; svg.el('text', {id: 'u' + i, x: 99, y: 9 + i * 9, 'font-family': 'Sumi Block'}, g).textContent = String.fromCharCode(67 + i); } svg.el('rect', {id: 'r', width: 9, height: 9})", "")?
+    let shot = env.ok("s", "doc.export", "{\"path\": ${q(env.path("a.png"))}, \"ids\": [\"g23\", \"t24\"], \"width\": 90}")?
+    let (missing, glyphs) = (at_path(shot, "warnings/0"), at_path(shot, "warnings/1"))
+    check(items_at(shot, "warnings").len() == 2 && str_at(missing, "code") == "missing_font" && je(missing, "ids", "[\"t23\", \"t24\"]"), shot.encode())
+    check(str_at(glyphs, "code") == "glyph_fallback" && je(glyphs, "ids", "[\"u23\"]") && str_at(glyphs, "message").contains("U+005A") && !str_at(glyphs, "message").contains("U+0043"), shot.encode())
+    check(!has(env.ok("s", "doc.export", "{\"path\": ${q(env.path("r.png"))}, \"ids\": [\"r\"]}")?, "warnings"), "a rect has no font")
+    let page = env.ok("s", "doc.export", "{\"path\": ${q(env.path("p.png"))}}")?
+    check(je(page, "warnings/0/ids", "[\"all\"]") && items_at(page, "warnings/1/ids").len() == 20, page.encode())
+} }

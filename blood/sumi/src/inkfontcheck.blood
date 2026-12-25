@@ -17,8 +17,7 @@ pub struct FontMiss {
     pub drawn: Option<str> = .None
     /// Ids naming where it was declared.
     pub ids: Vec<str> = []
-    /// Ids of the texts using it, their ancestors and descendants.
-    pub related: Vec<str> = []
+    pub uses: Vec<FontUse> = []
     /// `glyph_fallback`: the characters and what draws each (None: not known).
     pub glyphs: bool = false
     pub weight: u64 = 400
@@ -27,14 +26,31 @@ pub struct FontMiss {
     pub by: Vec<Option<str>> = []
 }
 
-pub fn FontMiss.hit(m: FontMiss, only: Option<Vec<str>>) -> bool {
-    match only {
-        .None => true,
-        .Some(ids) => {
-            for i in ids { if m.related.contains(i) { return true } }
-            false
-        },
+/// One piece of text drawn with it.
+priv struct FontUse {
+    pub text: Option<str>
+    /// Ids of the text, its ancestors and descendants.
+    pub related: Vec<str>
+    pub chars: Vec<u32>
+    pub by: Vec<Option<str>>
+}
+
+/// What of it concerns the elements `only`, if anything: their texts and characters.
+pub fn FontMiss.within(m: FontMiss, only: Option<Vec<str>>) -> Option<FontMiss> {
+    let .Some(ids) = only else { return .Some(m.clone()) }
+    let out = FontMiss { ids: [], chars: [], by: [], uses: [], ..m.clone() }
+    for u in m.uses {
+        let hit: bool = false
+        for i in ids { if u.related.contains(i) { hit = true } }
+        if hit { out.note(u) }
     }
+    if out.uses.len() > 0 { .Some(out) } else { .None }
+}
+
+priv fn FontMiss.note(mut m: FontMiss, u: FontUse) {
+    if u.text is .Some(i) { if m.ids.len() < MAX_FONT_IDS && !m.ids.contains(i) { m.ids.push(i.clone()) } }
+    for j in 0..u.chars.len() { if m.chars.len() < MAX_GLYPHS && !m.chars.contains(u.chars[j]) { m.chars.push(u.chars[j]); m.by.push(u.by[j].clone()) } }
+    m.uses.push(u.clone())
 }
 
 priv fn font_warning(code: str, ids: Vec<str>, message: str) -> std.json.Value {
@@ -418,11 +434,16 @@ priv fn first_id(d: svgdom.Dom, e: u64) -> Option<str> {
     .None
 }
 
-priv fn note_where(mut m: FontMiss, id: Option<str>, d: svgdom.Dom, text: u64) {
-    if id is .Some(i) { if m.ids.len() < MAX_FONT_IDS && !m.ids.contains(i) { m.ids.push(i.clone()) } }
-    for a in svgdom.ancestors(d, text) { if svgdom.attr(d, a, "id") is .Some(i) { if !m.related.contains(i) { m.related.push(i.clone()) } } }
+/// `id` says where the font was declared, for the whole document; an export of single elements names the text itself.
+priv fn note_where(mut m: FontMiss, id: Option<str>, d: svgdom.Dom, text: u64, chars: Vec<u32>, by: Vec<Option<str>>) {
+    let related: Vec<str> = []
+    for a in svgdom.ancestors(d, text) { if svgdom.attr(d, a, "id") is .Some(i) { related.push(i.clone()) } }
     let below: Vec<u64> = svgdom.subtree_elements(d, text)
-    for k in 1..below.len() { if svgdom.attr(d, below[k], "id") is .Some(i) { if !m.related.contains(i) { m.related.push(i.clone()) } } }
+    for k in 1..below.len() { if svgdom.attr(d, below[k], "id") is .Some(i) { related.push(i.clone()) } }
+    let ids: Vec<str> = m.ids.clone()
+    m.note(FontUse { text: svgdom.attr(d, text, "id"), related, chars: chars.clone(), by: by.clone() })
+    m.ids = ids
+    if id is .Some(i) { if m.ids.len() < MAX_FONT_IDS && !m.ids.contains(i) { m.ids.push(i.clone()) } }
 }
 
 /// Characters of the element's own text that its family does not have and a font outside the
@@ -490,14 +511,8 @@ priv fn Inkscape.glyph_fallback(mut b: Inkscape, faces: Vec<Face>, installed: Ma
             out.len() - 1
         },
     }
-    for j in 0..chars.len() {
-        if out[k].chars.len() < MAX_GLYPHS && !out[k].chars.contains(chars[j]) {
-            out[k].chars.push(chars[j])
-            out[k].by.push(by[j].clone())
-        }
-    }
     let id: Option<str> = match first_id(d, e) { .Some(i) => .Some(i), .None => svgdom.attr(d, from, "id") }
-    note_where(mut out[k], id, d, text)
+    note_where(mut out[k], id, d, text, chars, by)
 }
 
 priv fn strip_comments(css: str) -> str {
@@ -564,7 +579,7 @@ pub fn Inkscape.missing_fonts(mut b: Inkscape, d: svgdom.Dom) -> Vec<FontMiss> n
             },
         }
         let id: Option<str> = match svgdom.attr(d, from, "id") { .Some(i) => .Some(i), .None => svgdom.attr(d, text, "id") }
-        note_where(mut out[k], id, d, text)
+        note_where(mut out[k], id, d, text, [], [])
     }
     out
 }
