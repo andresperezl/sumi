@@ -1,6 +1,6 @@
 {
   "name": "sumi-opencode-panel",
-  "version": "0.6.2",
+  "version": "0.7.0",
   "description": "A panel beside the conversation in OpenCode Desktop that follows sumi's sessions",
   "license": "MIT",
   "repository": {

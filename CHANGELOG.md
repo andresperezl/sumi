@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.7.0
+
+Close your 0.6.2 sessions before updating: 0.7.0 does not carry them on, and the installer refuses to switch while one runs or
+is parked. Then replace the copy of the skill your agent uses.
+
+`doc.export` with both `width` and `height` now fits a drawing of another shape instead of stretching it: see Changed.
 
 ### Added
 
