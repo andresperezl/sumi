@@ -27,6 +27,7 @@ priv struct Changes {
     unread: Vec<str> = []
     fonts: Vec<str> = []
     shorthand: Vec<str> = []
+    moved: Vec<str> = []
 }
 
 /// The SVG to place, taken apart as it is prepared.
@@ -433,7 +434,6 @@ priv fn Guest.rename(mut g: Guest) {
 
 // ---- stylesheets
 
-/// One selector of the file, limited to the placed group; the group stands for its `<svg>`.
 /// Whether a rule counts siblings, or may: one that is not read is judged by its text.
 pub fn Styles.by_order(st: Styles) -> bool {
     for r in st.rules { if r.sel.by_order() { return true } }
@@ -461,6 +461,7 @@ priv fn root_order(s: str) -> str {
     out.finish()
 }
 
+/// One selector of the file, limited to the placed group; the group stands for its `<svg>`.
 priv fn Guest.scoped(mut g: Guest, sel: str) -> Vec<str> {
     let v: [u8] = sel
     let end: u64 = 0
@@ -752,6 +753,25 @@ priv fn hold_look(mut d: svgdom.Dom, group: u64, mut ch: Changes) needs { Tick }
     }
 }
 
+/// The document's rules that count siblings and match others of its own elements now that the group is there.
+priv fn moved_rules(before: svgdom.Dom, after: svgdom.Dom, group: u64, mut ch: Changes) needs { Tick } {
+    let st: Styles = read_styles(before, svgdom.NONE)
+    let own: Vec<u64> = []
+    for e in svgdom.elements(after) { if e != group && !svgdom.ancestors(after, e).contains(group) { own.push(e) } }
+    let was: Vec<u64> = svgdom.elements(before)
+    if own.len() != was.len() { return }
+    for r in st.rules {
+        if !r.sel.by_order() { continue }
+        if Tick.stopped() != 0 { return }
+        for i in 0..was.len() {
+            if svgdom.selector_matches(r.sel, before, was[i]) == svgdom.selector_matches(r.sel, after, own[i]) { continue }
+            let seen: bool = false
+            for x in r.decls { if shows(x.prop, svgdom.local_name(before, was[i])) { seen = true } }
+            if seen { note(mut ch.moved, r.label); break }
+        }
+    }
+}
+
 /// Inkscape keeps `marker` apart from its three parts, so where all three are answered it is too.
 priv fn with_marker(add: Vec<CssDecl>, asked: Vec<str>) -> Vec<CssDecl> {
     let n: u64 = 0
@@ -851,6 +871,7 @@ priv fn place_warnings(ch: Changes) -> Vec<std.json.Value> {
     if ch.still.len() > 0 { out.push(place_warning("place_animation", [], "Animations that do not run any more: ${some_of(ch.still)}.")) }
     if ch.unread.len() > 0 { out.push(place_warning("place_unread", [], "Kept but not checked, because sumi does not read them: ${some_of(ch.unread)}. Compare the look.")) }
     if ch.fonts.len() > 0 { out.push(place_warning("place_font_face", [], "Both files load a font under the same name from different places: ${some_of(ch.fonts)}. Browsers use the later one for both.")) }
+    if ch.moved.len() > 0 { out.push(place_warning("place_order", [], "This changed the document: ${if ch.moved.len() == 1 { "its rule" } else { "its rules" }} ${some_of(ch.moved)} ${if ch.moved.len() == 1 { "goes" } else { "go" }} by position and now ${if ch.moved.len() == 1 { "matches" } else { "match" }} other elements, since the group comes last. Give the elements meant a class and select that.")) }
     if ch.shorthand.len() > 0 { out.push(place_warning("place_font", [], "Inkscape shows its text in the document's font: there `font` in a rule (${some_of(ch.shorthand)}) wins over an element's own style. Write font-size, font-family and so on in that rule instead.")) }
     out
 }
@@ -969,6 +990,7 @@ pub fn Inkscape.place(mut b: Inkscape, p: std.json.Value, deadline_ns: Option<u6
     let group: u64 = svgdom.NONE
     for e in svgdom.elements(whole) { if group == svgdom.NONE && svgdom.attr(whole, e, "id") == .Some(id.clone()) { group = e } }
     let (gs, ge): (u64, u64) = svgdom.elem_range(whole, group)
+    moved_rules(d, whole, group, mut g.changes)
     hold_look(mut whole, group, mut g.changes)
     if Tick.stopped() != 0 { return .Err(e_stopped(Tick.stopped())) }
     let placed: str = try { provide { TickStop } { svgdom.dom_element_text(whole, group)? } } catch { svgdom.DomError.Stopped { reason } => return .Err(e_stopped(reason)), svgdom.DomError.Bad { message } => return .Err(e_validation(message)) }

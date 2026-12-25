@@ -171,3 +171,25 @@ test "rules_that_go_by_position_hit_the_same_elements_once_placed" { provide { s
         let _u = env.ok("p", "snapshot.undo", "{}")?
     }
 } }
+
+@tag("e2e")
+test "a_rule_of_the_poster_that_counts_from_the_end_is_named" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let poster: str = env.path("poster.svg")
+    for c in [
+        ("svg > :last-child", "<rect width='9' height='9'/>", true),
+        ("svg > g:last-of-type path", "<g><path d='M0 0h9v9z'/></g>", true),
+        ("svg > :nth-child(2)", "<rect width='9' height='9'/>", false),
+        ("svg > rect:last-of-type", "<rect width='9' height='9'/>", false),
+        // Nothing is painted differently: the last element was one that is never drawn.
+        ("svg > :last-child", "<rect width='9' height='9'/><desc>x</desc>", false),
+    ] {
+        write_file(poster, "<svg xmlns='http://www.w3.org/2000/svg' width='100' height='100'><style>${c.0} { fill: red }</style>${c.1}</svg>")?
+        let _o = env.ok("p", "session.open", "{\"path\": ${q(poster)}}")?
+        let r = env.ok("p", "inkscape.place", "{\"svg\": \"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'><circle r='4' fill='blue'/></svg>\", \"width\": 20}")?
+        check(warned(r).contains("place_order") == c.2 && r.encode().contains("a class") == c.2, "${c.0}: ${r.encode()}")
+        if c.2 { check(r.encode().contains("rule ${c.0} goes by position"), r.encode()) }
+        let _c = env.ok("p", "session.close", "{}")?
+    }
+} }
