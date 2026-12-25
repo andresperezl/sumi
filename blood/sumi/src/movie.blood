@@ -5,6 +5,7 @@ namespace sumi
 /// Viewers slow a frame shorter than this down to a tenth of a second.
 priv const SHORTEST_MS: f64 = 20.0
 priv const MAX_MOVIE: u64 = 1500
+priv const WEBP_SIDE: u64 = 16383
 
 pub struct Movie {
     times: Vec<f64>
@@ -137,9 +138,11 @@ priv fn Inkscape.write_movie(b: Inkscape, p: MemoryPolicy, mut g: GuardState, pa
         .Ok(_) => .Ok(()),
         // The session's own host is Inkscape, and it lives.
         .Err(e0) => {
-            let e: SumiError = SumiError { message: std.text.replace(std.text.replace(e0.message, "while running _movie.write", "while writing the animation"), "did not answer _movie.write", "did not finish the animation"), ..e0.clone() }
+            let still: bool = jflag(params, "still", false)
+            let what: str = if still { "the WebP" } else { "the animation" }
+            let e: SumiError = SumiError { message: std.text.replace(std.text.replace(e0.message, "while running _movie.write", "while writing ${what}"), "did not answer _movie.write", "did not finish ${what}"), ..e0.clone() }
             .Err(if e.code != "HOST_CRASHED" { e } else if jeq(e.details, "reason", "memory") || jeq(e.details, "reason", "disk") || jeq(e.details, "reason", "timeout") {
-            SumiError { code: "RESOURCE_LIMIT", retryable: false, ..e.clone() }.hint("Nothing was written and the document is as it was. Export smaller (width), or with fewer frames (fps, duration).")
+            SumiError { code: "RESOURCE_LIMIT", retryable: false, ..e.clone() }.hint("Nothing was written and the document is as it was. Export smaller (width)${if still { "." } else { ", or with fewer frames (fps, duration)." }}")
         } else {
             SumiError { code: "HOST_ERROR", retryable: true, message: "the GIMP that writes the file stopped: ${e.message}", ..e.clone() }.hint("Nothing was written and the document is as it was. Export again.")
             })
@@ -147,10 +150,47 @@ priv fn Inkscape.write_movie(b: Inkscape, p: MemoryPolicy, mut g: GuardState, pa
     }
 }
 
+priv fn quality_applies(o: std.json.Value, lossless: bool) -> Result<(), SumiError> {
+    if lossless && jhas(o, "quality") { return .Err(e_validation("'quality' needs lossless: false").hint("A WebP from Inkscape keeps every pixel unless lossless is false.")) }
+    .Ok(())
+}
+
+/// A JPG or WebP of the PNG that the same options give. Blood writes no lossy WebP, and its lossless ones are up to 2.5
+/// times as large as GIMP's.
+pub fn Inkscape.export_still(mut b: Inkscape, p: MemoryPolicy, mut g: GuardState, path: str, format: str, o: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Unix, std.sys.Net, std.os.Libc, CSys, Tick } {
+    let lossless: bool = format == "webp" && (jget_bool(o, "lossless") ?? true)
+    quality_applies(o, lossless)?
+    let png: str = b.scratch_file("still.png")?
+    let r: Result<std.json.Value, SumiError> = b.write_still(p, mut g, path, format, o, png, lossless)
+    remove_quiet(png)
+    r
+}
+
+priv fn Inkscape.write_still(mut b: Inkscape, p: MemoryPolicy, mut g: GuardState, path: str, format: str, o: std.json.Value, png: str, lossless: bool) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Unix, std.sys.Net, std.os.Libc, CSys, Tick } {
+    let r: std.json.Value = b.export(mut g, png, "png", jremove(jremove(o, "quality"), "lossless"))?
+    let (w, h): (u64, u64) = (jget_u64(r, "width") ?? 0, jget_u64(r, "height") ?? 0)
+    if format == "webp" {
+        if std.num.max(w, h) > WEBP_SIDE { return .Err(e_resource("${w}x${h} pixels: a webp can have ${WEBP_SIDE} on a side").hint("Give a smaller width or height.")) }
+        let q = std.json.object()
+        for f in [("path", jstr(path)), ("format", jstr(format)), ("frames", jlist([jlist([jstr(png), ju(0)])])), ("width", ju(w)), ("height", ju(h)), ("still", jbool(true)), ("loop", jbool(false)), ("lossless", jbool(lossless))] { q.push(f.0, f.1) }
+        if jget(o, "quality") is .Some(v) { q.push("quality", v) }
+        if b.write_movie(p, mut g, q.finish()) is .Err(e) {
+            return .Err(if e.code == "HOST_UNAVAILABLE" { SumiError { message: "a webp needs GIMP: ${e.message}", ..e.clone() }.hint("Export jpg or png, or see `sumi doctor`.") } else { e })
+        }
+    } else {
+        if w * h > image.MAX_RASTER_PIXELS { return .Err(e_resource("${w}x${h} pixels: a jpg here can have ${image.MAX_RASTER_PIXELS} in all").hint("Give a smaller width or height, or export png.")) }
+        // JPG has no transparency.
+        let img: image.Image = load_rgba(png)?
+        let data: Vec<u8> = try { image.jpeg_encode(image.flatten_rgba(img, 0xffffff)?, (jget_u64(o, "quality") ?? 90).to_u32())? } catch { e => return .Err(image_error(path, e)) }
+        write_plain(path, data) catch { std.sys.IoError { kind, .. } => return .Err(io_error(kind, path)) }
+    }
+    .Ok(jset(jset(r, "path", jstr(path)), "bytes", ju(file_len(path))))
+}
+
 pub fn Inkscape.export_movie(mut b: Inkscape, p: MemoryPolicy, mut g: GuardState, path: str, format: str, o: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Unix, std.sys.Net, std.os.Libc, CSys, Tick } {
     let gif: bool = format == "gif"
     let lossless: bool = jget_bool(o, "lossless") ?? true
-    if lossless && jhas(o, "quality") { return .Err(e_validation("'quality' needs lossless: false").hint("An animated WebP keeps every pixel unless lossless is false.")) }
+    quality_applies(o, lossless)?
     let ids: Vec<str> = str_list(o, "ids")
     b.require_ids(ids)?
     let mo: Motion = read_motion(b.text)?
@@ -169,7 +209,7 @@ pub fn Inkscape.export_movie(mut b: Inkscape, p: MemoryPolicy, mut g: GuardState
     let area: [f64; 4] = b.export_area(o, m, ids)?
     let fit: Fit = movie_fit(area, o)?
     let (w, h): (u64, u64) = (fit.width, fit.height)
-    let side: u64 = if gif { 32767 } else { 16383 }
+    let side: u64 = if gif { 32767 } else { WEBP_SIDE }
     if std.num.max(w, h) > side { return .Err(e_resource("${w}x${h} pixels: an animated ${format} can have ${side} on a side").hint("Give a smaller width or height.")) }
     movie_room(p.document_limit(b.env.host_tmp), plan.times.len(), w, h)?
     let e = Exp { ty: "png", out: "", area: .Some(fit.area(area)), width: .Some(w), height: .Some(h), bg: bg_of(jget_str(o, "background"))?, ids: ids.clone(), id_only: jflag(o, "id_only", false), compression: 1 }

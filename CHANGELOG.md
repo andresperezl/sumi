@@ -13,6 +13,8 @@
   their printed size (`image_resolution`), of text less than 3 mm from the cut (`text_near_trim`) and of pictures and rectangles that end
   on the cut instead of running over it (`short_of_bleed`). Other exports answer as before.
 - **`render.preview` takes `bleed` and `trim`:** it draws the cut as a dashed line and gives the same warnings before you export.
+- **Inkscape sessions export JPG and WebP.** `doc.export {path: "post.jpg"}` works with `width`, `page`, `ids`, `background` and `margin` as for
+  PNG. WebP keeps every pixel unless `lossless: false`, which suits photos and gradients. GIMP starts for each WebP, about a second.
 
 ### Changed
 

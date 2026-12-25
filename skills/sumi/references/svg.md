@@ -491,7 +491,7 @@ return {ids: wash.ids, opacities: wash.items.map(i => i.opacity), box: wash.box}
 - `render.preview` renders the page at `max_size` (default 1024; vector previews can be larger than the document);
   `region: {x, y, width, height}` (user units) zooms into a part.
 - For a small deliverable (logo, icon, web asset) use `doc.export` with `clean: true` (below); do not hand-write a tidier.
-- `doc.export {path}` formats: `png`, `pdf`, `svg` (Inkscape SVG), `plain-svg`, `eps`, `ps`; options `width`, `height`, `dpi`,
+- `doc.export {path}` formats: `png`, `jpg`, `webp`, `pdf`, `svg` (Inkscape SVG), `plain-svg`, `eps`, `ps`; options `width`, `height`, `dpi`,
   `area: "drawing"`, `ids` (only those elements' area) with `id_only`, `background`, `text_to_path`. It never changes
   the session's document. `session.save {path}` writes the Inkscape SVG and clears the dirty flag.
 - `svg` and `plain-svg` exports, and `session.save` to another directory, rewrite relative links so that they still reach their files
@@ -500,9 +500,12 @@ return {ids: wash.ids, opacities: wash.items.map(i => i.opacity), box: wash.box}
   use them; Inkscape does not, so elsewhere use `text_to_path: true` or a PDF. `embedded_fonts` in the answer has the bytes it adds, and
   a `warning` for a font whose maker forbids embedding. Without it, `session_font` warns once that the file needs a font only this
   session has.
-- PNG size: `width` or `height` wins over `dpi` (default 96) and keeps the shape. With both, a drawing of another shape is fitted and centred,
+- PNG, JPG and WebP size: `width` or `height` wins over `dpi` (default 96) and keeps the shape. With both, a drawing of another shape is fitted and centred,
   never stretched (`fitted` in `warnings`). PDF, SVG, EPS and PS take neither: they have the document's own size.
-- `area` and `ids` crop PNG. SVG and PDF crop only with `ids` and `id_only: true`; EPS and PS are always the whole page. Other
+- `jpg` has `quality` (90) and is white where nothing is drawn, unless `background` is given. `webp` keeps every pixel, which is also smallest for
+  flat art; for photos, gradients and blurs pass `lossless: false` (with `quality`), often a tenth of the size. Each WebP takes about a
+  second, because GIMP starts for it.
+- `area` and `ids` crop PNG, JPG and WebP. SVG and PDF crop only with `ids` and `id_only: true`; EPS and PS are always the whole page. Other
   combinations are refused.
 - Inkscape draws the space-separated `hsl(0 90% 50%)` black: write `hsl(0, 90%, 50%)`.
 - To export a fixed frame, draw a `rect` with `fill: "none"` around it and pass its id in `ids`; unpainted elements still
@@ -512,6 +515,8 @@ return {ids: wash.ids, opacities: wash.items.map(i => i.opacity), box: wash.box}
 ```sh
 sumi --session ref-v render.preview --max_size 400
 sumi --session ref-v doc.export --path ref-v.png --width 800 --overwrite
+sumi --session ref-v doc.export --path ref-v.jpg --width 800 --quality 85 --overwrite
+sumi --session ref-v doc.export --path ref-v.webp --width 800 --lossless false --overwrite
 sumi --session ref-v doc.export --path ref-v.pdf --text_to_path --overwrite
 sumi --session ref-v doc.export --path ref-v-sun.png --ids '["sun"]' --id_only --overwrite
 sumi --session ref-v session.save --path ref-v.svg --overwrite

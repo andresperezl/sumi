@@ -112,21 +112,22 @@ priv fn export_format_from_ext(path: str) -> Result<str, SumiError> {
 pub fn export_option_applies(kind: str, format: str, key: str) -> bool {
     let g: bool = kind == "gimp"
     let ink: bool = kind == "inkscape"
+    let raster: bool = format == "png" || format == "jpg" || format == "webp"
     match key {
-        "quality" => format == "webp" || (g && format == "jpg"),
+        "quality" => format == "webp" || format == "jpg",
         "layer" | "crop_to_layer" => g,
         "metadata" | "keep_location" | "copyright" | "creator" => g && (format == "jpg" || format == "png" || format == "webp" || format == "tif"),
         "srgb" => g && format != "ico",
         "sizes" => format == "png" || format == "ico",
-        "margin" => g || (ink && (format == "png" || format == "ico" || format == "gif" || format == "webp")),
+        "margin" => g || (ink && (raster || format == "ico" || format == "gif")),
         "animate" | "delay_ms" | "loop" => format == "gif" || format == "webp",
         "fps" | "duration" | "hold_ms" => ink && (format == "gif" || format == "webp"),
         "lossless" => format == "webp",
         "compression" => g && format == "png",
         "colors" | "dither" => format == "gif" || (g && format == "png"),
-        "width" | "height" => g || (ink && (format == "png" || format == "gif" || format == "webp")),
-        "background" => g || (ink && (format == "png" || format == "ico" || format == "gif" || format == "webp")),
-        "dpi" => ink && (format == "png" || format == "pdf" || format == "eps" || format == "ps"),
+        "width" | "height" => g || (ink && (raster || format == "gif")),
+        "background" => g || (ink && (raster || format == "ico" || format == "gif")),
+        "dpi" => ink && (raster || format == "pdf" || format == "eps" || format == "ps"),
         "area" | "ids" | "id_only" | "page" => ink,
         "trim" | "bleed" | "date" => ink && format == "pdf",
         "clean" | "precision" | "keep_ids" | "embed_images" | "embed_fonts" => ink && (format == "svg" || format == "plain-svg"),
@@ -983,10 +984,12 @@ priv fn Session.doc_export(mut s: Session, p: std.json.Value) -> Result<std.json
     let path: str = jget_str(p, "path") ?? ""
     let overwrite: bool = jflag(p, "overwrite", false)
     let format: str = match jget_str(p, "format") { .Some(f) => f, .None => export_format_from_ext(path)? }
-    let allowed: Vec<str> = if kind == "gimp" { ["png", "jpg", "webp", "tif", "bmp", "gif", "ico"] } else { ["png", "ico", "pdf", "svg", "plain-svg", "eps", "ps"] }
-    let movie: bool = kind == "inkscape" && (format == "gif" || format == "webp")
-    if movie && jget_bool(p, "animate") != .Some(true) {
-        return .Err(e_validation("inkscape sessions export ${format} only as an animation").hint("Pass animate: true to write its CSS animation, or export png."))
+    let allowed: Vec<str> = if kind == "gimp" { ["png", "jpg", "webp", "tif", "bmp", "gif", "ico"] } else { ["png", "jpg", "webp", "ico", "pdf", "svg", "plain-svg", "eps", "ps"] }
+    let moves: bool = jget_bool(p, "animate") == .Some(true)
+    let movie: bool = kind == "inkscape" && (format == "gif" || (format == "webp" && moves))
+    let still: bool = kind == "inkscape" && !movie && (format == "jpg" || format == "webp")
+    if movie && !moves {
+        return .Err(e_validation("inkscape sessions export gif only as an animation").hint("Pass animate: true to write its CSS animation, or export png, jpg or webp."))
     }
     let fine: bool = movie
     for a in allowed { if a == format { fine = true } }
@@ -1005,6 +1008,12 @@ priv fn Session.doc_export(mut s: Session, p: std.json.Value) -> Result<std.json
         }
         options = jset(options, key, jat(p, key))
     }
+    if movie && jhas(options, "dpi") { return .Err(e_validation("option 'dpi' does not apply to an animation").hint("Use width or height.")) }
+    if still {
+        for key in ["delay_ms", "loop", "fps", "duration", "hold_ms"] {
+            if jhas(options, key) { return .Err(e_validation("'${key}' needs animate: true").hint("Without it the webp is one still picture.")) }
+        }
+    }
     if jhas(options, "keep_location") && jget_bool(options, "metadata") != .Some(true) {
         return .Err(e_validation("'keep_location' needs metadata: true").hint("Without metadata nothing about the place is written."))
     }
@@ -1017,7 +1026,7 @@ priv fn Session.doc_export(mut s: Session, p: std.json.Value) -> Result<std.json
     if outlined && jflag(options, "embed_fonts", false) {
         return .Err(e_validation("embed_fonts and text_to_path cannot be combined: paths need no font").hint("text_to_path looks right everywhere; embed_fonts keeps the text, for browsers."))
     }
-    if !movie && export_option_applies(kind, format, "quality") && !jhas(options, "quality") { options = jset(options, "quality", ju(90)) }
+    if !movie && !still && export_option_applies(kind, format, "quality") && !jhas(options, "quality") { options = jset(options, "quality", ju(90)) }
     if export_option_applies(kind, format, "area") && !jhas(options, "area") { options = jset(options, "area", jstr("page")) }
     if export_option_applies(kind, format, "text_to_path") && !jhas(options, "text_to_path") { options = jset(options, "text_to_path", jbool(false)) }
     if jhas(options, "ids") && !jhas(options, "id_only") { options = jset(options, "id_only", jbool(false)) }
@@ -1040,7 +1049,7 @@ priv fn Session.doc_export(mut s: Session, p: std.json.Value) -> Result<std.json
     let file: Output = s.files.output(path)?
     let part: str = file.part.clone()
     s.need_backend()?
-    let written: Result<std.json.Value, SumiError> = if movie { s.bk.ink.export_movie(s.policy, mut s.guard, part, format, options) } else { s.bk.export(mut s.guard, part, format, options) }
+    let written: Result<std.json.Value, SumiError> = if movie { s.bk.ink.export_movie(s.policy, mut s.guard, part, format, options) } else if still { s.bk.ink.export_still(s.policy, mut s.guard, part, format, options) } else { s.bk.export(mut s.guard, part, format, options) }
     let r: std.json.Value = match written {
         .Ok(x) => x,
         .Err(e) => {

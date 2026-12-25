@@ -566,3 +566,39 @@ test "texts_in_other_languages_are_drawn_exported_and_placed" { provide { std.sy
         env.ok("s", "inkscape.place", "{\"path\": ${q(path)}}")?
     }
 } }
+
+@tag("e2e")
+test "inkscape_exports_jpg_and_webp_that_look_like_its_png" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let path: str = env.path("p.svg")
+    write_file(path, "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" xmlns:sodipodi=\"http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><sodipodi:namedview id=\"nv\"><inkscape:page id=\"p1\" x=\"0\" y=\"0\" width=\"100\" height=\"100\"/><inkscape:page id=\"p2\" x=\"100\" y=\"0\" width=\"100\" height=\"100\"/></sodipodi:namedview><rect id=\"a\" x=\"16\" y=\"16\" width=\"64\" height=\"64\" fill=\"rgba(230,57,70,.5)\"/><circle id=\"b\" cx=\"150\" cy=\"50\" r=\"40\" fill=\"oklch(0.6 0.15 200)\"/></svg>")?
+    env.ok("p", "session.open", "{\"path\": ${q(path)}}")?
+    let png: str = env.path("p.png")
+    // JPG has no transparency, so its PNG is put on white; a half-transparent background too.
+    for more in ["", ", \"width\": 400", ", \"width\": 160, \"height\": 160, \"margin\": 0.1, \"background\": \"rgba(0,128,0,.4)\"", ", \"page\": 2, \"background\": \"#ffd166\"", ", \"ids\": [\"a\"], \"id_only\": true, \"dpi\": 192"] {
+        let p = env.ok("p", "doc.export", "{\"path\": ${q(png)}, \"overwrite\": true${more}}")?
+        magick([png.clone(), "-background", "white", "-alpha", "remove", "-alpha", "off"], env.path("white.png"))?
+        for f in [("a.jpg", ""), ("exact.webp", ""), ("lossy.webp", ", \"lossless\": false, \"quality\": 95")] {
+            let file: str = env.path(f.0)
+            let r = env.ok("p", "doc.export", "{\"path\": ${q(file)}, \"overwrite\": true${more}${f.1}}")?
+            check(u64_at(r, "width") == u64_at(p, "width") && u64_at(r, "height") == u64_at(p, "height") && u64_at(r, "bytes") == read_bytes(file).len() && at(r, "warnings").encode() == at(p, "warnings").encode(), "${f.0}${more}: ${r.encode()}")
+            check(if f.0 == "a.jpg" { read_bytes(file)[0] == 255u8 } else { starts_with_bytes(read_bytes(file), "RIFF") }, "${f.0}: another format")
+            magick([file.clone()], env.path("back.png"))?
+            let c: Cmp = compare_images(visible_pixels(if f.0 == "a.jpg" { env.path("white.png") } else { png.clone() })?, visible_pixels(env.path("back.png"))?)?
+            check(!c.resized && (if f.0 == "exact.webp" { c.rmse == 0.0 } else { c.rmse < 9.0 }), "${f.0}${more}: rmse ${c.rmse}")
+        }
+    }
+    let same = env.ok("p", "doc.export", "{\"path\": ${q(env.path("b.jpg"))}, \"ids\": [\"a\"], \"id_only\": true, \"dpi\": 192}")?
+    check(read_bytes(env.path("b.jpg")) == read_bytes(env.path("a.jpg")), "the same export gave another file: ${same.encode()}")
+    for bad in [("c.webp", "\"quality\": 80", "lossless: false"), ("c.webp", "\"fps\": 20", "animate"), ("c.jpg", "\"lossless\": true", "does not apply"), ("c.jpg", "\"animate\": true", "does not apply"), ("c.tif", "\"width\": 9", "jpg webp"), ("c.webp", "\"width\": 17000, \"height\": 40", "16383"), ("c.jpg", "\"width\": 11700", "jpg here")] {
+        let o: Out = env.cmd("p", "doc.export", "{\"path\": ${q(env.path(bad.0))}, ${bad.1}}")?
+        check(!o.ok() && o.err()?.encode().contains(bad.2) && !exists(env.path(bad.0)), "${bad.0} ${bad.1}: ${o.stdout}")
+    }
+    let none: Env = Env.new()?.with_env("SUMI_GIMP_BINARY", "/nonexistent/gimp")
+    defer none.cleanup()
+    none.ok("no", "session.open", "{\"path\": ${q(path)}}")?
+    let o: Out = none.cmd("no", "doc.export", "{\"path\": ${q(none.path("d.webp"))}}")?
+    check(!o.ok() && !exists(none.path("d.webp")) && o.err()?.encode().contains("a webp needs GIMP"), o.stdout)
+    check(none.cmd("no", "doc.export", "{\"path\": ${q(none.path("d.jpg"))}}")?.ok(), "a jpg needs no GIMP")
+} }

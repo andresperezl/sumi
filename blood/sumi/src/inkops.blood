@@ -489,7 +489,7 @@ pub fn Inkscape.export_outlines(mut b: Inkscape, out: str) -> Result<ShellOutput
 /// Width and height of a PNG file.
 pub fn png_size(path: str) -> Option<(u64, u64)> needs { std.sys.Fs } {
     let data: Vec<u8> = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return .None }
-    let h: image.Header = image.probe(data.view_of(), image.Caps {})?
+    let h: image.Header = image.probe(data.view_of(), image.Caps { max_pixels: 0xffff_ffff_ffff_ffffu64 })?
     if h.format != image.Format.Png { return .None }
     .Some((h.w.to_u64(), h.h.to_u64()))
 }

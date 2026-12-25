@@ -1,4 +1,4 @@
-"""An animated GIF or WebP from pictures sumi drew elsewhere; the open document has no part in it."""
+"""A GIF or WebP, moving or still, from pictures sumi drew elsewhere; the open document has no part in it."""
 
 import gi
 
@@ -23,7 +23,8 @@ def _read_png(path, layer):
 @op("_movie.write", mutating=False)
 def movie_write(p):
     path, fmt, frames, w, h = p["path"], p["format"], p["frames"], int(p["width"]), int(p["height"])
-    require_room(w, h, f"an animation of {len(frames)} frames", total=len(frames) * w * h * 4)
+    still = bool(p.get("still"))
+    require_room(w, h, "a WebP" if still else f"an animation of {len(frames)} frames", total=len(frames) * w * h * 4)
     img = Gimp.Image.new(w, h, Gimp.ImageBaseType.RGB)
     img.undo_disable()
     try:
@@ -42,8 +43,8 @@ def movie_write(p):
         if fmt == "gif":
             settings.update({"as-animation": True, "loop": bool(p["loop"]), "default-dispose": "replace"})
         else:
-            settings.update({"animation": True, "animation-loop": bool(p["loop"]), "lossless": bool(p["lossless"]),
-                             "minimize-size": bool(p["lossless"])})
+            settings.update({"animation": not still, "animation-loop": bool(p["loop"]), "lossless": bool(p["lossless"]),
+                             "minimize-size": bool(p["lossless"]) and not still})
             if p.get("quality") is not None:
                 settings["quality"] = float(p["quality"])
         names = {pp.get_name() for pp in cfg.list_properties()}

@@ -4,7 +4,7 @@ namespace sumi
 
 priv fn image_caps() -> image.Caps { image.Caps { max_pixels: image.MAX_RASTER_PIXELS } }
 
-priv fn image_error(path: str, e: image.Error) -> SumiError {
+pub fn image_error(path: str, e: image.Error) -> SumiError {
     match e {
         .Unsupported => e_unsupported("cannot decode ${path}: unsupported image format").hint("PNG and JPEG are supported; convert the image to PNG"),
         .PixelLimit { w, h } => e_resource("${path}: ${w}x${h} is too large to decode").hint("Images of up to ${image.MAX_RASTER_PIXELS} pixels can be read: use a smaller copy."),

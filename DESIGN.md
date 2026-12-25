@@ -549,6 +549,8 @@ that of one frame and the strip. What cannot be worked out stands still and is n
 values Chromium computes for every property and easing.
 Inkscape also loses pieces of a dash that runs over a corner, so stills carry the dashes as cut paths (`outline.blood`); ordinary previews and
 PNG exports do so only for the shapes it gets wrong. PDF, EPS and PS are as Inkscape writes them.
+A JPG or WebP from Inkscape (`export_still`) is the PNG of the same options, written anew: the JPG by Blood's `image` package on white, 4:4:4 because
+4:2:0 blurs coloured text, the WebP by a GIMP as below, because Blood writes no lossy ones.
 `doc.export` with `animate: true` (`movie.blood`) draws the frames the same way into the session's scratch directory, then starts a GIMP of
 its own that writes the file (`_movie.write`) and is killed afterwards, whatever happened. It is the daemon's child like any host, so the memory
 guard counts it, and unlike a session's GIMP it is killed at once on a cancel: it holds no document. Times are rounded from the start of the
