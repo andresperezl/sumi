@@ -2893,6 +2893,18 @@ def fonts_refresh(_p):
     return {}
 
 
+@op("_fonts.used", mutating=False)
+def fonts_used(_p):
+    """Fonts of the text that is still text."""
+    out = set()
+    for layer in all_layers(require_image()):
+        if isinstance(layer, Gimp.TextLayer) and not layer.is_rasterized():
+            font = layer.get_font()
+            out.add(font.get_name() if font else "")
+            out.update(re.findall(r'<[^>]*\bfont="([^"]*)"', layer.get_markup() or ""))
+    return {"names": sorted(n for n in out if n)}
+
+
 @op("_fonts.names", mutating=False)
 def fonts_names(_p):
     return {"names": _font_names()}

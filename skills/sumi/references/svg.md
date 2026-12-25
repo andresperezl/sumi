@@ -452,6 +452,10 @@ return {ids: wash.ids, opacities: wash.items.map(i => i.opacity), box: wash.box}
   the session's document. `session.save {path}` writes the Inkscape SVG and clears the dirty flag.
 - `svg` and `plain-svg` exports, and `session.save` to another directory, rewrite relative links so that they still reach their files
   from there; `embed_images: true` puts linked images into the exported file, for one that travels alone.
+- `embed_fonts: true` puts the fonts of `font.add` that the text uses into an `svg` or `plain-svg` export, whole, as `@font-face`. Browsers
+  use them; Inkscape does not, so elsewhere use `text_to_path: true` or a PDF. `embedded_fonts` in the answer has the bytes it adds, and
+  a `warning` for a font whose maker forbids embedding. Without it, `session_font` warns once that the file needs a font only this
+  session has.
 - PNG size: `width` or `height` wins over `dpi` (default 96) and keeps the shape. With both, a drawing of another shape is fitted and centred,
   never stretched (`fitted` in `warnings`). PDF, SVG, EPS and PS take neither: they have the document's own size.
 - `area` and `ids` crop PNG. SVG and PDF crop only with `ids` and `id_only: true`; EPS and PS are always the whole page. Other

@@ -352,6 +352,95 @@ pub fn Session.mark_fonts(s: Session, listed: std.json.Value) -> std.json.Value 
     if own.len() == 0 { listed.clone() } else { jset(listed, "from_session", jstrs(own)) }
 }
 
+// ---- files that leave the session
+
+priv fn used_family(f: SessionFont, named: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in f.families { for n in named { if ascii_lower(x) == ascii_lower(n) { add_name(mut out, x) } } }
+    out
+}
+
+priv fn quoted(names: Vec<str>) -> str { let out: Vec<str> = []; for n in names { out.push("'${n}'") }; std.text.join(out, ", ") }
+
+priv fn font_rule(f: SessionFont, family: str, data: str) -> str {
+    let weight: str = if f.variable { "${f.weights[0]} ${f.weights[1]}" } else { "${f.weights[0]}" }
+    let name: str = family.replace("\\", "\\\\").replace("\"", "\\\"")
+    let kind: str = if ascii_lower(f.file).ends_with(".otf") { "otf" } else { "ttf" }
+    "@font-face{font-family:\"${name}\";font-weight:${weight};font-style:${f.styles[0]};src:url(data:font/${kind};base64,${data})}"
+}
+
+/// `text` with a style element of `rules` first in its root.
+priv fn with_rules(text: str, d: svgdom.Dom, rules: str) -> str {
+    for e in svgdom.elements(d) {
+        let n: svgdom.Node = d.nodes[e].clone()
+        if n.tag_end == svgdom.NONE || n.kids.len() == 0 { return text.clone() }
+        let prefix: str = n.name[0..n.name.len() - svgdom.local_name(d, e).len()].clone()
+        return "${text[0..n.tag_end]}<${prefix}style>${svgdom.xml_escape(rules)}</${prefix}style>${text[n.tag_end..text.len()]}"
+    }
+    text.clone()
+}
+
+/// The SVG `text` holding the session's fonts it names, whole, and what to say about them.
+pub fn embed_fonts(l: Layout, session: str, text: str) -> Result<(str, std.json.Value), SumiError> needs { std.sys.Fs, Tick } {
+    let d: svgdom.Dom = parse_checked(text)?
+    let named: Vec<str> = named_families(d)
+    let rules = std.text.Builder.new()
+    let list: Vec<std.json.Value> = []
+    for f in session_fonts(l, session) {
+        let families: Vec<str> = used_family(f, named)
+        if families.len() == 0 { continue }
+        let path: str = "${l.fonts_dir(session)}/${f.dir}/${f.file}"
+        let raw: Vec<u8> = std.sys.Fs.read(path) catch { std.sys.IoError { kind, path: p } => return .Err(io_error(kind, p)) }
+        let data: str = std.enc.base64_str(raw.view_of(), std.enc.Base64.Standard)
+        for x in families {
+            let rule: str = font_rule(f, x, data)
+            // A file of an earlier export has it.
+            if !text.contains(svgdom.xml_escape(rule)) { rules.push_str(rule) }
+        }
+        let o = std.json.object()
+        o.push("file", jstr(f.file))
+        o.push("family", jstr(families[0]))
+        if f.warning is .Some(_) { o.push("warning", jstr("its maker forbids embedding it, and this file holds all of it: ask for a licence before you publish it")) }
+        list.push(o.finish())
+    }
+    let css: str = rules.finish()
+    let out: str = if css == "" { text.clone() } else { with_rules(text, d, css) }
+    let v = std.json.object()
+    v.push("bytes", ju(out.len() - text.len()))
+    v.push("fonts", jlist(list))
+    v.push("note", jstr(if list.len() > 0 { "Browsers use these fonts. Inkscape ignores them, and so does sumi: open the file with fonts." } else if named.len() == 0 { "The drawing names no font." } else {
+        "Nothing was embedded: only fonts of font.add can be, and the drawing names ${quoted(named)}. Give its file to font.add, or export with text_to_path: true."
+    }))
+    .Ok((out, v.finish()))
+}
+
+/// Says once per document that a file just written needs fonts only this session has.
+pub fn Session.font_note(mut s: Session) -> Option<std.json.Value> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    let fonts: Vec<SessionFont> = session_fonts(s.layout, s.name)
+    if fonts.len() == 0 || !s.has_backend { return .None }
+    let ink: bool = s.bk.ink_kind
+    let named: Vec<str> = if ink {
+        match parse_checked(s.bk.ink.text) { .Ok(d) => named_families(d), .Err(_) => return .None }
+    } else {
+        match s.bk.gimp.op(mut s.guard, "_fonts.used", jempty()) { .Ok(v) => strings(jat(v, "names")), .Err(_) => return .None }
+    }
+    let new: Vec<str> = []
+    for f in fonts {
+        let used: bool = if ink { used_family(f, named).len() > 0 } else { share_name(f.names, named) }
+        if used && !s.told_fonts.contains(f.families[0]) { add_name(mut new, f.families[0]) }
+    }
+    if new.len() == 0 { return .None }
+    for n in new { s.told_fonts.push(n.clone()) }
+    let ways: str = if ink {
+        "Where it is not installed, the file shows another font. Send the font file along, or use doc.export: embed_fonts: true for browsers, text_to_path: true or pdf for everywhere"
+    } else { "Where it is not installed, the text keeps its look until it is changed, and is then drawn in another font. Send the font file along" }
+    let o = std.json.object()
+    o.push("code", jstr("session_font"))
+    o.push("ids", jlist([]))
+    o.push("message", jstr("${quoted(new)}: only this session has this font. ${ways}. To open the file again, give the font in fonts."))
+    .Some(o.finish())
+}
+
 pub fn font_paths(p: std.json.Value, key: str) -> Vec<str> { match jget_str(p, key) { .Some(x) => [x], .None => strings(jat(p, key)) } }
 
 pub fn Session.font_add(mut s: Session, p: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, CSys, Tick } {
@@ -401,6 +490,16 @@ test "a session's font hides the installed family and replaces its own earlier f
     assert(sort_faces(lines, "/s/new", [("b3.ttf", 0)], [], []) is .Err(_))
     let back: Option<SessionFont> = font_from(kept.to_json())
     assert(back is .Some(k) && k.file == "o.ttf" && k.weights == [900])
+}
+
+test "embedded fonts go first into the root" {
+    let f: SessionFont = SessionFont { dir: "1", file: "a.OTF", families: ["A \"&"], weights: [100, 900], variable: true, styles: ["italic"], names: [] }
+    let text: str = "<?xml version=\"1.0\"?><s:svg xmlns:s=\"http://www.w3.org/2000/svg\" a=\">\"><s:text>x</s:text></s:svg>"
+    let d: svgdom.Dom = try { svgdom.dom_parse(text)? } catch { _ => { assert(false); svgdom.dom_new() } }
+    let out: str = with_rules(text, d, font_rule(f, f.families[0], "AAAA"))
+    assert(out.contains("a=\">\"><s:style>@font-face{font-family:") && out.contains("font-weight:100 900;font-style:italic;src:url(data:font/otf;base64,AAAA)}</s:style><s:text>"))
+    let back: svgdom.Dom = try { svgdom.dom_parse(out)? } catch { _ => { assert(false); svgdom.dom_new() } }
+    assert(svgdom.elements(back).len() == 3)
 }
 
 test "the session's fontconfig file escapes what it names" {

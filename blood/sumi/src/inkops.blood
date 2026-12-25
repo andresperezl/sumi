@@ -769,22 +769,29 @@ priv fn svg_bytes(path: str, text: str) -> Vec<u8> {
 /// Write SVG `text` whose references are those of the document, for where it goes.
 priv fn Inkscape.write_svg(b: Inkscape, path: str, o: std.json.Value, text: str) -> Result<std.json.Value, SumiError> needs { std.sys.Fs , Tick} {
     let t: str = b.relocated(text, path, jget_bool(o, "embed_images") == .Some(true))
+    let fonts: bool = jget_bool(o, "embed_fonts") == .Some(true)
     if jget_bool(o, "clean") == .Some(true) {
-        let before: u64 = svg_bytes(path, t).len()
+        let before: u64 = svg_bytes(path, if fonts { embed_fonts(b.env.layout, b.env.session, t)?.0 } else { t }).len()
         let opts = CleanOptions {
             precision: std.num.min(jget_u64(o, "precision") ?? 3, 8),
             keep_ids: jget_bool(o, "keep_ids") == .Some(true),
             isolated: jget_bool(o, "id_only") == .Some(true) && str_list(o, "ids").len() > 0,
         }
-        let cleaned: Vec<u8> = svg_bytes(path, clean_svg(t, opts)?)
-        let n: u64 = cleaned.len()
-        write_export(path, cleaned)?
-        return .Ok(jset(export_result(path, n, .None, .None, []), "bytes_before", ju(before)))
+        return .Ok(jset(b.write_final(path, clean_svg(t, opts)?, fonts)?, "bytes_before", ju(before)))
     }
+    b.write_final(path, t, fonts)
+}
+
+priv fn Inkscape.write_final(b: Inkscape, path: str, text: str, fonts: bool) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, Tick } {
+    let (t, about): (str, Option<std.json.Value>) = if fonts {
+        let r: (str, std.json.Value) = embed_fonts(b.env.layout, b.env.session, text)?
+        (r.0.clone(), .Some(r.1.clone()))
+    } else { (text.clone(), .None) }
     let data: Vec<u8> = svg_bytes(path, t)
     let n: u64 = data.len()
     write_export(path, data)?
-    .Ok(export_result(path, n, .None, .None, []))
+    let r: std.json.Value = export_result(path, n, .None, .None, [])
+    .Ok(match about { .Some(a) => jset(r, "embedded_fonts", a), .None => r })
 }
 
 /// cairo has no larger images: Inkscape aborts on an assertion.

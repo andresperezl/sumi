@@ -553,6 +553,29 @@ pub fn Inkscape.missing_fonts(mut b: Inkscape, d: svgdom.Dom) -> Vec<FontMiss> n
     out
 }
 
+/// Families `d` names in its attributes and styles, as written, without the generic ones.
+pub fn named_families(d: svgdom.Dom) -> Vec<str> {
+    let stacks: Vec<str> = []
+    for e in svgdom.elements(d) {
+        if svgdom.attr(d, e, "font-family") is .Some(v) { stacks.push(v) }
+        if svgdom.attr(d, e, "style") is .Some(s) { if declared(s, "font-family") is .Some(v) { stacks.push(v) } }
+        if svgdom.local_name(d, e) != "style" { continue }
+        for block in std.text.split(strip_comments(own_chars(d, e)), "}") {
+            let parts: Vec<str> = std.text.split(block, "{")
+            if parts.len() < 2 || parts[parts.len() - 2].trim().ends_with("@font-face") { continue }
+            if declared(parts[parts.len() - 1], "font-family") is .Some(v) { stacks.push(v) }
+        }
+    }
+    let out: Vec<str> = []
+    for s in stacks { for n in stack_names(s) { if !is_generic(n) && !out.contains(n) { out.push(n.clone()) } } }
+    out
+}
+
+test "families are found wherever a drawing names them" {
+    let d: svgdom.Dom = try { svgdom.dom_parse("<svg xmlns=\"http://www.w3.org/2000/svg\" font-family=\"A, serif\"><style>@font-face{font-family:Z;src:url(z)} @media (min-width:1px){.x:hover{font:bold 12px 'B C'}} t{fill:red;font-family:\"D\"}</style><text style=\"font-family:E\">a</text></svg>")? } catch { _ => { assert(false); svgdom.dom_new() } }
+    assert(named_families(d) == ["A", "B C", "D", "E"])
+}
+
 priv fn absent_of(s: str) -> Option<str> {
     let installed: Map<str, bool> = Map.new()
     installed.insert("noto sans", true)

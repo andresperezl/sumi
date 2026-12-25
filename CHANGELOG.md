@@ -7,6 +7,9 @@
 - **A font file can be used without installing it.** `font.add {path}`, or `fonts: [...]` with `session.new` and `session.open`, takes
   `.ttf`, `.otf` and `.woff2` files into one session, for GIMP and Inkscape. The answer says what to write as the font. It stays through
   undo, parking and crashes until `session.close`, and hides an installed font of the same name. Damaged files are refused.
+- **An SVG can carry its font.** `doc.export` with `embed_fonts: true` puts the fonts of `font.add` that the text uses into the file, for
+  browsers. The answer says how many bytes that adds, that Inkscape ignores them, and which font's maker forbids embedding. Saving or
+  exporting a file that needs such a font without holding it warns once.
 
 ### Fixed
 

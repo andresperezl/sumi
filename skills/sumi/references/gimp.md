@@ -110,7 +110,7 @@ EOF
   the layer's top), enough to centre it: `gimp.layer.set({layer, x: (W - width) / 2})`.
   A font you have as a file: `font.add {path}` (`.ttf`, `.otf`, `.woff2`; a list for several weights), or `fonts: [...]` with
   `session.new` and `session.open`; write the name its answer gives in `use`. It stays until `session.close` and hides an installed
-  family of the same name.
+  family of the same name. An `.xcf` does not hold it: `session.save` warns `session_font` once.
   Text whose font is not installed keeps its look until it is drawn anew, so `gimp.text.set` without `font`, and
   `gimp.image.convert`, refuse it and name the font. Open the file with `fonts` then.
   Scaling (also of the whole image), transforming, filtering or painting on a text layer makes it pixels: `gimp.text.set` then refuses, and

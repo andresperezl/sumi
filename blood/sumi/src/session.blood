@@ -139,6 +139,8 @@ pub struct Session {
     pub told_named: str = ""
     /// `fonts.json` as it was, while a command that brings fonts can still fail.
     pub fonts_before: Option<str> = .None
+    /// Families of font.add that `font_note` has named for this document.
+    pub told_fonts: Vec<str> = []
     /// Somebody watches: the present state gets a picture once the session is quiet.
     pub watched: bool = false
     pub done_id: Option<str> = .None
@@ -286,6 +288,7 @@ pub fn Session.adopt_document(mut s: Session, info: std.json.Value) needs { std.
     s.undo = []
     s.named = []
     s.released = []
+    s.told_fonts = []
     s.set_snapshots_aside()
     if s.has_backend {
         for id in ids { let _r: Result<(), SumiError> = s.bk.snapshot_drop(mut s.guard, id) }

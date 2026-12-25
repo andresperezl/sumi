@@ -66,6 +66,19 @@ test "a_drawing_uses_a_font_file_until_the_session_closes" { provide { std.sys.H
     env.ok("i", "snapshot.undo", "{}")?
     env.ok("i", "snapshot.restore", "{\"name\": \"one\"}")?
     check(dark_box(env, "i")? == (70, 70), "after undo and restore")
+    // What leaves the session says once that it needs the font, or carries it.
+    let svg: str = env.path("out.svg")
+    let first = env.ok("i", "session.save", "{\"path\": ${q(env.path("doc.svg"))}}")?
+    check(str_at(first, "warnings/0/code") == "session_font" && !has(env.ok("i", "doc.export", "{\"path\": ${q(svg)}}")?, "warnings"), first.encode())
+    let plain: u64 = read_file(svg).len()
+    for clean in ["false", "true"] {
+        let out = env.ok("i", "doc.export", "{\"path\": ${q(svg)}, \"overwrite\": true, \"embed_fonts\": true, \"clean\": ${clean}}")?
+        let file: str = read_file(svg)
+        check(file.contains("font-weight:400;font-style:normal;src:url(data:font/ttf;base64,${BLOCK_TTF})") && file.contains("font-weight:700;font-style:normal;src:url(data:font/otf;base64,${BLOCK_BOLD_OTF})"), file)
+        check(je(out, "embedded_fonts/fonts/0", "{\"file\": \"block.ttf\", \"family\": \"Sumi Block\"}") && has(out, "embedded_fonts/fonts/1/warning"), out.encode())
+        check(clean == "true" || u64_at(out, "embedded_fonts/bytes") == file.len() - plain, out.encode())
+    }
+    check(env.cmd("i", "doc.export", "{\"path\": ${q(svg)}, \"overwrite\": true, \"embed_fonts\": true, \"text_to_path\": true}")?.err_code()? == "VALIDATION_ERROR", "both ways at once")
     // A file cut short is refused, with the good one beside it.
     let whole: Vec<u8> = b64_decode(BLOCK_TTF)
     let cut: str = save_bytes(env.path("cut.ttf"), whole[0..500].to_vec())?
@@ -111,7 +124,8 @@ test "gimp_takes_a_font_file_while_it_runs_and_after_a_crash" { provide { std.sy
     }
     env.ok("g", "gimp.text.set", "{\"layer\": \"t\", \"text\": \"b\"}")?
     let file: str = env.path("t.xcf")
-    env.ok("g", "session.save", "{\"path\": ${q(file)}}")?
+    let saved = env.ok("g", "session.save", "{\"path\": ${q(file)}}")?
+    check(str_at(saved, "warnings/0/code") == "session_font", saved.encode())
     kill9_wait(host)?
     check(env.cmd("g", "gimp.text.set", "{\"layer\": \"t\", \"text\": \"ab\"}")?.err_code()? == "HOST_CRASHED", "crash not told")
     env.ok("g", "gimp.text.set", "{\"layer\": \"t\", \"text\": \"ab\"}")?
