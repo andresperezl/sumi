@@ -45,3 +45,21 @@ test "a_drawing_is_seen_as_icons_and_under_a_grid" { provide { std.sys.Host } {
     let _g = env.ok("g", "session.new", "{\"backend\": \"gimp\", \"width\": 20, \"height\": 20}")?
     check(env.cmd("g", "render.preview", "{\"icons\": true}")?.err_code()? == "VALIDATION_ERROR", "gimp")
 } }
+
+fn exports_to(env: Env, to: str, over: bool) -> str {
+    "{\"root\": ${q(env.path(""))}, \"code\": ${q("for (const id of ['a', 'b']) sumi.doc.export({path: ${to}, sizes: [16, 32], ids: [id], id_only: true, overwrite: ${over}})")}}"
+}
+
+@tag("e2e")
+test "a_script_that_exports_to_one_path_twice_says_so" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    env.ok("i", "session.new", "{\"backend\": \"inkscape\", \"width\": 64, \"height\": 32}")?
+    env.ok("i", "script.run", "{\"code\": \"svg.el('rect', {id: 'a', width: 32, height: 32}); svg.el('rect', {id: 'b', x: 32, width: 32, height: 32, fill: 'red'})\"}")?
+    let twice = env.ok("i", "script.run", exports_to(env, "'icon-{size}.png'", true))?
+    let w = at_path(twice, "warnings/0")
+    check(items_at(twice, "warnings").len() == 1 && str_at(w, "code") == "written_twice" && str_at(w, "message").contains("icon-16.png") && str_at(w, "message").contains("icon-32.png"), twice.encode())
+    // Each on its own, and in the next script, nothing is lost.
+    for _i in 0..2 { check(!has(env.ok("i", "script.run", exports_to(env, "id + '-{size}.png'", true))?, "warnings"), "nothing was written twice") }
+    check(env.cmd("i", "script.run", exports_to(env, "'other-{size}.png'", false))?.cause_code()? == "ALREADY_EXISTS" && !exists(env.path("other-16.png")), "without overwrite it is refused")
+} }

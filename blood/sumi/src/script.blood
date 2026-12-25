@@ -34,6 +34,8 @@ pub struct ScriptRun {
     pub log_bytes: u64 = 0
     pub logs_truncated: bool = false
     pub written: Vec<str> = []
+    /// Files doc.export wrote.
+    pub exported: Set<str> = Set.new()
     pub journaled: Vec<str> = []
     pub host_calls: u64 = 0
     pub module_error: Option<SumiError> = .None
@@ -319,6 +321,17 @@ pub fn ScriptRun.command(mut r: ScriptRun, cmd: str, params: std.json.Value) -> 
     if Tick.disarm() is .Some(g) { r.s.guard = g }
     let res: Result<std.json.Value, SumiError> = r.s.exec(spec, p, mut r.cx)
     Tick.arm(r.s.policy, r.s.guard)
+    if name == "doc.export" && res is .Ok(v) {
+        let twice: Vec<str> = []
+        for f in export_targets(p) { if r.exported.contains(f) { twice.push(f.clone()) } else { r.exported.insert(f.clone()) } }
+        if twice.len() > 0 {
+            let w: std.json.Value = mwarning("written_twice", [], "this script exported to ${std.text.join(twice[0..std.num.min(twice.len(), 3)].to_vec(), ", ")}${if twice.len() > 3 { " and ${twice.len() - 3} more" } else { "" }} before; only the last file is left. Give each its own path, for example with the element's id in it.")
+            add_warning(mut r.s.script_warnings, w)
+            let all: Vec<std.json.Value> = jitems(jat(v, "warnings"))
+            all.push(w)
+            res = .Ok(jset(v, "warnings", jlist(all)))
+        }
+    }
     if res is .Err(e) {
         if e.code == "HOST_CRASHED" && r.cx.crash is .None { r.cx.crash = .Some(e.clone()) }
     }

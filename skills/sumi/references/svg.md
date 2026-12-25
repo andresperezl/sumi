@@ -544,6 +544,51 @@ sumi --session ref-icon session.close
   circle it takes about 0.22. Give such an icon, and Apple's 180 px one, a `background`: they are shown without transparency.
 - Every size is the same drawing, so a line needs a full pixel at 16 px (4 units of a 64-unit drawing) not to turn grey: look first, see *See it as an icon*.
 
+### Export a whole set
+
+Loop over `doc.export` in one script: if anything fails or is cancelled, none of its files stays and replaced ones come back.
+
+```sh
+cat > set.svg <<'EOF'
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" width="260" height="100" viewBox="0 0 260 100">
+  <sodipodi:namedview id="nv"><inkscape:page id="p1" x="0" y="0" width="100" height="100"/><inkscape:page id="p2" x="110" y="0" width="150" height="100"/></sodipodi:namedview>
+  <g id="icons"><g id="plus"><rect width="24" height="24" fill="none"/><path d="M12 4v16M4 12h16" stroke="#1d3557" stroke-width="4"/></g>
+    <g id="dot" transform="translate(40)"><rect width="24" height="24" fill="none"/><circle cx="12" cy="12" r="9" fill="#e63946"/></g></g>
+  <g id="logo" transform="translate(120 30)"><circle class="brand" cx="20" cy="20" r="18" fill="#2a9d8f"/><rect class="brand" x="50" y="8" width="60" height="24" fill="#1d3557"/></g>
+</svg>
+EOF
+sumi --session ref-set session.open --path set.svg
+sumi --session ref-set script - --root . <<'EOF'
+// Icons: every size as PNG, and a small SVG. The empty rect in each icon keeps its 24x24 frame.
+const names = Array.from(doc.querySelectorAll('#icons > g')).map(g => g.id);
+for (const id of names) {
+  sumi.doc.export({path: `png/${id}-{size}.png`, sizes: [16, 32, 48], ids: [id], id_only: true, overwrite: true});
+  sumi.doc.export({path: `svg/${id}.svg`, format: 'plain-svg', clean: true, ids: [id], id_only: true, overwrite: true});
+}
+// One SVG sprite of them, for <use href="sprite.svg#plus"/>. Ids inside the icons must differ from icon to icon.
+const symbols = names.map(id => fs.read(`svg/${id}.svg`).replace(/^[^]*?<svg[^>]*?(viewBox="[^"]*")[^>]*>/, `<symbol id="${id}" $1>`).replace('</svg>', '</symbol>'));
+fs.write('sprite.svg', `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">${symbols.join('')}</svg>`);
+EOF
+sumi --session ref-set script - --root . <<'EOF'
+// Social media: a page per size.
+return ['post', 'link'].map((name, i) => sumi.doc.export({path: `social/${name}.jpg`, page: i + 1, width: 600, overwrite: true}).bytes)
+EOF
+sumi --session ref-set script - --root . <<'EOF'
+// A logo in three colours and three formats, and the document as it was.
+const parts = Array.from(doc.querySelectorAll('#logo .brand')), own = parts.map(e => e.getAttribute('fill'));
+for (const [name, fill] of [['colour'], ['black', '#000'], ['white', '#fff']]) {
+  parts.forEach((e, i) => e.setAttribute('fill', fill ?? own[i]));
+  for (const ext of ['svg', 'pdf', 'png'])
+    sumi.doc.export({path: `logo/${name}.${ext}`, ids: ['logo'], id_only: true, overwrite: true, ...(ext === 'png' ? {width: 800} : {text_to_path: true})});
+}
+parts.forEach((e, i) => e.setAttribute('fill', own[i]));
+EOF
+sumi --session ref-set session.close
+```
+
+- A script stops after 60 s and takes its files back: for hundreds of large pictures, SVGs or WebPs pass a larger `--timeout_ms`.
+- Two exports to one path are refused, or with `overwrite: true` named in `written_twice`.
+
 ## PDF for print
 
 - **What becomes a bitmap.** Filtered and masked parts are rasterised at `dpi` (default 300 for pdf, eps and ps); everything

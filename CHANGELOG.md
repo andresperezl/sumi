@@ -15,6 +15,7 @@
 - **`render.preview` takes `bleed` and `trim`:** it draws the cut as a dashed line and gives the same warnings before you export.
 - **Inkscape sessions export JPG and WebP.** `doc.export {path: "post.jpg"}` works with `width`, `page`, `ids`, `background` and `margin` as for
   PNG. WebP keeps every pixel unless `lossless: false`, which suits photos and gradients. GIMP starts for each WebP, about a second.
+- **`written_twice` warns when a script exports to one path twice** with `overwrite: true`, where only the last file is left.
 
 ### Changed
 
