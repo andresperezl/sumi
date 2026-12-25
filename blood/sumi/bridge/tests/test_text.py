@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 import unittest
 
@@ -73,6 +74,64 @@ class TextTest(unittest.TestCase):
         self.assertGreater(r["width"], w0)
         self.assertEqual(self.b.error("gimp.text.set", {"layer": "Background", "text": "x"})["code"], "VALIDATION_ERROR")
         self.assertEqual(self.b.error("gimp.text.set", {"layer": "zz", "text": "x"})["code"], "NOT_FOUND")
+
+    def lose_font(self, name):
+        """Saves the document, and again with its fonts renamed to one nobody has; the two paths."""
+        here, lost = os.path.join(self.b.tmp, f"{name}.xcf"), os.path.join(self.b.tmp, f"{name}-lost.xcf")
+        self.b.call("_doc.save", {"path": here})
+        with open(here, "rb") as f:
+            data = f.read()
+        data, n = re.subn(rb'(\((?:fonthash|fullname|family|psname) ")([^"]*)', lambda m: m[1] + b"Zq" * (len(m[2]) // 2) + b"Z" * (len(m[2]) % 2), data)
+        self.assertGreater(n, 0)
+        with open(lost, "wb") as f:
+            f.write(data)
+        return here, lost
+
+    def test_a_font_that_is_not_here(self):
+        b, state = self.b, lambda: self.b.call("_debug.state")
+        b.call("gimp.text.new", {"text": "Brand", "name": "brand", "size": 40, "font": "Serif"})
+        b.call("_doc.open", {"path": self.lose_font("brand")[1]})
+        b.call("gimp.text.new", {"text": "Alias", "name": "alias", "y": 90, "font": "Sans-serif"})
+        before = state()
+        for change in ({"text": "x"}, {"color": "#ff0000"}, {"size": 20}, {"box": {"width": 90, "height": 90}}):
+            e = b.error("gimp.text.set", dict(change, layer="brand"))
+            self.assertEqual(e["code"], "INVALID_STATE")
+            self.assertRegex(e["message"], r"'brand' uses '(Zq)+Z?', not installed")
+            self.assertIn("font", e["details"]["fix"])
+        self.assertIn("flatten", b.error("gimp.image.convert", {"mode": "gray"})["details"]["fix"])
+        self.assertEqual(state(), before)
+        # What draws nothing anew goes on, as does text whose font is here.
+        b.call("gimp.text.set", {"layer": "alias", "text": "Other"})
+        b.call("gimp.text.set", {"layer": "brand", "font": "Sans-serif", "text": "Mine"})
+        b.call("gimp.text.set", {"layer": "brand", "size": 20})
+        b.call("gimp.image.convert", {"mode": "gray"})
+
+    def test_scaled_or_flattened_text_needs_no_font(self):
+        self.b.call("gimp.text.new", {"text": "Brand", "name": "brand", "size": 40, "font": "Serif"})
+        lost = self.lose_font("pixels")[1]
+        for op, args in (("gimp.image.scale", {"width": 600}), ("gimp.image.flatten", {})):
+            self.b.call("_doc.open", {"path": lost})
+            self.b.call(op, args)
+            self.b.call("gimp.image.convert", {"mode": "gray"})
+
+    def test_a_font_in_markup_that_is_not_here(self):
+        self.b.call("gimp.text.new", {"text": "Two fonts", "name": "t"})
+        # So GIMP loads it.
+        self.b.call("gimp.pdb.run", {"procedure": "gimp-text-layer-set-markup", "args": {"layer": "t", "markup": 'Two <span font="">fonts</span>'}})
+        self.assertIn("a font its file does not name", self.b.error("gimp.text.set", {"layer": "t", "size": 20})["message"])
+        self.b.call("gimp.text.set", {"layer": "t", "text": 'New font=""'})   # replaces the markup
+        self.b.call("gimp.text.set", {"layer": "t", "size": 20})
+
+    def test_copies_keep_text_whose_font_is_not_here(self):
+        self.b.call("gimp.text.new", {"text": "Brand", "name": "brand", "size": 40, "font": "Serif"})
+        self.b.call("gimp.image.convert", {"mode": "indexed"})
+        got = []
+        for path in self.lose_font("indexed"):
+            self.b.call("_doc.open", {"path": path})
+            self.b.call("_doc.export", {"path": path + ".webp", "format": "webp", "options": {"animate": True}})
+            with open(path + ".webp", "rb") as f:
+                got.append((f.read(), self.b.call("gimp.pixels.read", {"x": 0, "y": 0, "width": 150, "height": 60})))
+        self.assertEqual(got[0], got[1])
 
 
 if __name__ == "__main__":

@@ -1,7 +1,8 @@
 """gimp.image.* ops. Register handlers with @op from .util; names and params are
 fixed by the registry (blood/sumi/src/spec_data.blood)."""
 
-from .ops_doc import to_srgb
+from .ops_doc import to_srgb, wants_profile
+from .ops_text import need_fonts
 from .util import (Gimp, OpError, all_layers, doc_info, document_bytes, interpolation, op, opaque,
                    require_image, require_layers, require_room, settle_empty_groups)
 
@@ -122,6 +123,11 @@ def convert(p):
     mode, profile = p.get("mode"), p.get("profile")
     if mode is None and profile is None:
         raise OpError("VALIDATION_ERROR", "give mode, profile or both")
+    kind = {Gimp.ImageBaseType.RGB: "rgb", Gimp.ImageBaseType.GRAY: "gray"}.get(img.get_base_type(), "indexed")
+    if mode in ("rgb", "gray", "indexed") and mode != kind or profile is not None and kind == "indexed" and wants_profile(img):
+        # A layer that was scaled or painted on is pixels already.
+        need_fonts([l for l in all_layers(img) if isinstance(l, Gimp.TextLayer) and not l.is_rasterized()],
+                   ", or keep the look with gimp.image.flatten first")
     if profile is not None:
         to_srgb(img)
     if mode is None:

@@ -108,6 +108,8 @@ EOF
   are part of the font name (`"Sans-serif Bold"`). Text `size` is pixels. `x`, `y` place the layer's top-left;
   `baseline: Y` instead puts the first line's baseline on `Y`. The result gives `width`, `height` and `baseline` (px from
   the layer's top), enough to centre it: `gimp.layer.set({layer, x: (W - width) / 2})`.
+  Text whose font is not installed keeps its look until it is drawn anew, so `gimp.text.set` without `font`, and
+  `gimp.image.convert`, refuse it and name the font.
 - GIMP cuts off text that its `box` does not hold. `gimp.text.new`, `gimp.text.set`, previews and exports then warn `text_overflow`, with
   `ids: [layer]` and the `box` that shows all of it at the same width: pass that to `gimp.text.set`, or lower `size`. A word wider than the
   box is split between letters.

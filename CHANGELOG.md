@@ -20,6 +20,8 @@
 
 ### Fixed
 
+- **Text whose font is not installed no longer turns into another font without a word.** `gimp.text.set` and `gimp.image.convert` refuse
+  and name the font, unless `font` chooses another; animated exports and `gimp.pixels.read` and `histogram` keep the text as it looks.
 - **Long dashes go around corners.** Inkscape lost pieces of a dash that ran over a corner, and ignored `pathLength`. Previews and PNG
   exports now show the whole dash. PDF, EPS and PS exports still have the fault.
 - **An SVG placed with `fit` is sharp.** `gimp.layer.from_file` with `fit: "contain"` or `"cover"` drew the file at its own size and

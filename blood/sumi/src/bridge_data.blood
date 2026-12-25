@@ -1079,7 +1079,7 @@ priv const BRIDGE_4: str = r####""""Internal document ops: _ping, _doc.* and _sn
 import hashlib
 
 from . import ops_live
-from .ops_text import shown_layers, text_warnings
+from .ops_text import keep_lost_text, shown_layers, text_warnings
 from .util import (KEPT_LIMIT, STATE, Gegl, Gimp, OpError, all_layers, canvas_cost, changed_bytes, check_image_file, color, copy_image,
                    doc_info, document_bytes, enum_value, gfile, group_bytes, keep_canvas, note_filtered, op, require_image,
                    require_layers, require_room, set_image, upright)
@@ -1474,6 +1474,7 @@ def _animation_copy(img, gif):
     dup = copy_image(img)
     dup.undo_disable()
     try:
+        keep_lost_text(dup)
         for layer in list(dup.get_layers()):
             if not layer.get_visible():
                 dup.remove_layer(layer)
@@ -1506,7 +1507,7 @@ def _animation_settings(fmt, delay_ms, loop):
     return {"animation": True, "animation-loop": loop, "default-delay": delay_ms, "force-delay": True}
 
 
-def _wants_profile(img):
+def wants_profile(img):
     profile = img.get_color_profile()
     if profile is None:
         return False
@@ -1575,7 +1576,7 @@ def _srgb_like(img):
 
 def to_srgb(img):
     """Convert the pixels to sRGB (grey: its tone curve). An image without a profile already is."""
-    if not _wants_profile(img):
+    if not wants_profile(img):
         return
     if img.get_base_type() == Gimp.ImageBaseType.INDEXED:   # GIMP would drop the profile and leave the palette
         img.convert_rgb()
@@ -1653,7 +1654,7 @@ def doc_export(p):
                           {"fix": "pass layer, or leave crop_to_layer out to export the whole canvas"})
         crop = _bounds_on_canvas(img, _named(img, opts["layer"]))
     size = _target_size(opts, crop[2:] if crop else (img.get_width(), img.get_height()))
-    profile = _wants_profile(img) and not opts.get("srgb")
+    profile = wants_profile(img) and not opts.get("srgb")
     meta = {}
     dup = _animation_copy(img, fmt == "gif") if animate else _flat_copy(img, None, keep_alpha, opts.get("layer"))
     try:
@@ -1751,7 +1752,7 @@ def _preview(p):
     region = p.get("region")
     bg = p.get("background")
     iw, ih = img.get_width(), img.get_height()
-    managed = _wants_profile(img)
+    managed = wants_profile(img)
     # GIMP draws the thumbnail of an RGB or grey image in sRGB, of an indexed one in its palette's colours.
     indexed = img.get_base_type() == Gimp.ImageBaseType.INDEXED
     if not region and not bg and max_size <= 1024 and not (managed and indexed):
@@ -1879,7 +1880,8 @@ def debug_calls(p):
 priv const BRIDGE_5: str = r####""""gimp.image.* ops. Register handlers with @op from .util; names and params are
 fixed by the registry (blood/sumi/src/spec_data.blood)."""
 
-from .ops_doc import to_srgb
+from .ops_doc import to_srgb, wants_profile
+from .ops_text import need_fonts
 from .util import (Gimp, OpError, all_layers, doc_info, document_bytes, interpolation, op, opaque,
                    require_image, require_layers, require_room, settle_empty_groups)
 
@@ -2000,6 +2002,11 @@ def convert(p):
     mode, profile = p.get("mode"), p.get("profile")
     if mode is None and profile is None:
         raise OpError("VALIDATION_ERROR", "give mode, profile or both")
+    kind = {Gimp.ImageBaseType.RGB: "rgb", Gimp.ImageBaseType.GRAY: "gray"}.get(img.get_base_type(), "indexed")
+    if mode in ("rgb", "gray", "indexed") and mode != kind or profile is not None and kind == "indexed" and wants_profile(img):
+        # A layer that was scaled or painted on is pixels already.
+        need_fonts([l for l in all_layers(img) if isinstance(l, Gimp.TextLayer) and not l.is_rasterized()],
+                   ", or keep the look with gimp.image.flatten first")
     if profile is not None:
         to_srgb(img)
     if mode is None:
@@ -2444,7 +2451,7 @@ fixed by the registry (blood/sumi/src/spec_data.blood)."""
 import difflib
 import re
 
-from .util import (Gegl, Gimp, OpError, color, enum_value, find_layer, insert_layer, is_group, op, opaque,
+from .util import (Gegl, Gimp, OpError, all_layers, color, enum_value, find_layer, insert_layer, is_group, op, opaque,
                    require_image)
 
 
@@ -2461,6 +2468,42 @@ def _font(name):
             close = [n for n in names if name.lower() in n.lower()][:8]
         raise OpError("VALIDATION_ERROR", f"unknown font '{name}'", {"close": close})
     return font
+
+
+# ---- fonts that are not installed. GIMP loads such a layer with its pixels and an empty font name (`font=""` in markup),
+# and draws it in another font at the next change. Aliases it resolves while loading, so they have a name here.
+
+def lost_fonts(layer, retyped=False):
+    """Names of the fonts of a text layer that are not here, or None when all are. `retyped`: its text is replaced, which drops the markup."""
+    font = layer.get_font()
+    if font and font.get_name() and (retyped or not re.search(r'<[^>]*\bfont=""', layer.get_markup() or "")):
+        return None
+    # What the file says stays with the layer until it is drawn anew.
+    kept = layer.get_parasite("gimp-text-layer")
+    names = re.findall(r'\(fullname "((?:[^"\\]|\\.)*)"', bytes(kept.get_data()).decode("utf-8", "replace")) if kept else []
+    return [n for n in dict.fromkeys(names) if Gimp.Font.get_by_name(n) is None]
+
+
+def need_fonts(layers, more="", retyped=False):
+    """Refuses when a change would draw one of `layers` in another font."""
+    for layer in layers:
+        if not isinstance(layer, Gimp.TextLayer):
+            continue
+        lost = lost_fonts(layer, retyped)
+        if lost is None:
+            continue
+        name = layer.get_name()
+        which = "uses " + ", ".join(f"'{n}'" for n in lost) if lost else "uses a font its file does not name"
+        raise OpError("INVALID_STATE", f"text layer '{name}' {which}, not installed here: GIMP would draw it in another font",
+                      {"layer": name, "fonts": lost,
+                       "fix": f"Install the font and open the file again, or choose another with gimp.text.set {{layer, font}}{more}."})
+
+
+def keep_lost_text(img):
+    """In a copy about to be converted: text whose font is not here stays as the pixels it has."""
+    for layer in all_layers(img):
+        if isinstance(layer, Gimp.TextLayer) and lost_fonts(layer) is not None:
+            layer.rasterize()
 
 
 def _justify(name):
@@ -2711,6 +2754,8 @@ def text_set(p):
     layer = find_layer(p["layer"])
     if not isinstance(layer, Gimp.TextLayer):
         raise OpError("VALIDATION_ERROR", f"layer '{layer.get_name()}' is not a text layer")
+    if p.get("font") is None and any(v is not None for k, v in p.items() if k != "layer"):
+        need_fonts([layer], retyped=p.get("text") is not None)
     _apply(layer, p, False)
     return _out(layer)
 
@@ -3810,6 +3855,7 @@ import base64
 import contextlib
 import math
 
+from .ops_text import keep_lost_text
 from .util import Gegl, Gimp, OpError, copy_image, find_layer, layer_out, op, require_image
 
 MAX_PIXELS = 65536
@@ -3849,6 +3895,7 @@ def _source(layer_name):
     dup = copy_image(img)
     try:
         if dup.get_base_type() == Gimp.ImageBaseType.INDEXED:
+            keep_lost_text(dup)
             dup.convert_rgb()
         kind = (Gimp.ImageType.GRAYA_IMAGE if dup.get_base_type() == Gimp.ImageBaseType.GRAY
                 else Gimp.ImageType.RGBA_IMAGE)

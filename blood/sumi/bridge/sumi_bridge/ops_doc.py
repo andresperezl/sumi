@@ -3,7 +3,7 @@
 import hashlib
 
 from . import ops_live
-from .ops_text import shown_layers, text_warnings
+from .ops_text import keep_lost_text, shown_layers, text_warnings
 from .util import (KEPT_LIMIT, STATE, Gegl, Gimp, OpError, all_layers, canvas_cost, changed_bytes, check_image_file, color, copy_image,
                    doc_info, document_bytes, enum_value, gfile, group_bytes, keep_canvas, note_filtered, op, require_image,
                    require_layers, require_room, set_image, upright)
@@ -398,6 +398,7 @@ def _animation_copy(img, gif):
     dup = copy_image(img)
     dup.undo_disable()
     try:
+        keep_lost_text(dup)
         for layer in list(dup.get_layers()):
             if not layer.get_visible():
                 dup.remove_layer(layer)
@@ -430,7 +431,7 @@ def _animation_settings(fmt, delay_ms, loop):
     return {"animation": True, "animation-loop": loop, "default-delay": delay_ms, "force-delay": True}
 
 
-def _wants_profile(img):
+def wants_profile(img):
     profile = img.get_color_profile()
     if profile is None:
         return False
@@ -499,7 +500,7 @@ def _srgb_like(img):
 
 def to_srgb(img):
     """Convert the pixels to sRGB (grey: its tone curve). An image without a profile already is."""
-    if not _wants_profile(img):
+    if not wants_profile(img):
         return
     if img.get_base_type() == Gimp.ImageBaseType.INDEXED:   # GIMP would drop the profile and leave the palette
         img.convert_rgb()
@@ -577,7 +578,7 @@ def doc_export(p):
                           {"fix": "pass layer, or leave crop_to_layer out to export the whole canvas"})
         crop = _bounds_on_canvas(img, _named(img, opts["layer"]))
     size = _target_size(opts, crop[2:] if crop else (img.get_width(), img.get_height()))
-    profile = _wants_profile(img) and not opts.get("srgb")
+    profile = wants_profile(img) and not opts.get("srgb")
     meta = {}
     dup = _animation_copy(img, fmt == "gif") if animate else _flat_copy(img, None, keep_alpha, opts.get("layer"))
     try:
@@ -675,7 +676,7 @@ def _preview(p):
     region = p.get("region")
     bg = p.get("background")
     iw, ih = img.get_width(), img.get_height()
-    managed = _wants_profile(img)
+    managed = wants_profile(img)
     # GIMP draws the thumbnail of an RGB or grey image in sRGB, of an indexed one in its palette's colours.
     indexed = img.get_base_type() == Gimp.ImageBaseType.INDEXED
     if not region and not bg and max_size <= 1024 and not (managed and indexed):

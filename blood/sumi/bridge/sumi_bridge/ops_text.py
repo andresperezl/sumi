@@ -4,7 +4,7 @@ fixed by the registry (blood/sumi/src/spec_data.blood)."""
 import difflib
 import re
 
-from .util import (Gegl, Gimp, OpError, color, enum_value, find_layer, insert_layer, is_group, op, opaque,
+from .util import (Gegl, Gimp, OpError, all_layers, color, enum_value, find_layer, insert_layer, is_group, op, opaque,
                    require_image)
 
 
@@ -21,6 +21,42 @@ def _font(name):
             close = [n for n in names if name.lower() in n.lower()][:8]
         raise OpError("VALIDATION_ERROR", f"unknown font '{name}'", {"close": close})
     return font
+
+
+# ---- fonts that are not installed. GIMP loads such a layer with its pixels and an empty font name (`font=""` in markup),
+# and draws it in another font at the next change. Aliases it resolves while loading, so they have a name here.
+
+def lost_fonts(layer, retyped=False):
+    """Names of the fonts of a text layer that are not here, or None when all are. `retyped`: its text is replaced, which drops the markup."""
+    font = layer.get_font()
+    if font and font.get_name() and (retyped or not re.search(r'<[^>]*\bfont=""', layer.get_markup() or "")):
+        return None
+    # What the file says stays with the layer until it is drawn anew.
+    kept = layer.get_parasite("gimp-text-layer")
+    names = re.findall(r'\(fullname "((?:[^"\\]|\\.)*)"', bytes(kept.get_data()).decode("utf-8", "replace")) if kept else []
+    return [n for n in dict.fromkeys(names) if Gimp.Font.get_by_name(n) is None]
+
+
+def need_fonts(layers, more="", retyped=False):
+    """Refuses when a change would draw one of `layers` in another font."""
+    for layer in layers:
+        if not isinstance(layer, Gimp.TextLayer):
+            continue
+        lost = lost_fonts(layer, retyped)
+        if lost is None:
+            continue
+        name = layer.get_name()
+        which = "uses " + ", ".join(f"'{n}'" for n in lost) if lost else "uses a font its file does not name"
+        raise OpError("INVALID_STATE", f"text layer '{name}' {which}, not installed here: GIMP would draw it in another font",
+                      {"layer": name, "fonts": lost,
+                       "fix": f"Install the font and open the file again, or choose another with gimp.text.set {{layer, font}}{more}."})
+
+
+def keep_lost_text(img):
+    """In a copy about to be converted: text whose font is not here stays as the pixels it has."""
+    for layer in all_layers(img):
+        if isinstance(layer, Gimp.TextLayer) and lost_fonts(layer) is not None:
+            layer.rasterize()
 
 
 def _justify(name):
@@ -271,6 +307,8 @@ def text_set(p):
     layer = find_layer(p["layer"])
     if not isinstance(layer, Gimp.TextLayer):
         raise OpError("VALIDATION_ERROR", f"layer '{layer.get_name()}' is not a text layer")
+    if p.get("font") is None and any(v is not None for k, v in p.items() if k != "layer"):
+        need_fonts([layer], retyped=p.get("text") is not None)
     _apply(layer, p, False)
     return _out(layer)
 

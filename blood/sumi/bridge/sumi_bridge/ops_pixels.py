@@ -4,6 +4,7 @@ import base64
 import contextlib
 import math
 
+from .ops_text import keep_lost_text
 from .util import Gegl, Gimp, OpError, copy_image, find_layer, layer_out, op, require_image
 
 MAX_PIXELS = 65536
@@ -43,6 +44,7 @@ def _source(layer_name):
     dup = copy_image(img)
     try:
         if dup.get_base_type() == Gimp.ImageBaseType.INDEXED:
+            keep_lost_text(dup)
             dup.convert_rgb()
         kind = (Gimp.ImageType.GRAYA_IMAGE if dup.get_base_type() == Gimp.ImageBaseType.GRAY
                 else Gimp.ImageType.RGBA_IMAGE)
