@@ -64,6 +64,56 @@ pub fn Fit.clear_room(f: Fit, mut img: image.Image, with: [u8; 4]) {
     }
 }
 
+/// The fit for an export of a `w` by `h` area, when `o` has both a width and a height.
+pub fn fit_asked(w: f64, h: f64, o: std.json.Value) -> Option<Fit> {
+    let x: u64 = jget_u64(o, "width")?
+    let y: u64 = jget_u64(o, "height")?
+    if x == 0 || y == 0 || !(w > 0.0 && h > 0.0) { return .None }
+    .Some(fit_drawing(w, h, x, y, jget_f64(o, "margin") ?? 0.0))
+}
+
+/// `clear_room` on a PNG file; `on` is the background it was drawn on.
+pub fn Fit.clear_file(f: Fit, path: str, on: Option<(str, f64)>) -> Result<(), SumiError> needs { std.sys.Fs, Tick } {
+    if !f.has_room() { return .Ok(()) }
+    let img: image.Image = load_rgba(path)?
+    f.clear_room(mut img, rgba_of(on))
+    save_png_in_round(img, path)
+}
+
+priv fn rgba_of(c: Option<(str, f64)>) -> [u8; 4] {
+    let .Some(x) = c else { return [0u8, 0, 0, 0] }
+    let b: [u8] = x.0
+    let packed: u32 = color.parse_hex(b) ?? 0
+    [(packed >> 24).to_u8(), ((packed >> 16) & 255).to_u8(), ((packed >> 8) & 255).to_u8(), (x.1 * 255.0).round().to_u8()]
+}
+
+pub fn Fit.to_json(f: Fit) -> std.json.Value {
+    let o = std.json.object()
+    o.push("x", ju(f.x))
+    o.push("y", ju(f.y))
+    o.push("w", ju(f.w))
+    o.push("h", ju(f.h))
+    o.finish()
+}
+
+/// What an answer says when a `w` by `h` drawing went into a picture of another shape.
+pub fn Fit.other_shape(f: Fit, w: f64, h: f64) -> Option<std.json.Value> {
+    if same_shape(w, h, f.width, f.height) { return .None }
+    let o = std.json.object()
+    o.push("drawing", jstr("${svgdom.fmt_num(w)}x${svgdom.fmt_num(h)}"))
+    o.push("takes", jstr("${f.w}x${f.h}"))
+    o.push("into", jstr("${f.width}x${f.height}"))
+    o.push("room", jstr(if w * f.height.to_f64() > h * f.width.to_f64() { "above and below" } else { "left and right" }))
+    .Some(o.finish())
+}
+
+/// `shape` as `other_shape` gives it.
+pub fn fitted_warning(shape: std.json.Value) -> std.json.Value {
+    let (drawing, takes): (str, str) = (jget_str(shape, "drawing") ?? "", jget_str(shape, "takes") ?? "")
+    let (into, room): (str, str) = (jget_str(shape, "into") ?? "", jget_str(shape, "room") ?? "")
+    mwarning("fitted", [], "the ${drawing} drawing was fitted into ${into}, not stretched: it takes ${takes}, with room ${room}. Give only width or height for a picture of the drawing's own shape.")
+}
+
 test "a drawing is centred on whole pixels with one scale" {
     let a: Fit = fit_drawing(400.0, 200.0, 180, 180, 0.0)
     assert(a.x == 0 && a.y == 45 && a.w == 180 && a.h == 90 && a.scale == (0.45, 0.45) && a.has_room())

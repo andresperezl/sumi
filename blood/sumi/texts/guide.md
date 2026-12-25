@@ -307,8 +307,10 @@ sumi --session guide-g snapshot.list
 - `reference: PATH` compares against an image and adds `rmse`, `psnr`, `changed_pct`, a diff PNG and a side-by-side
   PNG. Over MCP `attach: "small"` sends at most 768 px, `"full"` the size you asked for (up to 2000 px) and the comparison,
   `"none"` nothing; to read small text ask for a `region`. `image.stats` and `image.compare` work on any PNG/JPEG.
-- `doc.export {path, format?}` writes a derived file at full size (GIMP: PNG, JPEG, WebP, TIFF, BMP, GIF; Inkscape: PNG,
+- `doc.export {path, format?}` writes a derived file at full size (GIMP: PNG, JPEG, WebP, TIFF, BMP, GIF, ICO; Inkscape: PNG, ICO,
   PDF, SVG, plain SVG, EPS, PS), never changing the session's document; it refuses to overwrite unless `overwrite: true`.
+  Icons: `path: "icon-{size}.png"` with `sizes: [16, 32, 180, 512]`, or `path: "favicon.ico"`; `margin: 0.1` leaves room at the edges.
+  `width` with `height` fits a drawing of another shape and centres it, never stretches it (`fitted` in `warnings`).
   The same document exports to the same bytes (no timestamps; PDFs carry the fixed date 2026-01-01 unless `date` sets
   one). Two GIMP builds from one script often match, and otherwise differ by 1 or 2 of 255 in some pixels (GIMP picks colour
   conversions by timing them). When they must match, `session.new {reproducible: true}` costs 1.3 to 5 times the build

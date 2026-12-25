@@ -175,6 +175,7 @@ sumi --session photo snapshot.undo
 - Rounded corners, offsets, tapered strokes, patterns along a path, mirrored or rotated copies: `inkscape.effect.add` keeps
   them editable (`list`, `stack`, `set`, `delete`, `flatten`). Do not edit the `d` of such an object: `references/svg.md`.
 - `inkscape.query {selector}` assigns ids to what it matches.
+- Icons: `doc.export --path 'icon-{size}.png' --sizes '[16, 32, 180, 512]'`, or `--path favicon.ico`; `margin` leaves room (*Icons* in `references/svg.md`).
 - For a small SVG to ship (icon, logo, web) use `doc.export --clean`: minified, renders the same; do not hand-write a tidier.
 - Image references must stay under the document's directory or the script `root`; in an **unsaved** SVG
   relative references are refused, so use absolute paths under the root. A round that adds any other reference

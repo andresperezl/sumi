@@ -814,12 +814,21 @@ priv fn Inkscape.export_inner(mut b: Inkscape, path: str, fmt: str, o: std.json.
     let date: Option<str> = pdf_date(o)?
     if boxes is .Some(_) && ids.len() > 0 { return .Err(e_validation("trim and bleed cannot be combined with ids")) }
     if fmt == "png" { png_fits(area, width, height, dpi)? }
+    let fit: Option<Fit> = .None
+    let shape: Option<std.json.Value> = .None
+    if fmt == "png" && area is .Some(a) {
+        let (w, h): (f64, f64) = (a[2] - a[0], a[3] - a[1])
+        fit = fit_asked(w, h, o)
+        if fit is .Some(f) { shape = f.other_shape(w, h) }
+    }
+    let shown: Option<[f64; 4]> = match (fit, area) { (.Some(f), .Some(a)) => .Some(f.area(a)), _ => area }
     let e = Exp {
-        ty: if svg_like { "svg" } else { fmt.clone() }, out: out.clone(), area, width, height,
+        ty: if svg_like { "svg" } else { fmt.clone() }, out: out.clone(), area: shown, width, height,
         dpi: if vector { .Some(max_dpi ?? (dpi ?? VECTOR_DPI)) } else if width is .None && height is .None { dpi } else { .None },
         bg, ids, id_only: jflag(o, "id_only", false), plain: fmt == "plain-svg",
     }
     b.run_export(e, .None)?
+    if fit is .Some(f) { f.clear_file(out, bg_of(jget_str(o, "background"))?)? }
     if svg_like {
         let produced: str = match read_text(out) { .Some(t) => t, .None => return .Err(e_io("${out}: Inkscape's output could not be read")) }
         let text: str = b.accept_output(produced)?
@@ -830,7 +839,8 @@ priv fn Inkscape.export_inner(mut b: Inkscape, path: str, fmt: str, o: std.json.
     if boxes is .Some(_) || date is .Some(_) || sizes.len() > 0 { pdf_apply(out, boxes, date, sizes)? }
     if fmt == "eps" || fmt == "ps" { strip_creation_date(out)? }
     let bytes: u64 = place_file(out, path)?
-    .Ok(export_result(path, bytes, w, h, []))
+    let r: std.json.Value = export_result(path, bytes, w, h, [])
+    .Ok(match shape { .Some(x) => jset(r, "fitted", x), .None => r })
 }
 
 /// cairo stamps PostScript with the wall clock and ignores SOURCE_DATE_EPOCH; the DSC comment is

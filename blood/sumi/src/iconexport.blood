@@ -1,0 +1,169 @@
+namespace sumi
+
+// Icons: one drawing in several square sizes, as PNG files or in one .ico.
+
+priv const ICO_SIZES: [u64; 3] = [16, 32, 48]
+priv const ICO_MAX: u64 = 256
+priv const SIZE_MARK: str = "{size}"
+
+/// The sizes a `doc.export` of icons writes, each once, in the order given; none when it writes one picture.
+priv fn icon_sizes(p: std.json.Value, ico: bool) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for v in jitems(jat(p, "sizes")) { if v.as_u64() is .Some(n) { if !out.contains(n) { out.push(n) } } }
+    if ico && !jhas(p, "sizes") { return ICO_SIZES.to_vec() }
+    out
+}
+
+priv fn is_ico(p: std.json.Value) -> bool {
+    (jget_str(p, "format") ?? ascii_lower(extension(file_name(jget_str(p, "path") ?? "")))) == "ico"
+}
+
+/// Every file a `doc.export` with these parameters writes.
+pub fn export_targets(p: std.json.Value) -> Vec<str> {
+    let path: str = jget_str(p, "path") ?? ""
+    if is_ico(p) || !jhas(p, "sizes") { return [path] }
+    let out: Vec<str> = []
+    for n in icon_sizes(p, false) { out.push(std.text.replace(path, SIZE_MARK, "${n}")) }
+    out
+}
+
+/// What is wrong with the size, margin and file name asked for, if anything.
+pub fn icons_check(p: std.json.Value) -> Result<(), SumiError> {
+    let path: str = jget_str(p, "path") ?? ""
+    let ico: bool = is_ico(p)
+    let marked: bool = path.contains(SIZE_MARK)
+    if !ico && !jhas(p, "sizes") {
+        if marked { return .Err(e_validation("the path has {size} but there are no sizes").hint("Pass sizes: [16, 32, 180], or a path without {size}.")) }
+        if jhas(p, "margin") && !(jhas(p, "width") && jhas(p, "height")) {
+            return .Err(e_validation("'margin' needs sizes, or both width and height").hint("The margin is a share of a picture whose size is given."))
+        }
+        return .Ok(())
+    }
+    for k in ["width", "height", "dpi"] {
+        if jhas(p, k) { return .Err(e_validation("'${k}' cannot be combined with ${if ico { "an .ico" } else { "sizes" }}").hint("sizes: [N] writes a square picture of N by N pixels.")) }
+    }
+    let sizes: Vec<u64> = icon_sizes(p, ico)
+    if ico {
+        if marked { return .Err(e_validation("an .ico holds all its sizes, so its path takes no {size}")) }
+        for n in sizes { if n > ICO_MAX { return .Err(e_validation("${n} pixels: the .ico format ends at ${ICO_MAX}").hint("Write larger sizes as png: path \"icon-{size}.png\".")) } }
+    } else if sizes.len() > 1 && !marked {
+        return .Err(e_validation("${sizes.len()} sizes need a file each").hint("Put {size} into the path, as in \"icon-{size}.png\", or write one .ico."))
+    }
+    .Ok(())
+}
+
+priv fn put_le(mut out: Vec<u8>, v: u64, n: u64) { for i in 0..n { out.push(((v >> (8 * i)) & 255).to_u8()) } }
+
+/// The bytes of an .ico of these PNG files.
+pub fn ico_file(pngs: Vec<(u64, Vec<u8>)>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    put_le(mut out, 0, 2)
+    put_le(mut out, 1, 2)
+    put_le(mut out, pngs.len(), 2)
+    let at: u64 = 6 + 16 * pngs.len()
+    for x in pngs {
+        // 256 is written as 0.
+        put_le(mut out, x.0 & 255, 1)
+        put_le(mut out, x.0 & 255, 1)
+        put_le(mut out, 0, 2)
+        put_le(mut out, 1, 2)
+        put_le(mut out, 32, 2)
+        put_le(mut out, x.1.len(), 4)
+        put_le(mut out, at, 4)
+        at += x.1.len()
+    }
+    for x in pngs { for c in x.1 { out.push(c) } }
+    out
+}
+
+/// Draws every size and only then puts files in place, so that a failure leaves none.
+pub fn Session.export_icons(mut s: Session, p: std.json.Value, options: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
+    let ico: bool = is_ico(p)
+    let sizes: Vec<u64> = icon_sizes(p, ico)
+    let targets: Vec<str> = export_targets(p)
+    let files: Vec<Output> = []
+    let r: Result<std.json.Value, SumiError> = s.draw_icons(ico, sizes, targets, jremove(options, "sizes"), mut files)
+    if r is .Err(_) || ico { for f in files { f.abandon() } }
+    let answer: std.json.Value = r?
+    if !ico {
+        for i in 0..files.len() {
+            if s.place(files[i]) is .Err(e) {
+                for f in files[i + 1..files.len()] { f.abandon() }
+                // Outside a script the command's own files are put back.
+                let said: std.json.Value = if s.running.len() > 0 && is_run(s.running[0]) && i > 0 { jstrs(targets[0..i].to_vec()) } else { jnull() }
+                return .Err(if said.is_null() { e } else { e.detail("already_written", said) })
+            }
+        }
+    }
+    .Ok(answer)
+}
+
+priv fn Session.draw_icons(mut s: Session, ico: bool, sizes: Vec<u64>, targets: Vec<str>, options: std.json.Value, mut files: Vec<Output>) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
+    let warnings: Vec<std.json.Value> = []
+    let listed: Vec<std.json.Value> = []
+    let pngs: Vec<(u64, Vec<u8>)> = []
+    let shape: Option<std.json.Value> = .None
+    for i in 0..sizes.len() {
+        heard_stop()?
+        let n: u64 = sizes[i]
+        let target: str = if ico { targets[0].clone() } else { targets[i].clone() }
+        let file: Output = s.files.output(if ico { "${target}.${n}.png" } else { target })?
+        files.push(file.clone())
+        let v: std.json.Value = match s.bk.export(mut s.guard, file.part, "png", jset(jset(options, "width", ju(n)), "height", ju(n))) {
+            .Ok(x) => x,
+            .Err(e) => return .Err(disk_explain(name_target(e, file.part, target), [target.clone()])),
+        }
+        for w in jitems(jat(v, "warnings")) { add_warning_once(mut warnings, w) }
+        if jget(v, "fitted") is .Some(x) { shape = .Some(x) }
+        if ico {
+            // Windows reads only RGBA pictures in an .ico.
+            pngs.push((n, match Tick.encode_png(load_rgba(file.part)?) { .Ok(b) => b, .Err(e) => return .Err(e) }))
+        } else {
+            let o = std.json.object()
+            o.push("path", jstr(target))
+            o.push("size", ju(n))
+            o.push("bytes", jat(v, "bytes"))
+            listed.push(o.finish())
+        }
+    }
+    let out = std.json.object()
+    if ico {
+        let data: Vec<u8> = ico_file(pngs)
+        let file: Output = s.files.output(targets[0])?
+        write_plain(file.part, data) catch { std.sys.IoError { kind, .. } => {
+            file.abandon()
+            return .Err(disk_explain(io_error(kind, targets[0]), [targets[0].clone()]))
+        } }
+        s.place(file)?
+        out.push("path", jstr(targets[0]))
+        out.push("bytes", ju(data.len()))
+        out.push("format", jstr("ico"))
+        let all: Vec<std.json.Value> = []
+        for n in sizes { all.push(ju(n)) }
+        out.push("sizes", jlist(all))
+    } else {
+        out.push("files", jlist(listed))
+        out.push("format", jstr("png"))
+    }
+    if jget(options, "margin") is .Some(m) { out.push("margin", m) }
+    if shape is .Some(x) { out.push("fitted", jstr("the drawing is ${jget_str(x, "drawing") ?? ""}, so each icon has room ${jget_str(x, "room") ?? ""}; nothing is stretched")) }
+    if warnings.len() > 0 { out.push("warnings", jlist(warnings)) }
+    .Ok(out.finish())
+}
+
+priv fn t_icons(o: str) -> std.json.Value { jparse(o) ?? jempty() }
+
+test "sizes name one file each, an .ico holds them all" {
+    assert(export_targets(t_icons("{\"path\": \"/a/{size}/i-{size}.png\", \"sizes\": [16, 32, 16]}")) == ["/a/16/i-16.png", "/a/32/i-32.png"])
+    assert(export_targets(t_icons("{\"path\": \"/a/f.ico\", \"sizes\": [16, 32]}")) == ["/a/f.ico"] && export_targets(t_icons("{\"path\": \"/a/f.png\"}")) == ["/a/f.png"])
+    assert(icon_sizes(t_icons("{}"), true) == [16u64, 32, 48])
+    for good in ["{\"path\": \"i.png\", \"sizes\": [512]}", "{\"path\": \"i.ICO\", \"sizes\": [256]}", "{\"path\": \"i.png\", \"width\": 9, \"height\": 9, \"margin\": 0.1}", "{\"path\": \"i.png\", \"width\": 9}"] { assert(icons_check(t_icons(good)) is .Ok(_)) }
+    for bad in ["{\"path\": \"i.png\", \"sizes\": [16, 32]}", "{\"path\": \"i-{size}.png\"}", "{\"path\": \"i-{size}.ico\"}", "{\"path\": \"i.ico\", \"sizes\": [512]}", "{\"path\": \"i.ico\", \"width\": 16}", "{\"path\": \"i.png\", \"width\": 9, \"margin\": 0.1}"] { assert(icons_check(t_icons(bad)) is .Err(_)) }
+}
+
+test "an .ico lists where each picture is" {
+    let b: Vec<u8> = ico_file([(16, [1u8, 2, 3]), (256, [4u8, 5])])
+    assert(b[0..6].to_vec() == [0u8, 0, 1, 0, 2, 0] && b.len() == 43)
+    assert(b[6..22].to_vec() == [16u8, 16, 0, 0, 1, 0, 32, 0, 3, 0, 0, 0, 38, 0, 0, 0])
+    assert(b[22] == 0u8 && b[34] == 41u8 && b[38..43].to_vec() == [1u8, 2, 3, 4, 5])
+}

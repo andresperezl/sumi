@@ -396,7 +396,20 @@ pub fn Gimp.export(mut b: Gimp, mut g: GuardState, path: str, format: str, optio
     let o = std.json.object()
     o.push("path", jstr(path))
     o.push("format", jstr(format))
-    o.push("options", if options.is_null() { jempty() } else { options.clone() })
+    let opts: std.json.Value = if options.is_null() { jempty() } else { options.clone() }
+    let shape: Option<std.json.Value> = .None
+    if jhas(opts, "width") && jhas(opts, "height") {
+        let q = std.json.object()
+        q.push("options", opts.clone())
+        let size: std.json.Value = b.op(mut g, "_doc.export_size", q.finish())?
+        let (w, h): (f64, f64) = (jget_f64(size, "width") ?? 0.0, jget_f64(size, "height") ?? 0.0)
+        if fit_asked(w, h, opts) is .Some(f) {
+            if f.has_room() { opts = jset(opts, "fit", f.to_json()) }
+            shape = f.other_shape(w, h)
+        }
+        opts = jremove(opts, "margin")
+    }
+    o.push("options", opts)
     let v: std.json.Value = b.op(mut g, "_doc.export", o.finish())?
     let bytes: u64 = jget_u64(v, "bytes") ?? 0
     if jget_bool(options, "animate") == .Some(true) {
@@ -410,6 +423,7 @@ pub fn Gimp.export(mut b: Gimp, mut g: GuardState, path: str, format: str, optio
     r.push("width", jopt_u(jget_u64(v, "width")))
     r.push("height", jopt_u(jget_u64(v, "height")))
     if jget_str(v, "location") is .Some(l) { r.push("location", jstr(l)) }
+    if shape is .Some(x) { r.push("fitted", x) }
     let w: std.json.Value = jat(v, "warnings")
     if jitems(w).len() > 0 { r.push("warnings", w) }
     .Ok(r.finish())

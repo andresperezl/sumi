@@ -255,7 +255,8 @@ Print: `session.new {resolution: 300}` makes a 300 dpi document (default 72); TI
 inches times dpi (an A4 page at 300 dpi is 2480 x 3508).
 
 `doc.export {path, width}` (or `height`, or both) writes a flattened copy scaled to that size, for web renditions from one master (one of the two keeps the aspect;
-cubic interpolation). `doc.export {path, layer, crop_to_layer: true}` writes just that layer or group, cropped to its bounds on the canvas: a cut-out without cropping the document.
+with both, another shape is fitted and centred, not stretched, with `fitted` in `warnings`; cubic interpolation). `background` puts a colour behind it and into the
+room around it. `sizes` and `.ico` write icons as in *Icons* in `svg.md`. `doc.export {path, layer, crop_to_layer: true}` writes just that layer or group, cropped to its bounds on the canvas: a cut-out without cropping the document.
 
 `doc.export {path}` writes a flattened derived file (`png`, `jpg` with `quality`, `webp` with `quality` or `lossless: true`, `tif`, `bmp`, `gif`; format from the
 extension; no PDF from GIMP). PNG takes `compression` (0-9, default 9) and, like GIF, `colors` (2-256) for an indexed

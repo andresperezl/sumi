@@ -1627,6 +1627,48 @@ def _tag_linear(path):
         f.write(data[:33] + chunk + data[33:])
 
 
+def _export_crop(img, opts):
+    """(x, y, width, height) of the part to export, or None for the whole canvas."""
+    if not opts.get("crop_to_layer"):
+        return None
+    if opts.get("layer") is None:
+        raise OpError("VALIDATION_ERROR", "crop_to_layer needs layer: the layer or group to cut out",
+                      {"fix": "pass layer, or leave crop_to_layer out to export the whole canvas"})
+    return _bounds_on_canvas(img, _named(img, opts["layer"]))
+
+
+@op("_doc.export_size", mutating=False)
+def doc_export_size(p):
+    """What `_doc.export` would write without a width and height."""
+    img = require_image()
+    require_layers(img)
+    crop = _export_crop(img, p.get("options") or {})
+    return dict(zip(("width", "height"), crop[2:] if crop else (img.get_width(), img.get_height())))
+
+
+def _add_room(dup, width, height, x, y):
+    """The canvas becomes width by height, transparent around the picture, which goes to x, y."""
+    dup.resize(width, height, x, y)
+    for layer in dup.get_layers():
+        if not layer.has_alpha():
+            layer.add_alpha()
+        layer.resize_to_image_size()
+
+
+def _put_on(dup, background):
+    """Merge dup onto a colour, which may itself be translucent."""
+    if dup.get_base_type() != Gimp.ImageBaseType.RGB:
+        dup.convert_rgb()
+    w, h = dup.get_width(), dup.get_height()
+    below = Gimp.Layer.new(dup, "background", w, h, Gimp.ImageType.RGBA_IMAGE, 100, Gimp.LayerMode.NORMAL)
+    dup.insert_layer(below, None, len(dup.get_layers()))
+    buf = below.get_buffer()
+    buf.set_color(Gegl.Rectangle.new(0, 0, w, h), color(background))
+    buf.flush()
+    below.update(0, 0, w, h)
+    dup.merge_visible_layers(Gimp.MergeType.CLIP_TO_IMAGE)
+
+
 @op("_doc.export", mutating=False)
 def doc_export(p):
     img = require_image()
@@ -1647,16 +1689,21 @@ def doc_export(p):
         raise OpError("VALIDATION_ERROR", "delay_ms and loop need animate: true")
     if animate and opts.get("layer") is not None:
         raise OpError("VALIDATION_ERROR", "animate makes frames of all visible layers; it takes no 'layer'")
-    crop = None
-    if opts.get("crop_to_layer"):
-        if opts.get("layer") is None:
-            raise OpError("VALIDATION_ERROR", "crop_to_layer needs layer: the layer or group to cut out",
-                          {"fix": "pass layer, or leave crop_to_layer out to export the whole canvas"})
-        crop = _bounds_on_canvas(img, _named(img, opts["layer"]))
-    size = _target_size(opts, crop[2:] if crop else (img.get_width(), img.get_height()))
+    background = opts.get("background")
+    if animate and background is not None:
+        raise OpError("VALIDATION_ERROR", "animate takes no 'background' in a GIMP session",
+                      {"fix": "put a filled layer into every frame, or leave background out"})
+    crop = _export_crop(img, opts)
+    current = crop[2:] if crop else (img.get_width(), img.get_height())
+    # Where the picture goes in a file of another shape; sumi works it out.
+    fit = opts.get("fit")
+    size = _target_size(opts, current)
+    if fit:
+        size = (fit["w"], fit["h"]) if (fit["w"], fit["h"]) != tuple(current) else None
     profile = wants_profile(img) and not opts.get("srgb")
     meta = {}
-    dup = _animation_copy(img, fmt == "gif") if animate else _flat_copy(img, None, keep_alpha, opts.get("layer"))
+    dup = _animation_copy(img, fmt == "gif") if animate else _flat_copy(
+        img, None, keep_alpha or bool(fit) or background is not None, opts.get("layer"))
     try:
         if crop:
             dup.crop(crop[2], crop[3], crop[0], crop[1])
@@ -1664,8 +1711,17 @@ def doc_export(p):
             require_room(size[0], size[1], "doc.export", total=document_bytes(dup) + size[0] * size[1] * 8)
             Gimp.context_set_interpolation(Gimp.InterpolationType.CUBIC)
             dup.scale(*size)
+        if fit:
+            require_room(opts["width"], opts["height"], "doc.export",
+                         total=document_bytes(dup) + opts["width"] * opts["height"] * 8 * len(dup.get_layers()))
+            _add_room(dup, opts["width"], opts["height"], fit["x"], fit["y"])
         if opts.get("srgb"):
             to_srgb(dup)
+        if background is not None:
+            _put_on(dup, background)
+        if not keep_alpha and not animate and (fit or background is not None):
+            Gimp.context_set_background(color("white"))
+            dup.flatten()
         if keep_alpha and not animate:
             _drop_needless_alpha(dup)
         linear = fmt == "png" and any(l.has_alpha() for l in dup.get_layers()) and _blends_linear(

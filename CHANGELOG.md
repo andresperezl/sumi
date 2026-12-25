@@ -18,6 +18,16 @@
   straight edges that fall between pixels and so look blurred. `pixel_grid: 16` lays the pixels of a 16 px icon over the sharp drawing, and
   `grid: true` shows lines in document units with their numbers.
 - **`snapshot.list` shows the size on disk,** `disk_bytes`, for each snapshot and for all together.
+- **Icons in all their sizes from one call.** `doc.export {path: "icon-{size}.png", sizes: [16, 32, 180, 512]}` writes one PNG per size,
+  and a path ending in `.ico` one file with 16, 32 and 48 px or the `sizes` given. `margin: 0.1` leaves that share free on each side.
+  All sizes are drawn before any file is put in place. It works in Inkscape and GIMP sessions.
+- **`background` in GIMP exports** puts a colour behind the picture, as it already did in Inkscape sessions.
+
+### Changed
+
+- **`doc.export` with both `width` and `height` no longer stretches.** A drawing of another shape is fitted and centred, the room around it
+  is transparent or `background` (white in GIMP's JPEG and BMP), and `warnings` says so as `fitted`. To stretch a GIMP image on purpose,
+  use `gimp.image.scale`.
 
 ### Fixed
 

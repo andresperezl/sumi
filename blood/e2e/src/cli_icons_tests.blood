@@ -1,0 +1,110 @@
+namespace e2e
+
+// Icons: a drawing fitted into the size asked for, many sizes in one call, and .ico.
+
+const WIDE: str = """
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200" viewBox="0 0 400 200"><rect width="400" height="200" fill="#ff0000"/><circle cx="200" cy="260" r="90" fill="#0000ff"/></svg>
+"""
+
+/// The colour of one pixel, as `#RRGGBBAA`.
+fn pixel(p: str, x: u64, y: u64) -> str needs { std.sys.Process } fails { Stop } {
+    let t: str = sh("magick '${p}' -alpha on -depth 8 -format '%[hex:u.p{${x},${y}}]' info:")?.trim().clone()
+    "#${t}"
+}
+
+fn size_of(p: str) -> str needs { std.sys.Process } fails { Stop } { sh("magick identify -format '%wx%h ' '${p}'")?.trim().clone() }
+
+/// A red picture of `w` by `h` pixels, in both kinds of session: `i` and `g`.
+fn red_pair(env: Env, w: u64, h: u64) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    let svg: str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"${w}\" height=\"${h}\"><rect width=\"${w}\" height=\"${h}\" fill=\"#ff0000\"/></svg>"
+    motion_open(env, "i", svg)?
+    let _g = env.ok("g", "session.new", "{\"backend\": \"gimp\", \"width\": ${w}, \"height\": ${h}, \"background\": \"#ff0000\"}")?
+}
+
+@tag("e2e")
+test "a_picture_of_another_shape_is_fitted_not_stretched" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    motion_open(env, "i", WIDE)?
+    let _g = env.ok("g", "session.new", "{\"backend\": \"gimp\", \"width\": 400, \"height\": 200, \"background\": \"#ff0000\"}")?
+    for s in ["i", "g"] {
+        let out: str = env.path("${s}.png")
+        let r = env.ok(s, "doc.export", "{\"path\": ${q(out)}, \"width\": 180, \"height\": 180}")?
+        let w = items_at(r, "warnings")
+        check(w.len() == 1 && str_at(w[0], "code") == "fitted" && str_at(w[0], "message").contains("takes 180x90, with room above and below"), r.encode())
+        check(size_of(out)? == "180x180", size_of(out)?)
+        // The circle lies outside the page and must not show in the room.
+        for at in [(90u64, 44u64), (90, 135), (90, 160)] { check(pixel(out, at.0, at.1)?.ends_with("00"), "${s} ${at.1}: ${pixel(out, at.0, at.1)?}") }
+        for at in [(0u64, 45u64), (179, 134)] { check(pixel(out, at.0, at.1)? == "#FF0000FF", "${s} ${at.1}: ${pixel(out, at.0, at.1)?}") }
+        let on: str = env.path("${s}-on.png")
+        let _r = env.ok(s, "doc.export", "{\"path\": ${q(on)}, \"width\": 100, \"height\": 100, \"margin\": 0.1, \"background\": \"#00ff00\"}")?
+        check(pixel(on, 50, 5)? == "#00FF00FF" && pixel(on, 9, 50)? == "#00FF00FF" && pixel(on, 10, 50)? == "#FF0000FF", "${s}: ${pixel(on, 50, 5)?} ${pixel(on, 9, 50)?} ${pixel(on, 10, 50)?}")
+    }
+    let jpg: str = env.path("g.jpg")
+    let _j = env.ok("g", "doc.export", "{\"path\": ${q(jpg)}, \"width\": 100, \"height\": 100}")?
+    check(pixel(jpg, 50, 5)? == "#FFFFFFFF", pixel(jpg, 50, 5)?)
+} }
+
+@tag("e2e")
+test "a_width_and_height_are_the_same_as_one_size" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    red_pair(env, 100, 94)?
+    for s in ["i", "g"] {
+        let (a, b): (str, str) = (env.path("${s}a.png"), env.path("${s}b.png"))
+        let one = env.ok(s, "doc.export", "{\"path\": ${q(a)}, \"width\": 16, \"height\": 16}")?
+        let _b = env.ok(s, "doc.export", "{\"path\": ${q(b)}, \"sizes\": [16]}")?
+        check(read_bytes(a) == read_bytes(b), "${s}: the files differ")
+        check(str_at(items_at(one, "warnings")[0], "code") == "fitted" && pixel(a, 8, 15)?.ends_with("00") && pixel(a, 8, 14)? == "#FF0000FF", one.encode())
+    }
+    let _c = env.ok("i", "session.close", "{}")?
+    let _d = env.ok("g", "session.close", "{}")?
+    red_pair(env, 300, 200)?
+    for s in ["i", "g"] {
+        for h in [667u64, 666] {
+            let p: str = env.path("${s}${h}.png")
+            let r = env.ok(s, "doc.export", "{\"path\": ${q(p)}, \"width\": 1000, \"height\": ${h}}")?
+            check(!has(r, "warnings") && size_of(p)? == "1000x${h}" && pixel(p, 500, h - 1)?.ends_with("FF"), "${r.encode()} ${pixel(p, 500, h - 1)?}")
+        }
+    }
+} }
+
+@tag("e2e")
+test "icons_in_many_sizes_come_from_one_call" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    red_pair(env, 400, 200)?
+    for s in ["i", "g"] {
+        let r = env.ok(s, "doc.export", "{\"path\": ${q(env.path("${s}/icon-{size}.png"))}, \"sizes\": [16, 180, 512], \"margin\": 0.1}")?
+        let files = items_at(r, "files")
+        check(files.len() == 3 && u64_at(files[1], "size") == 180 && str_at(files[1], "path") == env.path("${s}/icon-180.png") && u64_at(files[1], "bytes") == read_bytes(env.path("${s}/icon-180.png")).len(), r.encode())
+        check(str_at(r, "fitted").contains("400x200") && !has(r, "warnings") && je(r, "margin", "0.1"), r.encode())
+        check(size_of(env.path("${s}/icon-512.png"))? == "512x512", "wrong size")
+
+        // One file is there: none is written, and it is named.
+        write_file(env.path("${s}/n-32.png"), "mine")?
+        let no = env.cmd(s, "doc.export", "{\"path\": ${q(env.path("${s}/n-{size}.png"))}, \"sizes\": [16, 32]}")?
+        check(no.err_code()? == "ALREADY_EXISTS" && str_at(no.err()?, "message").contains("n-32.png") && !exists(env.path("${s}/n-16.png")), no.err()?.encode())
+
+        let ico: str = env.path("${s}.ico")
+        let i = env.ok(s, "doc.export", "{\"path\": ${q(ico)}}")?
+        check(je(i, "sizes", "[16,32,48]") && str_at(i, "format") == "ico" && u64_at(i, "bytes") == read_bytes(ico).len(), i.encode())
+        check(size_of(ico)? == "16x16 32x32 48x48", size_of(ico)?)
+        let _x = sh("magick '${ico}[2]' '${env.path("${s}-48.png")}'")?
+        check(pixel(env.path("${s}-48.png"), 24, 24)? == "#FF0000FF" && pixel(env.path("${s}-48.png"), 24, 4)?.ends_with("00"), "the .ico shows something else")
+        // Every picture in it is RGBA, which Windows needs.
+        check(read_bytes(ico)[6 + 48 + 25] == 6u8, "not RGBA")
+    }
+    let big = env.cmd("i", "doc.export", "{\"path\": ${q(env.path("b.ico"))}, \"sizes\": [16, 512]}")?
+    check(big.err_code()? == "VALIDATION_ERROR" && str_at(big.err()?, "message").contains("256"), big.err()?.encode())
+} }
+
+@tag("e2e")
+test "a_failed_script_takes_its_icons_back" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    motion_open(env, "i", WIDE)?
+    write_file(env.path("k-32.png"), "mine")?
+    let r = env.cmd("i", "script.run", "{\"code\": ${q("sumi.doc.export({path: '${env.path("k-{size}.png")}', sizes: [16, 32], overwrite: true}); throw new Error('no')")}}")?
+    check(r.err_code()? == "SCRIPT_ERROR" && read_file(env.path("k-32.png")) == "mine" && !exists(env.path("k-16.png")), r.err()?.encode())
+} }

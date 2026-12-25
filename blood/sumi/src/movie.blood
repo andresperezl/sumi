@@ -60,23 +60,17 @@ pub fn movie_plan(span: Span, o: std.json.Value, unit: u64) -> Result<Movie, Sum
 
 priv fn other_side(side: u64, by: f64) -> u64 { std.num.max((side.to_f64() * by).round().to_u64(), 1) }
 
-/// The pixels of a picture of `area`; a `width` and `height` of another shape are refused, never stretched to.
-pub fn movie_size(area: [f64; 4], o: std.json.Value) -> Result<(u64, u64), SumiError> {
+/// Where `area` sits in the pictures.
+pub fn movie_fit(area: [f64; 4], o: std.json.Value) -> Result<Fit, SumiError> {
     let (w, h): (f64, f64) = (area[2] - area[0], area[3] - area[1])
     if !(w > 0.0 && h > 0.0) { return .Err(e_validation("there is nothing to export: the area is empty")) }
-    match (jget_u64(o, "width"), jget_u64(o, "height")) {
-        (.Some(x), .Some(y)) => {
-            let (fit_y, fit_x): (u64, u64) = (other_side(x, h / w), other_side(y, w / h))
-            if !same_shape(w, h, x, y) {
-                return .Err(e_validation("${x}x${y} is not the shape of the exported area, which would be stretched")
-                    .hint("Use ${x}x${fit_y} or ${fit_x}x${y}, or give only width or height."))
-            }
-            .Ok((x, y))
-        },
-        (.Some(x), .None) => .Ok((x, other_side(x, h / w))),
-        (.None, .Some(y)) => .Ok((other_side(y, w / h), y)),
-        (.None, .None) => .Ok((std.num.max(w.round().to_u64(), 1), std.num.max(h.round().to_u64(), 1))),
+    if fit_asked(w, h, o) is .Some(f) { return .Ok(f) }
+    let (x, y): (u64, u64) = match (jget_u64(o, "width"), jget_u64(o, "height")) {
+        (.Some(x), _) => (x, other_side(x, h / w)),
+        (.None, .Some(y)) => (other_side(y, w / h), y),
+        (.None, .None) => (std.num.max(w.round().to_u64(), 1), std.num.max(h.round().to_u64(), 1)),
     }
+    .Ok(Fit { width: x, height: y, w: x, h: y, scale: (x.to_f64() / w, y.to_f64() / h) })
 }
 
 /// What must stop an export: something moves by itself that the pictures do not show.
@@ -96,7 +90,7 @@ priv fn missing_motion(m: Motion) -> Result<(), SumiError> {
 }
 
 /// (path, ms) of each picture, none twice in a row, and whether a GIF loses soft edges.
-priv fn Inkscape.draw_movie(mut b: Inkscape, mut mo: Motion, plan: Movie, e: Exp, dir: str, gif: bool) -> Result<(Vec<(str, u64)>, bool), SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+priv fn Inkscape.draw_movie(mut b: Inkscape, mut mo: Motion, plan: Movie, e: Exp, fit: Fit, dir: str, gif: bool) -> Result<(Vec<(str, u64)>, bool), SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
     let files: Vec<(str, u64)> = []
     let hard: bool = false
     let before: str = ""
@@ -108,6 +102,7 @@ priv fn Inkscape.draw_movie(mut b: Inkscape, mut mo: Motion, plan: Movie, e: Exp
         b.load_scratch(still)?
         let to: str = "${dir}/${files.len()}.png"
         b.run_export(Exp { out: to.clone(), ..e.clone() }, .None)?
+        fit.clear_file(to, e.bg)?
         if gif && !hard { hard = has_soft_edges(load_rgba(to)?) }
         files.push((to, plan.delays[i]))
         before = still
@@ -171,15 +166,16 @@ pub fn Inkscape.export_movie(mut b: Inkscape, p: MemoryPolicy, mut g: GuardState
     b.ensure_synced()?
     for w in b.image_warnings_for(ids)? { warnings.push(w.clone()) }
     let area: [f64; 4] = b.export_area(o, m, ids)?
-    let (w, h): (u64, u64) = movie_size(area, o)?
+    let fit: Fit = movie_fit(area, o)?
+    let (w, h): (u64, u64) = (fit.width, fit.height)
     let side: u64 = if gif { 32767 } else { 16383 }
     if std.num.max(w, h) > side { return .Err(e_resource("${w}x${h} pixels: an animated ${format} can have ${side} on a side").hint("Give a smaller width or height.")) }
     movie_room(p.document_limit(b.env.host_tmp), plan.times.len(), w, h)?
-    let e = Exp { ty: "png", out: "", area: .Some(area), width: .Some(w), height: .Some(h), bg: bg_of(jget_str(o, "background"))?, ids: ids.clone(), id_only: jflag(o, "id_only", false), compression: 1 }
+    let e = Exp { ty: "png", out: "", area: .Some(fit.area(area)), width: .Some(w), height: .Some(h), bg: bg_of(jget_str(o, "background"))?, ids: ids.clone(), id_only: jflag(o, "id_only", false), compression: 1 }
     let dir: str = "${b.scratch_dir()?}/movie"
     std.sys.Fs.remove_tree(dir) catch { std.sys.IoError { .. } => {} }
     mkdirs(dir)?
-    let r: Result<bool, SumiError> = b.movie_into(mut mo, plan, e, dir, p, mut g, path, format, o, (w, h))
+    let r: Result<bool, SumiError> = b.movie_into(mut mo, plan, e, fit, dir, p, mut g, path, format, o)
     b.loaded_gen = .None
     std.sys.Fs.remove_tree(dir) catch { std.sys.IoError { .. } => {} }
     let hard: bool = r?
@@ -198,20 +194,21 @@ pub fn Inkscape.export_movie(mut b: Inkscape, p: MemoryPolicy, mut g: GuardState
     out.push("width", ju(w))
     out.push("height", ju(h))
     movie_facts(plan, written, mut out)
+    if fit.other_shape(area[2] - area[0], area[3] - area[1]) is .Some(x) { out.push("fitted", x) }
     if warnings.len() > 0 { out.push("warnings", jlist(warnings)) }
     .Ok(out.finish())
 }
 
-priv fn Inkscape.movie_into(mut b: Inkscape, mut mo: Motion, plan: Movie, e: Exp, dir: str, p: MemoryPolicy, mut g: GuardState, path: str, format: str, o: std.json.Value, size: (u64, u64)) -> Result<bool, SumiError> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Unix, std.sys.Net, std.os.Libc, CSys, Tick } {
-    let (files, hard): (Vec<(str, u64)>, bool) = b.draw_movie(mut mo, plan, e, dir, format == "gif")?
+priv fn Inkscape.movie_into(mut b: Inkscape, mut mo: Motion, plan: Movie, e: Exp, fit: Fit, dir: str, p: MemoryPolicy, mut g: GuardState, path: str, format: str, o: std.json.Value) -> Result<bool, SumiError> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Unix, std.sys.Net, std.os.Libc, CSys, Tick } {
+    let (files, hard): (Vec<(str, u64)>, bool) = b.draw_movie(mut mo, plan, e, fit, dir, format == "gif")?
     let list: Vec<std.json.Value> = []
     for f in files { list.push(jlist([jstr(f.0), ju(f.1)])) }
     let q = std.json.object()
     q.push("path", jstr(path))
     q.push("format", jstr(format))
     q.push("frames", jlist(list))
-    q.push("width", ju(size.0))
-    q.push("height", ju(size.1))
+    q.push("width", ju(fit.width))
+    q.push("height", ju(fit.height))
     q.push("loop", jbool(plan.loops))
     q.push("lossless", jbool(jget_bool(o, "lossless") ?? true))
     for k in ["quality", "colors", "dither"] { if jget(o, k) is .Some(v) { q.push(k, v) } }
@@ -281,7 +278,9 @@ pub fn webp_delays(b: Vec<u8>) -> Vec<u64> {
 
 priv fn t_plan(s: Span, o: str, unit: u64) -> Result<Movie, SumiError> { movie_plan(s, jparse(o) ?? jempty(), unit) }
 
-priv fn t_size(o: str) -> Result<(u64, u64), SumiError> { movie_size([0.0, 0.0, 300.0, 100.0], jparse(o) ?? jempty()) }
+priv fn t_size(o: str) -> (u64, u64, u64) {
+    match movie_fit([0.0, 0.0, 300.0, 100.0], jparse(o) ?? jempty()) { .Ok(f) => (f.width, f.height, f.h), .Err(_) => (0, 0, 0) }
+}
 
 test "a loop closes, an ending animation holds its last picture" {
     let spin: Span = Span { moves: true, ends: false, duration: 1.2 }
@@ -306,8 +305,9 @@ test "a loop closes, an ending animation holds its last picture" {
 }
 
 test "an animated export is never stretched" {
-    assert(t_size("{}") is .Ok((300, 100)) && t_size("{\"width\": 100}") is .Ok((100, 33)) && t_size("{\"height\": 50}") is .Ok((150, 50)) && t_size("{\"width\": 100, \"height\": 33}") is .Ok((100, 33)) && t_size("{\"width\": 1000, \"height\": 334}") is .Ok((1000, 334)) && t_size("{\"width\": 100, \"height\": 34}") is .Err(_))
-    match t_size("{\"width\": 90, \"height\": 90}") { .Err(e) => assert((e.fix_hint ?? "").contains("90x30 or 270x90")), .Ok(_) => assert(false) }
+    assert(t_size("{}") == (300, 100, 100) && t_size("{\"width\": 100}") == (100, 33, 33) && t_size("{\"height\": 50}") == (150, 50, 50))
+    assert(t_size("{\"width\": 100, \"height\": 33}") == (100, 33, 33) && t_size("{\"width\": 1000, \"height\": 334}") == (1000, 334, 334))
+    assert(t_size("{\"width\": 90, \"height\": 90}") == (90, 90, 30))
 }
 
 test "too many big frames are refused with a width that fits" {

@@ -70,8 +70,8 @@ test "an_animated_export_is_refused_rather_than_wrong" { provide { std.sys.Host 
 
     motion_open(env, "m", SPINNER)?
     let other: str = env.path("n.gif")
-    let square = env.cmd("m", "doc.export", "{\"path\": ${q(other)}, \"animate\": true, \"width\": 90, \"height\": 90}")?
-    check(square.err_code()? == "VALIDATION_ERROR" && str_at(square.err()?, "fix_hint").contains("90x60 or 135x90"), square.err()?.encode())
+    let square = env.ok("m", "doc.export", "{\"path\": ${q(env.path("sq.webp"))}, \"animate\": true, \"width\": 90, \"height\": 90, \"background\": \"#00ff00\"}")?
+    check(u64_at(square, "height") == 90 && str_at(items_at(square, "warnings")[0], "code") == "fitted", square.encode())
     let still = env.cmd("m", "doc.export", "{\"path\": ${q(other)}}")?
     check(str_at(still.err()?, "fix_hint").contains("animate: true"), still.err()?.encode())
     let odd = env.ok("m", "doc.export", "{\"path\": ${q(other)}, \"animate\": true, \"duration\": 0.5, \"background\": \"#fff\"}")?

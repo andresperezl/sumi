@@ -308,7 +308,10 @@ pub fn ScriptRun.command(mut r: ScriptRun, cmd: str, params: std.json.Value) -> 
     if !r.cx.probe && (name == "doc.export" || name == "session.save") {
         if r.s.prepare(spec, params, r.cx) is .Ok(p) {
             let target: Option<str> = match jget_str(p, "path") { .Some(t) => .Some(t), .None => if name == "session.save" { r.s.doc_path.clone() } else { .None } }
-            if target is .Some(t) { if !is_dir(t) { r.protect(t)? } }
+            if target is .Some(t) {
+                let all: Vec<str> = if name == "doc.export" { export_targets(p) } else { [t] }
+                for f in all { if !is_dir(f) { r.protect(f)? } }
+            }
         }
     }
     let p: std.json.Value = r.s.prepare(spec, params, r.cx)?

@@ -449,7 +449,8 @@ return {ids: wash.ids, opacities: wash.items.map(i => i.opacity), box: wash.box}
   the session's document. `session.save {path}` writes the Inkscape SVG and clears the dirty flag.
 - `svg` and `plain-svg` exports, and `session.save` to another directory, rewrite relative links so that they still reach their files
   from there; `embed_images: true` puts linked images into the exported file, for one that travels alone.
-- PNG size: `width` and/or `height` win over `dpi` (default 96).
+- PNG size: `width` or `height` wins over `dpi` (default 96) and keeps the shape. With both, a drawing of another shape is fitted and centred,
+  never stretched (`fitted` in `warnings`). PDF, SVG, EPS and PS take neither: they have the document's own size.
 - `area` and `ids` crop PNG. SVG and PDF crop only with `ids` and `id_only: true`; EPS and PS are always the whole page. Other
   combinations are refused.
 - Inkscape draws the space-separated `hsl(0 90% 50%)` black: write `hsl(0, 90%, 50%)`.
@@ -465,6 +466,27 @@ sumi --session ref-v doc.export --path ref-v-sun.png --ids '["sun"]' --id_only -
 sumi --session ref-v session.save --path ref-v.svg --overwrite
 sumi --session ref-v session.close
 ```
+
+## Icons
+
+```sh
+cat > mark.svg <<'EOF'
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <rect x="4" y="4" width="56" height="56" rx="12" fill="#1d3557"/><path d="M20 34l8 8 16-20" fill="none" stroke="#fff" stroke-width="8"/>
+</svg>
+EOF
+sumi --session ref-icon session.open --path mark.svg
+sumi --session ref-icon doc.export --path 'icon-{size}.png' --sizes '[32, 192, 512]' --overwrite
+sumi --session ref-icon doc.export --path 'touch-{size}.png' --sizes '[180]' --margin 0.1 --background '#ffffff' --overwrite
+sumi --session ref-icon doc.export --path favicon.ico --overwrite
+sumi --session ref-icon session.close
+```
+
+- `sizes` are always square; a drawing of another shape is centred, and `fitted` in the answer says so. `{size}` in the path becomes the size.
+- An `.ico` holds all its sizes, 16, 32 and 48 unless `sizes` says otherwise, up to 256.
+- `margin` is the share left free on each side. A maskable icon may lose 0.1 at its edge; for a square drawing to lie wholly inside its safe
+  circle it takes about 0.22. Give such an icon, and Apple's 180 px one, a `background`: they are shown without transparency.
+- Every size is the same drawing, so a line needs a full pixel at 16 px (4 units of a 64-unit drawing) not to turn grey: look first, see *See it as an icon*.
 
 ## PDF for print
 
@@ -602,7 +624,7 @@ sumi --session ref-move session.close
   One that ends plays once and stays on its last picture; with `loop: true` it holds that picture for `hold_ms` (2000) and starts again.
 - `fps` (25, up to 50) or `delay_ms`; `duration` in seconds. `delay_ms` in the answer is what the file holds: GIF counts in 10 ms, so
   30 fps gives `[30, 40]`, and the whole still lasts as long as it should.
-- `width` or `height` sets the size; both together must fit the shape. `area`, `page`, `ids` and `id_only` work as for PNG and look at
+- `width` or `height` sets the size; with both, another shape is fitted as in a PNG. `area`, `page`, `ids` and `id_only` work as for PNG and look at
   the drawing at rest: give a frame rect in `ids` when something moves out of it.
 - WebP keeps every pixel (`lossless: false` with `quality` for photos). GIF has at most 256 colours and no soft edges: on a transparent
   background they turn hard (`hard_edges` in `warnings`), so give a `background` or use WebP.

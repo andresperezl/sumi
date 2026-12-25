@@ -271,6 +271,7 @@ whatever failed inside it.
 | `_doc.info` | {} | DocInfo |
 | `_doc.save` | {path} (.xcf / .xcf.gz) | {path, bytes}; path becomes the doc path; image marked clean |
 | `_doc.export` | {path, format, options} | {path, bytes, width, height}; works on a flattened duplicate |
+| `_doc.export_size` | {options} | {width, height} the export would have by itself |
 | `_doc.preview` | {path, max_size, region?, background?} | {path, width, height}; thumbnail path when no region and max_size ≤ 1024, capped at image size; else duplicate→crop→flatten(bg)→scale→PNG |
 | `_doc.inspect` | doc.inspect params | doc.inspect result |
 | `_snapshot.take` | {id} | {} (replaces an existing id) |
@@ -546,6 +547,13 @@ animation, not frame by frame, so the whole keeps its length; the answer's times
 `fit.blood`, and sumi enlarges it by a whole number, so the pixels are those of the file. The sheet stays within 768 px, the most MCP attaches
 unscaled, unless `max_size` allows more. Edges between pixels are read from the shapes (`edges.blood`), because a picture cannot tell a blurred
 edge from a curve: only straight upright or level edges on the box of a shape count, whether or not another shape covers them.
+
+**A picture of another shape** (`fit.blood`). One function says where a drawing sits in N by M pixels, for stills, icons and animations and in
+both kinds of session: one scale, centred, its first pixel whole so that centring blurs nothing. A size that differs only by rounding is the
+drawing's own shape and is filled. Inkscape renders the page with the room around it in one go; it then also draws what lies outside the page,
+so the room is cleared afterwards. GIMP scales, then enlarges the canvas. `sizes` (`iconexport.blood`) is a loop above both hosts: every size is
+drawn into a part file, then all are put in place. An `.ico` holds RGBA PNGs, the only kind Windows reads there, in sRGB, as it has no
+place for a profile.
 
 MCP (`sumi mcp`, stdio JSON-RPC 2.0, newline-delimited): `initialize` (server info, short
 instructions from the guide's Model section), `tools/list`, `tools/call`, `ping`. Tools: every spec
