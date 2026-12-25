@@ -1,0 +1,6 @@
+{
+ "#why": "inkscape.trace in colours (CHANGELOG.md, 0.8.0)",
+ ".result.out.error.message": "inkscape.trace: params: unknown property 'bogus' (known: path, threshold, levels, colors, background, max_shapes, source, alpha_blend, invert, turdsize, alphamax, opttolerance, optimize_curves, color, id, parent, x, y, width, height)",
+ ".result.out.error.details.errors[0]": "params: unknown property 'bogus' (known: path, threshold, levels, colors, background, max_shapes, source, alpha_blend, invert, turdsize, alphamax, opttolerance, optimize_curves, color, id, parent, x, y, width, height)",
+ ".result.stderr": "error: VALIDATION_ERROR: inkscape.trace: params: unknown property 'bogus' (known: path, threshold, levels, colors, background, max_shapes, source, alpha_blend, invert, turdsize, alphamax, opttolerance, optimize_curves, color, id, parent, x, y, width, height)\nfix: Run `sumi describe inkscape.trace` for the parameters.\n"
+}

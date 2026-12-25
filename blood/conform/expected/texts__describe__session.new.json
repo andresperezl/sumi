@@ -1,0 +1,20 @@
+{
+ "#why": "new command font.add, fonts of a session (CHANGELOG.md, 0.8.0)",
+ "+.result.out.params.properties.fonts": {
+  "type": "array",
+  "items": {
+   "type": "string",
+   "x-sumi-path": "read",
+   "description": ".ttf, .otf or .woff2"
+  },
+  "description": "Font files for this session, as font.add takes them; in place before the document is made"
+ },
+ "+.result.out.result.properties.fonts": {
+  "type": "array",
+  "items": {
+   "type": "object",
+   "description": "{file, family, weights or variable_weight: [min, max], styles, use, names?, hides?, warning?}"
+  },
+  "description": "With fonts: as font.add answers"
+ }
+}

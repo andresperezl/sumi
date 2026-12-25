@@ -1,0 +1,1880 @@
+{
+ "#why": "new command font.add, fonts of a session, inkscape.trace in colours (CHANGELOG.md, 0.8.0)",
+ ".result.out[1].result.tools": [
+  {
+   "name": "session_new",
+   "description": "Replace the session's document with a new empty one",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "backend": {
+      "type": "string",
+      "enum": [
+       "gimp",
+       "inkscape"
+      ],
+      "description": "gimp for raster images, inkscape for SVG"
+     },
+     "width": {
+      "type": "number",
+      "description": "Width: pixels (gimp) or `units` (inkscape)",
+      "minimum": 1,
+      "maximum": 262144
+     },
+     "height": {
+      "type": "number",
+      "description": "Height",
+      "minimum": 1,
+      "maximum": 262144
+     },
+     "background": {
+      "type": "string",
+      "x-sumi-color": true,
+      "description": "gimp default white; inkscape default none. \"transparent\" for none. Inkscape draws it as a page-sized <rect id=\"background\">, an ordinary element you may edit or delete."
+     },
+     "resolution": {
+      "type": "number",
+      "description": "gimp only: dpi",
+      "default": 72
+     },
+     "mode": {
+      "type": "string",
+      "enum": [
+       "rgb",
+       "gray"
+      ],
+      "description": "gimp only: colour mode",
+      "default": "rgb"
+     },
+     "units": {
+      "type": "string",
+      "enum": [
+       "px",
+       "mm",
+       "cm",
+       "in",
+       "pt"
+      ],
+      "description": "inkscape only: unit of width/height; the viewBox uses the same numbers",
+      "default": "px"
+     },
+     "reproducible": {
+      "type": "boolean",
+      "description": "gimp only: rebuilding the document from the same script gives the same bytes (GIMP runs with BABL_TOLERANCE=-1). Builds take 1.3 to 5 times as long, more the more colour conversion they do (a single curves or noise step on a photo 5 to 15 times); worth it only when two builds must match byte for byte and no random brush is used",
+      "default": false
+     },
+     "fonts": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "x-sumi-path": "read",
+       "description": ".ttf, .otf or .woff2"
+      },
+      "description": "Font files for this session, as font.add takes them; in place before the document is made"
+     },
+     "session": {
+      "type": "string",
+      "description": "Session name (default: the server's --session)"
+     }
+    },
+    "required": [
+     "backend",
+     "width",
+     "height"
+    ],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "backend": {
+      "type": "string",
+      "enum": [
+       "gimp",
+       "inkscape"
+      ],
+      "description": "Backend holding the document"
+     },
+     "path": {
+      "description": "File the document came from or was last saved to",
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "format": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "width": {
+      "type": "number",
+      "description": "Width in document units (GIMP px, Inkscape viewBox user units)"
+     },
+     "height": {
+      "type": "number",
+      "description": "Height in document units"
+     },
+     "units": {
+      "type": "string",
+      "description": "What one document unit is: px, or the physical unit the page was made in (mm, cm, in, pt)"
+     },
+     "resolution": {
+      "description": "GIMP dpi",
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "items": {
+      "type": "integer",
+      "description": "GIMP: layers including nested; Inkscape: elements under the root"
+     },
+     "fonts": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "description": "{file, family, weights or variable_weight: [min, max], styles, use, names?, hides?, warning?}"
+      },
+      "description": "With fonts: as font.add answers"
+     }
+    },
+    "required": [
+     "backend",
+     "path",
+     "format",
+     "width",
+     "height",
+     "units",
+     "resolution",
+     "items"
+    ]
+   },
+   "_meta": {
+    "ui": {
+     "resourceUri": "ui://sumi/card.html"
+    }
+   }
+  },
+  {
+   "name": "session_open",
+   "description": "Replace the session's document with a file",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string",
+      "x-sumi-path": "read",
+      "description": "File to open"
+     },
+     "backend": {
+      "type": "string",
+      "enum": [
+       "gimp",
+       "inkscape"
+      ],
+      "description": "Override the backend chosen from the extension"
+     },
+     "strict": {
+      "type": "boolean",
+      "description": "Fail (VALIDATION_ERROR, details.warning) on a file that would load only in part, such as truncated_file, and keep the open document. For batches. Inkscape already refuses damaged files",
+      "default": false
+     },
+     "reproducible": {
+      "type": "boolean",
+      "description": "gimp only: rebuilding the document from the same script gives the same bytes (GIMP runs with BABL_TOLERANCE=-1). Builds take 1.3 to 5 times as long, more the more colour conversion they do (a single curves or noise step on a photo 5 to 15 times); worth it only when two builds must match byte for byte and no random brush is used",
+      "default": false
+     },
+     "fonts": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "x-sumi-path": "read",
+       "description": ".ttf, .otf or .woff2"
+      },
+      "description": "Font files for this session, as font.add takes them; in place before the document loads"
+     },
+     "session": {
+      "type": "string",
+      "description": "Session name (default: the server's --session)"
+     }
+    },
+    "required": [
+     "path"
+    ],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "backend": {
+      "type": "string",
+      "enum": [
+       "gimp",
+       "inkscape"
+      ],
+      "description": "Backend holding the document"
+     },
+     "path": {
+      "description": "File the document came from or was last saved to",
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "format": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "width": {
+      "type": "number",
+      "description": "Width in document units (GIMP px, Inkscape viewBox user units)"
+     },
+     "height": {
+      "type": "number",
+      "description": "Height in document units"
+     },
+     "units": {
+      "type": "string",
+      "description": "What one document unit is: px, or the physical unit the page was made in (mm, cm, in, pt)"
+     },
+     "resolution": {
+      "description": "GIMP dpi",
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "items": {
+      "type": "integer",
+      "description": "GIMP: layers including nested; Inkscape: elements under the root"
+     },
+     "fonts": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "description": "{file, family, weights or variable_weight: [min, max], styles, use, names?, hides?, warning?}"
+      },
+      "description": "With fonts: as font.add answers"
+     }
+    },
+    "required": [
+     "backend",
+     "path",
+     "format",
+     "width",
+     "height",
+     "units",
+     "resolution",
+     "items"
+    ]
+   },
+   "_meta": {
+    "ui": {
+     "resourceUri": "ui://sumi/card.html"
+    }
+   }
+  },
+  {
+   "name": "session_info",
+   "description": "Describe the session: backend, document, dirty state, rounds, snapshots",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "type": "string",
+      "description": "Session name (default: the server's --session)"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "type": "string",
+      "description": "Session name"
+     },
+     "daemon_pid": {
+      "type": "integer",
+      "description": ""
+     },
+     "protocol": {
+      "type": "integer",
+      "description": ""
+     },
+     "build": {
+      "type": "string",
+      "description": ""
+     },
+     "backend": {
+      "enum": [
+       "gimp",
+       "inkscape",
+       null
+      ],
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "host": {
+      "description": "{binary, version, pid} of GIMP/Inkscape",
+      "anyOf": [
+       {
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "doc": {
+      "description": "DocInfo, see session.open",
+      "anyOf": [
+       {
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "dirty": {
+      "type": "boolean",
+      "description": "Unsaved changes since the last session.save"
+     },
+     "reproducible": {
+      "type": "boolean",
+      "description": "GIMP was started for byte-identical rebuilds"
+     },
+     "round": {
+      "type": "integer",
+      "description": "Committed mutating rounds since open"
+     },
+     "snapshots": {
+      "type": "integer",
+      "description": "Named snapshots held"
+     },
+     "undo_depth": {
+      "type": "integer",
+      "description": "How many snapshot.undo steps are available"
+     },
+     "memory": {
+      "type": "object",
+      "description": "In bytes: session_bytes (daemon and host), host_bytes, daemon_bytes, available_bytes and limit_bytes (this machine, or the cgroup limit sumi runs under: limit_is), reserve_bytes (sumi stops a step before less than this is left), session_limit_bytes (SUMI_MEMORY, null = none), backstop, document_bytes (the pixels), undo_bytes (history: often the largest part after a long session; the oldest steps give way past undo_limit_bytes), snapshot_bytes (named snapshots), undo_limit_bytes (undo_limit_is: cgroup or machine = half of that memory for GIMP, which swaps undo steps to disk, an eighth for Inkscape; setting = SUMI_UNDO_LIMIT), undo_dropped (steps dropped to stay within it), swap_dir, swap_bytes, disk {dir, free_bytes, total_bytes} (where GIMP swaps to), and warnings[] when something needs attention. Each figure is a momentary sample, not a peak, and peaks of the same work differ with what was free and how many sessions ran when GIMP started (it sizes its tile cache then), so compare runs only under the same cap and neighbours"
+     },
+     "idle_timeout_secs": {
+      "type": "integer",
+      "description": ""
+     },
+     "session_dir": {
+      "type": "string",
+      "description": ""
+     },
+     "log_path": {
+      "type": "string",
+      "description": ""
+     }
+    },
+    "required": [
+     "session",
+     "daemon_pid",
+     "protocol",
+     "build",
+     "backend",
+     "host",
+     "doc",
+     "dirty",
+     "reproducible",
+     "round",
+     "snapshots",
+     "undo_depth",
+     "memory",
+     "idle_timeout_secs",
+     "session_dir",
+     "log_path"
+    ]
+   }
+  },
+  {
+   "name": "session_save",
+   "description": "Write the document in its native format (GIMP .xcf/.xcf.gz, Inkscape .svg)",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string",
+      "x-sumi-path": "write",
+      "description": "Target file; .xcf or .xcf.gz for gimp, .svg for inkscape"
+     },
+     "overwrite": {
+      "type": "boolean",
+      "description": "Allow replacing an existing file other than the current path",
+      "default": false
+     },
+     "session": {
+      "type": "string",
+      "description": "Session name (default: the server's --session)"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string",
+      "description": ""
+     },
+     "bytes": {
+      "type": "integer",
+      "description": ""
+     },
+     "doc": {
+      "type": "object",
+      "properties": {
+       "backend": {
+        "type": "string",
+        "enum": [
+         "gimp",
+         "inkscape"
+        ],
+        "description": "Backend holding the document"
+       },
+       "path": {
+        "description": "File the document came from or was last saved to",
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "format": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "width": {
+        "type": "number",
+        "description": "Width in document units (GIMP px, Inkscape viewBox user units)"
+       },
+       "height": {
+        "type": "number",
+        "description": "Height in document units"
+       },
+       "units": {
+        "type": "string",
+        "description": "What one document unit is: px, or the physical unit the page was made in (mm, cm, in, pt)"
+       },
+       "resolution": {
+        "description": "GIMP dpi",
+        "anyOf": [
+         {
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "items": {
+        "type": "integer",
+        "description": "GIMP: layers including nested; Inkscape: elements under the root"
+       }
+      },
+      "required": [
+       "backend",
+       "path",
+       "format",
+       "width",
+       "height",
+       "units",
+       "resolution",
+       "items"
+      ]
+     },
+     "warnings": {
+      "type": "array",
+      "items": {
+       "type": "object"
+      },
+      "description": "[{code, ids, message}]: session_font, once per document: the file needs a font that only this session has (font.add)"
+     }
+    },
+    "required": [
+     "path",
+     "bytes",
+     "doc"
+    ]
+   }
+  },
+  {
+   "name": "session_close",
+   "description": "Stop the session's daemon and host process",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "save": {
+      "type": "boolean",
+      "description": "session.save first (to the current path)",
+      "default": false
+     },
+     "session": {
+      "type": "string",
+      "description": "Session name (default: the server's --session)"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "closed": {
+      "type": "boolean",
+      "description": ""
+     },
+     "saved": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "unrestored": {
+      "type": "string",
+      "description": "where a checkpoint that could not be loaded was put; open it with session.open"
+     }
+    },
+    "required": [
+     "closed",
+     "saved",
+     "unrestored"
+    ]
+   }
+  },
+  {
+   "name": "session_cancel",
+   "description": "Cancel the round that runs, keeping the session",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "Cancel only the request of this id, running or waiting"
+     },
+     "session": {
+      "type": "string",
+      "description": "Session name (default: the server's --session)"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "cancelled": {
+      "type": "boolean",
+      "description": "Whether a round was told to stop or a waiting request taken out; it then answers CANCELLED"
+     },
+     "reason": {
+      "type": "string",
+      "description": "Why a running round was not: committed, loading, or stopped by the memory guard"
+     },
+     "cmd": {
+      "type": "string",
+      "description": "The command of the round cancelled"
+     },
+     "ms": {
+      "type": "integer",
+      "description": "How long it had run; 0 if it waited"
+     },
+     "id": {
+      "type": "string",
+      "description": "Its request id"
+     }
+    },
+    "required": [
+     "cancelled"
+    ]
+   }
+  },
+  {
+   "name": "script_run",
+   "description": "Run one round of confined JavaScript against the live document. Attaches a preview image",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "code": {
+      "type": "string",
+      "description": "Program text; mutually exclusive with path"
+     },
+     "path": {
+      "type": "string",
+      "x-sumi-path": "read",
+      "description": "Program file (.js); mutually exclusive with code"
+     },
+     "params": {
+      "type": "object",
+      "description": "Value of the global `params`"
+     },
+     "root": {
+      "type": "string",
+      "x-sumi-path": "read",
+      "description": "Absolute directory for fs and relative path params; omitted = no file access"
+     },
+     "module_paths": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "x-sumi-path": "read",
+       "description": "dir"
+      },
+      "description": "Extra read-only directories for ES module imports"
+     },
+     "timeout_ms": {
+      "type": "integer",
+      "description": "Run budget",
+      "default": 60000,
+      "minimum": 100,
+      "maximum": 3600000
+     },
+     "max_heap_mb": {
+      "type": "integer",
+      "description": "JS heap limit (default: an eighth of what is free when the round starts, at least 512)",
+      "minimum": 16,
+      "maximum": 1048576
+     },
+     "rollback": {
+      "type": "boolean",
+      "description": "Probe: restore the document and files even on success",
+      "default": false
+     },
+     "fail_on": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "description": "A warning code, or all"
+      },
+      "description": "Warning codes that roll the round back as a VALIDATION_ERROR (details.warnings, details.rolled_back) instead of committing it: those of the run's helpers and commands, and those a whole-document preview would give (text; in Inkscape also fonts and images), checked before commit. Warnings only a post step gives (a page: N preview, an export's own) are reported, not failed on"
+     },
+     "post": {
+      "type": "object",
+      "properties": {
+       "preview": {
+        "type": "object",
+        "description": "render.preview params ({} for defaults)"
+       },
+       "export": {
+        "type": "object",
+        "description": "doc.export params"
+       },
+       "snapshot": {
+        "type": "string",
+        "description": "snapshot.save name to take after commit"
+       }
+      },
+      "required": [],
+      "additionalProperties": false,
+      "description": "Steps run after the round commits, each taking that command's params; a failing step skips the rest but keeps the round"
+     },
+     "session": {
+      "type": "string",
+      "description": "Session name (default: the server's --session)"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "result": {
+      "description": "Returned value (JSON); null if over 1 MiB, see result_file"
+     },
+     "logs": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "description": "{level, message}"
+      },
+      "description": "console output"
+     },
+     "mutated": {
+      "type": "boolean",
+      "description": "Whether the document changed (false: no undo step was recorded)"
+     },
+     "elapsed_ms": {
+      "type": "number",
+      "description": ""
+     },
+     "warnings": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "description": "{code, ids, message}"
+      },
+      "description": "Only when something may not be drawn as written: every warning of the run's helpers, commands and post steps (which keep their own copies), one per code and ids, and (after a changing round, once per change) a font that is not installed or a broken linked image"
+     },
+     "result_file": {
+      "type": "string",
+      "description": "Present when result was too large: JSON file in session scratch"
+     },
+     "post": {
+      "type": "object",
+      "description": "{preview?: render.preview result, export?: doc.export result, snapshot?: name, error?: SumiError of the first failed post step}"
+     },
+     "previews": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "description": "png path"
+      },
+      "description": "Every preview PNG written during the run and post, in order"
+     }
+    },
+    "required": [
+     "result",
+     "logs",
+     "mutated",
+     "elapsed_ms"
+    ]
+   }
+  },
+  {
+   "name": "snapshot_save",
+   "description": "Keep the current document state under a name",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "description": "1-64 chars [A-Za-z0-9_.-]"
+     },
+     "overwrite": {
+      "type": "boolean",
+      "description": "Replace a snapshot that already has this name; otherwise that is ALREADY_EXISTS",
+      "default": false
+     },
+     "session": {
+      "type": "string",
+      "description": "Session name (default: the server's --session)"
+     }
+    },
+    "required": [
+     "name"
+    ],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "description": ""
+     },
+     "round": {
+      "type": "integer",
+      "description": ""
+     }
+    },
+    "required": [
+     "name",
+     "round"
+    ]
+   }
+  },
+  {
+   "name": "snapshot_restore",
+   "description": "Make a named snapshot the current document",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "description": "A name given to snapshot.save; the snapshot is kept and can be restored again"
+     },
+     "session": {
+      "type": "string",
+      "description": "Session name (default: the server's --session)"
+     }
+    },
+    "required": [
+     "name"
+    ],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "description": ""
+     },
+     "doc": {
+      "type": "object",
+      "properties": {
+       "backend": {
+        "type": "string",
+        "enum": [
+         "gimp",
+         "inkscape"
+        ],
+        "description": "Backend holding the document"
+       },
+       "path": {
+        "description": "File the document came from or was last saved to",
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "format": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "width": {
+        "type": "number",
+        "description": "Width in document units (GIMP px, Inkscape viewBox user units)"
+       },
+       "height": {
+        "type": "number",
+        "description": "Height in document units"
+       },
+       "units": {
+        "type": "string",
+        "description": "What one document unit is: px, or the physical unit the page was made in (mm, cm, in, pt)"
+       },
+       "resolution": {
+        "description": "GIMP dpi",
+        "anyOf": [
+         {
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "items": {
+        "type": "integer",
+        "description": "GIMP: layers including nested; Inkscape: elements under the root"
+       }
+      },
+      "required": [
+       "backend",
+       "path",
+       "format",
+       "width",
+       "height",
+       "units",
+       "resolution",
+       "items"
+      ]
+     },
+     "round": {
+      "type": "integer",
+      "description": ""
+     }
+    },
+    "required": [
+     "name",
+     "doc",
+     "round"
+    ]
+   }
+  },
+  {
+   "name": "snapshot_list",
+   "description": "List named snapshots and the undo history depth",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "type": "string",
+      "description": "Session name (default: the server's --session)"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "snapshots": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string",
+         "description": ""
+        },
+        "round": {
+         "type": "integer",
+         "description": ""
+        },
+        "created_unix_ms": {
+         "type": "integer",
+         "description": ""
+        },
+        "bytes": {
+         "type": "integer",
+         "description": "What this snapshot keeps alive in memory"
+        },
+        "disk_bytes": {
+         "type": "integer",
+         "description": "The size of its file"
+        },
+        "problem": {
+         "type": "string",
+         "enum": [
+          "damaged",
+          "not_loaded"
+         ],
+         "description": "Only when it cannot be used as it is: damaged, or its file did not load and snapshot.restore tries again"
+        },
+        "file": {
+         "type": "string",
+         "description": "With problem: the file, which is kept"
+        }
+       },
+       "required": [
+        "name",
+        "round",
+        "created_unix_ms",
+        "bytes",
+        "disk_bytes"
+       ]
+      },
+      "description": ""
+     },
+     "disk_bytes": {
+      "type": "integer",
+      "description": "What the files take on disk together, one that serves two snapshots counted once"
+     },
+     "undo_depth": {
+      "type": "integer",
+      "description": ""
+     },
+     "undo_bytes": {
+      "type": "integer",
+      "description": ""
+     }
+    },
+    "required": [
+     "snapshots",
+     "disk_bytes",
+     "undo_depth",
+     "undo_bytes"
+    ]
+   }
+  },
+  {
+   "name": "snapshot_undo",
+   "description": "Step back over committed rounds",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "steps": {
+      "type": "integer",
+      "description": "Rounds to step back; more than the history holds goes to the oldest kept (see undone)",
+      "default": 1,
+      "minimum": 1,
+      "maximum": 1000
+     },
+     "session": {
+      "type": "string",
+      "description": "Session name (default: the server's --session)"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "undone": {
+      "type": "integer",
+      "description": "Steps actually undone"
+     },
+     "round": {
+      "type": "integer",
+      "description": ""
+     },
+     "doc": {
+      "type": "object",
+      "properties": {
+       "backend": {
+        "type": "string",
+        "enum": [
+         "gimp",
+         "inkscape"
+        ],
+        "description": "Backend holding the document"
+       },
+       "path": {
+        "description": "File the document came from or was last saved to",
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "format": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "width": {
+        "type": "number",
+        "description": "Width in document units (GIMP px, Inkscape viewBox user units)"
+       },
+       "height": {
+        "type": "number",
+        "description": "Height in document units"
+       },
+       "units": {
+        "type": "string",
+        "description": "What one document unit is: px, or the physical unit the page was made in (mm, cm, in, pt)"
+       },
+       "resolution": {
+        "description": "GIMP dpi",
+        "anyOf": [
+         {
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "items": {
+        "type": "integer",
+        "description": "GIMP: layers including nested; Inkscape: elements under the root"
+       }
+      },
+      "required": [
+       "backend",
+       "path",
+       "format",
+       "width",
+       "height",
+       "units",
+       "resolution",
+       "items"
+      ]
+     }
+    },
+    "required": [
+     "undone",
+     "round",
+     "doc"
+    ]
+   }
+  },
+  {
+   "name": "font_add",
+   "description": "Use a font file in this session without installing it",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "description": "Font file, or a list of them",
+      "x-sumi-path": "read",
+      "items": {
+       "type": "string",
+       "x-sumi-path": "read",
+       "description": "Font file"
+      },
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "array"
+       }
+      ]
+     },
+     "session": {
+      "type": "string",
+      "description": "Session name (default: the server's --session)"
+     }
+    },
+    "required": [
+     "path"
+    ],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "fonts": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "description": "{file, family, weights or variable_weight: [min, max], styles, use, names?, hides?, warning?}"
+      },
+      "description": "What was added. use is what to write: {font} for gimp.text.new, {font-family, font-weight} in SVG; names: every name GIMP has for it; hides: installed families of that name, not seen in this session"
+     }
+    },
+    "required": [
+     "fonts"
+    ]
+   }
+  },
+  {
+   "name": "render_preview",
+   "description": "Render the live document to a PNG you can look at. Attaches a preview image",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string",
+      "x-sumi-path": "write",
+      "description": "PNG to write. Default: a new file in the session's previews directory. Must not exist unless overwrite."
+     },
+     "overwrite": {
+      "type": "boolean",
+      "description": "Replace an existing file at path",
+      "default": false
+     },
+     "max_size": {
+      "type": "integer",
+      "description": "Longest side of the preview in pixels. With icons, pixel_grid and grid the default is 768, which MCP attaches unscaled",
+      "default": 1024,
+      "minimum": 16,
+      "maximum": 4096
+     },
+     "region": {
+      "type": "object",
+      "properties": {
+       "x": {
+        "type": "number",
+        "description": "left"
+       },
+       "y": {
+        "type": "number",
+        "description": "top"
+       },
+       "width": {
+        "type": "number",
+        "description": "width"
+       },
+       "height": {
+        "type": "number",
+        "description": "height"
+       }
+      },
+      "required": [
+       "x",
+       "y",
+       "width",
+       "height"
+      ],
+      "additionalProperties": false,
+      "description": "Part of the document to show, in document units. Default: the whole canvas/page."
+     },
+     "page": {
+      "type": "integer",
+      "description": "inkscape: show only this page of the inkscape:page elements, numbered from 1 in document order as in the PDF (doc.inspect lists them); without pages, page 1 is the document's area. Not with region",
+      "minimum": 1,
+      "maximum": 10000
+     },
+     "time": {
+      "type": "number",
+      "description": "inkscape: the drawing at this moment of its CSS animations, in seconds",
+      "minimum": 0
+     },
+     "frames": {
+      "type": "integer",
+      "description": "inkscape: a strip of this many moments in one picture, each under its time: from the start to the last state, or through one cycle of an endless animation",
+      "minimum": 1,
+      "maximum": 100
+     },
+     "times": {
+      "type": "array",
+      "items": {
+       "type": "number"
+      },
+      "description": "inkscape: a strip of exactly these moments, in seconds"
+     },
+     "icons": {
+      "description": "inkscape: the drawing as icons of these sizes, 8 to 256 px (true: 16, 24, 32, 48), each enlarged without smoothing and at its own size, on light and on dark. The answer names straight edges that fall between pixels",
+      "items": {
+       "type": "integer"
+      },
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "array"
+       }
+      ]
+     },
+     "pixel_grid": {
+      "type": "integer",
+      "description": "inkscape: the sharp drawing under the pixel edges of an icon of this size; with region, that part of the icon",
+      "minimum": 8,
+      "maximum": 512
+     },
+     "grid": {
+      "description": "inkscape: lines in document units with their numbers beside the drawing; true picks the step",
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "number"
+       }
+      ]
+     },
+     "background": {
+      "type": "string",
+      "x-sumi-color": true,
+      "description": "Colour composited under transparent areas. Default: none (the PNG keeps alpha)."
+     },
+     "reference": {
+      "type": "string",
+      "x-sumi-path": "read",
+      "description": "Image to compare against: adds reference metrics and a side-by-side diff image"
+     },
+     "attach": {
+      "type": "string",
+      "enum": [
+       "small",
+       "full",
+       "none"
+      ],
+      "description": "MCP only. small: the preview, at most 768 px on its longer side, whatever max_size is. full: the preview as rendered (up to 2000 px), and the comparison with reference if given. none: nothing",
+      "default": "small"
+     },
+     "session": {
+      "type": "string",
+      "description": "Session name (default: the server's --session)"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string",
+      "description": "Absolute path of the PNG written"
+     },
+     "width": {
+      "type": "integer",
+      "description": ""
+     },
+     "height": {
+      "type": "integer",
+      "description": ""
+     },
+     "stats": {
+      "type": "object",
+      "properties": {
+       "width": {
+        "type": "integer",
+        "description": ""
+       },
+       "height": {
+        "type": "integer",
+        "description": ""
+       },
+       "mean_luma": {
+        "type": "number",
+        "description": "Mean Rec.709 luma of RGB composited on black, 0-255"
+       },
+       "mean_alpha": {
+        "type": "number",
+        "description": "Mean alpha, 0-255"
+       },
+       "clipped_pct": {
+        "type": "number",
+        "description": "Percent of pixels with any channel at 0 or 255 among opaque pixels"
+       },
+       "blank": {
+        "type": "boolean",
+        "description": "Every pixel identical"
+       }
+      },
+      "required": [
+       "width",
+       "height",
+       "mean_luma",
+       "mean_alpha",
+       "clipped_pct",
+       "blank"
+      ]
+     },
+     "reference": {
+      "type": "object",
+      "description": "Present with params.reference: image.compare result: rmse, psnr, changed_pct, diff_path, path (side by side), resized"
+     },
+     "times": {
+      "type": "array",
+      "items": {
+       "type": "number"
+      },
+      "description": "The moments shown, with time, times or frames"
+     },
+     "animation": {
+      "type": "object",
+      "description": "Present when the document moves by CSS: ends, duration (s, until the last state or of one cycle), loops_from (s, when everything is in its cycle), note"
+     },
+     "icons": {
+      "type": "array",
+      "items": {
+       "type": "object"
+      },
+      "description": "With icons: size, zoom, units_per_px, and blurred: the straight edges between pixels, in words"
+     },
+     "pixel_grid": {
+      "type": "object",
+      "description": "With pixel_grid: size, zoom, units_per_px"
+     },
+     "grid": {
+      "type": "number",
+      "description": "With grid: the distance of the lines, in document units"
+     }
+    },
+    "required": [
+     "path",
+     "width",
+     "height",
+     "stats"
+    ]
+   }
+  },
+  {
+   "name": "doc_export",
+   "description": "Write a derived file without changing the document (GIMP: PNG JPEG WebP TIFF BMP GIF; Inkscape: PNG PDF SVG plain-SVG EPS PS, animated GIF WebP; both: icons in many sizes, ICO; clean: minified SVG)",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string",
+      "x-sumi-path": "write",
+      "description": "Output file. With sizes and png: {size} in it becomes the size, as in icon-{size}.png"
+     },
+     "format": {
+      "type": "string",
+      "enum": [
+       "png",
+       "jpg",
+       "webp",
+       "tif",
+       "bmp",
+       "gif",
+       "ico",
+       "pdf",
+       "svg",
+       "plain-svg",
+       "eps",
+       "ps"
+      ],
+      "description": "Default: from the extension"
+     },
+     "overwrite": {
+      "type": "boolean",
+      "description": "Replace an existing file at path; otherwise that is ALREADY_EXISTS",
+      "default": false
+     },
+     "quality": {
+      "type": "integer",
+      "description": "jpg/webp quality (inkscape webp: with lossless: false)",
+      "default": 90,
+      "minimum": 1,
+      "maximum": 100
+     },
+     "lossless": {
+      "type": "boolean",
+      "description": "webp: keep every pixel exactly. gimp: default false; quality then only trades time for size. inkscape with animate: default true"
+     },
+     "compression": {
+      "type": "integer",
+      "description": "gimp png: zlib level 0 (fastest) to 9 (smallest, default)",
+      "minimum": 0,
+      "maximum": 9
+     },
+     "colors": {
+      "type": "integer",
+      "description": "gimp png/gif, inkscape gif: reduce to an indexed palette of at most this many colours (PNG8: much smaller for flat art; gif default 255)",
+      "minimum": 2,
+      "maximum": 256
+     },
+     "dither": {
+      "type": "boolean",
+      "description": "gimp png/gif with colors, inkscape gif: Floyd-Steinberg dithering (default false)"
+     },
+     "metadata": {
+      "type": "boolean",
+      "description": "gimp jpg/png/webp/tif: keep the opened file's EXIF, IPTC and XMP (webp: no IPTC; edit history and other nested XMP is left out). Default false. Where it was taken (GPS, city, country) is removed unless keep_location; the result's location says removed, kept or none"
+     },
+     "keep_location": {
+      "type": "boolean",
+      "description": "With metadata: also keep GPS position and place names (default false)"
+     },
+     "copyright": {
+      "type": "string",
+      "description": "gimp jpg/png/webp/tif: write this copyright notice to EXIF, IPTC and XMP, with or without metadata"
+     },
+     "creator": {
+      "type": "string",
+      "description": "Likewise the creator (EXIF Artist, IPTC Byline, XMP dc:creator)"
+     },
+     "srgb": {
+      "type": "boolean",
+      "description": "gimp: convert the file to sRGB for the web, leaving the document as it is (default false: keep its colour profile)"
+     },
+     "animate": {
+      "type": "boolean",
+      "description": "gif, webp: write an animation (default false). gimp: one frame per visible top-level layer or group, bottom first; gif stores only what changes between frames, webp merges identical consecutive ones. inkscape: the document's CSS animation; needed for these formats"
+     },
+     "delay_ms": {
+      "type": "integer",
+      "description": "with animate: time per frame (gif rounds to 10 ms). gimp: default 100. inkscape: from 20, instead of fps",
+      "minimum": 10,
+      "maximum": 60000
+     },
+     "loop": {
+      "type": "boolean",
+      "description": "with animate: repeat forever. gimp: default true. inkscape: default true for an endless animation, false for one that ends, which then stays on its last picture"
+     },
+     "fps": {
+      "type": "number",
+      "description": "inkscape with animate: frames per second (default 25)",
+      "minimum": 1,
+      "maximum": 50
+     },
+     "duration": {
+      "type": "number",
+      "description": "inkscape with animate: seconds shown (default: one cycle, or the whole animation when it ends)",
+      "minimum": 0.02,
+      "maximum": 600
+     },
+     "hold_ms": {
+      "type": "integer",
+      "description": "inkscape with animate and loop: true, for an animation that ends: how long its last picture stays before it starts again (default 2000)",
+      "minimum": 0,
+      "maximum": 60000
+     },
+     "layer": {
+      "type": "string",
+      "description": "gimp: export only this layer or group, on the document's canvas, at its own opacity and with normal blending"
+     },
+     "crop_to_layer": {
+      "type": "boolean",
+      "description": "gimp, with layer: crop the file to the layer's own bounds (the part on the canvas), for a cut-out"
+     },
+     "sizes": {
+      "type": "array",
+      "items": {
+       "type": "integer",
+       "description": "pixels",
+       "minimum": 1,
+       "maximum": 8192
+      },
+      "description": "png, ico: square pictures of these sizes instead of one of width by height, e.g. [16, 32, 180, 512]. ico: up to 256, default [16, 32, 48]",
+      "minItems": 1,
+      "maxItems": 32
+     },
+     "margin": {
+      "type": "number",
+      "description": "With sizes, ico, or width and height: the share of the picture left free on each side (default 0). 0.1 is what a maskable icon may lose at its edge; for a square drawing wholly inside its safe circle about 0.22",
+      "minimum": 0,
+      "maximum": 0.45
+     },
+     "width": {
+      "type": "integer",
+      "description": "output width px (keeps aspect unless height too; with height of another shape the drawing is fitted and centred): inkscape png, gif, webp, or gimp any format (flattened copy scaled with cubic interpolation; never upscale a print master). Not for pdf, svg, eps and ps, which have the document's own size"
+     },
+     "height": {
+      "type": "integer",
+      "description": "output height px: inkscape png (overrides dpi), gif, webp, or gimp any format, like width"
+     },
+     "dpi": {
+      "type": "number",
+      "description": "inkscape png: resolution (default 96; ignored when width or height is set). pdf/eps/ps: resolution of filtered and masked parts, which are rasterised (default 300)"
+     },
+     "area": {
+      "type": "string",
+      "enum": [
+       "page",
+       "drawing"
+      ],
+      "description": "inkscape: page or bounding box of all drawing",
+      "default": "page"
+     },
+     "ids": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "description": "element id"
+      },
+      "description": "inkscape png, svg, pdf: export only these elements' area; a rect with no fill or stroke works as a frame. svg and pdf need id_only: true with it",
+      "minItems": 1
+     },
+     "page": {
+      "type": "integer",
+      "description": "inkscape png, svg, plain-svg, pdf, eps, ps: only this page, numbered from 1 as in the PDF (doc.inspect lists them; without inkscape:page elements page 1 is the document's area). png: that page's area. svg: a document of that page alone, its viewBox from 0,0 and the drawing moved onto it, leaving out elements with an id that lie wholly off it and are not referenced. pdf: one page; trim and bleed are measured from its corner. Not with ids or area: drawing",
+      "minimum": 1,
+      "maximum": 10000
+     },
+     "trim": {
+      "type": "object",
+      "properties": {
+       "x": {
+        "type": "number",
+        "description": "left"
+       },
+       "y": {
+        "type": "number",
+        "description": "top"
+       },
+       "width": {
+        "type": "number",
+        "description": "width"
+       },
+       "height": {
+        "type": "number",
+        "description": "height"
+       }
+      },
+      "required": [
+       "x",
+       "y",
+       "width",
+       "height"
+      ],
+      "additionalProperties": false,
+      "description": "inkscape pdf: the finished page in user units; sets TrimBox"
+     },
+     "bleed": {
+      "type": "number",
+      "description": "inkscape pdf: bleed around trim in user units; sets BleedBox. Without trim, the finished size is the page minus this on every side. The page must contain trim plus bleed"
+     },
+     "embed_images": {
+      "type": "boolean",
+      "description": "inkscape svg and plain-svg: put linked PNG, JPEG, GIF and WebP files into the SVG, so that it is one file. Otherwise relative links are adjusted to the destination",
+      "default": false
+     },
+     "embed_fonts": {
+      "type": "boolean",
+      "description": "inkscape svg and plain-svg: put the fonts of font.add that the text uses into the SVG, whole, as @font-face. For browsers, also in <img>; Inkscape ignores them. The result's embedded_fonts says how many bytes that adds. Not with text_to_path, which looks right everywhere",
+      "default": false
+     },
+     "date": {
+      "type": "string",
+      "description": "inkscape pdf: creation date, 2026-03-14, 2026-03-14T09:30:00+01:00 or now. Without it every PDF is dated 2026-01-01 12:00 UTC, so that the same document gives the same bytes"
+     },
+     "id_only": {
+      "type": "boolean",
+      "description": "inkscape with ids: hide everything else",
+      "default": false
+     },
+     "background": {
+      "type": "string",
+      "x-sumi-color": true,
+      "description": "inkscape raster, gimp without animate: colour behind the drawing and in the room around it (default transparent; gimp jpg and bmp: white)"
+     },
+     "text_to_path": {
+      "type": "boolean",
+      "description": "inkscape pdf/eps/ps/svg: convert text to paths",
+      "default": false
+     },
+     "clean": {
+      "type": "boolean",
+      "description": "inkscape svg/plain-svg: drop comments, metadata, editor elements and attributes, unused ids and empty groups, and round numbers",
+      "default": false
+     },
+     "precision": {
+      "type": "integer",
+      "description": "with clean: decimals of coordinates (more inside scaled-up content; factors keep precision+4 significant digits)",
+      "default": 3,
+      "minimum": 0,
+      "maximum": 8
+     },
+     "keep_ids": {
+      "type": "boolean",
+      "description": "with clean: keep unreferenced ids, for files styled or scripted by id from outside",
+      "default": false
+     },
+     "session": {
+      "type": "string",
+      "description": "Session name (default: the server's --session)"
+     }
+    },
+    "required": [
+     "path"
+    ],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string",
+      "description": ""
+     },
+     "bytes": {
+      "type": "integer",
+      "description": ""
+     },
+     "format": {
+      "type": "string",
+      "description": ""
+     },
+     "embedded_fonts": {
+      "type": "object",
+      "description": "With embed_fonts: {bytes added to the SVG text, fonts: [{file, family, warning?}], note}"
+     },
+     "files": {
+      "type": "array",
+      "items": {
+       "type": "object"
+      },
+      "description": "with sizes and png: {path, size, bytes} of each"
+     }
+    },
+    "required": [
+     "format"
+    ]
+   }
+  },
+  {
+   "name": "doc_inspect",
+   "description": "Summarize the document structure",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "depth": {
+      "type": "integer",
+      "description": "How many levels of groups/layers to expand",
+      "default": 8
+     },
+     "limit": {
+      "type": "integer",
+      "description": "Maximum entries returned (inkscape elements)",
+      "default": 500
+     },
+     "root": {
+      "type": "string",
+      "description": "Only this subtree: a layer group name (gimp) or element id (inkscape)"
+     },
+     "session": {
+      "type": "string",
+      "description": "Session name (default: the server's --session)"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "type": "object",
+    "description": "Backend-specific tree, see description"
+   }
+  },
+  {
+   "name": "session_list",
+   "description": "List sessions in this runtime root; closed ones are only counted (hidden) unless all:true",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "all": {
+      "type": "boolean",
+      "description": "Also list closed sessions",
+      "default": false
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "sessions": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "description": "{name, state: running|parked|died|stopped, document (false: none is open, e.g. after a failed session.open), backend, doc_path, dirty, pid, recoverable}"
+      },
+      "description": ""
+     },
+     "hidden": {
+      "type": "integer",
+      "description": "Closed sessions (nothing left to resume) not listed; all:true lists them"
+     }
+    },
+    "required": [
+     "sessions",
+     "hidden"
+    ]
+   }
+  },
+  {
+   "name": "sumi_exec",
+   "description": "Run any sumi command that has no tool of its own (see sumi_describe). Params are validated by the daemon.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "type": "string",
+      "description": "Session name (default: the server's --session)"
+     },
+     "command": {
+      "type": "string",
+      "description": "Command name, e.g. gimp.layer.new"
+     },
+     "params": {
+      "type": "object",
+      "description": "Command params"
+     }
+    },
+    "required": [
+     "command"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "sumi_describe",
+   "description": "Look up commands: {command} short signature, {command, full:true} schemas and examples, {topic} guide section, {query} search. No arguments lists topics and commands.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "command": {
+      "type": "string"
+     },
+     "full": {
+      "type": "boolean"
+     },
+     "topic": {
+      "type": "string"
+     },
+     "query": {
+      "type": "string"
+     }
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "session_card",
+   "description": "State, changes and picture of a session, for sumi's own card",
+   "annotations": {
+    "readOnlyHint": true
+   },
+   "inputSchema": {
+    "type": "object",
+    "required": [
+     "session"
+    ],
+    "properties": {
+     "session": {
+      "type": "string"
+     },
+     "card": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "the card asking, from the result it hangs on"
+     },
+     "after": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "only changes after this seq"
+     },
+     "before": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "the newest changes before this seq"
+     },
+     "frame": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "the picture of this change, or of the newest one before it that has one"
+     },
+     "shown": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "the change whose picture the card shows; the newest is sent only if it differs"
+     }
+    }
+   },
+   "_meta": {
+    "ui": {
+     "visibility": [
+      "app"
+     ]
+    }
+   }
+  }
+ ]
+}

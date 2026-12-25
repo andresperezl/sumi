@@ -1,0 +1,13 @@
+{
+ "#why": "an SVG can carry the fonts of font.add (CHANGELOG.md, 0.8.0)",
+ ".result.out.description": "Format from the extension unless given. width and height of another shape than the drawing: it is fitted and centred, never stretched, and warnings has fitted. sizes writes square icons in one call: PNG files named by {size} in path, or one .ico; all are drawn before any is put in place. The result then has files: [{path, size, bytes}], for an .ico path, bytes and sizes; fitted says it when the drawing is not square. gimp: png jpg webp tif bmp gif (flattened). inkscape: png pdf svg plain-svg eps ps, and gif webp with animate: true. Options not applying to the backend or format are VALIDATION_ERROR. Exports carry no timestamps or editor metadata, so the same document exports to the same bytes. GIMP keeps the image's colour profile (png jpg webp tif) unless it is the built-in sRGB; EXIF/IPTC/XMP are written only with metadata: true. animate: true makes a gif or webp frame of each visible top-level layer, bottom layer first; without it the layers are merged into one frame. In Inkscape it writes the CSS animation: an endless one as a loop that closes, one that ends played once; motion that cannot be shown is refused by name. The result then has frames, delay_ms (what the file holds: one number, or the shortest and longest), duration and loop. Inkscape svg/plain-svg with clean: true writes a small tidy file that renders the same (title, desc, role, aria-* and ids that are referenced stay) and also returns bytes_before. Does not clear dirty. GIMP: warnings has a text_overflow for each text layer cut off by its box. Inkscape: warnings [{code, ids, message}] appears when the file does not show the document as written (colour-bitmap emoji in PNG or with text_to_path, overflowing flowed text, text_off_page: text running past the edge of the page or of every page, with page: N that page, a broken linked image; session_font, once per document: the file needs a font that only this session has (font.add)).",
+ "+.result.out.params.properties.embed_fonts": {
+  "type": "boolean",
+  "description": "inkscape svg and plain-svg: put the fonts of font.add that the text uses into the SVG, whole, as @font-face. For browsers, also in <img>; Inkscape ignores them. The result's embedded_fonts says how many bytes that adds. Not with text_to_path, which looks right everywhere",
+  "default": false
+ },
+ "+.result.out.result.properties.embedded_fonts": {
+  "type": "object",
+  "description": "With embed_fonts: {bytes added to the SVG text, fonts: [{file, family, warning?}], note}"
+ }
+}

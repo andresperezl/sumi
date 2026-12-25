@@ -1,0 +1,4 @@
+{
+ "#why": "new command font.add, fonts of a session (CHANGELOG.md, 0.8.0)",
+ ".result.text": "session.open path:str backend?:gimp|inkscape fonts?:[str] strict=false reproducible=false -> {backend,path,format,width,height,units,...}\nReplace the session's document with a file\ne.g. {\"path\":\"/work/photo.jpg\"}  (Open a photo in GIMP)\nMore: sumi describe session.open --full; sumi guide\n"
+}

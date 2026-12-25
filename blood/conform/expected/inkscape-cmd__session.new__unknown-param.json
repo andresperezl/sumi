@@ -1,0 +1,6 @@
+{
+ "#why": "new command font.add, fonts of a session (CHANGELOG.md, 0.8.0)",
+ ".result.out.error.message": "session.new: params: unknown property 'bogus' (known: backend, width, height, background, resolution, mode, units, reproducible, fonts)",
+ ".result.out.error.details.errors[0]": "params: unknown property 'bogus' (known: backend, width, height, background, resolution, mode, units, reproducible, fonts)",
+ ".result.stderr": "error: VALIDATION_ERROR: session.new: params: unknown property 'bogus' (known: backend, width, height, background, resolution, mode, units, reproducible, fonts)\nfix: Run `sumi describe session.new` for the parameters.\n"
+}

@@ -1,0 +1,10 @@
+{
+ "#why": "new command font.add, fonts of a session (CHANGELOG.md, 0.8.0)",
+ "+.result.out.result.properties.warnings": {
+  "type": "array",
+  "items": {
+   "type": "object"
+  },
+  "description": "[{code, ids, message}]: session_font, once per document: the file needs a font that only this session has (font.add)"
+ }
+}
