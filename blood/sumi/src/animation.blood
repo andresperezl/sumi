@@ -840,7 +840,7 @@ priv fn declares(s: str, what: fn(str) -> bool) -> bool {
 
 /// A size that is also an attribute, the only place where Inkscape reads it.
 priv fn is_size(p: str) -> bool { is_geometry(p) || p == "d" }
-priv fn may_size(s: str) -> bool { declares(s, is_size) || std.text.split(s, "ellipse")[1..].any({ x => x[0..(try x.find(">")).ok() ?? x.len()].contains("%") }) }
+priv fn may_size(s: str) -> bool { declares(s, is_size) || std.text.split(s, "ellipse")[1..].any({ x => x[0..(try x.find("<")).ok() ?? x.len()].contains("%") }) }
 
 /// A stylesheet without what transforms, so that the copy stays the same when it is worked out again.
 priv fn without_turns(css: str) -> str {

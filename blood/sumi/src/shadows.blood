@@ -6,7 +6,7 @@ priv const FILTER_FNS: [str; 10] = ["drop-shadow(", "blur(", "brightness(", "con
 
 priv fn may_filter(text: str) -> bool {
     if text.contains("feDropShadow") { return true }
-    for w in ["flood-", "lighting-"] { for p in std.text.split(text, w)[1..] { let l: Vec<str> = std.text.split(p, "\""); if l.len() < 2 || !l[0].ends_with("=") || l[1].contains("%") || ascii_lower(l[1]) == "currentcolor" { return text.contains("feFlood") || text.contains("Lighting") } } }
+    if text.contains("feFlood") || text.contains("Lighting") { for w in ["flood-", "lighting-"] { for p in std.text.split(text, w)[1..] { let l: Vec<str> = std.text.split(p, "\""); if l.len() < 2 || !l[0].ends_with("=") || l[1].contains("%") || ascii_lower(l[1]) == "currentcolor" { return true } } } }
     if !text.contains("ilter") && !text.contains("ILTER") { return false }
     let low: str = ascii_lower(text)
     for f in FILTER_FNS { if low.contains(f) { return true } }
