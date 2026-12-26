@@ -135,7 +135,7 @@ All take element **ids** and need no selection. They run in Inkscape on the live
 |---|---|
 | `inkscape.query {ids \| selector}` | visual bounding boxes (stroke, transforms and text metrics included): `items[] {id, x, y, width, height}`. A `selector` (CSS) assigns ids to matches. |
 | `inkscape.path.boolean {op, ids}` | `union`, `difference`, `intersection`, `exclusion`, `division`, `cut`, `combine`. The topmost element cuts the one below for `difference`, `division`, `cut`. |
-| `inkscape.path.break_apart`, `simplify`, `stroke_to_path` | split subpaths, reduce nodes, turn strokes into filled outlines (filled with the old stroke paint) |
+| `inkscape.path.break_apart`, `simplify`, `stroke_to_path` | split subpaths, reduce nodes, turn strokes into filled outlines (filled with the old stroke paint; a class stays, but no longer changes their colour) |
 | `inkscape.object.to_path {ids}` | shapes and text become `<path>` (text keeps an `aria-label`) |
 | `inkscape.object.align {ids, h, v, relative_to, as_group}` | `h` left/hcenter/right, `v` top/vcenter/bottom; `relative_to` selection, page, drawing, first, last, biggest, smallest |
 | `inkscape.object.distribute {ids, mode}` | at least 3 ids; `hgap`, `vgap`, `left`, `hcenter`, `right`, `top`, `vcenter`, `bottom` |

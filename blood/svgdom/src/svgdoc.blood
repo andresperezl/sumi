@@ -297,7 +297,7 @@ pub fn style_to_presentation(text: str, moved: Vec<Moved>) -> str fails { DomErr
             let parts: Vec<str> = std.text.split(decl, ":")
             let k: str = parts[0].trim().clone()
             let v: str = if parts.len() > 1 { decl[parts[0].len() + 1..decl.len()].trim().clone() } else { "" }
-            if props.contains(k) && attr(d, e, k) is .None { back.push("${k}=\"${xml_escape(v)}\"") } else { keep.push(decl) }
+            if props.contains(k) && !v.contains("!") && !held(d, e, k) && attr(d, e, k) is .None { back.push("${k}=\"${xml_escape(v)}\"") } else { keep.push(decl) }
         }
         if back.len() == 0 { continue }
         if keep.len() > 0 { back.push("style=\"${xml_escape(std.text.join(keep, ";"))}\"") }
@@ -355,6 +355,12 @@ priv fn noise(d: Dom, e: u64, x: Decl) -> bool {
     false
 }
 
+/// Whether `k` stays in the `style` of `e`: an outline with a class of its own, where a rule for the shape it was, also of a page around the
+/// drawing, would beat an attribute.
+priv fn held(d: Dom, e: u64, k: str) -> bool {
+    ["fill", "fill-opacity", "stroke"].any({ p => p == k }) && attr(d, e, "class") is .Some(_) && declarations(d, e).any({ x => x.k == "enable-background" && x.v == "accumulate" })
+}
+
 /// Clean the styles of stroke-to-path results (the subtrees of `ids`): drop default-valued
 /// declarations and state the fill where only the initial value paints the outline. Elements under
 /// `as_attributes` ids were painted with attributes, so get their paint back that way.
@@ -368,13 +374,13 @@ pub fn tidy_outlines(text: str, ids: Vec<str>, as_attributes: Vec<str>) -> str f
     for e in elements(d) {
         if !listed_in(d, e, wanted) { continue }
         let style: Vec<Decl> = []
-        for x in declarations(d, e) { if ruled && (x.k.starts_with("fill") || x.k == "stroke") || !noise(d, e, x) { style.push(x.clone()) } }
+        for x in declarations(d, e) { if ruled && (x.k.starts_with("fill") || x.k == "stroke") || held(d, e, x.k) || !noise(d, e, x) { style.push(x.clone()) } }
         if local_name(d, e) == "path" && !ruled && !sets(d, e, "fill") && !inherited_set(d, e, "fill") { style.push(Decl { k: "fill", v: "#000000" }) }
         let attrs: Vec<str> = []
         if listed_in(d, e, as_attrs) {
             let kept: Vec<Decl> = []
             for x in style {
-                if presentation(x.k) && !(ruled && local_name(d, e) != "g") && !x.v.contains("!") && attr(d, e, x.k) is .None { attrs.push("${x.k}=\"${xml_escape(x.v)}\"") } else { kept.push(x.clone()) }
+                if presentation(x.k) && !(ruled && local_name(d, e) != "g") && !held(d, e, x.k) && !x.v.contains("!") && attr(d, e, x.k) is .None { attrs.push("${x.k}=\"${xml_escape(x.v)}\"") } else { kept.push(x.clone()) }
             }
             style = kept
         }

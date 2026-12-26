@@ -304,7 +304,7 @@ priv fn look_attrs(d: svgdom.Dom, e: u64, more: str) -> Vec<(str, str)> {
     for i in 0..n.anames.len() {
         let a: str = n.anames[i].clone()
         let placed: bool = is_size(a) || ["id", "style", "transform", "points", "pathLength"].any({ x => x == a }) || ["xmlns", "inkscape:", "sodipodi:"].any({ x => a.starts_with(x) })
-        let told: bool = more.contains("object-stroke-to-path") && ["data-", "aria-", "on", "role", "tabindex", "lang"].any({ x => a.starts_with(x) })
+        let told: bool = more.contains("object-stroke-to-path") && ["class", "data-", "aria-", "on", "role", "tabindex", "lang"].any({ x => a.starts_with(x) })
         if told || more.contains("path-break-apart") && !placed || a == "filter" && !more.contains(a) && look_decls("filter:${n.avals[i]}").len() > 0 { out.push((a, n.avals[i].clone())) }
     }
     out
@@ -383,13 +383,13 @@ priv fn colours_in(text: str) -> Set<str> {
     out
 }
 
-/// The paint each shape would inherit, if there are rules. Inkscape does not state it on an outline, but gives the class of the shape to the
+/// The paint each shape would inherit, if there are rules or it has a class. Inkscape does not state it on an outline, but gives the class of the shape to the
 /// group around the outlines.
 priv fn paint_around(text: str) -> Result<Map<u64, str>, SumiError> needs { Tick } {
     let (m, out): (Motion, Map<u64, str>) = (read_motion(text)?, Map.new())
-    if m.styles.rules.len() == 0 { return .Ok(out) }
     for e in svgdom.elements(m.d) {
         if !is_shape(svgdom.local_name(m.d, e)) && !["text", "tspan"].any({ t => t == svgdom.local_name(m.d, e) }) { continue }
+        if m.styles.rules.len() == 0 && svgdom.attr(m.d, e, "class") is .None { continue }
         // The copy of an arrowhead leaves out what it has from that group.
         if svgdom.ancestors(m.d, e).any({ a => svgdom.local_name(m.d, a) == "marker" }) { continue }
         let (up, said): (u64, Vec<str>) = (m.d.nodes[e].parent, [])
@@ -536,6 +536,10 @@ pub fn unmarked(text0: str, m: Marks) -> Result<str, SumiError> needs { Tick } {
                 }
                 // Only the outlines Inkscape made have this in `style`.
                 if source.around != "" && style.contains("enable-background:accumulate") { for x in css_split(source.around, [';']) { if !names.contains(decl_name(x)) { left = "${left};${x}" } } }
+                // The class is on the outline itself then, and these would beat its `style`.
+                if source.attrs.any({ a => a.0 == "class" }) && whole == e && style.contains("enable-background:accumulate") && (colours.contains("!important") || colours.contains("keyframes")) {
+                    left = std.text.join(css_split(left, [';']).map({ x => if ["fill", "fill-opacity", "stroke"].any({ p => p == decl_name(x) }) && !x.contains("!") { "${x}!important" } else { x.clone() } }), ";")
+                }
                 if left.len() > 0 { edits.push(svgdom.Edit { start: span.0, end: span.1, with: left }) } else {
                     let bytes: [u8] = colours
                     let from: u64 = span.0 - "style=\"".len()

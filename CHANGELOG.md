@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **`stroke_to_path` keeps the `class` of a shape without a fill,** so it still works for `opacity`, `transform` and animations.
+  The outline keeps its own colour: no rule or animation for `fill` or `stroke` changes it. A `:hover` for `opacity` works unless a rule or
+  `style` already gave the shape one.
+
 ## 0.13.0
 
 Close your 0.12.0 sessions before updating: 0.13.0 does not carry them on, and the installer refuses to switch while one runs or is parked.
