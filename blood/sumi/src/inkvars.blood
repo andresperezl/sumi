@@ -195,8 +195,11 @@ pub fn Variables.uses(mut vs: Variables, e: u64) -> Vec<VarUse> {
 }
 
 /// `text` with the values in it, those of colours only if asked (None if there are none), and warnings where a browser shows more.
-pub fn filled_variables(text: str, colours: bool) -> Result<(Option<str>, Vec<std.json.Value>), SumiError> needs { Tick } {
-    if var_at(text) is .None && !may_size(text) && !may_miss(text) { return .Ok((.None, [])) }
+pub fn filled_variables(text0: str, colours: bool) -> Result<(Option<str>, Vec<std.json.Value>), SumiError> needs { Tick } {
+    // What is no picture comes back into the file.
+    let decided: Option<str> = if colours { for_medium(text0, false)? } else { .None }
+    let text: str = decided ?? text0.clone()
+    if var_at(text) is .None && !may_size(text) && !may_miss(text) { return .Ok((decided, [])) }
     let vs: Variables = read_variables(text)?
     let edits: Vec<svgdom.Edit> = []
     // Else Inkscape would give the values to others too.
@@ -242,7 +245,7 @@ pub fn filled_variables(text: str, colours: bool) -> Result<(Option<str>, Vec<st
     let warnings: Vec<std.json.Value> = []
     for k in 0..said.len() { warnings.push(mwarning(if var_at(said[k]) is .Some(_) { "css_variable" } else { "css_size" }, ids[k], said[k])) }
     for u in vs.unread { warnings.push(mwarning("css_rule", [], "${u}. Compare the look, or give the elements a class and a rule for it.")) }
-    .Ok((if edits.len() > 0 { .Some(svgdom.apply_edits(text, edits)) } else { .None }, warnings))
+    .Ok((if edits.len() > 0 { .Some(svgdom.apply_edits(text, edits)) } else { decided }, warnings))
 }
 
 /// A variable that `<use>` sets itself and that what it repeats uses.

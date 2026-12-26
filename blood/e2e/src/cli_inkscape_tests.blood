@@ -744,7 +744,7 @@ test "a_command_that_needs_a_size_from_css_is_refused_with_the_code" { provide {
 test "rules_inkscape_does_not_read_are_drawn" { provide { std.sys.Host } {
     let env: Env = Env.new()?
     defer env.cleanup()
-    for c in [("rect:nth-child(3){fill:red}", "", "fill='red'", ""), ("rect:not(.b){fill:red}#c{fill:lime}", "fill='red'", "", "fill='lime'"), ("@media (min-width:1px){[class^=b]{fill:red}}", "", "fill='red'", ""), ("rect{fill:red;&amp;:hover{fill:lime}}#c{opacity:.5}", "fill='red'", "fill='red'", "fill='red' opacity='.5'"), ("rect{fill:red;opacity:calc(.5*1)}", "fill='red' opacity='.5'", "fill='red' opacity='.5'", "fill='red' opacity='.5'")] {
+    for c in [("@media print{rect{fill:red}}", "", "", ""), ("rect:nth-child(3){fill:red}", "", "fill='red'", ""), ("rect:not(.b){fill:red}#c{fill:lime}", "fill='red'", "", "fill='lime'"), ("@media (min-width:1px){[class^=b]{fill:red}}", "", "fill='red'", ""), ("rect{fill:red;&amp;:hover{fill:lime}}#c{opacity:.5}", "fill='red'", "fill='red'", "fill='red' opacity='.5'"), ("rect{fill:red;opacity:calc(.5*1)}", "fill='red' opacity='.5'", "fill='red' opacity='.5'", "fill='red' opacity='.5'")] {
         for f in [("rules", c.0.clone(), "", "", ""), ("attributes", "", c.1.clone(), c.2.clone(), c.3.clone())] {
             write_file(env.path("${f.0}.svg"), "<svg xmlns='http://www.w3.org/2000/svg' width='30' height='9'><style>${f.1}</style><rect width='9' height='9' ${f.2}/><rect class='b' x='10' width='9' height='9' ${f.3}/><rect id='c' x='20' width='9' height='9' ${f.4}/></svg>")?
             env.ok("s", "session.open", "{\"path\": ${q(env.path("${f.0}.svg"))}}")?
@@ -752,6 +752,10 @@ test "rules_inkscape_does_not_read_are_drawn" { provide { std.sys.Host } {
         }
         check(read_bytes(env.path("rules.png")) == read_bytes(env.path("attributes.png")), c.0)
     }
+    write_file(env.path("m.svg"), "<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'><style>@media print{rect{fill:red}}@media screen{rect{fill:blue}}</style><rect width='9' height='9'/></svg>")?
+    env.ok("s", "session.open", "{\"path\": ${q(env.path("m.svg"))}}")?
+    env.ok("s", "doc.export", "{\"path\": ${q(env.path("m.eps"))}}")?
+    check(read_file(env.path("m.eps")).contains("1 0 0 rg"), "EPS is print")
 } }
 
 /// The picture, the boxes and a text's size in session `s`.

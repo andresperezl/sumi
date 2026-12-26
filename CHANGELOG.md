@@ -22,6 +22,7 @@
 - **Style rules that Inkscape does not read are drawn, so some drawings look different from 0.9.0.** Rules with `:not()`, `[class^="a"]`, in
   `@media` or `@supports`, with `calc(2px*3)` or after a nested rule were left out without a warning, `:nth-child()` met the wrong shape.
   Pictures, PDF and boxes now follow them; `css_rule` names rules sumi cannot read either. Geometry commands that need them are refused with code.
+- **`@media print` counts in PDF, EPS and PS, `@media screen` in pictures and measurements.** Inkscape applied both everywhere.
 - **Geometry commands no longer use the wrong size when CSS sets it.** A union, `to_path`, moving or aligning took the attribute, or
   nothing, where `width`, `x`, `r`, `d` or `rx` came from `style` or a rule. Where the result would be wrong they are refused now, with the code
   that writes the sizes into attributes; `align` with only rounded corners from CSS still works, for example.

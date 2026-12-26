@@ -702,7 +702,7 @@ Give one of the three; `region`, `page`, `background` and `max_size` (the whole 
   `scale` and the position and size of basic shapes; every easing but `linear()`; delay, repeat, direction, fill mode, `transform-origin`, `transform-box`.
 - What is not shown is named in `warnings` as `animation_not_shown {ids, property, message}`, with what to write instead: SMIL
   (`<animate>`), transitions and `:hover`, `filter`, `d`, `em` lengths, `transform-box: fill-box` on text or `<use>`.
-- `@media` counts as in an ordinary browser window: screen, light, no reduced motion, the document's size.
+- `@media` counts as in an ordinary light browser window of the document's size, in PDF, EPS and PS as in print. A preview with `bleed` shows the screen.
 - Turn a shape around its own middle with `transform-box: fill-box; transform-origin: center`, and draw a line with `pathLength="1"`:
 
 ```sh

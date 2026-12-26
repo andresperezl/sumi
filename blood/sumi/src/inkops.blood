@@ -631,6 +631,7 @@ priv fn with_warnings(v: std.json.Value, extra: Vec<std.json.Value>) -> std.json
 
 pub fn Inkscape.export(mut b: Inkscape, mut _g: GuardState, path: str, format: str, options: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
     if !b.has_doc { return .Err(e_state("no document is open")) }
+    if format == "pdf" || format == "eps" || format == "ps" { if for_medium(b.text, true)? is .Some(t) { return b.export_alone(t, path, format, options) } }
     match page_wanted(options)? {
         .Some(n) => b.export_page(path, format, options, n),
         .None => {
@@ -663,11 +664,12 @@ priv fn Inkscape.export_page(mut b: Inkscape, path: str, format: str, o: std.jso
 
 priv fn Inkscape.export_alone(mut b: Inkscape, single: str, path: str, format: str, o: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
     let (text, gen): (str, u64) = (b.text.clone(), b.gen)
-    // The page or icon alone stands in for the document; the generation comes back with it, so the DOM a
+    let page: Option<u64> = page_wanted(o)?
+    // The page, icon or print side alone stands in for the document; the generation comes back with it, so the DOM a
     // running script holds stays valid.
     b.text = single.clone()
     b.gen += 1
-    let r: Result<std.json.Value, SumiError> = b.export_doc(path, format, o)
+    let r: Result<std.json.Value, SumiError> = if page is .Some(n) { b.export_page(path, format, o, n) } else { b.export_doc(path, format, o) }
     b.text = text
     b.gen = gen
     b.loaded_gen = .None
