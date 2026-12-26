@@ -159,7 +159,8 @@ priv fn Variables.fill(mut vs: Variables, e: u64, s: str) -> Option<str> {
 priv fn css_path(v: str) -> str { if v.starts_with("path(") { trim_quotes(std.text.trim(v[5..css_until(v, 5, [')'])])) } else { v.clone() } }
 
 /// The attribute for the size `p: v` from CSS, empty to have none; None if sumi does not work it out, or a browser ignores it.
-priv fn Variables.size_attr(vs: Variables, tag: str, p: str, v: str) -> Option<str> {
+priv fn Variables.size_attr(vs: Variables, e: u64, p: str, v: str) -> Option<str> {
+    let tag: str = svgdom.local_name(vs.d, e)
     if p == "d" { return if css_path(v) != v || v == "none" { .Some(css_path(v)) } else { .None } }
     let l: str = ascii_lower(v)
     let place: bool = p == "x" || p == "y" || p.starts_with("c")
@@ -169,7 +170,8 @@ priv fn Variables.size_attr(vs: Variables, tag: str, p: str, v: str) -> Option<s
     // Inkscape takes a corner of 0 for one that is not given.
     if n == 0.0 && tag == "rect" && !place && p.starts_with("r") { return .Some("0.0001") }
     // Inkscape takes these of another length in an ellipse.
-    if unit == "%" { return .Some(if tag == "ellipse" && !place { pnum9(n / 100.0 * if p == "rx" { vs.size.0 } else { vs.size.1 }) } else { "${pnum9(n)}%" }) }
+    if unit == "%" && tag == "ellipse" && !place { let of: (f64, f64) = viewport(vs.d, e, vs.size)?; return .Some(pnum9(n / 100.0 * if p == "rx" { of.0 } else { of.1 })) }
+    if unit == "%" { return .Some("${pnum9(n)}%") }
     .Some(pnum9(css_length(l, 0.0)?))
 }
 
@@ -259,7 +261,7 @@ pub fn Variables.uses(mut vs: Variables, e: u64) -> Vec<VarUse> {
     let out: Vec<VarUse> = []
     for k in 0..said.len() {
         let s: (str, str) = said[k].clone()
-        if var_at(s.1) is .None && !missed.contains(s.0) && !(k < in_css && is_size(s.0) && takes(tag, s.0) && svgdom.attr(vs.d, e, s.0) != .Some(s.1.clone())) && (!odd_width(s.0, s.1) || short && s.0 == "font-size") { continue }
+        if var_at(s.1) is .None && !missed.contains(s.0) && !(k < in_css && is_size(s.0) && takes(tag, s.0) && svgdom.attr(vs.d, e, s.0) != .Some(s.1.clone())) && !(tag == "ellipse" && (s.0 == "rx" || s.0 == "ry") && s.1.contains("%")) && (!odd_width(s.0, s.1) || short && s.0 == "font-size") { continue }
         // The shorthand `font` cannot be taken apart before its variables are known.
         let p: str = if whole == .Some(s.1.clone()) { if s.0 != "font-size" { continue }; "font" } else { s.0.clone() }
         if p != "font" && !not_drawn(p) && css_start(p) is .None || p.starts_with("animation") || p.starts_with("transition") { continue }
@@ -301,7 +303,7 @@ pub fn filled_variables(text0: str, colours: bool) -> Result<(Option<str>, Vec<s
             let sized: bool = is_size(u.prop) && takes(tag, u.prop)
             if sized {
                 start = (false, "")
-                let .Some(v) = vs.size_attr(tag, u.prop, u.value ?? "unset") else { told.push("${what} is not drawn, the shape keeps its attribute: sumi reads lengths and percentages there, and calc() with units of one kind. Write the result."); continue }
+                let .Some(v) = vs.size_attr(e, u.prop, u.value ?? "unset") else { told.push("${what} is not drawn, the shape keeps its attribute: sumi reads lengths and percentages there, and calc() with units of one kind. Write the result."); continue }
                 let at: u64 = vs.d.nodes[e].at + 1 + vs.d.nodes[e].name.len()
                 let (a, z, gap): (u64, u64, str) = match span_of(text, vs.d, e, u.prop) { .Some(s) => (s.start, s.end, ""), .None => (at, at, " ") }
                 edits.push(svgdom.Edit { start: a, end: z, with: if v == "" { "" } else { "${gap}${u.prop}=\"${svgdom.xml_escape(v)}\"" } })
@@ -345,7 +347,7 @@ pub fn with_values(text: str) -> Result<str, SumiError> needs { Tick } { .Ok(fil
 
 /// The properties that come out right in each kind of command although Inkscape does not see their value; anything else is
 /// refused. Tried with every action on drawings with and without transforms, in `style`, in rules and from a group.
-priv const PASSES: [(str, str); 16] = [
+priv const PASSES: [(str, str); 18] = [
     ("selection-raise selection-lower selection-top selection-bottom selection-stack-up selection-stack-down selection-group selection-hide selection-set-backup selection-empty-backup selection-lock selection-unlock selection-unlock-below unlock-all delete delete-selection object-set-attribute object-set-property object-set-clip object-set-mask object-set-clip-group swap-fill-and-stroke path-combine path-fill-between-paths", "*"),
     ("object-to-path object-stroke-to-path path-simplify path-break-apart path-split", "around"),
     ("object-to-path", "kept fill:none fill:url stroke:none stroke:url opacity fill-opacity stroke-opacity visibility display fill-rule stroke-* marker* clip-path mask filter path"),
@@ -363,6 +365,8 @@ priv const PASSES: [(str, str); 16] = [
     ("object-align object-distribute object-align-text object-distribute-text object-remove-overlaps object-rearrange fit-canvas-to-selection page-fit-to-selection transform-translate transform-scale transform-grow transform-grow-step transform-rotate transform-rotate-step object-flip-horizontal object-flip-vertical object-rotate-90-cw object-rotate-90-ccw", "corner"),
     ("transform-translate", "box shift"),
     ("path-simplify path-break-apart path-split", "corner box place oval shift"),
+    ("transform-translate", "percent"),
+    ("transform-scale transform-rotate transform-rotate-step object-flip-horizontal object-flip-vertical object-rotate-90-cw object-rotate-90-ccw", "alone"),
 ]
 
 priv fn of_text(p: str) -> bool {
@@ -502,7 +506,11 @@ pub fn refuse_variables(text: str, ids: Option<Vec<str>>, acts: Vec<str>) -> Res
                 let kind: str = size_kind(svgdom.local_name(vs.d, e), p)
                 // Out of a group with a transform the attributes are written anew.
                 if acts.contains("selection-ungroup") && kind != "shift" { for a in svgdom.ancestors(vs.d, e) { if a != e && on.contains(a) && (svgdom.attr(vs.d, a, "transform") is .Some(_) || vs.turned(a).len() > 0) { kind = "baked" } } }
-                if on.contains(e) && !all_pass(acts, kind) { bad.push(u.clone()) }
+                // An attribute in percent stays, but Inkscape makes a circle of two equal ones, and of any two out of a group. The middle is right for an ellipse alone.
+                let two: str = svgdom.attr(vs.d, e, if p == "rx" { "ry" } else { "rx" }) ?? ""
+                let stays: bool = kind != "corner" && u.said.contains("%") && best_hit(vs.of(e), p, true) is .None && css_quantity(two) != css_quantity(u.said)
+                let alone: bool = stays && !all.any({ o => o != e && on.contains(o) && svgdom.local_name(vs.d, o) != "g" && in_list16(svgdom.local_name(vs.d, o), DRAWN) })
+                if on.contains(e) && !acts.all({ a => passes(a, kind) || stays && (passes(a, "percent") || alone && passes(a, "alone") || a == "selection-ungroup" && !two.contains("%")) }) { bad.push(u.clone()) }
                 continue
             }
             if coloured(p) {
@@ -537,7 +545,7 @@ priv fn sizes_way(text: str, on: Vec<u64>, props: Vec<str>) -> Result<Vec<str>, 
         for u in vs.uses(e) {
             if !props.contains(u.prop) || !takes(svgdom.local_name(vs.d, e), u.prop) || !on.contains(e) && !vs.of(e).any({ h => h.level == 1 && h.decl.prop == u.prop }) { continue }
             let tag: str = svgdom.local_name(vs.d, e)
-            let .Some(v) = vs.size_attr(tag, u.prop, u.value ?? "unset") else { out.push("// a <${tag}>: no exact replacement, sumi does not work out ${u.prop}: ${u.said}"); continue }
+            let .Some(v) = vs.size_attr(e, u.prop, u.value ?? "unset") else { out.push("// a <${tag}>: no exact replacement, sumi does not work out ${u.prop}: ${u.said}"); continue }
             code = "${code} el.style.removeProperty(\"${u.prop}\"); ${if v == "" { "el.removeAttribute(\"${u.prop}\");" } else { "el.setAttribute(\"${u.prop}\", ${jstr(v).encode()});" }}"
         }
         if code != "" { out.push("{ const el = ${match svgdom.attr(vs.d, e, "id") { .Some(i) => "svg.byId(${jstr(i).encode()})", .None => "doc.querySelectorAll(\"*\")[${n}]" }};${code} }") }

@@ -25,6 +25,7 @@
 - **`<feDiffuseLighting>` and `<feSpecularLighting>` are drawn with their `lighting-color` from `style` or a rule.** The light was white.
 - **A command keeps the `style` of what it does not touch as it was written.** Its spaces went, and declarations could change places.
 - **A PDF page with a `/UserUnit` opens and is placed at its real size,** with its bleed. It came out too small.
+- **An `<ellipse>` with `rx` or `ry` in percent is drawn, measured and cut out at its size.** Commands that would get it wrong are refused.
 - **`font-size: large` and the like are drawn and measured as in a browser,** not a quarter smaller. In the shorthand `font` they still are.
 
 ## 0.11.0

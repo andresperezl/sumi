@@ -19,6 +19,7 @@ test "variables: a drawn copy has their values as in a browser" {
         (".k{stop-opacity:12.5%}", "<a opacity=\"50%\" style=\"fill-opacity:CALC(20% + 30%);--o:5%;stroke-opacity:var(--o)\"/><stop class=\"k\"/><b opacity=\"min(50%,1)\"/>", "<a opacity=\"50%\" style=\"fill-opacity:CALC(20% + 30%);--o:5%;stroke-opacity:var(--o);fill-opacity:0.5!important;stroke-opacity:0.05!important;opacity:0.5!important\"/><stop style=\"stop-opacity:0.125!important\" class=\"k\"/><b style=\"opacity:min(50%,1)!important\" opacity=\"min(50%,1)\"/> css_size"),
         ("", "<rect style=\"width:max(9px,8px);x:12PX\"/><circle style=\"r:-5px;cx:1cm\"/><ellipse style=\"rx:10%;ry:2rem\"/><rect rx=\"9\" style=\"ry:0\"/>", "<rect x=\"12\" style=\"width:max(9px,8px);x:12PX\"/><circle cx=\"37.795275591\" style=\"r:-5px;cx:1cm\"/><ellipse rx=\"20\" style=\"rx:10%;ry:2rem\"/><rect ry=\"0.0001\" rx=\"9\" style=\"ry:0\"/> css_size css_size css_size"),
         (".k{font:large Exo}.l{font-size:X-Large!important}", "<a class=\"k\" font-size=\"small\"/><a class=\"l\"/><a font-size=\"small\"/><a style=\"font-family:Large;font-size:larger\"/>", "<a class=\"k\" font-size=\"small\"/><a style=\"font-size:24px!important\" class=\"l\"/><a style=\"font-size:13px!important\" font-size=\"small\"/><a style=\"font-family:Large;font-size:larger\"/>"),
+        ("", "<ellipse rx=\"10%\" ry=\"9\"/><svg viewBox=\"0 0 50 50\"><ellipse\nry=\"40%\"/></svg>", "<ellipse rx=\"20\" ry=\"9\"/><svg viewBox=\"0 0 50 50\"><ellipse\nry=\"20\"/>"),
         ("a:not(.b){fill:red}a:not(.b):hover{fill:blue}", "<a/><b/>", "<a style=\"fill:red!important\"/><b/>"),
         ("a{fill:red;&:hover{fill:blue}}b{fill:red}", "<a/><b/>", "<a style=\"fill:red!important\"/><b style=\"fill:red!important\"/>"),
         ("a:is(b){fill:red}a:not(:hover){fill:red}@layer x{a{opacity:.5;b{fill:red}}}", "<a/>", "<a style=\"opacity:.5!important\"/> css_rule css_rule css_rule css_rule"),
@@ -53,6 +54,7 @@ test "variables: a command that needs a value is refused with the value" {
         ("<style>g{scale:2}</style><g><a id=\"a\"/></g>", "a", "object-to-path", "passes"),
     ]
     for a in [("g:last-child", "passes"), ("g:not(.x)", set.clone())] { cases.push(("<style>${a.0}{stroke-width:7}</style><g id=\"g\"><a id=\"a\"/></g>", "a", "object-align", a.1.clone())) }
+    for (o, act, fine) in [("rx='10%' ry='40%'", "transform-translate", true), ("rx='10%' ry='9'", "selection-ungroup", true), ("rx='10%' ry='40%'", "transform-rotate", true), ("rx='10%' ry='10.0%'", "transform-translate", false), ("rx='10%' ry='40%'", "selection-ungroup", false), ("rx='10%' ry='9'", "object-align", false), ("style='rx:10%' ry='9'", "transform-translate", false)] { std.testing.assert_eq_str("${o} ${act}", if why_not("<g id=\"g\"><ellipse id=\"a\" ${o}/></g>", "g", act) == "passes" { "true" } else { "false" }, "${fine}") }
     for c in cases { std.testing.assert_eq_str("${c.2} ${c.0}", why_not(c.0, c.1, c.2), c.3) }
 }
 

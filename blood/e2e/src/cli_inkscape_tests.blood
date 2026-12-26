@@ -1084,6 +1084,22 @@ test "a_flood_has_its_colour_and_opacity_wherever_they_stand" { provide { std.sy
 } }
 
 @tag("e2e")
+test "an_ellipse_in_percent_is_as_large_as_in_a_browser" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let first: str = ""
+    for own in ["rx='20' ry='48'", "rx='10%' ry='40%'", "style='rx:10%;ry:40%'", "class='k' rx='50%'"] {
+        write_file(env.path("o.svg"), "<svg xmlns='http://www.w3.org/2000/svg' width='200' height='120'><style>.k{rx:10%;ry:40%}</style><ellipse id='o' cx='100' cy='60' ${own}/><path id='p' d='M0 0h9v9z'/></svg>")?
+        env.ok("o", "session.open", "{\"path\": ${q(env.path("o.svg"))}}")?
+        env.ok("o", "inkscape.object.align", "{\"ids\": [\"p\"], \"h\": \"right\", \"relative_to\": \"page\"}")?
+        let (seen, box): (str, str) = (preview(env, "o")?, env.ok("o", "script.run", "{\"code\": \"return svg.bbox('o').height\"}")?.encode())
+        let icon: str = str_at(env.ok("o", "doc.export", "{\"path\": ${q(env.path("o-icon.svg"))}, \"ids\": [\"o\"], \"id_only\": true, \"overwrite\": true}")?, "path")
+        if first == "" { first = seen.clone() }
+        check(compare(first, seen)?.rmse == 0.0 && box.contains("\"result\":96,") && read_file(icon).contains("height=\"96\""), "${own}: ${box} ${read_file(icon)}")
+    }
+} }
+
+@tag("e2e")
 test "a_font_size_in_words_is_drawn_and_aligned_as_in_a_browser" { provide { std.sys.Host } {
     let env: Env = Env.new()?
     defer env.cleanup()
