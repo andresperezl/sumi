@@ -16,6 +16,7 @@
 - **Sizes set in CSS are drawn.** `rx`, `ry`, `x`, `y`, `width`, `height`, `cx`, `cy`, `r` and `d` in `style` or a rule (`rect {rx: 10px}`)
   were ignored without a warning in pictures, PDF, `svg.bbox` and an SVG opened in GIMP, so corners came out square.
   Lengths, percentages and simple `calc()` are worked out; for `max()`, `vw` or `rem` the attribute stays and `css_size` says so.
+  `ry: 0` beside an `rx` attribute gives square corners.
 - **Style rules that Inkscape does not read are drawn, so some drawings look different from 0.9.0.** Rules with `:not()`, `[class^="a"]`, in
   `@media` or `@supports`, with `calc(2px*3)` or after a nested rule were left out without a warning, `:nth-child()` met the wrong shape.
   Pictures, PDF and boxes now follow them; `css_rule` names rules sumi cannot read either. Geometry commands that need them are refused with code.

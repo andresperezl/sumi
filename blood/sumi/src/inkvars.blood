@@ -158,6 +158,8 @@ priv fn Variables.size_attr(vs: Variables, tag: str, p: str, v: str) -> Option<s
     if l == "initial" || l == "unset" || l == "revert" || l == "auto" && !place && p != "r" { return if tag == "ellipse" { .None } else { .Some("") } }
     let (n, unit): (f64, str) = css_quantity(l)?
     if n < 0.0 && !place || l.contains(" ") && !l.contains("(") { return .None }
+    // Inkscape takes a corner of 0 for one that is not given.
+    if n == 0.0 && tag == "rect" && !place && p.starts_with("r") { return .Some("0.0001") }
     // Inkscape takes these of another length in an ellipse.
     if unit == "%" { return .Some(if tag == "ellipse" && !place { pnum9(n / 100.0 * if p == "rx" { vs.size.0 } else { vs.size.1 }) } else { "${pnum9(n)}%" }) }
     .Some(pnum9(css_length(l, 0.0)?))

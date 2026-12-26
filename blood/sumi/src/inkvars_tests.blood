@@ -15,7 +15,7 @@ test "variables: a drawn copy has their values as in a browser" {
         (":root{--a:var(--b);--b:var(--a)}", "<a fill=\"var(--a)\" opacity=\"var(--a)\"/>", "<a style=\"fill:inherit!important;opacity:1!important\" fill=\"var(--a)\" opacity=\"var(--a)\"/> css_variable css_variable"),
         ("@property --a{syntax:'*';initial-value:3}@media (prefers-color-scheme:dark){:root{--a:4}}@media (min-width:150px){:root{--b:5}}", "<a opacity=\"var(--a)\" stroke-width=\"var(--b)\"/>", "<a style=\"opacity:3!important;stroke-width:5!important\" opacity=\"var(--a)\" stroke-width=\"var(--b)\"/>"),
         ("", "<a style=\"--a:1;fill:red\"/>", "none"),
-        ("", "<rect style=\"width:max(9px,8px);x:12PX\"/><circle style=\"r:-5px;cx:1cm\"/><ellipse style=\"rx:10%;ry:2rem\"/>", "<rect x=\"12\" style=\"width:max(9px,8px);x:12PX\"/><circle cx=\"37.795275591\" style=\"r:-5px;cx:1cm\"/><ellipse rx=\"20\" style=\"rx:10%;ry:2rem\"/> css_size css_size css_size"),
+        ("", "<rect style=\"width:max(9px,8px);x:12PX\"/><circle style=\"r:-5px;cx:1cm\"/><ellipse style=\"rx:10%;ry:2rem\"/><rect rx=\"9\" style=\"ry:0\"/>", "<rect x=\"12\" style=\"width:max(9px,8px);x:12PX\"/><circle cx=\"37.795275591\" style=\"r:-5px;cx:1cm\"/><ellipse rx=\"20\" style=\"rx:10%;ry:2rem\"/><rect ry=\"0.0001\" rx=\"9\" style=\"ry:0\"/> css_size css_size css_size"),
         ("a:not(.b){fill:red}a:not(.b):hover{fill:blue}", "<a/><b/>", "<a style=\"fill:red!important\"/><b/>"),
         ("a{fill:red;&:hover{fill:blue}}b{fill:red}", "<a/><b/>", "<a style=\"fill:red!important\"/><b style=\"fill:red!important\"/>"),
         ("a:is(b){fill:red}a:not(:hover){fill:red}@layer x{a{opacity:.5;b{fill:red}}}", "<a/>", "<a style=\"opacity:.5!important\"/> css_rule css_rule css_rule css_rule"),
