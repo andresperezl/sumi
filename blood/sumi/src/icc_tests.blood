@@ -107,6 +107,9 @@ test "a page from a CMYK PDF is named when its inks come out as others" {
     for (mark, body, here, there) in [
         ("cmyk", "<text>x</text><path fill='#000'/><path fill='#fff'/>", false, false), ("cmyk", "<path fill='#8c8c8c'/>", false, true), ("cmyk", "<path stroke='#e82229'/>", true, true),
         ("cmyk", "<image/>", true, true), ("profile", "<text>x</text>", true, true), ("", "<path fill='#e82229'/><image/>", false, false),
+        // As Inkscape writes the stops of a CMYK gradient.
+        ("cmyk", "<linearGradient id='g'><stop style='stop-color:#3b65b9 icc-color(Coated, 0.85, 0.59, 0, 0)'/></linearGradient><path fill='url(#g)'/>", true, true),
+        ("cmyk", "<linearGradient id='g'><stop style='stop-color:#000000'/><stop style='stop-color:#ffffff icc-color(Coated, 0, 0, 0, 0)'/></linearGradient><path fill='url(#g)'/>", false, false),
         ("unread", "<path fill='#231f20'/>", true, true), ("unread", "<path fill='#000'/>", false, false), ("cmyk unread", "<path fill='#231f20'/>", true, true),
     ] {
         // What lies beside a placed page has never been in a PDF.
