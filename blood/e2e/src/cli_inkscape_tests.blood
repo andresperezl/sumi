@@ -828,6 +828,12 @@ test "a_drop_shadow_is_drawn_and_kept" { provide { std.sys.Host } {
         check(env.ok("s", "doc.export", "{\"path\": ${q(env.path("${c.0}.png"))}}")?.encode().contains("filter_not_drawn") == c.2, c.0)
     }
     check(read_bytes(env.path("css.png")) == read_bytes(env.path("fe.png")), "drop-shadow() looks like <feDropShadow>")
+    for c in [("letters", "Two <tspan fill='blue'>and</tspan> three"), ("spans", "<tspan>Two </tspan><tspan fill='blue'>and</tspan><tspan> three</tspan>")] {
+        write_file(env.path("t.svg"), "<svg xmlns='http://www.w3.org/2000/svg' width='200' height='90'><filter id='f'><feComponentTransfer><feFuncA type='linear' slope='.5'/></feComponentTransfer></filter><text x='9' y='40' font-family='DejaVu Sans' font-size='20' transform='rotate(9)' filter='url(#f)'>${c.1}</text></svg>")?
+        env.ok("s", "session.open", "{\"path\": ${q(env.path("t.svg"))}}")?
+        env.ok("s", "doc.export", "{\"path\": ${q(env.path("${c.0}.png"))}}")?
+    }
+    check(read_bytes(env.path("letters.png")) == read_bytes(env.path("spans.png")), "a filter works once on letters directly in a <text>")
 } }
 
 @tag("e2e")

@@ -27,6 +27,9 @@
 - **A PDF page with a `/UserUnit` opens and is placed at its real size,** with its bleed. It came out too small.
 - **An `<ellipse>` with `rx` or `ry` in percent is drawn, measured and cut out at its size.** Commands that would get it wrong are refused.
 - **`font-size: large` and the like are drawn and measured as in a browser,** not a quarter smaller. In the shorthand `font` they still are.
+- **A filter works once on letters directly in a `<text>`, not twice,** in PNG and PDF. It still works twice where the CSS has a selector with `tspan`,
+  `*`, `:`, `+` or `~`, or nested rules, or a comment in the text; a `<tspan>` around the letters helps there. The same goes for a text with
+  `xml:space` on a part of it, `white-space: pre-line`, a line of Inkscape's between bare letters or a space written as `&#32;`.
 
 ## 0.11.0
 

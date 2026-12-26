@@ -8,6 +8,7 @@ priv fn may_filter(text: str) -> bool {
     if text.contains("feDropShadow") { return true }
     if text.contains("feFlood") || text.contains("Lighting") { for w in ["flood-", "lighting-"] { for p in std.text.split(text, w)[1..] { let l: Vec<str> = std.text.split(p, "\""); if l.len() < 2 || !l[0].ends_with("=") || l[1].contains("%") || ascii_lower(l[1]) == "currentcolor" { return true } } } }
     if !text.contains("ilter") && !text.contains("ILTER") { return false }
+    if text.contains("text>") && text.contains("<filter") || text.contains(":filter") { return true }
     let low: str = ascii_lower(text)
     for f in FILTER_FNS { if low.contains(f) { return true } }
     false
@@ -79,6 +80,23 @@ priv fn Motion.colour_edits(mut m: Motion, text: str, e: u64, mut edits: Vec<svg
     edits.push(style_edit(text, m.d, e, style))
 }
 
+/// Inkscape filters letters directly in a `<text>` twice, those in a `<tspan>` once. Rules may name or count a `<tspan>`.
+priv fn Motion.span_letters(mut m: Motion, text: str, e: u64, mut edits: Vec<svgdom.Edit>) {
+    if svgdom.local_name(m.d, e) != "text" || m.styles.unread.len() > 0 || m.styles.rules.any({ r => ["tspan", "*", "+", "~", ":"].any({ w => std.text.replace(r.label, ":root", "").contains(w) }) }) { return }
+    let (ns, at): (str, u64) = (m.d.nodes[e].name[0..m.d.nodes[e].name.len() - 4].clone(), m.d.nodes[e].tag_end)
+    // `spaced_texts` does not keep the spaces of these.
+    let inside: str = ascii_lower(text[at..m.d.nodes[e].elem_end].clone())
+    if m.value(Now {}, e, "white-space").contains("pre-line") || ["<!", "xml:space", "role=", "pre-line", "&#32;", "&#x20;", "&#9;", "&#x9;", "&#10;", "&#xa;", "&#13;", "&#xd;"].any({ w => inside.contains(w) }) { return }
+    let .Some(end) = (try std.text.rfind(text[at..m.d.nodes[e].elem_end], "</")).ok() else { return }
+    let kids: Vec<(u64, u64)> = []
+    for k in m.d.nodes[e].kids { if m.d.nodes[k].kind == svgdom.ELEMENT { kids.push(svgdom.elem_range(m.d, k)) } }
+    kids.push((at + end, at + end))
+    for (start, past) in kids {
+        if std.text.trim(text[at..start]) != "" { edits.push(svgdom.Edit { start: at, end: at, with: "<${ns}tspan>" }); edits.push(svgdom.Edit { start, end: start, with: "</${ns}tspan>" }) }
+        at = past
+    }
+}
+
 /// `text` with those steps (.None if it has none), and warnings for what is not drawn, as the filter functions of CSS.
 pub fn drawn_filters(text: str) -> Result<(Option<str>, Vec<std.json.Value>), SumiError> needs { Tick } {
     if !may_filter(text) { return .Ok((.None, [])) }
@@ -100,7 +118,7 @@ pub fn drawn_filters(text: str) -> Result<(Option<str>, Vec<std.json.Value>), Su
                 let around: str = match m.fill_box(Now {}, e, svg.tf_identity()) { .Some(.Some(b)) if b[2] - b[0] < 0.001 || b[3] - b[1] < 0.001 => { let r: f64 = s.1 + (css_length(m.value(Now {}, e, "stroke-width"), 0.0) ?? 1.0); " filterUnits=\"userSpaceOnUse\" x=\"${pnum9(b[0] - r)}\" y=\"${pnum9(b[1] - r)}\" width=\"${pnum9(b[2] - b[0] + 2.0 * r)}\" height=\"${pnum9(b[3] - b[1] + 2.0 * r)}\"" }, _ => "" }
                 let url: str = "url(#sumi-shadow-${e})"
                 made = "${made}<filter id=\"sumi-shadow-${e}\"${around}>${s.0}</filter>"
-                if svgdom.local_name(m.d, e) == "text" && m.may_wrap(text, e) { wrap_text(text, m.d, e, url, mut edits) } else { edits.push(style_edit(text, m.d, e, "filter:${url}!important")) }
+                if svgdom.local_name(m.d, e) == "text" && m.may_wrap(text, e) { wrap_text(text, m.d, e, url, mut edits) } else { edits.push(style_edit(text, m.d, e, "filter:${url}!important")); m.span_letters(text, e, mut edits) }
                 continue
             } }
             let k: u64 = 0
@@ -111,7 +129,7 @@ pub fn drawn_filters(text: str) -> Result<(Option<str>, Vec<std.json.Value>), Su
         if svgdom.local_name(m.d, e) != "text" { continue }
         let url: str = std.text.replace(std.text.replace(said, "\"", ""), "'", "")
         note(mut on_text, url)
-        if url.starts_with("url(#") && url.ends_with(")") && find_id(m.d, url[5..url.len() - 1]) is .Some(f) && m.d.nodes[f].kids.any({ k => svgdom.local_name(m.d, k) == "feDropShadow" }) && m.may_wrap(text, e) { wrap_text(text, m.d, e, url, mut edits) }
+        if url.starts_with("url(#") && url.ends_with(")") && find_id(m.d, url[5..url.len() - 1]) is .Some(f) && m.d.nodes[f].kids.any({ k => svgdom.local_name(m.d, k) == "feDropShadow" }) && m.may_wrap(text, e) { wrap_text(text, m.d, e, url, mut edits) } else if url.starts_with("url(") { m.span_letters(text, e, mut edits) }
     }
     let close: Option<u64> = (try std.text.rfind(text[0..m.d.nodes[m.root].elem_end], "</")).ok()
     if made != "" && close is .Some(end) { edits.push(svgdom.Edit { start: end, end, with: "<defs xmlns=\"http://www.w3.org/2000/svg\">${made}</defs>" }) }

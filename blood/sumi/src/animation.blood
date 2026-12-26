@@ -860,7 +860,8 @@ pub fn drawn_values(text: str) -> Result<(Option<str>, Vec<std.json.Value>), Sum
     let (filled, out): (Option<str>, Vec<std.json.Value>) = filled_variables(text, true)?
     if spaced_texts(filled ?? text.clone())? is .Some(s) { filled = .Some(s) }
     let shadows: (Option<str>, Vec<std.json.Value>) = drawn_filters(filled ?? text)?
-    if shadows.0 is .Some(_) { filled = shadows.0 }
+    // It may have put letters into a `<tspan>`, where Inkscape drops the spaces at the edges.
+    if shadows.0 is .Some(s) { filled = .Some(spaced_texts(s)? ?? s.clone()) }
     for w in shadows.1 { out.push(w.clone()) }
     let t: str = filled ?? text.clone()
     if !may_turn(t) { return .Ok((filled, out)) }
