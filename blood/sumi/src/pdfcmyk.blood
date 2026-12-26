@@ -19,6 +19,9 @@ pub struct Printer {
     /// The spot uses on the page, each with what is wrong with it.
     found: Map<str, str> = Map.new()
     drawn: Map<str, u64> = Map.new()
+    /// The box of each page by its stream, and the cutting lines that leave it.
+    boxes: Map<u32, Vec<f64>> = Map.new()
+    beyond: Set<str> = Set.new()
     /// Pictures that hold only the transparency of others, and streams that draw a page with what they draw with, by object number.
     masks: Set<u32> = Set.new()
     pages: Map<u32, Option<u32>> = Map.new()
@@ -26,11 +29,11 @@ pub struct Printer {
     said: Option<SumiError> = .None
 }
 
-/// Written anew as a whole: an update would keep the RGB pictures in the file.
-pub fn pdf_in_inks(data: [u8], move k: InkProfile, title: str, room: u64, spots: Spots = Spots {}) -> Result<Vec<u8>, SumiError> needs { Tick } {
+/// Written anew as a whole: an update would keep the RGB pictures in the file. With the ids of cutting lines that run off a page.
+pub fn pdf_in_inks(data: [u8], move k: InkProfile, title: str, room: u64, spots: Spots = Spots {}) -> Result<(Vec<u8>, Vec<str>), SumiError> needs { Tick } {
     let p = Printer { k: move k, title: title.clone(), room, spots: spots.clone() }
     match p.file(data) {
-        .Some(out) => { p.spots_there()?; .Ok(out) },
+        .Some(out) => { p.spots_there()?; .Ok((out, spots.uses.filter({ u => p.beyond.contains(u.hex) }).map({ u => u.id.clone() }))) },
         .None => .Err(p.said ?? e_host("cannot convert to CMYK: the PDF Inkscape wrote has an unexpected structure")),
     }
 }
@@ -77,7 +80,7 @@ priv fn Printer.file(mut p: Printer, data: [u8]) -> Option<Vec<u8>> needs { Tick
             return .None
         }
         if ref_of(data, doc, d, "SMask") is .Some(m) { p.masks.insert(m) }
-        if name_at(data, mut doc, d, "Type") == "Page" { p.pages.insert(ref_of(data, doc, d, "Contents")?, ref_of(data, doc, d, "Resources")) }
+        if name_at(data, mut doc, d, "Type") == "Page" { p.boxes.insert(ref_of(data, doc, d, "Contents")?, numbers_at(data, mut doc, d, "MediaBox") ?? []); p.pages.insert(ref_of(data, doc, d, "Contents")?, ref_of(data, doc, d, "Resources")) }
         if name_at(data, mut doc, d, "S") == "Luminosity" {
             let drawn: pdf.ObjId = pdf_entry(data, mut doc, d, "G")?
             let group: pdf.ObjId = pdf_entry(data, mut doc, dict_of(doc, drawn), "Group")?
@@ -199,7 +202,7 @@ priv fn Printer.object(mut p: Printer, data: [u8], mut doc: pdf.Doc, n: u32) -> 
             let drawn: Vec<u8> = stream_bytes(data, doc, at, mut s)?
             // In a group nothing lies below to print over.
             let own: Option<pdf.ObjId> = if (p.pages.get_cloned(n) ?? .None) is .Some(r) { (try pdf.get_obj(data, mut doc, r)).ok() } else if tile is .None && space == "" { pdf_entry(data, mut doc, d, "Resources") } else { .None }
-            changed = .Some(p.drawing(drawn.view_of(), paints(data, mut doc, own, 0) ?? Paints {}, if p.pages.contains(n) { "page" } else if tile is .None { "group" } else { "pattern" })?)
+            changed = .Some(p.drawing(drawn.view_of(), paints(data, mut doc, own, 0) ?? Paints {}, if p.pages.contains(n) { "page" } else if tile is .None { "group" } else { "pattern" }, p.boxes.get_cloned(n) ?? [])?)
         }
         body = .Some(match changed {
             .Some(c) => {
@@ -298,13 +301,44 @@ priv fn all_black(data: [u8], mut doc: pdf.Doc, at: pdf.ObjId, depth: u64) -> Op
     .Some(true)
 }
 
+/// Where a path goes on the page.
+priv struct Trail {
+    turn: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+    saved: Vec<[f64; 6]> = []
+    last: [f64; 2] = [0.0, 0.0]
+    /// The path since the last paint has left the page.
+    out: bool = false
+}
+
+/// Takes one operator with its numbers `n`; curves are followed in short steps.
+priv fn Trail.step(mut t: Trail, word: str, n: Vec<f64>, page: Vec<f64>) {
+    let (m, at): ([f64; 6], Vec<[f64; 2]>) = (t.turn, [])
+    match (word, n.len()) {
+        ("q", _) => t.saved.push(m),
+        ("Q", _) => { t.turn = (try t.saved.pop()).ok() ?? m },
+        ("cm", 6) => { t.turn = [n[0] * m[0] + n[1] * m[2], n[0] * m[1] + n[1] * m[3], n[2] * m[0] + n[3] * m[2], n[2] * m[1] + n[3] * m[3], n[4] * m[0] + n[5] * m[2] + m[4], n[4] * m[1] + n[5] * m[3] + m[5]] },
+        ("m", 2) | ("l", 2) => at.push([n[0], n[1]]),
+        ("re", 4) => { at = [[n[0], n[1]], [n[0] + n[2], n[1]], [n[0], n[1] + n[3]], [n[0] + n[2], n[1] + n[3]]] },
+        ("c", 6) => { for i in 1..33 { let v: f64 = i.to_f64() / 32.0; let u: f64 = 1.0 - v; let (a, b, c, d): (f64, f64, f64, f64) = (u * u * u, 3.0 * u * u * v, 3.0 * u * v * v, v * v * v); at.push([a * t.last[0] + b * n[0] + c * n[2] + d * n[4], a * t.last[1] + b * n[1] + c * n[3] + d * n[5]]) } },
+        ("h", _) | ("gs", _) => {},
+        _ => { t.out = false },
+    }
+    for p in at {
+        let (x, y): (f64, f64) = (p[0] * m[0] + p[1] * m[2] + m[4], p[0] * m[1] + p[1] * m[3] + m[5])
+        // cairo rounds to a few digits.
+        if x < page[0] - 0.05 || y < page[1] - 0.05 || x > page[2] + 0.05 || y > page[3] + 0.05 { t.out = true }
+    }
+    if at.len() > 0 { t.last = at[at.len() - 1] }
+}
+
 /// The operators `c` with inks for their colours. Opaque black text overprints; see-through black multiplies, or it would thin the inks below.
-pub fn Printer.drawing(mut p: Printer, c: [u8], with: Paints, on: str = "page") -> Option<Vec<u8>> {
+pub fn Printer.drawing(mut p: Printer, c: [u8], with: Paints, on: str = "page", page: Vec<f64> = []) -> Option<Vec<u8>> {
     let (out, ops, done, free): (Vec<u8>, PdfOps, u64, u64) = ([], PdfOps {}, 0, 0)
     // Black fill, black line, how opaque, another blend mode, a pattern as the fill, which programs overprint differently.
     let (now, saved): ((bool, bool, u64, bool, bool), Vec<(bool, bool, u64, bool, bool)>) = ((false, false, 0, false, false), [])
     // The spot use that fills, the one that draws lines, and the cutting lines so far.
     let (spot, spots, cuts): ((str, str), Vec<(str, str)>, Vec<str>) = (("", ""), [], [])
+    let trail = Trail {}
     while ops.next(c)? {
         let (n, text): (Vec<f64>, bool) = (ops.nums.clone(), ops.word == "Tj" || ops.word == "TJ")
         let paint: bool = match ops.word { "Tj" | "TJ" | "f" | "f*" => now.0, "S" | "s" => now.1, "B" | "B*" | "b" | "b*" => now.0 && now.1, "Do" | "sh" => with.black.contains(ops.name_in(c)), _ => false }
@@ -314,7 +348,7 @@ pub fn Printer.drawing(mut p: Printer, c: [u8], with: Paints, on: str = "page") 
             let cut: Vec<bool> = used.map({ h => p.spots.uses.any({ u => u.hex == h && p.spots.inks[u.ink].cut }) })
             for i in 0..used.len() { let h: str = used[i].clone(); if h != "" { p.drawn.insert(h.clone(), (p.drawn.get_cloned(h) ?? 0) + 1); p.found.insert(h.clone(), if on == "pattern" || on == "group" && cut[i] || now.2 == 2 || now.3 { "see-through" } else { p.found.get_cloned(h) ?? "" }) } }
             if !cut.all({ x => x }) { for h in cuts { p.found.insert(h.clone(), "covered") } }
-            for i in 0..cut.len() { if cut[i] { cuts.push(used[i].clone()) } }
+            for i in 0..cut.len() { if cut[i] { cuts.push(used[i].clone()); if trail.out { p.beyond.insert(used[i].clone()) } } }
             if cut.any({ x => x }) {
                 for x in c[done..free] { out.push(x) }
                 push_text(mut out, if cut[0] && ops.word != "S" && ops.word != "s" { " /over gs" } else { " /line gs" })
@@ -323,6 +357,7 @@ pub fn Printer.drawing(mut p: Printer, c: [u8], with: Paints, on: str = "page") 
                 done = ops.i
             }
         }
+        if page.len() == 4 && p.spots.uses.len() > 0 { trail.step(ops.word, n, page) }
         if paint && !now.3 && (soft || now.2 == 1 && text && !now.4) {
             // A state may not come between a path and its paint.
             for x in c[done..free] { out.push(x) }

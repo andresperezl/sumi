@@ -1349,10 +1349,13 @@ test "a_spot_colour_prints_with_its_own_ink_or_is_refused" { provide { std.sys.H
         let raw: str = text(std.sys.Fs.read(out) catch { _ => [] })
         check(std.text.join(said, " ") == ids && !has(r.json, "warnings") && raw.contains("/Separation /CutContour /DeviceCMYK") == spots.contains("Cut") && raw.contains("/Separation /Gold#201 ") == spots.contains("Gold"), "${body}: ${r.stdout}")
     }
-    for (shape, code, ids) in [("<path id='p' d='M9 9h90v90' fill='none' stroke='#f0f'/>", "cut_line_open", "[\"p\"]"), ("<path id='p' d='M9 9h90v90z' fill='#f0f' stroke='#f0f'/>", "cut_line_filled", "[\"p\"]"), ("${line}<path id='p' display='none' d='M9 9h90v90z' fill='none' stroke='#f0f'/>", "spot_hidden", "[\"p\"]")] {
+    for (shape, code, ids) in [("<path id='p' d='M9 9h90v90' fill='none' stroke='#f0f'/>", "cut_line_open", "[\"p\"]"), ("<path id='p' d='M9 9h90v90z' fill='#f0f' stroke='#f0f'/>", "cut_line_filled", "[\"p\"]"), ("${line}<path id='p' display='none' d='M9 9h90v90z' fill='none' stroke='#f0f'/>", "spot_hidden", "[\"p\"]"),
+        ("<g transform='translate(150)'><path id='p' d='M40 30h200v100z' fill='none' stroke='#f0f'/></g>", "cut_line_off_page", "[\"p\"]"), ("${line}<use href='#cut' x='99'/>", "cut_line_off_page", "[\"cut\"]"), ("<circle id='p' cx='270' cy='90' r='31' fill='none' stroke='#f0f'/>", "cut_line_off_page", "[\"p\"]"),
+        // On the edge it is whole.
+        ("<rect width='300' height='200' stroke-width='9' fill='none' stroke='#f0f'/><circle cx='270' cy='90' r='30' fill='none' stroke='#f0f'/>", "", "null")] {
         write_file(env.path("s.svg"), "<svg xmlns='http://www.w3.org/2000/svg' width='300' height='200'>${shape}</svg>")?
         env.ok("s", "session.open", "{\"path\": ${q(env.path("s.svg"))}}")?
         let r: std.json.Value = env.ok("s", "doc.export", "{\"path\": ${q(env.path("w.pdf"))}, \"overwrite\": true, \"cmyk\": {\"spots\": {${cut}}}}")?
-        check(str_at(r, "warnings/0/code") == code && je(r, "warnings/0/ids", ids) && !has(r, "warnings/1"), "${shape}: ${r.encode()}")
+        check(has(r, "warnings") == (code != "") && (code == "" || str_at(r, "warnings/0/code") == code && je(r, "warnings/0/ids", ids)) && !has(r, "warnings/1"), "${shape}: ${r.encode()}")
     }
 } }

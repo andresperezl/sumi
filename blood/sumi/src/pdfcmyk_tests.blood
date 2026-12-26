@@ -23,7 +23,7 @@ test "the operators of a page get inks for their colours, and only these change"
 priv fn inked(more: Vec<str>) -> Result<Vec<u8>, SumiError> {
     let r: Result<InkProfile, SumiError> = default_profile()
     let data: Vec<u8> = small_pdf(["/MediaBox [0 0 300 200] /Contents 4 0 R /Group << /S /Transparency /CS /DeviceRGB >> /Resources << /XObject << /P 5 0 R >> /Shading << /S 6 0 R >> >>"], "", more)
-    provide { Tick.Quiet } { pdf_in_inks(data.view_of(), r?, "Größe", 1000) }
+    provide { Tick.Quiet } { match pdf_in_inks(data.view_of(), r?, "Größe", 1000) { .Ok(o) => .Ok(o.0), .Err(e) => .Err(e) } }
 }
 
 test "a PDF is written anew in inks, or refused" {

@@ -1084,9 +1084,11 @@ priv fn Inkscape.export_inner(mut b: Inkscape, path: str, fmt: str, o: std.json.
     let (w, h): (Option<u64>, Option<u64>) = if fmt == "png" { match png_size(out) { .Some((x, y)) => (.Some(x), .Some(y)), .None => (.None, .None) } } else { (.None, .None) }
     let sizes: Vec<[f64; 2]> = if paged { pdf_page_sizes(m, b.text)? } else { [] }
     if boxes is .Some(_) || date is .Some(_) || sizes.len() > 0 { pdf_apply(out, boxes, date, sizes)? }
+    let beyond: Vec<str> = []
     if inks is .Some(k) {
         let rgb: Vec<u8> = std.sys.Fs.read(out) catch { std.sys.IoError { kind, path: at } => return .Err(io_error(kind, at)) }
-        let made: Vec<u8> = pdf_in_inks(rgb.view_of(), k.clone(), root_title(parse_checked(b.text)?), b.policy.tightest().headroom(), spots)?
+        let (made, off): (Vec<u8>, Vec<str>) = pdf_in_inks(rgb.view_of(), k.clone(), root_title(parse_checked(b.text)?), b.policy.tightest().headroom(), spots)?
+        beyond = off.clone()
         std.sys.Fs.write(out, made) catch { std.sys.IoError { kind, path: at } => return .Err(io_error(kind, at)) }
     }
     let marked: Option<std.json.Value> = .None
@@ -1102,6 +1104,7 @@ priv fn Inkscape.export_inner(mut b: Inkscape, path: str, fmt: str, o: std.json.
     if marked is .Some(p) { r = jset(r, "marks", jset(std.json.object().finish(), "pages", p)) }
     if inks is .Some(k) { r = jset(r, "cmyk", jset(k.facts(!jhas(jat(o, "cmyk"), "profile")), "standard", jstr("PDF/X-4"))) }
     if spots.inks.len() > 0 { r = jset(r, "cmyk", jset(jat(r, "cmyk"), "spots", spots.facts())) }
+    if beyond.len() > 0 { r = with_warnings(r, [mwarning("cut_line_off_page", beyond, "These cutting lines run past the edge of the page, so they are not complete in the PDF.")]) }
     .Ok(match shape { .Some(x) => jset(r, "fitted", x), .None => r })
 }
 
