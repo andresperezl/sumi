@@ -112,9 +112,18 @@ priv fn psd_goes_on() -> Result<(), SumiError> needs { std.sys.Clock, Tick } {
     if Tick.deadline_ns() > 0 && std.sys.Clock.now() >= Tick.deadline_ns() { .Err(Tick.timeout_answer()) } else { .Ok(()) }
 }
 
+/// When one more layer does not fit into the script's time: at its very end the script's own TIMEOUT would hide the hint.
+priv fn psd_late(layers: u64, took_ns: u64, left_ns: u64) -> Option<SumiError> {
+    let each: u64 = took_ns / std.num.max(layers, 1)
+    if layers == 0 || left_ns > each + each / 4 { return .None }
+    .Some(e_timeout("the script's time was up after ${layers} layers of the PSD").hint("Each took about ${svgdom.fmt_num((each.to_f64() / 1e8).round() / 10.0)} s. Use fewer layers: merge some, or group shapes. Or raise timeout_ms, or call doc.export outside a script, where it has no such limit."))
+}
+
 priv fn Inkscape.draw_items(mut b: Inkscape, mut f: PsdFile, d: svgdom.Dom, items: Vec<PsdItem>, png: str, o: std.json.Value) -> Result<(), SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
     for it in items {
         psd_goes_on()?
+        let (now, end): (u64, u64) = (std.sys.Clock.now(), Tick.deadline_ns())
+        if end > now { if psd_late(f.layers, now - f.begun, end - now) is .Some(e) { return .Err(e) } }
         if f.layers + f.groups >= PSD_LAYERS { return .Err(e_resource("the PSD would have more than ${PSD_LAYERS} layers").hint("Put what belongs together into layers (svg.layer) or groups.")) }
         if it.group {
             f.group(.None)?
@@ -213,6 +222,7 @@ pub fn Inkscape.export_psd(mut b: Inkscape, path: str, o: std.json.Value) -> Res
     if std.num.max(w, h) > PSD_SIDE || w * h > image.MAX_RASTER_PIXELS { return .Err(e_resource("${w}x${h} pixels: a PSD from sumi can have ${PSD_SIDE} on a side and ${image.MAX_RASTER_PIXELS} in all").hint("Give a smaller width or dpi.")) }
     b.policy.require(w * h * 9, "a PSD of ${w}x${h} pixels")?
     let f: PsdFile = psd_begin(data)?
+    f.begun = std.sys.Clock.now()
     b.draw_items(mut f, m.d, items, png, o)?
     psd_goes_on()?
     let whole: image.Image = image.flatten_rgba(load_rgba(all)?, 0xffffff) catch { e => return .Err(image_error(path, e)) }
@@ -255,4 +265,11 @@ test "the name of a text layer has its words as they are read" {
         let got: str = m.psd_items(m.root)[0].look.name
         if got != want { std.r#test.fail_msg("${body}: ${got}") }
     }
+}
+
+test "a PSD that a script has no time for stops with a hint" {
+    let s: u64 = 1_000_000_000
+    assert(psd_late(0, 9 * s, 1) is .None && psd_late(40, 60 * s, 2 * s) is .None)
+    let .Some(e) = psd_late(40, 60 * s, s) else { assert false; return }
+    assert(e.code == "TIMEOUT" && e.message.contains("after 40 layers") && (e.fix_hint ?? "").starts_with("Each took about 1.5 s. Use fewer layers"))
 }

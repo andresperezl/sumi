@@ -29,6 +29,7 @@ pub struct PsdFile {
     records: std.bytes.Bytes = std.bytes.Bytes.new()
     pub layers: u64 = 0
     pub groups: u64 = 0
+    pub begun: u64 = 0
 }
 
 pub fn append_bytes(path: str, data: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
