@@ -84,7 +84,7 @@ test "transforms from CSS are attributes in the drawn copy, as a browser reads t
     for c in cases { std.testing.assert_eq_str("${c.0} ${c.1}", t_placed(c.0, c.1), c.2) }
     // Drawing the copy again changes nothing, and no comment in a file stands for "drawn already".
     match drawn_values("${t_svg("a{scale:2}@media all{a{fill:red}}", "<a style=\"rotate:9deg\"/>")}<!--sumi:placed-->") {
-        .Ok((.Some(once), _)) => assert(once.contains("transform=\"matrix(") && drawn_as_is(once)),
+        .Ok((.Some(once), _)) => assert(once.contains("transform=\"matrix(") && drawn_colors(once) is .Ok(.None)),
         _ => assert(false),
     }
     for w in ["<a style=\"translate:2em\"/>", "<text style=\"scale:2;transform-box:fill-box\"/>", "<a style=\"scale:2;transform-box:stroke-box\"/>"] { assert(t_placed("", w).contains(". ")) }

@@ -89,7 +89,7 @@ priv fn css_refusal(text: str, lost: Vec<Mark>) -> Result<SumiError, SumiError> 
     }
     let why: str = if said.len() > 0 { "Inkscape would delete CSS from 'style': ${first_five(said)}. " } else { "" }
     if unknown.len() > 0 { why = "${why}Inkscape does not know the value of a variable, and the result would be wrong without it: ${first_five(unknown)}. " }
-    if unread.len() > 0 { why = "${why}Inkscape does not know a size in CSS, and the result would be wrong without it: ${first_five(unread)}. " }
+    if unread.len() > 0 { why = "${why}Inkscape does not know a size in CSS or does not read the rule, and the result would be wrong without it: ${first_five(unread)}. " }
     if turned.len() > 0 { why = "${why}Inkscape does not know a transform in CSS, or its origin, and the result would be wrong without it: ${first_five(turned)}. " }
     if sizes.len() > 0 { for w in sizes_way(text, sized, sizes)? { ways.push(w.clone()) } }
     if by_rule || sizes.len() > 0 { match m.rules_way(if by_rule { ruled } else { [] }, sizes) { .Ok(code) => if code != "" { ways.push(code.clone()) }, .Err(x) => ways.push("// no exact replacement for ${if sizes.len() > 0 { "all of <style>" } else { "the transforms in <style>" }}, ${x}") } }
@@ -133,12 +133,12 @@ priv fn Motion.rules_way(mut m: Motion, ruled: Vec<u64>, sizes: Vec<str>) -> Res
         if e == m.root || m.anims.any({ a => a.e == e }) { return .Err("one reaches an animated element or the root") }
         code.push("{ ${m.way_out(e, n, ["transform"])?} }")
     }
-    let _first: Map<str, str> = Map.new()
+    let (_first, _unread): (Map<str, str>, Vec<str>) = (Map.new(), [])
     for e in all { if (svgdom.local_name(m.d, e) == "svg" || svgdom.local_name(m.d, e) == "foreignObject") && m.styles.hits(m.d, e, true).any({ h => h.level == 1 && sizes.contains(h.decl.prop) }) { return .Err("a rule also sizes a <${svgdom.local_name(m.d, e)}>") } }
     for e in all {
         if svgdom.local_name(m.d, e) != "style" { continue }
         let raw: str = sheet_chars(m.d, e)
-        for it in viewer_items(css_items(without_comments(raw)), m.meta.width_px, m.meta.height_px, mut _first) {
+        for it in viewer_items(css_items(without_comments(raw)), m.meta.width_px, m.meta.height_px, mut _first, mut _unread) {
             let decls: Vec<CssDecl> = css_decls(it.body)
             let kept: Vec<CssDecl> = decls.filter({ x => !(ruled.len() > 0 && css_transform_prop(x.prop)) && !sizes.contains(x.prop) })
             let read: u64 = css_split(it.head, [',']).filter({ s => read_selector(s) is .Some(_) }).len()

@@ -740,6 +740,20 @@ test "a_command_that_needs_a_size_from_css_is_refused_with_the_code" { provide {
     }
 } }
 
+@tag("e2e")
+test "rules_inkscape_does_not_read_are_drawn" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    for c in [("rect:nth-child(3){fill:red}", "", "fill='red'", ""), ("rect:not(.b){fill:red}#c{fill:lime}", "fill='red'", "", "fill='lime'"), ("@media (min-width:1px){[class^=b]{fill:red}}", "", "fill='red'", ""), ("rect{fill:red;&amp;:hover{fill:lime}}#c{opacity:.5}", "fill='red'", "fill='red'", "fill='red' opacity='.5'"), ("rect{fill:red;opacity:calc(.5*1)}", "fill='red' opacity='.5'", "fill='red' opacity='.5'", "fill='red' opacity='.5'")] {
+        for f in [("rules", c.0.clone(), "", "", ""), ("attributes", "", c.1.clone(), c.2.clone(), c.3.clone())] {
+            write_file(env.path("${f.0}.svg"), "<svg xmlns='http://www.w3.org/2000/svg' width='30' height='9'><style>${f.1}</style><rect width='9' height='9' ${f.2}/><rect class='b' x='10' width='9' height='9' ${f.3}/><rect id='c' x='20' width='9' height='9' ${f.4}/></svg>")?
+            env.ok("s", "session.open", "{\"path\": ${q(env.path("${f.0}.svg"))}}")?
+            env.ok("s", "doc.export", "{\"path\": ${q(env.path("${f.0}.png"))}, \"overwrite\": true}")?
+        }
+        check(read_bytes(env.path("rules.png")) == read_bytes(env.path("attributes.png")), c.0)
+    }
+} }
+
 /// The picture, the boxes and a text's size in session `s`.
 fn looks_of(env: Env, s: str) -> (Vec<u8>, str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
     let png: str = env.path("${s}.png")
@@ -755,7 +769,7 @@ test "after_a_command_the_document_is_drawn_as_in_a_new_session" { provide { std
     defer env.cleanup()
     let doc = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" ROOT><style>:root{--w:7;--o:.4;--s:31px}</style><g id=\"g\" stroke=\"#111\" GROUP><path id=\"a\" d=\"M10 10h30v30h-30zM15 15h9v9h-9z\" fill=\"#c00\" SELF/><text id=\"t\" x=\"100\" y=\"80\" SELF>Abc</text></g><rect id=\"b\" x=\"50\" y=\"20\" width=\"30\" height=\"30\" stroke=\"#00c\"/><rect id=\"c\" x=\"95\" y=\"8\" width=\"20\" height=\"20\"/></svg>"
     // What Inkscape does not draw by itself, each on the root, on a group and on the elements.
-    let styles: Vec<str> = ["rx:9px;d:path('M9 9h20v9z')", "stroke-width:var(--w)", "opacity:var(--o)", "font-size:var(--s)", "transform:skewX(5deg);translate:9px 5px;rotate:4deg;scale:.9"]
+    let styles: Vec<str> = ["rx:9px;d:path('M9 9h20v9z')", "stroke-width:var(--w)", "opacity:var(--o)", "font-size:var(--s)", "transform:skewX(5deg);translate:9px 5px;rotate:4deg;scale:.9", "opacity:.5"]
     let commands: Vec<str> = ["inkscape.object.to_path({ids:['b']})", "inkscape.path.boolean({op:'union',ids:['b','c']})", "inkscape.path.break_apart({ids:['c']})", "inkscape.path.simplify({ids:['c']})", "inkscape.path.stroke_to_path({ids:['b']})", "inkscape.object.align({ids:['b','c'],h:'left'})", "inkscape.object.distribute({ids:['a','b','c'],mode:'hgap'})", "inkscape.action.run({actions:['select-by-id:b','selection-raise']})", "inkscape.action.run({actions:['select-by-id:c','transform-translate:5,5']})", "inkscape.effect.add({id:'a',op:'offset',props:{offset:2}})", "sumi.doc.export({path:${q(env.path("part.svg"))},ids:['b'],overwrite:true})", "sumi.doc.export({path:${q(env.path("plain.svg"))},format:'plain-svg',overwrite:true})"]
     for n in 0..commands.len() {
         let c: str = commands[n].clone()
@@ -765,6 +779,7 @@ test "after_a_command_the_document_is_drawn_as_in_a_new_session" { provide { std
             for v in styles {
                 let t: str = std.text.replace(doc, place, "style=\"${v}\"")
                 for p in ["ROOT", "GROUP", "SELF"] { t = std.text.replace(t, p, "") }
+                if v == "opacity:.5" { t = std.text.replace(t, "<style>", "<style>svg #t{${v}}") }
                 write_file(env.path("d.svg"), t)?
                 for step in steps {
                     env.ok("v", "session.open", "{\"path\": ${q(env.path("d.svg"))}}")?

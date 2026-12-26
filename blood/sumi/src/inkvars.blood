@@ -17,6 +17,9 @@ pub struct Variables {
     first: Map<str, str> = Map.new()
     hits: Map<u64, Vec<StyleHit>> = Map.new()
     known: Map<str, Option<str>> = Map.new()
+    /// The rules Inkscape does not read, or counts wrong, and what sumi does not read either.
+    missed: Set<u64> = Set.new()
+    unread: Vec<str> = []
 }
 
 /// A property whose value has a `var()`: as written, and what it stands for, if anything.
@@ -35,15 +38,45 @@ priv fn var_at(s: str) -> Option<u64> {
     .None
 }
 
-priv fn viewer_items(items: Vec<CssItem>, w: f64, h: f64, mut first: Map<str, str>) -> Vec<CssItem> {
+/// Whether a rule only holds while somebody uses the drawing, or is for no shape of it.
+priv fn only_in_use(sel: str) -> bool {
+    let bare: str = ""
+    for part in std.text.split(")${sel}", ":not(") { bare = "${bare}${part[std.num.min(css_until(part, 0, [')']), part.len())..part.len()]}" }
+    [":hover", ":focus", ":active", ":target", ":visited", "::"].any({ x => bare.contains(x) })
+}
+
+/// Whether Inkscape leaves out a rule or whole group, or gives it to other elements: it counts some of its own.
+priv fn is_missed(it: CssItem) -> bool {
+    if it.kind != CSS_RULE { return it.kind == CSS_GROUP }
+    ["^=", "$=", "*=", "|", "svg ", ":not(", ":nth-child(", ":first-child", ":only-child"].any({ w => it.head.contains(w) }) || css_nested(it.body) || it.body.contains("calc(") && it.body.contains("*") || css_split(it.head, [',']).any({ s => read_selector(s) is .None && !only_in_use(s) })
+}
+
+/// Whether some style sheet in `text` has such rules; the text is not parsed for it.
+priv fn may_miss(text: str) -> bool {
+    let l: Vec<str> = std.text.split(text, "style")
+    for k in 1..l.len() { if (l[k - 1].ends_with("<") || l[k - 1].ends_with(":")) && css_items(without_comments(l[k])).any({ it => is_missed(it) }) { return true } }
+    false
+}
+
+/// The rules that hold; `unread` gets what sumi leaves out or takes for simpler than it is.
+priv fn viewer_items(items: Vec<CssItem>, w: f64, h: f64, mut first: Map<str, str>, mut unread: Vec<str>) -> Vec<CssItem> {
     let out: Vec<CssItem> = []
     for it in items {
-        if it.kind == CSS_RULE { out.push(it.clone()); continue }
+        if it.kind == CSS_RULE {
+            out.push(it.clone())
+            for one in css_split(it.head, [',']) { if read_selector(one) is .None && !only_in_use(one) { note(mut unread, "The rule for '${one}' is left out of the picture: sumi does not read that selector") } }
+            let inner: Vec<str> = std.text.split(std.text.replace(it.body, "}", ";"), "{")
+            for k in 1..inner.len() { if !only_in_use(inner[k - 1][(try std.text.rfind(inner[k - 1], ";")).ok() ?? 0..inner[k - 1].len()]) { note(mut unread, "Rules nested in '${it.head}' are left out of the picture") } }
+            continue
+        }
         let n: str = at_name(it.head)
         let cond: str = std.text.trim(it.head[n.len()..it.head.len()]).clone()
         if it.kind == CSS_BLOCK && n == "@property" { for x in css_decls(it.body) { if x.prop == "initial-value" { first.insert(cond.clone(), x.value.clone()) } } }
-        if it.kind != CSS_GROUP || n == "@media" && media_applies(cond, w, h) != .Some(true) || n == "@supports" && ascii_lower(cond).contains("not") { continue }
-        for x in viewer_items(it.kids, w, h, mut first) { out.push(x.clone()) }
+        let holds: Option<bool> = if n == "@media" { media_applies(cond, w, h) } else { .Some(true) }
+        if it.kind == CSS_GROUP && holds is .None { note(mut unread, "'${it.head}' is left out of the picture: sumi cannot tell whether it holds") }
+        if it.kind != CSS_GROUP || holds != .Some(true) || n == "@supports" && ascii_lower(cond).contains("not") { continue }
+        if n != "@media" && n != "@supports" { note(mut unread, "The rules in '${it.head}' are drawn as if they stood outside it") }
+        for x in viewer_items(it.kids, w, h, mut first, mut unread) { out.push(x.clone()) }
     }
     out
 }
@@ -54,8 +87,14 @@ priv fn read_variables(text: str) -> Result<Variables, SumiError> needs { Tick }
     let vs: Variables = Variables { d, size: meta.user_size() }
     for e in svgdom.elements(vs.d) {
         if svgdom.local_name(vs.d, e) != "style" { continue }
-        let items: Vec<CssItem> = viewer_items(css_items(without_comments(sheet_chars(vs.d, e))), meta.width_px, meta.height_px, mut vs.first)
-        vs.styles.add(items, true)
+        // Inkscape also loses what follows a rule with others nested in it.
+        let lost: bool = false
+        for it in css_items(without_comments(sheet_chars(vs.d, e))) {
+            let from: u64 = vs.styles.rules.len()
+            vs.styles.add(viewer_items([it.clone()], meta.width_px, meta.height_px, mut vs.first, mut vs.unread), true)
+            if lost || is_missed(it) { for k in from..vs.styles.rules.len() { vs.missed.insert(k) } }
+            if it.kind == CSS_RULE && css_nested(it.body) { lost = true }
+        }
     }
     .Ok(vs)
 }
@@ -127,12 +166,12 @@ priv fn Variables.size_attr(vs: Variables, tag: str, p: str, v: str) -> Option<s
 /// The properties of `e` that count and use a variable, or are a size Inkscape reads only from an attribute.
 pub fn Variables.uses(mut vs: Variables, e: u64) -> Vec<VarUse> {
     let said: Vec<(str, str)> = []
-    let strong: Set<str> = Set.new()
+    let (strong, missed): (Set<str>, Set<str>) = (Set.new(), Set.new())
     let hits: Vec<StyleHit> = vs.of(e)
     for h in hits {
         let p: str = h.decl.prop.clone()
         if p.starts_with("--") || has_name(said, p) { continue }
-        if best_hit(hits, p, true) is .Some(b) { if b.decl.important { strong.insert(p.clone()) }; said.push((p, b.decl.value.clone())) }
+        if best_hit(hits, p, true) is .Some(b) { if b.decl.important { strong.insert(p.clone()) }; if b.level == 1 && vs.missed.contains(b.rule) && !not_drawn(p) { missed.insert(p.clone()) }; said.push((p, b.decl.value.clone())) }
     }
     let in_css: u64 = said.len()
     let n: svgdom.Node = vs.d.nodes[e].clone()
@@ -143,7 +182,7 @@ pub fn Variables.uses(mut vs: Variables, e: u64) -> Vec<VarUse> {
     let out: Vec<VarUse> = []
     for k in 0..said.len() {
         let s: (str, str) = said[k].clone()
-        if var_at(s.1) is .None && !(k < in_css && is_size(s.0) && takes(tag, s.0) && svgdom.attr(vs.d, e, s.0) != .Some(s.1.clone())) { continue }
+        if var_at(s.1) is .None && !missed.contains(s.0) && !(k < in_css && is_size(s.0) && takes(tag, s.0) && svgdom.attr(vs.d, e, s.0) != .Some(s.1.clone())) { continue }
         // The shorthand `font` cannot be taken apart before its variables are known.
         let p: str = if whole == .Some(s.1.clone()) { if s.0 != "font-size" { continue }; "font" } else { s.0.clone() }
         if p != "font" && !not_drawn(p) && css_start(p) is .None || p.starts_with("animation") || p.starts_with("transition") { continue }
@@ -155,16 +194,21 @@ pub fn Variables.uses(mut vs: Variables, e: u64) -> Vec<VarUse> {
 
 /// `text` with the values in it, those of colours only if asked (None if there are none), and warnings where a browser shows more.
 pub fn filled_variables(text: str, colours: bool) -> Result<(Option<str>, Vec<std.json.Value>), SumiError> needs { Tick } {
-    if var_at(text) is .None && !may_size(text) { return .Ok((.None, [])) }
+    if var_at(text) is .None && !may_size(text) && !may_miss(text) { return .Ok((.None, [])) }
     let vs: Variables = read_variables(text)?
     let edits: Vec<svgdom.Edit> = []
+    // Else Inkscape would give the values to others too.
+    for e in svgdom.elements(vs.d) {
+        let (start, end): (u64, u64) = (vs.d.nodes[e].tag_end, vs.d.nodes[e].elem_end)
+        if colours && svgdom.local_name(vs.d, e) == "style" && text[start..end].contains(":nth-child(") { edits.push(svgdom.Edit { start, end, with: std.text.replace(text[start..end].clone(), ":nth-child(", ":not(") }) }
+    }
     let (said, ids): (Vec<str>, Vec<Vec<str>>) = ([], [])
     for e in svgdom.elements(vs.d) {
         heard_stop()?
         let add: Vec<str> = []
         let told: Vec<str> = []
         for u in vs.uses(e) {
-            if !colours && coloured(u.prop) { continue }
+            if !colours && (coloured(u.prop) || var_at(u.said) is .None && !is_size(u.prop) && !of_text(u.prop)) { continue }
             let start: (bool, str) = css_start(u.prop) ?? (true, "")
             let what: str = "'${u.prop}: ${u.said}'"
             let tag: str = svgdom.local_name(vs.d, e)
@@ -195,6 +239,7 @@ pub fn filled_variables(text: str, colours: bool) -> Result<(Option<str>, Vec<st
     }
     let warnings: Vec<std.json.Value> = []
     for k in 0..said.len() { warnings.push(mwarning(if var_at(said[k]) is .Some(_) { "css_variable" } else { "css_size" }, ids[k], said[k])) }
+    for u in vs.unread { warnings.push(mwarning("css_rule", [], "${u}. Compare the look, or give the elements a class and a rule for it.")) }
     .Ok((if edits.len() > 0 { .Some(svgdom.apply_edits(text, edits)) } else { .None }, warnings))
 }
 
@@ -332,7 +377,7 @@ pub fn refuse_variables(text: str, ids: Option<Vec<str>>, acts: Vec<str>) -> Res
         for u in vs.uses(e) {
             let p: str = u.prop.clone()
             if css_transform_prop(p) { continue }
-            if var_at(u.said) is .None {
+            if var_at(u.said) is .None && is_size(p) {
                 let kind: str = size_kind(svgdom.local_name(vs.d, e), p)
                 // Out of a group with a transform the attributes are written anew.
                 if acts.contains("selection-ungroup") && kind != "shift" { for a in svgdom.ancestors(vs.d, e) { if a != e && on.contains(a) && (svgdom.attr(vs.d, a, "transform") is .Some(_) || vs.turned(a).len() > 0) { kind = "baked" } } }

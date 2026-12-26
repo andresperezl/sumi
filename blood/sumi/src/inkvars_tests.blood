@@ -16,6 +16,9 @@ test "variables: a drawn copy has their values as in a browser" {
         ("@property --a{syntax:'*';initial-value:3}@media (prefers-color-scheme:dark){:root{--a:4}}@media (min-width:150px){:root{--b:5}}", "<a opacity=\"var(--a)\" stroke-width=\"var(--b)\"/>", "<a style=\"opacity:3!important;stroke-width:5!important\" opacity=\"var(--a)\" stroke-width=\"var(--b)\"/>"),
         ("", "<a style=\"--a:1;fill:red\"/>", "none"),
         ("", "<rect style=\"width:max(9px,8px);x:12PX\"/><circle style=\"r:-5px;cx:1cm\"/><ellipse style=\"rx:10%;ry:2rem\"/>", "<rect x=\"12\" style=\"width:max(9px,8px);x:12PX\"/><circle cx=\"37.795275591\" style=\"r:-5px;cx:1cm\"/><ellipse rx=\"20\" style=\"rx:10%;ry:2rem\"/> css_size css_size css_size"),
+        ("a:not(.b){fill:red}a:not(.b):hover{fill:blue}", "<a/><b/>", "<a style=\"fill:red!important\"/><b/>"),
+        ("a{fill:red;&:hover{fill:blue}}b{fill:red}", "<a/><b/>", "<a style=\"fill:red!important\"/><b style=\"fill:red!important\"/>"),
+        ("a:is(b){fill:red}a:not(:hover){fill:red}@layer x{a{opacity:.5;b{fill:red}}}", "<a/>", "<a style=\"opacity:.5!important\"/> css_rule css_rule css_rule css_rule"),
         ("rect{rx:10%;y:var(--no)}", "<rect rx=\"3\" y=\"4\"/><rect style=\"width:auto;height:calc(2px*3)\"/><a style=\"rx:3px\"/>", "<rect rx=\"10%\" /><rect rx=\"10%\" height=\"6\" style=\"width:auto;height:calc(2px*3)\"/><a style=\"rx:3px\"/> css_variable"),
     ]
     for c in cases { std.testing.assert_eq_str(c.0, valued(c.0, c.1), c.2) }
@@ -46,5 +49,6 @@ test "variables: a command that needs a value is refused with the value" {
         ("<a id=\"a\" class=\"k\" style=\"rotate:var(--r)\"/><style>.k { translate:7px;fill:red }</style>", "a", "object-align", "|{ const el = svg.byId(\"a\"); el.style.setProperty(\"stroke-width\", \"7\", \"important\"); }|{ const el = svg.byId(\"a\"); el.style.removeProperty(\"rotate\"); el.setAttribute(\"transform\", \"translate(7 0)\"); }|for (const s of doc.querySelectorAll(\"style\")) s.textContent = s.textContent.split(\".k { translate:7px;fill:red }\").join(\".k{fill:red}\");"),
         ("<style>g{scale:2}</style><g><a id=\"a\"/></g>", "a", "object-to-path", "passes"),
     ]
+    for a in [("g:last-child", "passes"), ("g:not(.x)", set.clone())] { cases.push(("<style>${a.0}{stroke-width:7}</style><g id=\"g\"><a id=\"a\"/></g>", "a", "object-align", a.1.clone())) }
     for c in cases { std.testing.assert_eq_str("${c.2} ${c.0}", why_not(c.0, c.1, c.2), c.3) }
 }
