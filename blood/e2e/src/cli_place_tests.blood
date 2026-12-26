@@ -157,6 +157,35 @@ test "a_placed_animation_keeps_its_names_together" { provide { std.sys.Host } {
 } }
 
 @tag("e2e")
+test "a_placed_animation_moves_beside_another_with_the_same_time" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    // Each keeps its own colours: half way, the poster's square is black and white and the placed one red and white.
+    let icon = "<svg xmlns='http://www.w3.org/2000/svg' width='40' height='40'><style>@keyframes NAME { from { fill: COLOUR } to { fill: #fff } } .CLS { RULE }</style><rect class='CLS' width='40' height='40' STYLE/></svg>"
+    for a in ["animation: NAME 2s linear infinite", "animation: 2s linear infinite both NAME", "animation-name: NAME; animation-duration: 2s; animation-timing-function: linear", "-webkit-animation: NAME 2s linear infinite", "animation: still 2s infinite, NAME 2s linear infinite"] {
+        for name in ["pulse", "spin"] {
+            for inline in [false, true] {
+                let host: str = std.text.replace(std.text.replace(std.text.replace(std.text.replace(icon, "RULE", a), "STYLE", ""), "NAME", "pulse"), "COLOUR", "#000")
+                let own: str = std.text.replace(std.text.replace(std.text.replace(std.text.replace(icon, "RULE", if inline { "" } else { a }), "STYLE", if inline { "style='${a}'" } else { "" }), "NAME", name), "COLOUR", "#f00")
+                write_file(env.path("host.svg"), std.text.replace(std.text.replace(host, "CLS", "h"), "width='40' height='40'><style>", "width='100' height='40'><style>"))?
+                write_file(env.path("own.svg"), std.text.replace(own, "CLS", "o"))?
+                env.ok("own", "session.open", "{\"path\": ${q(env.path("own.svg"))}}")?
+                env.ok("p", "session.open", "{\"path\": ${q(env.path("host.svg"))}}")?
+                env.ok("p", "inkscape.place", "{\"path\": ${q(env.path("own.svg"))}, \"x\": 60, \"y\": 0}")?
+                for t in ["0.5", "1.5"] {
+                    let square: str = "\"time\": ${t}, \"max_size\": 40, \"overwrite\": true"
+                    env.ok("own", "render.preview", "{\"path\": ${q(env.path("alone${t}.png"))}, ${square}}")?
+                    env.ok("p", "render.preview", "{\"path\": ${q(env.path("placed${t}.png"))}, \"region\": {\"x\": 60, \"y\": 0, \"width\": 40, \"height\": 40}, ${square}}")?
+                    let c: Cmp = compare(env.path("placed${t}.png"), env.path("alone${t}.png"))?
+                    check(!c.resized && c.rmse < 1.0, "${a}, ${name}, in style: ${inline}, at ${t} s: rmse ${c.rmse}")
+                }
+                check(compare(env.path("placed0.5.png"), env.path("placed1.5.png"))?.rmse > 20.0, "${a}, ${name}: stands still")
+            }
+        }
+    }
+} }
+
+@tag("e2e")
 test "rules_that_go_by_position_hit_the_same_elements_once_placed" { provide { std.sys.Host } {
     let env: Env = Env.new()?
     defer env.cleanup()

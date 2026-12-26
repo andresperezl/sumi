@@ -16,7 +16,12 @@ test "placecss: selectors and values follow the new names" {
     assert(map_selector("[id=\"g\"] #gg", rn, mut seen) == "[id=\"logo-g\"] #gg")
     assert(map_value("url(#g) var(--ink)", rn, mut seen) == "url(#logo-g) var(--logo-ink)")
     assert(map_value("url(other.svg#g)", rn, mut seen) == "url(other.svg#g)")
-    assert(map_animation("spin 2s linear, glow 1s", rn, mut seen) == "logo-spin 2s linear,glow 1s")
+    // Only the name changes, also where another word is spelled the same.
+    for w in ["infinite", "none", "inherit"] { rn.frames.insert(w.clone(), "logo-${w}") }
+    let anims: [(str, str, str); 9] = [("animation", "spin 2s linear, glow 1s", "logo-spin 2s linear,glow 1s"), ("animation", "2s spin infinite both", "2s logo-spin infinite both"), ("-webkit-animation", "'spin' 1s", "logo-spin 1s"),
+        ("animation", "infinite 2s steps(3, end) infinite", "infinite 2s steps(3, end) logo-infinite"), ("animation-name", "spin, infinite", "logo-spin,logo-infinite"), ("animation", "2s cubic-bezier(.1, .2, .3, 1) spin", "2s cubic-bezier(.1, .2, .3, 1) logo-spin"), ("animation", "2s linear(0, 1) spin", "2s linear(0, 1) logo-spin"),
+        ("animation", "none", "none"), ("animation-name", "inherit", "inherit")]
+    for a in anims { std.testing.assert_eq_str(a.1, map_animation(a.0, a.1, rn, mut seen), a.2) }
 }
 
 test "placecss: at-rules, strings and !important are read" {

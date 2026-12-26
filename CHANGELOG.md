@@ -54,6 +54,10 @@ the last one under Fixed.
   `stroke-width: var(--w)` for 1 and `font-size: var(--s)` for its default, so `align`, `stroke_to_path` or `to_path` on text gave
   wrong shapes and places. They are now refused before anything changes, and the answer has the code that writes the value first.
   Colours, and what does not matter for the command, such as `opacity` when aligning, still work.
+- **`inkscape.place` no longer stops the animation of the drawing it places.** Since 0.7.0, words such as `2s` or `infinite` that the `animation`
+  of both files used got the prefix of a name: `animation: spin icon-2s icon-infinite`. sumi showed such a drawing without its motion or
+  with another timing, and browsers ignore the whole line. The same fault left `-webkit-animation` with the old name. Saved files keep
+  this: take the prefix off times, numbers and keywords in `animation`, but not off a name that has `@keyframes`, or place the drawing again.
 
 ## 0.8.1
 

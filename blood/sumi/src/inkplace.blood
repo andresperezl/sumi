@@ -281,7 +281,7 @@ priv fn names_in_items(items: Vec<CssItem>, mut seen: CssNames) {
         if it.kind == CSS_RULE { let _s: str = map_selector(it.head, none, mut seen) }
         if it.kind == CSS_BLOCK && at_name(it.head).ends_with("keyframes") { note(mut seen.frames, frames_name(it.head)) }
         let _v: str = map_value(it.body, none, mut seen)
-        for x in css_decls(it.body) { if x.prop == "animation" || x.prop == "animation-name" { let _a: str = map_animation(x.value, none, mut seen) } }
+        for x in css_decls(it.body) { if names_animation(x.prop) { let _a: str = map_animation(x.prop, x.value, none, mut seen) } }
     }
 }
 
@@ -333,7 +333,7 @@ priv fn mapped_attrs(d: svgdom.Dom, e: u64, rn: Renames, mut seen: CssNames) -> 
             if rn.ids.len() > 0 { new = std.text.join(l, ";") }
         } else if n == "style" && v.contains("animation") {
             let l: Vec<CssDecl> = css_decls(without_comments(v))
-            for k in 0..l.len() { l[k].value = if l[k].prop == "animation" || l[k].prop == "animation-name" { map_animation(l[k].value, rn, mut seen) } else { map_value(l[k].clone().value, rn, mut seen) } }
+            for k in 0..l.len() { l[k].value = if names_animation(l[k].prop) { map_animation(l[k].prop, l[k].value, rn, mut seen) } else { map_value(l[k].clone().value, rn, mut seen) } }
             new = decl_text(l)
         } else { new = map_value(v, rn, mut seen) }
         if new != v { out.push((a, new)) }
@@ -508,7 +508,7 @@ priv fn Guest.fixed(g: Guest, decls: Vec<CssDecl>, page: bool, on_root: bool) ->
     for x in decls {
         let y: CssDecl = x.clone()
         if y.prop.starts_with("--") { y.prop = renamed(g.names.vars, y.prop) ?? y.prop }
-        y.value = if y.prop == "animation" || y.prop == "animation-name" { map_animation(y.value, g.names, mut seen) } else { map_value(y.value, g.names, mut seen) }
+        y.value = if names_animation(y.prop) { map_animation(y.prop, y.value, g.names, mut seen) } else { map_value(y.value, g.names, mut seen) }
         if page && y.prop == "transform-origin" { y.value = fixed_origin(y.value, g.extent, if on_root { g.vx } else { 0.0 }, if on_root { g.vy } else { 0.0 }) }
         if page && y.prop == "transform" { y.value = fixed_translate(y.value, g.extent) }
         if y.prop != "startOffset" { y.value = fixed_lengths(y.value, length_axis(y.prop), g.extent, "px") }

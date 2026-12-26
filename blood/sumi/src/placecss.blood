@@ -270,15 +270,24 @@ priv fn fragment_name(r: str) -> str {
     if s.contains("%") { percent_decode(s) ?? s } else { s }
 }
 
-/// The names in `animation` or `animation-name` changed.
-priv fn map_animation(value: str, rn: Renames, mut seen: CssNames) -> str {
+priv fn names_animation(prop: str) -> bool { let p: str = plain_prop(prop); p == "animation" || p == "animation-name" }
+
+/// What is not a name in `animation-name`.
+priv const NO_NAMES: [str; 6] = ["none", "inherit", "initial", "unset", "revert", "revert-layer"]
+
+/// The names in `animation` or `animation-name` changed. The other words of `animation` stay, also one spelled like the name.
+priv fn map_animation(prop: str, value: str, rn: Renames, mut seen: CssNames) -> str {
     let lists: Vec<str> = []
     for one in css_split(value, [',']) {
-        let words: Vec<str> = []
-        for w in css_split(one, [' ']) {
-            if w.len() == 0 { continue }
-            if !w.contains("(") { note(mut seen.frames, trim_quotes(w)) }
-            words.push(renamed(rn.frames, trim_quotes(w)) ?? map_value(w, rn, mut seen))
+        let words: Vec<str> = css_split(one, [' ', '\t', '\n', '\r'])
+        let bare: Vec<str> = words.filter({ w => !w.contains("(") })
+        let name: str = if prop.ends_with("name") { trim_quotes(one) } else { shorthand(std.text.join(bare, " "))[0] }
+        for x in NO_NAMES { if ascii_lower(name) == x { name = "" } }
+        let at: u64 = words.len()
+        for k in 0..words.len() { if words[k].len() > 0 && trim_quotes(words[k]) == name { at = k } else { words[k] = map_value(words[k], rn, mut seen) } }
+        if at < words.len() {
+            note(mut seen.frames, name)
+            words[at] = renamed(rn.frames, name) ?? map_value(words[at], rn, mut seen)
         }
         lists.push(std.text.join(words, " "))
     }
