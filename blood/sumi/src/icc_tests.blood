@@ -1,0 +1,90 @@
+namespace sumi
+
+/// A table with two steps: to inks (each the opposite of L*), or from them (L* the opposite of black ink).
+priv fn small_table(wide: bool, to_ink: bool) -> Vec<u8> {
+    let (ins, outs): (u64, u64) = if to_ink { (3u64, 4u64) } else { (4u64, 3u64) }
+    let v: Vec<u8> = []
+    let ramp: Vec<u8> = if wide { [0u8, 255u8] } else { [] }
+    if !wide { for i in 0..256 { ramp.push(i.to_u8()) } }
+    for _ in 0..ins { v.push_bytes(ramp) }
+    for i in 0..(1u64 << ins) { for o in 0..outs { v.push(if to_ink { if i < 4 { 255u8 } else { 0u8 } } else if o > 0 { 128u8 } else if i % 2 == 0 { 255u8 } else { 0u8 }) } }
+    for _ in 0..outs { v.push_bytes(ramp) }
+    let t: Vec<u8> = std.bytes.of_str(if wide { "mft2" } else { "mft1" })
+    for x in [0u8, 0u8, 0u8, 0u8, ins.to_u8(), outs.to_u8(), 2u8] { t.push(x) }
+    while t.len() < 48 { t.push(0u8) }
+    if wide { t.push_u32_be(0x20002u32) }
+    for x in v { t.push(x); if wide { t.push(x) } }
+    t
+}
+
+priv fn small_profile(wide: bool) -> Vec<u8> {
+    let (ink, lab): (Vec<u8>, Vec<u8>) = (small_table(wide, true), small_table(wide, false))
+    let name: Vec<u8> = std.bytes.of_str("desc\0\0\0\0\0\0\0\u{6}Small\0")
+    let b: Vec<u8> = []
+    for _ in 0..128 { b.push(0u8) }
+    b.push_u32_be(3u32)
+    let at: u64 = 168
+    for (tag, len) in [("B2A0", ink.len()), ("A2B0", lab.len()), ("desc", name.len())] { b.push_bytes(std.bytes.of_str(tag)); b.push_u32_be(at.to_u32()); b.push_u32_be(len.to_u32()); at += len }
+    for x in [ink, lab, name] { b.push_bytes(x) }
+    b.put_u32_be(0, b.len().to_u32())
+    for (i, s) in [(12u64, "prtrCMYKLab "), (36u64, "acsp")] { let v: Vec<u8> = std.bytes.of_str(s); for k in 0..v.len() { b[i + k] = v[k] } }
+    b
+}
+
+priv fn percent(ink: [f64; 4]) -> str { let v: Vec<str> = []; for x in ink { v.push("${std.f64.round(x * 100.0).to_i64()}") }; std.text.join(v, "/") }
+priv fn profile_fault(move b: Vec<u8>) -> str { match parse_profile(move b) { .Ok(p) => p.name.clone(), .Err(why) => why.clone() } }
+
+test "the built-in profile gives the inks that lcms gives" {
+    let .Ok(p) = default_profile() else { assert false; return }
+    assert p.name == "FOGRA39L Coated"
+    // sRGB, then C, M, Y, K in percent by lcms 2 (relative colorimetric, black point compensation).
+    let want: [[f64; 7]; 8] = [
+        [0.0, 0.0, 0.0, 85.5, 79.2, 53.7, 98.0], [255.0, 255.0, 255.0, 0.0, 0.0, 0.0, 0.0], [255.0, 0.0, 0.0, 0.0, 96.9, 98.4, 0.0],
+        [0.0, 85.0, 170.0, 95.3, 68.6, 0.0, 0.4], [29.0, 53.0, 87.0, 87.5, 60.4, 13.7, 58.0], [0.0, 255.0, 0.0, 64.7, 0.0, 96.5, 0.0],
+        [128.0, 128.0, 128.0, 50.6, 41.2, 40.8, 16.9], [34.0, 34.0, 34.0, 78.8, 71.0, 62.0, 78.4],
+    ]
+    for w in want {
+        let ink: [f64; 4] = p.picture_inks(w[0] / 255.0, w[1] / 255.0, w[2] / 255.0)
+        for c in 0..4 { assert (ink[c] * 100.0 - w[c + 3]).abs() < 1.0 }
+    }
+}
+
+test "a grey is black ink alone" {
+    let .Ok(p) = default_profile() else { assert false; return }
+    let got: str = ""
+    for v in [0.0f64, 34.0, 128.0, 255.0] { got.push("${percent(p.inks(v / 255.0, v / 255.0, v / 255.0))} ") }
+    assert got == "0/0/0/100 0/0/0/90 0/0/0/55 0/0/0/0 "
+}
+
+test "a small profile with tables of 8 or 16 bits is read" {
+    for wide in [false, true] {
+        let r: Result<InkProfile, str> = parse_profile(small_profile(wide))
+        let .Ok(p) = r else { assert false; return }
+        assert p.name == "Small" && percent(p.inks(0.5, 0.5, 0.5)) == "0/0/0/47" && percent(p.picture_inks(0.0, 0.0, 1.0)) == (if wide { "71/71/71/71" } else { "70/70/70/70" })
+    }
+}
+
+test "a broken profile is refused and never read past its end" {
+    let good: Vec<u8> = small_profile(true)
+    for n in 0..good.len() { let b: Vec<u8> = good.slice(0, n); if n >= 4 { b.put_u32_be(0, n.to_u32()) }; assert parse_profile(move b) is .Err(_) }
+    for i in 0..good.len() { for x in [0u8, 1u8, 127u8, 255u8] {
+        let b: Vec<u8> = good.clone()
+        b[i] = x
+        if parse_profile(move b) is .Ok(p) { for v in p.inks(0.2, 0.9, 1.0) { assert v >= 0.0 && v <= 1.0 } }
+    } }
+    let rgb: Vec<u8> = small_profile(true)
+    rgb[16] = 'R'
+    assert profile_fault(move rgb) == "it is not for CMYK" && profile_fault([1u8]) == "it is not an ICC profile"
+}
+
+test "a profile on disk is read, and a damaged or missing one refused with its path" {
+    let got: str = provide { std.sys.Host } { std.r#test.with_temp_dir<str>("sumi-icc", |dir: str| -> str {
+        let good: Vec<u8> = small_profile(false)
+        std.sys.Fs.write("${dir}/good.icc", good) catch { _ => return "write" }
+        std.sys.Fs.write("${dir}/cut.icc", good.slice(0, 900)) catch { _ => return "write" }
+        let said: str = ""
+        for n in ["good", "cut", "none"] { said.push(match read_profile("${dir}/${n}.icc") { .Ok(p) => "${p.name} ", .Err(e) => "${e.code} ${e.message.contains("${n}.icc")} " }) }
+        said
+    }) catch { _ => "no temp dir" } }
+    assert got == "Small VALIDATION_ERROR true NOT_FOUND true "
+}

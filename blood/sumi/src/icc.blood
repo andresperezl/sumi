@@ -1,0 +1,204 @@
+namespace sumi
+
+// ICC profiles of printing conditions: which inks (C, M, Y, K, each 0 to 1) print an sRGB colour, and how light they come out.
+// Relative colorimetric with black point compensation, as print programs do it.
+// A profile is read where it lies: its sizes are checked against the file once, and nothing it says makes sumi allocate.
+
+priv const MAX_PROFILE_BYTES: u64 = 16777216
+/// XYZ of white under D50, the light of ICC profiles.
+priv const WHITE: [f64; 3] = [0.9642, 1.0, 0.8249]
+
+/// An `mft1` or `mft2` table: a curve per input, a grid, a curve per output.
+@derive(Copy)
+priv struct InkTable {
+    at: u64
+    ins: u64
+    outs: u64
+    grid: u64
+    in_len: u64
+    out_len: u64
+    /// Values in the grid.
+    cells: u64 = 0
+    /// Two bytes a value.
+    wide: bool
+}
+
+pub struct InkProfile {
+    /// The file as it is, which a PDF for print carries.
+    bytes: Vec<u8>
+    name: str
+    to_ink: InkTable
+    to_lab: InkTable
+    /// Y of the darkest neutral the profile makes.
+    black: f64 = 0.0
+    /// L* of black ink alone, in steps of 1/255.
+    k_light: Vec<f64> = []
+}
+
+/// Offset and length of a tag, inside the file.
+priv fn icc_tag(b: [u8], name: str) -> Result<Option<(u64, u64)>, str> {
+    for i in 0..be(b, 128, 4) {
+        let r: u64 = 132 + i * 12
+        if tag_at(b, r) != name { continue }
+        let (from, len): (u64, u64) = (be(b, r + 4, 4), be(b, r + 8, 4))
+        if len < 12 || from + len > b.len() { return .Err("it is cut short or damaged") }
+        return .Ok(.Some((from, len)))
+    }
+    .Ok(.None)
+}
+
+/// The first of two tags that is there, as a table with `ins` inputs and `outs` outputs.
+priv fn icc_table(b: [u8], names: [str; 2], ins: u64, outs: u64) -> Result<InkTable, str> {
+    let found: Option<(u64, u64)> = icc_tag(b, names[0])?
+    if found is .None { found = icc_tag(b, names[1])? }
+    let .Some((from, len)) = found else { return .Err("it has no '${names[0]}' table, so it can't be used to print") }
+    let kind: str = tag_at(b, from)
+    if kind == "mAB " || kind == "mBA " { return .Err("its tables are of a newer kind that sumi can't read yet") }
+    let wide: bool = kind == "mft2"
+    if !wide && kind != "mft1" || len < 52 { return .Err("its '${names[0]}' table is damaged") }
+    let (head, size): (u64, u64) = if wide { (52u64, 2u64) } else { (48u64, 1u64) }
+    let t: InkTable = InkTable {
+        at: from + head, ins: b[from + 8].to_u64(), outs: b[from + 9].to_u64(), grid: b[from + 10].to_u64(),
+        in_len: if wide { be(b, from + 48, 2) } else { 256 }, out_len: if wide { be(b, from + 50, 2) } else { 256 }, wide,
+    }
+    if t.ins != ins || t.outs != outs || t.grid < 2 || t.in_len < 2 || t.out_len < 2 { return .Err("its '${names[0]}' table is damaged") }
+    // At most 4 inputs of 255 steps: this can't overflow.
+    t.cells = outs
+    for _ in 0..ins { t.cells *= t.grid }
+    if head + size * (ins * t.in_len + t.cells + outs * t.out_len) > len { return .Err("its '${names[0]}' table is cut short") }
+    .Ok(t)
+}
+
+priv fn icc_name(b: [u8]) -> Result<str, str> {
+    let .Some((at, len)) = icc_tag(b, "desc")? else { return .Ok("unnamed profile") }
+    let raw: str = ""
+    if tag_at(b, at) == "desc" {
+        let n: u64 = be(b, at + 8, 4)
+        if n > len - 12 { return .Err("its name is damaged") }
+        raw = std.text.from_utf8_lossy(b[at + 12..at + 12 + n])
+    } else if tag_at(b, at) == "mluc" && len >= 28 {
+        let (n, from): (u64, u64) = (be(b, at + 20, 4), be(b, at + 24, 4))
+        if from + n > len { return .Err("its name is damaged") }
+        for i in 0..n / 2 { let c: u64 = be(b, at + from + i * 2, 2); raw.push(if c < 128 { std.text.from_utf8_lossy([c.to_u8()]) } else { "?" }) }
+    }
+    let name: str = ""
+    for c in raw.chars() { if c >= 32 && c < 127 && name.len() < 100 { name.push(std.text.from_utf8_lossy([c.to_u8()])) } }
+    .Ok(if std.text.trim(name).is_empty() { "unnamed profile" } else { std.text.trim(name).clone() })
+}
+
+priv fn parse_profile(move bytes: Vec<u8>) -> Result<InkProfile, str> {
+    let b: [u8] = bytes
+    if b.len() < 132 || tag_at(b, 36) != "acsp" { return .Err("it is not an ICC profile") }
+    if be(b, 0, 4) != b.len() || be(b, 128, 4) > (b.len() - 132) / 12 { return .Err("it is cut short or damaged") }
+    if tag_at(b, 16) != "CMYK" { return .Err("it is not for CMYK") }
+    if tag_at(b, 12) != "prtr" { return .Err("it is not for a printer") }
+    if tag_at(b, 20) != "Lab " { return .Err("it is not based on Lab colours, and sumi reads no other kind") }
+    let name: str = icc_name(b)?
+    let to_ink: InkTable = icc_table(b, ["B2A1", "B2A0"], 3, 4)?
+    let to_lab: InkTable = icc_table(b, ["A2B1", "A2B0"], 4, 3)?
+    let darkest: InkTable = icc_table(b, ["B2A0", "B2A1"], 3, 4)?
+    let p: InkProfile = InkProfile { bytes: move bytes, name, to_ink, to_lab }
+    // Where other colour programs look for it: the profile's own answer for black, without its tint.
+    p.black = lab_y(std.f64.clamp(p.lab(p.look_up(darkest, lab_code(darkest, [0.0, 0.0, 0.0])))[0], 0.0, 50.0))
+    for i in 0..256 { let l: f64 = p.lab([0.0, 0.0, 0.0, i.to_f64() / 255.0])[0]; p.k_light.push(l) }
+    .Ok(p)
+}
+
+pub fn read_profile(path: str) -> Result<InkProfile, SumiError> needs { std.sys.Fs } {
+    let .Some(len) = file_bytes(path) else { return .Err(e_not_found("${path} is not a file")) }
+    if len > MAX_PROFILE_BYTES { return .Err(e_resource("${path} is larger than ${MAX_PROFILE_BYTES / 1048576} MiB")) }
+    let raw: Vec<u8> = std.sys.Fs.read(path) catch { std.sys.IoError { kind, .. } => return .Err(io_error(kind, path)) }
+    match parse_profile(move raw) {
+        .Ok(p) => .Ok(p),
+        .Err(why) => .Err(e_validation("${path} cannot be used as a printer profile: ${why}").hint("Give the CMYK profile (.icc) the printer names, or leave it out for the built-in one for coated paper.")),
+    }
+}
+
+/// FOGRA39, offset printing on coated paper.
+pub fn default_profile() -> Result<InkProfile, SumiError> {
+    let packed: Vec<u8> = std.enc.base64_decode_vec(FOGRA39_ZLIB, std.enc.Base64.Standard) catch { _ => return .Err(e_internal("the built-in printer profile is damaged")) }
+    let raw: Vec<u8> = std.compress.deflate.inflate_zlib(packed, std.compress.deflate.Options { max_out: FOGRA39_BYTES }) catch { _ => return .Err(e_internal("the built-in printer profile is damaged")) }
+    match parse_profile(move raw) { .Ok(p) => .Ok(p), .Err(why) => .Err(e_internal("the built-in printer profile: ${why}")) }
+}
+
+// ---- colours
+
+priv fn InkProfile.value(p: InkProfile, t: InkTable, i: u64) -> f64 {
+    if t.wide { (p.bytes[t.at + i * 2].to_u64() * 256 + p.bytes[t.at + i * 2 + 1].to_u64()).to_f64() / 65535.0 } else { p.bytes[t.at + i].to_f64() / 255.0 }
+}
+
+/// `x` (0 to 1, and 0 for what is no number) among `n` steps: the step before it, and how far it is past that.
+priv fn step_of(x: f64, n: u64) -> (u64, f64) {
+    let at: f64 = if x > 0.0 { std.f64.min(x, 1.0) * (n - 1).to_f64() } else { 0.0 }
+    let i: u64 = std.num.min(at.to_u64(), n - 2)
+    (i, at - i.to_f64())
+}
+
+priv fn InkProfile.curve(p: InkProfile, t: InkTable, from: u64, n: u64, x: f64) -> f64 {
+    let (i, f): (u64, f64) = step_of(x, n)
+    p.value(t, from + i) * (1.0 - f) + p.value(t, from + i + 1) * f
+}
+
+priv fn InkProfile.look_up(p: InkProfile, t: InkTable, x: [f64; 4]) -> [f64; 4] {
+    let cell: [u64; 4] = [0, 0, 0, 0]
+    let part: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    for c in 0..t.ins { let (i, f): (u64, f64) = step_of(p.curve(t, c * t.in_len, t.in_len, x[c]), t.grid); cell[c] = i; part[c] = f }
+    let grid_at: u64 = t.ins * t.in_len
+    let sum: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    for corner in 0..(1u64 << t.ins) {
+        let w: f64 = 1.0
+        let i: u64 = 0
+        for c in 0..t.ins {
+            let up: u64 = (corner >> c) & 1
+            w *= if up == 1 { part[c] } else { 1.0 - part[c] }
+            i = i * t.grid + cell[c] + up
+        }
+        if w > 0.0 { for o in 0..t.outs { sum[o] += w * p.value(t, grid_at + i * t.outs + o) } }
+    }
+    let curves: u64 = grid_at + t.cells
+    let out: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    for o in 0..t.outs { out[o] = p.curve(t, curves + o * t.out_len, t.out_len, sum[o]) }
+    out
+}
+
+/// A 16-bit table counts to 0xFF00 for L* 100, an 8-bit one to 0xFF.
+priv fn lab_code(t: InkTable, lab: [f64; 3]) -> [f64; 4] {
+    let s: f64 = if t.wide { 65280.0 / 65535.0 } else { 1.0 }
+    [lab[0] / 100.0 * s, (lab[1] + 128.0) / 255.0 * s, (lab[2] + 128.0) / 255.0 * s, 0.0]
+}
+
+/// L*, a*, b* of inks, against the paper as white.
+pub fn InkProfile.lab(p: InkProfile, ink: [f64; 4]) -> [f64; 3] {
+    let v: [f64; 4] = p.look_up(p.to_lab, ink)
+    let s: f64 = if p.to_lab.wide { 65535.0 / 65280.0 } else { 1.0 }
+    [v[0] * s * 100.0, v[1] * s * 255.0 - 128.0, v[2] * s * 255.0 - 128.0]
+}
+
+priv fn lab_y(l: f64) -> f64 { if l > 8.0 { std.f64.pow((l + 16.0) / 116.0, 3.0) } else { l * 27.0 / 24389.0 } }
+priv fn lab_f(t: f64) -> f64 { if t > 216.0 / 24389.0 { std.f64.cbrt(t) } else { (24389.0 / 27.0 * t + 16.0) / 116.0 } }
+
+/// Inks for an sRGB colour (0 to 1). A grey gets black ink alone, as light as the grey as far as black ink reaches.
+pub fn InkProfile.inks(p: InkProfile, r: f64, g: f64, b: f64) -> [f64; 4] {
+    if r == g && g == b { return [0.0, 0.0, 0.0, p.black_ink(r)] }
+    p.picture_inks(r, g, b)
+}
+
+priv fn InkProfile.black_ink(p: InkProfile, v: f64) -> f64 {
+    let (paper, full): (f64, f64) = (p.k_light[0], p.k_light[255])
+    let want: f64 = full + (paper - full) * (116.0 * lab_f(color.Transfer.Srgb.decode(v)) - 16.0) / 100.0
+    for i in 1..256 {
+        let (a, b): (f64, f64) = (p.k_light[i - 1], p.k_light[i])
+        if b <= want { return if a > b { std.f64.clamp(((i - 1).to_f64() + (a - want) / (a - b)) / 255.0, 0.0, 1.0) } else { (i - 1).to_f64() / 255.0 } }
+    }
+    1.0
+}
+
+/// Inks for an sRGB colour in a picture, where greys are made of all four inks and black is deeper for it.
+pub fn InkProfile.picture_inks(p: InkProfile, r: f64, g: f64, b: f64) -> [f64; 4] {
+    let (r, g, b): (f64, f64, f64) = (color.Transfer.Srgb.decode(r), color.Transfer.Srgb.decode(g), color.Transfer.Srgb.decode(b))
+    // sRGB to XYZ under D50.
+    let xyz: [f64; 3] = [0.4360747 * r + 0.3850649 * g + 0.1430804 * b, 0.2225045 * r + 0.7168786 * g + 0.0606169 * b, 0.0139322 * r + 0.0971045 * g + 0.7141733 * b]
+    let f: [f64; 3] = [0.0, 0.0, 0.0]
+    for i in 0..3 { f[i] = lab_f(p.black + xyz[i] / WHITE[i] * (1.0 - p.black)) }
+    p.look_up(p.to_ink, lab_code(p.to_ink, [116.0 * f[1] - 16.0, 500.0 * (f[0] - f[1]), 200.0 * (f[1] - f[2])]))
+}

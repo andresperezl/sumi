@@ -141,7 +141,8 @@ Packages (`blood/`, one Blood workspace):
 | psychoscript | the JavaScript engine, vendored with sumi's patch | `vendor/psychoscript/`, `patches/` |
 
 The GIMP bridge is Python, in `sumi/bridge/`, and is embedded in the binary (`sumi/src/bridge_data.blood`, by
-`sumi/gen_bridge.py`). The guide and the error list are `sumi/texts/` (embedded by `sumi/gen_texts.py`). The conform corpus is
+`sumi/gen_bridge.py`). The guide and the error list are `sumi/texts/` (embedded by `sumi/gen_texts.py`). The built-in printer
+profile is `sumi/src/profile_data.blood` (by `sumi/gen_profile.py`). The conform corpus is
 recorded with the last release and the new build on the same machine and the two compared (`scripts/conform-pair.sh`).
 
 ## 4. Command surface
