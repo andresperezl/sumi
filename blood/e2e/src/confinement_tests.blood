@@ -192,3 +192,19 @@ test "infinite_loop_times_out_and_rolls_back" { provide { std.sys.Host } {
     // The session is still usable.
     check(in_root(sb, s, "return 1")?.ok(), "session unusable after the timeout")
 } }
+
+@tag("e2e")
+test "a_printer_profile_outside_root_is_denied" { provide { std.sys.Host } {
+    let sb: Sandbox = sandbox()?
+    defer sb.env.cleanup()
+    sb.env.ok("i", "session.new", "{\"backend\":\"inkscape\",\"width\":50,\"height\":50}")?
+    for (what, start) in [("doc.export", "sumi.doc.export({path:'p.pdf',"), ("render.preview", "sumi.render.preview({")] {
+        for p in ["${sb.outside}/pic.png", "../outside/pic.png", "link.png"] {
+            assert_denied(in_root(sb, "i", "${start}cmyk:{profile:${q(p)}}})")?, "${what} ${p}")?
+        }
+        // Inside it the file is read: it is no profile.
+        let o: Out = in_root(sb, "i", "${start}cmyk:{profile:'inside.png'}})")?
+        check(o.cause_code()? == "VALIDATION_ERROR" && o.stdout.contains("cannot be used as a printer profile"), o.stdout)
+    }
+    check(!exists("${sb.root}/p.pdf"), "a PDF was written")
+} }
