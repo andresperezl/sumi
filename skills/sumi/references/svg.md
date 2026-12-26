@@ -632,6 +632,9 @@ sumi --session ref-set session.close
 - **Colour.** Output is RGB; a PDF can be CMYK (PDF/X-4) with `doc.export {cmyk: {}}`, with `profile` if the printer names one. For spot colours use another program.
 - **Trim and bleed.** Make the page the finished size plus bleed, then pass `bleed` (user units) and, if the finished page
   is not simply the page inset by it, `trim: {x, y, width, height}`. This sets `TrimBox` and `BleedBox`.
+- **Crop marks** only if the printer asks: `marks: true` with `bleed` or `trim` (`bleed: 0` if the page is the finished size). At the corners of
+  every page, 5 mm long, 3 mm from the trim or outside a wider bleed; with `cmyk` in every ink. The PDF page grows around the drawing and
+  the boxes stay; `marks` in the answer has the sizes in mm. Where `trim` lies further inside the page, marks may lie on the drawing.
 - **Always pass `bleed` for a printer, `bleed: 0` when there is none:** only `bleed` or `trim` switches these warnings on.
   - `image_resolution`: a picture has too few pixels for its printed size, or `dpi` is too low for a filter or mask. The limit is
     150 ppi on pages up to A3, 100 up to A0 and 50 above, counted after all transforms, also in patterns and `<use>`. Pictures up

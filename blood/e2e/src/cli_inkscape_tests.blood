@@ -364,6 +364,33 @@ test "a_clean_print_pdf_is_the_plain_one_with_boxes" { provide { std.sys.Host } 
     }
 } }
 
+@tag("e2e")
+test "crop_marks_lie_outside_and_change_nothing_else" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let page: str = "<svg xmlns='http://www.w3.org/2000/svg' xmlns:inkscape='http://www.inkscape.org/namespaces/inkscape' xmlns:sodipodi='http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd' width='91mm' height='61mm' viewBox='0 0 91 61'>"
+    write_file(env.path("m.svg"), "${page}<sodipodi:namedview><inkscape:page x='0' y='0' width='91' height='61'/><inkscape:page x='101' y='0' width='60' height='40'/></sodipodi:namedview><rect width='91' height='61' fill='#cde'/><circle cx='91' cy='30' r='25' fill='#c22'/></svg>")?
+    env.ok("m", "session.open", "{\"path\": ${q(env.path("m.svg"))}}")?
+    for (more, ink) in [("\"bleed\": 3", "0 G"), ("\"bleed\": 3, \"cmyk\": {}", "/SumiAll CS 1 SCN")] {
+        let plain: std.json.Value = export_pdf(env, "m", "plain.pdf", ", \"overwrite\": true, ${more}")?
+        let r: std.json.Value = export_pdf(env, "m", "marks.pdf", ", \"overwrite\": true, \"marks\": true, ${more}")?
+        check(je(r, "marks", "{\"pages\":[{\"page\":[101,71],\"trim\":[85,55]},{\"page\":[70,50],\"trim\":[54,34]}]}") && !has(plain, "marks"), r.encode())
+        let (a, b): (Vec<u8>, Vec<u8>) = (read_bytes(env.path("plain.pdf")), read_bytes(env.path("marks.pdf")))
+        // The bleed ends where the page did, at 0.
+        check(b.view_of()[0..a.len()] == a.view_of() && std.text.split(text(b), "Q q 0.25 w ${ink} 0 ").len() == 3, "${more}: the drawing or the marks")
+        let seen: Vec<str> = []
+        for name in ["plain", "marks"] {
+            env.ok(name, "session.new", "{\"backend\": \"inkscape\", \"width\": 300, \"height\": 200}")?
+            seen.push(at(env.ok(name, "inkscape.place", "{\"path\": ${q(env.path("${name}.pdf"))}, \"id\": \"ad\", \"x\": 50, \"y\": 50, \"width\": 200}")?, "box").encode())
+            env.ok(name, "doc.export", "{\"path\": ${q(env.path("${name}.png"))}, \"overwrite\": true}")?
+            env.ok(name, "session.close", "{}")?
+        }
+        let c = env.ok("m", "image.compare", "{\"a\": ${q(env.path("plain.png"))}, \"b\": ${q(env.path("marks.png"))}}")?
+        check(seen[0] == seen[1] && je(c, "changed_pct", "0"), "${more}: ${seen} ${c.encode()}")
+    }
+    for (file, says) in [("a.pdf", "marks needs bleed or trim"), ("a.png", "option 'marks' does not apply")] { check(env.cmd("m", "doc.export", "{\"path\": ${q(env.path(file))}, \"marks\": true}")?.stdout.contains(says), file) }
+} }
+
 /// In px: each page is judged by its own trim.
 @tag("e2e")
 test "print_warnings_name_the_page" { provide { std.sys.Host } {

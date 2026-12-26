@@ -9,6 +9,8 @@
   and `psd-tools`.
 - **Barcodes (Inkscape sessions).** `svg.barcode({kind: "ean13", value: "400638133393", x: 10, y: 40})` in a script draws an EAN-13, UPC-A or EAN-8
   at its real size in mm, with the digits as live text, and adds or checks the check digit. Test a printed sample.
+- **Crop marks in a PDF (Inkscape sessions):** `doc.export {path: "card.pdf", bleed: 3, marks: true}`. Every page grows around the drawing and
+  gets marks at its corners, 5 mm long and 3 mm from the trim, or outside the bleed if that is wider. With `cmyk` they print in every ink.
 
 ### Fixed
 

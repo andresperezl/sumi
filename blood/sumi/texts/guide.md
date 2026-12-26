@@ -265,7 +265,7 @@ EOF
   preview and export.
 - PDF: filters and masks are rasterised at `dpi` (default 300; less, with a warning, if memory is short), so prefer `clip-path` or
   gradient `stop-opacity` to masks. `bleed` and `trim` set the print boxes and switch the print warnings on, so give a printer's PDF
-  `bleed` (or `bleed: 0`). `inkscape:page` elements become the pages of one PDF. Previews and PNG show the document's own area unless
+  `bleed` (or `bleed: 0`); `marks: true` adds crop marks, if the printer wants them. `inkscape:page` elements become the pages of one PDF. Previews and PNG show the document's own area unless
   `page: N` (from 1, as in the PDF; `doc.inspect` lists `pages`) picks one, which also gives a one-page PDF or SVG.
 - A printer wants CMYK: `doc.export {path: "card.pdf", bleed: 3, cmyk: {}}`, after a look with `render.preview {cmyk: {}}`. Give both the
   profile and ink limit the printer names: `cmyk: {profile: "/work/printer.icc", max_ink: 280}`. Without them it is coated paper

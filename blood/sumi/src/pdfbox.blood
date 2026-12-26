@@ -5,6 +5,9 @@ namespace sumi
 
 priv const POINTS_PER_PX: f64 = 0.75
 priv const BOX_TOLERANCE: f64 = 0.01
+priv const POINTS_PER_MM: f64 = 72.0 / 25.4
+priv const MARK_FROM_TRIM: f64 = 3.0 * POINTS_PER_MM
+priv const MARK_LENGTH: f64 = 5.0 * POINTS_PER_MM
 
 pub struct PdfBoxes {
     /// x, y, width, height in CSS px from the page's top left corner.
@@ -341,13 +344,69 @@ priv fn pdf_update(data: Vec<u8>, boxes: Option<PdfBoxes>, date: Option<str>, si
     .Some(out)
 }
 
+priv fn push_object(mut out: Vec<u8>, mut offsets: Vec<(u64, u64)>, n: u64, body: str) {
+    out.push(10)
+    offsets.push((n, out.len()))
+    push_text(mut out, "${n} 0 obj\n${body}\nendobj")
+}
+
+/// Crop marks at the trim box of each page, and the sizes in mm. The page grows to the left and down too, so nothing in it moves; what was cut
+/// at its edge stays cut. With `inks` they print in all of them. Last of all: the inks are read from one stream for each page.
+pub fn pdf_marks(data: [u8], inks: bool) -> Option<(Vec<u8>, std.json.Value)> {
+    let doc: pdf.Doc = (try pdf.parse_doc(data)).ok()?
+    let (out, offsets, sizes): (Vec<u8>, Vec<(u64, u64)>, Vec<std.json.Value>) = (data.to_vec(), [], [])
+    let every: str = "/SumiAll ${doc.declared_size} 0 R"
+    if inks {
+        push_object(mut out, mut offsets, doc.declared_size, "[ /Separation /All /DeviceCMYK << /FunctionType 2 /Domain [ 0 1 ] /C0 [ 0 0 0 0 ] /C1 [ 1 1 1 1 ] /N 1 >> ]")
+        doc.declared_size += 1
+    }
+    for page in (try pdf.collect_pages(data, mut doc)).ok()? {
+        let id: pdf.ObjId = (try pdf.get_obj(data, mut doc, page.obj_num)).ok()?
+        let (cut, bled): (pdf.ObjId, pdf.ObjId) = (pdf_entry(data, mut doc, id, "TrimBox")?, pdf_entry(data, mut doc, id, "BleedBox")?)
+        let (m, t, b): ([f64; 4], [f64; 4], [f64; 4]) = (pdf_rect(data, mut doc, page.inh_mediabox?)?, pdf_rect(data, mut doc, cut)?, pdf_rect(data, mut doc, bled)?)
+        let near: f64 = std.num.max(MARK_FROM_TRIM, t[0] - b[0])
+        let far: f64 = near + MARK_LENGTH
+        let grown: [f64; 4] = [std.num.min(m[0], t[0] - far), std.num.min(m[1], t[1] - far), std.num.max(m[2], t[2] + far), std.num.max(m[3], t[3] + far)]
+        let lines: str = ""
+        let (across, up): ([(f64, f64); 2], [(f64, f64); 2]) = ([(t[0], -1.0), (t[2], 1.0)], [(t[1], -1.0), (t[3], 1.0)])
+        for (x, dx) in across {
+            for (y, dy) in up {
+                lines.push("${pdf_num(x + dx * near)} ${pdf_num(y)} m ${pdf_num(x + dx * far)} ${pdf_num(y)} l ${pdf_num(x)} ${pdf_num(y + dy * near)} m ${pdf_num(x)} ${pdf_num(y + dy * far)} l ")
+            }
+        }
+        let n: u64 = doc.declared_size
+        for c in ["q ${pdf_num(m[0])} ${pdf_num(m[1])} ${pdf_num(m[2] - m[0])} ${pdf_num(m[3] - m[1])} re W n", "Q q 0.25 w ${if inks { "/SumiAll CS 1 SCN" } else { "0 G" }} ${lines}S Q"] {
+            push_object(mut out, mut offsets, doc.declared_size, "<< /Length ${c.len()} >>\nstream\n${c}\nendstream")
+            doc.declared_size += 1
+        }
+        let (skip, extra): (Vec<str>, str) = (["MediaBox", "Contents"], "   /MediaBox ${pdf_box(grown)}\n   /Contents [ ${n} 0 R ${ref_of(data, doc, id, "Contents")?} 0 R ${n + 1} 0 R ]\n")
+        if inks {
+            let (spaces, all, had): (std.bytes.Bytes, std.bytes.Bytes, pdf.ObjId) = (std.bytes.Bytes.new(), std.bytes.Bytes.new(), pdf_entry(data, mut doc, id, "Resources")?)
+            match pdf_entry(data, mut doc, had, "ColorSpace") { .Some(c) => { emit_dict(mut spaces, data, doc, c, [], every, 1)? }, .None => spaces.push_str("<< ${every} >>") }
+            emit_dict(mut all, data, doc, had, ["ColorSpace"], "/ColorSpace ${std.text.from_utf8_lossy(spaces.view_of())} ", 1)?
+            skip.push("Resources")
+            extra.push("   /Resources ${std.text.from_utf8_lossy(all.view_of())}\n")
+        }
+        let o = std.bytes.Bytes.new()
+        emit_dict(mut o, data, doc, id, skip, extra, 0)?
+        push_object(mut out, mut offsets, page.obj_num.to_u64(), std.text.from_utf8_lossy(o.view_of()))
+        let mm: fn([f64; 4]) -> std.json.Value = { r => jlist([jf(((r[2] - r[0]) / POINTS_PER_MM * 100.0).round() / 100.0), jf(((r[3] - r[1]) / POINTS_PER_MM * 100.0).round() / 100.0)]) }
+        sizes.push(jset(jset(std.json.object().finish(), "page", mm(grown)), "trim", mm(t)))
+    }
+    // PDF/X-4 needs the file's /ID in the last trailer too.
+    let tail: Vec<str> = std.text.split(std.text.from_utf8_lossy(data[std.bytes.rfind(data, "/Type /XRef")?..data.len()]), "/ID [")
+    let named: str = if tail.len() > 1 { " /ID [${std.text.split(tail[1], "]")[0]}]" } else { "" }
+    pdf_end_update(mut out, data, doc, mut offsets, named)?
+    .Some((out, jlist(sizes)))
+}
+
 /// Ends an update of `main` with the objects at `offsets`.
-priv fn pdf_end_update(mut out: Vec<u8>, main: [u8], doc: pdf.Doc, mut offsets: Vec<(u64, u64)>) -> Option<()> {
+priv fn pdf_end_update(mut out: Vec<u8>, main: [u8], doc: pdf.Doc, mut offsets: Vec<(u64, u64)>, more: str = "") -> Option<()> {
     let sx: [u8] = "startxref"
     let at: u64 = std.bytes.rfind(main, sx)?
     let tail: str = (try std.bytes.to_str(main[at + 9..main.len()])).ok()?
     let previous: u64 = (try std.num.parse_u64(std.text.split_whitespace(tail)[0])).ok()?
-    pdf_end(mut out, doc, mut offsets, " /Prev ${previous}")
+    pdf_end(mut out, doc, mut offsets, " /Prev ${previous}${more}")
 }
 
 /// Ends a PDF with the table of its objects; offset 0 is for one that is not used.
