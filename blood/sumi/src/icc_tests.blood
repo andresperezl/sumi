@@ -37,6 +37,7 @@ priv fn profile_fault(move b: Vec<u8>) -> str { match parse_profile(move b) { .O
 test "the built-in profile gives the inks that lcms gives" {
     let .Ok(p) = default_profile() else { assert false; return }
     assert p.name == "FOGRA39L Coated"
+    p.max_ink = 400.0
     // sRGB, then C, M, Y, K in percent by lcms 2 (relative colorimetric, black point compensation).
     let want: [[f64; 7]; 8] = [
         [0.0, 0.0, 0.0, 85.5, 79.2, 53.7, 98.0], [255.0, 255.0, 255.0, 0.0, 0.0, 0.0, 0.0], [255.0, 0.0, 0.0, 0.0, 96.9, 98.4, 0.0],
@@ -54,6 +55,16 @@ test "a grey is black ink alone" {
     let got: str = ""
     for v in [0.0f64, 34.0, 128.0, 255.0] { got.push("${percent(p.inks(v / 255.0, v / 255.0, v / 255.0))} ") }
     assert got == "0/0/0/100 0/0/0/90 0/0/0/55 0/0/0/0 "
+}
+
+test "the ink limit lowers the colours and keeps black" {
+    let got: str = ""
+    for most in [300.0f64, 280.0, 100.0, 99.0, 401.0, std.f64.NAN] {
+        let .Ok(plain) = default_profile() else { assert false; return }
+        got.push(match plain.with_max_ink(most) { .Ok(p) => "${percent(p.picture_inks(0.0, 0.0, 0.0))} ${percent(p.picture_inks(1.0, 0.0, 0.0))}; ", .Err(e) => "${e.code}; " })
+    }
+    let bad: str = "VALIDATION_ERROR; VALIDATION_ERROR; VALIDATION_ERROR; "
+    assert got == "79/73/50/98 0/97/99/0; 71/66/45/98 0/97/99/0; 1/1/0/98 0/50/50/0; ${bad}"
 }
 
 test "a small profile with tables of 8 or 16 bits is read" {

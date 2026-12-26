@@ -33,6 +33,15 @@ pub struct InkProfile {
     black: f64 = 0.0
     /// L* of black ink alone, in steps of 1/255.
     k_light: Vec<f64> = []
+    /// The most ink on one spot, C+M+Y+K in percent.
+    max_ink: f64 = 300.0
+}
+
+/// The profile with another ink limit.
+pub fn InkProfile.with_max_ink(move p: InkProfile, percent: f64) -> Result<InkProfile, SumiError> {
+    if !(percent >= 100.0 && percent <= 400.0) { return .Err(e_validation("max_ink must be from 100 to 400 (percent, C+M+Y+K together), not ${percent}").hint("Print shops usually name 280 to 300. Black alone needs 100.")) }
+    p.max_ink = percent
+    .Ok(p)
 }
 
 /// Offset and length of a tag, inside the file.
@@ -200,5 +209,9 @@ pub fn InkProfile.picture_inks(p: InkProfile, r: f64, g: f64, b: f64) -> [f64; 4
     let xyz: [f64; 3] = [0.4360747 * r + 0.3850649 * g + 0.1430804 * b, 0.2225045 * r + 0.7168786 * g + 0.0606169 * b, 0.0139322 * r + 0.0971045 * g + 0.7141733 * b]
     let f: [f64; 3] = [0.0, 0.0, 0.0]
     for i in 0..3 { f[i] = lab_f(p.black + xyz[i] / WHITE[i] * (1.0 - p.black)) }
-    p.look_up(p.to_ink, lab_code(p.to_ink, [116.0 * f[1] - 16.0, 500.0 * (f[0] - f[1]), 200.0 * (f[1] - f[2])]))
+    let ink: [f64; 4] = p.look_up(p.to_ink, lab_code(p.to_ink, [116.0 * f[1] - 16.0, 500.0 * (f[0] - f[1]), 200.0 * (f[1] - f[2])]))
+    // Too much ink: black stays, the colours go down together.
+    let (tint, room): (f64, f64) = (ink[0] + ink[1] + ink[2], p.max_ink / 100.0 - ink[3])
+    if tint > room { for c in 0..3 { ink[c] *= room / tint } }
+    ink
 }
