@@ -33,7 +33,8 @@ priv fn Motion.look_of(mut m: Motion, e: u64) -> PsdLook {
     let tag: str = svgdom.local_name(m.d, e)
     let words: str = if tag == "text" { first_chars(words_in(m.d, e), 100) } else { "" }
     let name: str = svgdom.attr_ns(m.d, e, svgdom.INKSCAPE_NS, "label") ?? (if words != "" { words } else { svgdom.attr(m.d, e, "id") ?? tag })
-    PsdLook { name, opacity: opacity_number(m.value(m.at_rest(), e, "opacity")) ?? 1.0, mode: psd_mode(m.value(m.at_rest(), e, "mix-blend-mode")) ?? "norm", shown: !m.is(e, "display", "none") }
+    let much: str = m.value(m.at_rest(), e, "opacity")
+    PsdLook { name, opacity: std.num.min(std.num.max(css_number(m.filled(e, much)) ?? 1.0, 0.0), 1.0), mode: psd_mode(m.value(m.at_rest(), e, "mix-blend-mode")) ?? "norm", shown: !m.is(e, "display", "none") }
 }
 
 /// The layers of `parent`, from the bottom up: Inkscape's layers with the shapes between them, or where there are none, groups and shapes.
@@ -209,4 +210,14 @@ pub fn Inkscape.export_psd(mut b: Inkscape, path: str, o: std.json.Value) -> Res
     for w in m.psd_warnings(move merged, move blended, move cut) { warnings.push(w.clone()) }
     if warnings.len() > 0 { r = jset(r, "warnings", jlist(warnings)) }
     .Ok(jset(jset(jset(jset(r, "path", jstr(path)), "bytes", ju(file_len(path))), "layers", ju(f.layers)), "groups", ju(f.groups)))
+}
+
+test "a layer has its opacity however it is written" {
+    let tries: [(str, f64); 9] = [("opacity='50%'", 0.5), ("opacity='calc(20% + 30%)'", 0.5), ("opacity='var(--o)'", 0.5), ("style='opacity:var(--o)'", 0.5), ("class='k'", 0.5), ("opacity='.5'", 0.5), ("opacity='150%'", 1.0), ("opacity='-1'", 0.0), ("opacity='min(50%,1)'", 1.0)]
+    for (said, want) in tries {
+        let r: Result<Motion, SumiError> = provide { Tick.Quiet } { read_motion("<svg xmlns='http://www.w3.org/2000/svg'><style>svg{--o:50%}.k{opacity:50%}</style><g ${said}><path d='M0 0h9v9z'/></g><path/></svg>") }
+        let .Ok(m) = r else { assert false; return }
+        let got: f64 = m.psd_items(m.root)[0].look.opacity
+        if got != want { std.r#test.fail_msg("${said}: ${got}") }
+    }
 }

@@ -239,7 +239,7 @@ pub fn Motion.own(mut m: Motion, e: u64, prop: str) -> Option<CssDecl> {
 }
 
 /// `s` with each `var(--x, other)` replaced by what it stands for on `e`.
-priv fn Motion.filled(mut m: Motion, e: u64, s: str) -> str {
+pub fn Motion.filled(mut m: Motion, e: u64, s: str) -> str {
     let t: str = s.clone()
     for _k in 0..20 {
         let .Some(at) = (try t.find("var(")).ok() else { return t }
