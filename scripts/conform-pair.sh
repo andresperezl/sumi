@@ -7,8 +7,8 @@
 # Exits 0 when no case differs.
 set -eu
 # The last release and its line in SHA256SUMS. After a release: change both and delete the answers in blood/conform/expected.
-version=0.12.0
-sum=ecb20181ee9116b01ce07bf4c187518a20d1b6588a5f1fd5a8da26be52cd8870
+version=0.13.0
+sum=32a017efe89db5ec05124e862a44f93873613812f45f54325ef2159ca36e31c1
 
 [ $# -ge 2 ] || { echo "usage: scripts/conform-pair.sh SUMI CONFORM [WORK]" >&2; exit 2; }
 abs() { case "$1" in /*) echo "$1" ;; *) echo "$PWD/$1" ;; esac; }
