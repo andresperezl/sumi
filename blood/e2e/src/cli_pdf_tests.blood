@@ -270,6 +270,14 @@ test "the_texts_of_a_pdf_come_as_words_and_blocks" { provide { std.sys.Host } {
     let r = env.ok("p", "session.open", "{\"path\": ${q(env.path("flyer.pdf"))}}")?
     let got = env.script_ok("p", "return [...doc.querySelectorAll('text')].map(t => t.textContent).concat(doc.querySelectorAll('linearGradient').length)", "")?
     check(r.encode().contains("4 letters are texts") && !r.encode().contains("import_differs") && je(got, "result", "[\"Summerbig sale\",\"Now 9.99\",\"Fresh warm bread\",\"F\",\"a\",\"d\",\"e\",9]"), "${got.encode()} ${r.encode()}")
+    // Placed in a drawing that has all its ids, the flyer itself, it has the same texts and warning, and its own gradients. Undo takes it out whole.
+    let was: str = str_at(env.script_ok("p", WHOLE, "")?, "result")
+    let runs: str = "const runs = e => JSON.stringify([...e.querySelectorAll('text')].map(t => svg.runs(t))), own = runs(doc), r = svg.place(${q(env.path("flyer.pdf"))}, {x: 400}), g = doc.getElementById(r.id)"
+    let refs: str = "const mine = id => doc.getElementById(id)?.closest('#' + r.id) === g, used = [...g.outerHTML.matchAll(/url\\(#([^)]*)\\)/g)].map(m => m[1])"
+    let got = env.script_ok("p", "${runs}; ${refs}; return [runs(g) === own, used.length > 4 && used.every(mine), [...g.querySelectorAll('text')].filter(t => t.textContent.length == 1).map(t => t.id)]", "")?
+    check(je(got, "result/0", "true") && je(got, "result/1", "true") && str_at(got, "warnings/0/code") == "letters_apart" && je(got, "warnings/0/ids", at_path(got, "result/2").encode()) && !has(env.ok("p", "doc.inspect", "{}")?, "duplicate_ids"), got.encode())
+    env.ok("p", "snapshot.undo", "{}")?
+    check(str_at(env.script_ok("p", WHOLE, "")?, "result") == was, "undo did not bring the drawing back")
 } }
 
 /// A PDF of two pages, a red one and a green one, each a gradient and a text. Trimmed they are 196 x 96, with 2 around for the bleed.
