@@ -24,6 +24,8 @@
   Pictures, PDF and boxes now follow them; `css_rule` names rules sumi cannot read either. Geometry commands that need them are refused with code.
 - **`@media print` counts in PDF, EPS and PS, `@media screen` in pictures and measurements.** Inkscape applied both everywhere,
   and `media` on a `<style>` not at all. Geometry commands and text turned into paths follow the screen too.
+- **Icons keep their percentages, and `ids` with `id_only` takes several elements.** A child with `x="50%"` or `width="20%"` came out empty or too
+  small in SVG, PDF, EPS and PS, without a warning; several `ids` failed with "not found".
 - **Geometry commands no longer use the wrong size when CSS sets it.** A union, `to_path`, moving or aligning took the attribute, or
   nothing, where `width`, `x`, `r`, `d` or `rx` came from `style` or a rule. Where the result would be wrong they are refused now, with the code
   that writes the sizes into attributes; `align` with only rounded corners from CSS still works, for example.

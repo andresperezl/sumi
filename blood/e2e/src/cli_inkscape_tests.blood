@@ -758,6 +758,24 @@ test "rules_inkscape_does_not_read_are_drawn" { provide { std.sys.Host } {
     check(read_file(env.path("m.eps")).contains("1 0 0 rg"), "EPS is print")
 } }
 
+@tag("e2e")
+test "elements_exported_alone_keep_percentages_and_go_together" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    for d in [("all", "<rect width='200' height='100' fill='lime'/>"), ("only", "")] {
+        write_file(env.path("${d.0}.svg"), "<svg xmlns='http://www.w3.org/2000/svg' width='200' height='100' viewBox='0 0 100 50'>${d.1}<rect id='a' x='20' y='10' width='10%' height='20' fill='red'/><g><circle id='b' cx='50%' cy='60' r='9%' fill='blue'/></g></svg>")?
+        env.ok("s", "session.open", "{\"path\": ${q(env.path("${d.0}.svg"))}}")?
+        env.ok("s", "doc.export", "{\"path\": ${q(env.path("${d.0}.png"))}, \"ids\": [\"a\", \"b\"], \"id_only\": ${d.0 == "all"}}")?
+        if d.0 == "only" { break }
+        for f in ["icon.svg", "icon.eps"] { env.ok("s", "doc.export", "{\"path\": ${q(env.path(f))}, \"ids\": [\"a\", \"b\"], \"id_only\": true}")? }
+    }
+    env.ok("s", "session.open", "{\"path\": ${q(env.path("icon.svg"))}}")?
+    env.ok("s", "doc.export", "{\"path\": ${q(env.path("icon.png"))}}")?
+    let (only, eps): (Vec<u8>, str) = (read_bytes(env.path("only.png")), read_file(env.path("icon.eps")))
+    check(read_bytes(env.path("all.png")) == only && read_bytes(env.path("icon.png")) == only, "the same picture as PNG and SVG")
+    check(eps.contains("1 0 0 rg") && eps.contains("0 0 1 rg") && !eps.contains("0 1 0 rg"), "both, and nothing else, as EPS")
+} }
+
 /// The picture, the boxes and a text's size in session `s`.
 fn looks_of(env: Env, s: str) -> (Vec<u8>, str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
     let png: str = env.path("${s}.png")

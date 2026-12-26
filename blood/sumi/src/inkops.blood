@@ -677,6 +677,11 @@ priv fn Inkscape.export_alone(mut b: Inkscape, single: str, path: str, format: s
     r
 }
 
+priv fn css_or_percent(d: svgdom.Dom) -> Result<bool, SumiError> needs { Tick } {
+    for e in svgdom.elements(d) { if in_list16(svgdom.local_name(d, e), DRAWN) && d.nodes[e].avals.any({ v => v.ends_with("%") }) { return .Ok(true) } }
+    .Ok(css_only(d)?.len() > 0)
+}
+
 /// A PNG with `id_only` leaves Inkscape's copy with another page and other definitions, but the next one comes out the
 /// same as from a fresh copy. So a script that draws many elements loads the document once. Any other line to Inkscape
 /// ends that (`run_line`), and so does the next command or script (`Session.exec`).
@@ -707,13 +712,13 @@ priv fn Inkscape.export_doc(mut b: Inkscape, path: str, fmt: str, o: std.json.Va
         return .Ok(with_warnings(b.write_svg(path, o, text)?, warnings))
     }
     b.require_ids(ids)?
-    // Inkscape's own crop loses what only CSS knows, and places the rest without it.
-    if svg_like && ids.len() > 0 && jflag(o, "id_only", false) && (!drawn_as_is(text) || css_only(parse_checked(text)?)?.len() > 0) {
+    // Inkscape's own crop loses what only CSS knows, places the rest without it, takes percentages of the crop, and knows one element.
+    if jflag(o, "id_only", false) && (ids.len() > 1 || fmt != "png" && ids.len() > 0 && (!drawn_as_is(text) || css_or_percent(parse_checked(text)?)?)) {
         let (drawn, said): (Option<str>, Vec<std.json.Value>) = drawn_values(text)?
         let motion: Motion = read_motion(text)?
         let from: str = if motion.declared(motion.root).any({ x => css_transform_prop(x.prop) }) { drawn ?? text } else { text }
-        let icon: str = crop_document(from, b.meta()?, ids_area(b.query_px(.None)?, ids)?, ids)?
-        return .Ok(with_warnings(b.export_alone(icon, path, fmt, jset(o, "ids", jlist([])))?, said))
+        let icon: str = crop_document(from, b.meta()?, ids_area(b.query_px(.None)?, ids)?, ids, if svg_like || fmt == "png" { "visible" } else { "auto" })?
+        return .Ok(with_warnings(b.export_alone(icon, path, fmt, jset(o, "ids", jlist([])))?, if svg_like { said } else { [] }))
     }
     let purpose: u8 = if text_to_path { PURPOSE_OUTLINE } else if fmt == "png" { PURPOSE_RENDER } else if !svg_like { PURPOSE_VECTOR } else { PURPOSE_NONE }
     let m: svgdom.Meta = b.meta()?
