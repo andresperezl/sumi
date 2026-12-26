@@ -15,6 +15,8 @@
 - **Markers and nested `<svg>` are cut off at their size, as in browsers, unless `overflow` is `visible` or `auto`.** Pictures showed all of them; a PDF cut a
   nested `<svg>` with `visible` and not one with `hidden`. `stroke_to_path` does not cut: what a marker hid of its arrowhead shows afterwards.
 - **Pictures with `time` or `frames` know the `initial-value` of an `@property`.** A shape moved by such a variable stayed where it was.
+- **A text with a shadow keeps its colour and strength when a rule selects by `[filter]`.** It could have the wrong colour or be too pale, also with
+  `g[filter]`, or `g text` with a line break or tab in between.
 - **An icon made with `ids` and `id_only` has the `opacity`, filter, clip, mask and blend mode of a rule on `svg` once.** With a percentage or
   `center` in the drawing it had them twice and came out too pale. In a PDF or EPS, filter and mask stay as they were.
 - **A PDF page too narrow for the picture that checks it opens, with the warning `import_not_checked`.** It was refused. The warning now says what

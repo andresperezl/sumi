@@ -52,7 +52,7 @@ priv fn Motion.shadows_of(mut m: Motion, e: u64, said: str) -> Option<(str, f64)
 priv fn Motion.may_wrap(mut m: Motion, text: str, e: u64) -> bool {
     for p in [("opacity", "1"), ("clip-path", "none"), ("mask", "none"), ("mix-blend-mode", "normal"), ("transform", "none"), ("translate", "none"), ("rotate", "none"), ("scale", "none")] { let v: str = m.value(Now {}, e, p.0); if v != "" && v != p.1 { return false } }
     if svgdom.attr(m.d, e, "id") is .Some(i) { if text.contains("#${i}") { return false } }
-    m.styles.unread.len() == 0 && !m.styles.rules.any({ r => [">", "+", "~", ":", "*", " g "].any({ w => " ${std.text.replace(r.label, ":root", "")} ".contains(w) }) })
+    m.styles.unread.len() == 0 && !reached(m.styles, "g") && !m.styles.rules.any({ r => [">", "+", "~", ":", "*"].any({ w => std.text.replace(r.label, ":root", "").contains(w) }) })
 }
 
 /// Inkscape filters letters that are directly in a <text> twice, but not those of a group: it gets the filter, and the id for its box.
