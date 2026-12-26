@@ -207,7 +207,8 @@ test "a_pdf_with_a_user_unit_has_its_real_size" { provide { std.sys.Host } {
     let env: Env = Env.new()?
     defer env.cleanup()
     env.ok("d", "session.new", "{\"backend\": \"inkscape\", \"width\": 900, \"height\": 900}")?
-    for (more, size, box, bleed) in [("/TrimBox [10 10 290 190] /BleedBox [2 4 298 196]", "789.33 512.00", "\"width\":746.666667,\"height\":480}", "789.33333"), ("/Rotate 90", "533.33 800.00", "\"width\":533.3333", "")] {
+    for (more, size, box, bleed) in [("/TrimBox [10 10 290 190] /BleedBox [2 4 298 196]", "789.33 512.00", "\"width\":746.666667,\"height\":480}", "789.33333"), ("/Rotate 90", "533.33 800.00", "\"width\":533.3333", ""),
+        ("/Rotate -90 /TrimBox [10 10 290 190] /BleedBox [2 4 298 196]", "512.00 789.33", "\"width\":480,\"height\":746.666667}", "789.33333"), ("/Rotate 180 /TrimBox [10 10 290 190]", "746.67 480.00", "\"width\":746.666667,\"height\":480}", "")] {
         let file: str = hand_pdf(env, "unit.pdf", "0 1 0 rg 0 0 300 200 re f", "", "/UserUnit 2 ${more}")?
         for how in ["editable", "exact"] {
             let r = env.ok("p", "session.open", "{\"path\": ${q(file)}, \"import\": ${q(how)}}")?

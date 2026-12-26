@@ -12,6 +12,8 @@ pub struct PdfPage {
     pub damage: Option<str> = .None
     /// The page as cut within the page as shown, in points: x, y from the top, width, height. None when not known.
     pub trim: Option<[f64; 4]> = .None
+    /// The imports start at the media box as shown, Inkscape's own not at the trim box.
+    pub whole: bool = false
     /// How far the bleed reaches past the trim box, in points: left, top, right, bottom.
     pub bleed: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
     /// How large a unit of the page is, in points (`/UserUnit`). The boxes here do not count it in.
@@ -61,7 +63,7 @@ priv fn read_page(data: [u8], page: u64) -> PdfPage fails { pdf.Error } {
     out
 }
 
-/// None for a turned page, whose sides are others.
+/// The boxes as shown, so turned with the page.
 priv fn page_boxes(data: [u8], mut doc: pdf.Doc, page: pdf.PageInfo, mut out: PdfPage) -> Option<()> {
     let id: pdf.ObjId = (try pdf.get_obj(data, mut doc, page.obj_num)).ok()?
     if pdf_entry(data, mut doc, id, "UserUnit") is .Some(u) { if number_of(data, doc, u) is .Some(n) { if n > 0.0 { out.unit = n } } }
@@ -75,14 +77,28 @@ priv fn page_boxes(data: [u8], mut doc: pdf.Doc, page: pdf.PageInfo, mut out: Pd
         if key == "CropBox" { crop = b; trim = b } else if key == "TrimBox" { trim = b }
         keep.push("/${key} ${pdf_box(b)} ")
     }
-    if empty { out.mended = with_page(data, mut doc, page.obj_num, keep) }
-    if (page.inh_rotate ?? 0) != 0 { return .None }
-    out.trim = .Some([trim[0] - crop[0], crop[3] - trim[3], trim[2] - trim[0], trim[3] - trim[1]])
-    let at: pdf.ObjId = pdf_entry(data, mut doc, id, "BleedBox")?
-    let bleed: [f64; 4] = pdf_box_inside(pdf_rect(data, mut doc, at)?, media.to_vec())
-    let past: [f64; 4] = [trim[0] - bleed[0], bleed[3] - trim[3], bleed[2] - trim[2], trim[1] - bleed[1]]
-    for v in past { if v < -BOX_TOLERANCE { return .None } }
-    out.bleed = [std.num.max(past[0], 0.0), std.num.max(past[1], 0.0), std.num.max(past[2], 0.0), std.num.max(past[3], 0.0)]
+    let (way, bled): (i64, Option<pdf.ObjId>) = (((page.inh_rotate ?? 0) % 360 + 360) % 360, pdf_entry(data, mut doc, id, "BleedBox"))
+    // Inkscape scales the boxes of a turned page and does not turn them.
+    out.whole = way != 0
+    if out.whole { crop = media; let c: str = pdf_box(media); keep = "/CropBox ${c} /TrimBox ${c} /BleedBox ${c} " }
+    let reset: bool = out.whole && (trim != crop || bled is .Some(_))
+    if empty || reset { out.mended = with_page(data, mut doc, page.obj_num, keep) }
+    if way % 90 != 0 || reset && out.mended is .None { return .None }
+    let (t, past, high, wide): ([f64; 4], [f64; 4], f64, f64) = ([trim[0] - crop[0], crop[3] - trim[3], trim[2] - trim[0], trim[3] - trim[1]], [0.0, 0.0, 0.0, 0.0], crop[3] - crop[1], crop[2] - crop[0])
+    if bled is .Some(at) { if pdf_rect(data, mut doc, at) is .Some(r) {
+        let l: [f64; 4] = pdf_box_inside(r, media.to_vec())
+        let p: [f64; 4] = [trim[0] - l[0], l[3] - trim[3], l[2] - trim[2], trim[1] - l[1]]
+        if !p.any({ v => v < -BOX_TOLERANCE }) { past = [std.num.max(p[0], 0.0), std.num.max(p[1], 0.0), std.num.max(p[2], 0.0), std.num.max(p[3], 0.0)] }
+    } }
+    for _k in 0..(way / 90).to_u64() {
+        t = [high - t[1] - t[3], t[0], t[3], t[2]]
+        past = [past[3], past[0], past[1], past[2]]
+        let was: f64 = high
+        high = wide
+        wide = was
+    }
+    out.trim = .Some(t)
+    out.bleed = past
     .Some(())
 }
 
@@ -240,7 +256,7 @@ priv fn on_page(text: str, page: PdfPage, exact: bool) -> Result<str, SumiError>
     let b: [f64; 4] = page.bleed
     let px: f64 = page.unit / POINTS_PER_PX
     let k: f64 = if exact { 1.0 } else { 1.0 / POINTS_PER_PX }
-    let (x, y): (f64, f64) = if exact { (t[0], t[1]) } else { (0.0, 0.0) }
+    let (x, y): (f64, f64) = if exact || page.whole { (t[0], t[1]) } else { (0.0, 0.0) }
     let (w, h): (f64, f64) = (t[2] + b[0] + b[2], t[3] + b[1] + b[3])
     reframed(text, [(x - b[0]) * k, (y - b[1]) * k, w * k, h * k], w * px, h * px)
 }
@@ -307,7 +323,7 @@ priv fn Session.run_import(mut s: Session, name: str, page: PdfPage, dir: str, f
         if page.trim is .Some(t) {
             width = std.num.min(width, (CHECK_MAX_PIXELS * t[2] / t[3]).sqrt())
             let k: f64 = 1.0 / POINTS_PER_PX
-            if mode == EXACT { args.push("--export-area=${svgdom.fmt_num(t[0] * k)}:${svgdom.fmt_num(t[1] * k)}:${svgdom.fmt_num((t[0] + t[2]) * k)}:${svgdom.fmt_num((t[1] + t[3]) * k)}") }
+            if mode == EXACT || page.whole { args.push("--export-area=${svgdom.fmt_num(t[0] * k)}:${svgdom.fmt_num(t[1] * k)}:${svgdom.fmt_num((t[0] + t[2]) * k)}:${svgdom.fmt_num((t[1] + t[3]) * k)}") }
         }
         for a in ["--export-width=${width.to_u64()}", "--export-background=white", "--export-background-opacity=1"] { args.push(a.clone()) }
     }
@@ -451,11 +467,18 @@ priv fn small_pdf(pages: Vec<str>, trailer: str, more: Vec<str> = []) -> Vec<u8>
 test "the page of a PDF and its bleed" {
     let boxes: str = "/TrimBox [10 10 290 190] /BleedBox [2 4 298 230]"
     let data: Vec<u8> = small_pdf(["", boxes, "${boxes} /Rotate 90", "/TrimBox [290 190 10 10] /BleedBox [20 20 280 180]"], "")
-    let bleeds: Vec<[f64; 4]> = [[0.0, 0.0, 0.0, 0.0], [8.0, 10.0, 8.0, 6.0], [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]]
+    let bleeds: Vec<[f64; 4]> = [[0.0, 0.0, 0.0, 0.0], [8.0, 10.0, 8.0, 6.0], [6.0, 8.0, 10.0, 8.0], [0.0, 0.0, 0.0, 0.0]]
     for i in 0..bleeds.len() {
         let .Ok(p) = pdf_page("a.pdf", data.view_of(), i + 1, true) else { std.r#test.fail_msg("page ${i + 1}"); return }
         assert p.pages == .Some(4) && !p.locked && p.damage is .None
-        assert p.bleed == bleeds[i] && p.mended is .None
+        assert p.bleed == bleeds[i] && p.mended is .Some(_) == (i == 2)
+    }
+}
+
+test "the boxes of a PDF page turn with it" {
+    for (turn, trim, bleed) in [("180", [40.0f64, 20.0, 250.0, 170.0], [20.0f64, 15.0, 5.0, 5.0]), ("90", [20.0, 10.0, 170.0, 250.0], [15.0, 5.0, 5.0, 20.0]), ("270", [10.0, 40.0, 170.0, 250.0], [5.0, 20.0, 15.0, 5.0]), ("-90", [10.0, 40.0, 170.0, 250.0], [5.0, 20.0, 15.0, 5.0])] {
+        let .Ok(p) = pdf_page("a.pdf", small_pdf(["/TrimBox [10 20 260 190] /BleedBox [5 5 280 195] /Rotate ${turn}"], "").view_of(), 1, true) else { std.r#test.fail_msg(turn); return }
+        assert p.trim == .Some(trim) && p.bleed == bleed
     }
 }
 

@@ -19,6 +19,7 @@
   `center` in the drawing it had them twice and came out too pale. In a PDF or EPS, filter and mask stay as they were.
 - **A PDF page too narrow for the picture that checks it opens, with the warning `import_not_checked`.** It was refused. The warning now says what
   to look at.
+- **A turned PDF page with a trim box opens and is placed at its trim box, with its bleed.** It had a wrong size, and nothing checked it.
 
 ## 0.12.0
 
