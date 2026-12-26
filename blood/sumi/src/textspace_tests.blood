@@ -8,6 +8,8 @@ test "texts keep the spaces between their parts that a browser shows" { provide 
         ("", "Two <tspan>parts</tspan> end", ""), ("", "\n<tspan>a</tspan><tspan>b</tspan>\n", ""), (" xml:space=\"preserve\"", "<tspan>a </tspan>b", ""),
         ("", "<title>T</title> <tspan>a </tspan><tspan x=\"9\"> b </tspan>c", "</title><tspan>a</tspan><tspan x=\"9\">b </tspan>c"), ("", "<tspan>a </tspan>\n<tspan x=\"9\">b</tspan>", ""),
         ("", "<tspan role=\"line\">a</tspan> <tspan role=\"line\">b</tspan>", ""),
+        ("", "<tspan>a <!-- > <b> --></tspan>b<!-- c --> ", "<tspan>a <!-- > <b> --></tspan>b<!-- c --></text>"), ("", "a <!-- c --><tspan>b</tspan> c", ""),
+        ("", "<tspan><![CDATA[a > <b ]]></tspan>c", "<tspan><![CDATA[a > <b ]]></tspan>c"), ("", "<tspan>a </tspan> <!-- c --> <tspan x=\"9\">b </tspan>c", "<tspan>a</tspan><!-- c --><tspan x=\"9\">b </tspan>c"),
         (" style=\"white-space:nowrap\"", "<tspan>a </tspan>b", "<tspan>a </tspan>b"),
     ] {
         let .Ok(got) = spaced_texts("<svg xmlns=\"http://www.w3.org/2000/svg\"><text${own}>${inside}</text></svg>") else { std.r#test.fail_msg(inside); return }

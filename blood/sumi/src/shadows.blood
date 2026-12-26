@@ -86,7 +86,7 @@ priv fn Motion.span_letters(mut m: Motion, text: str, e: u64, mut edits: Vec<svg
     let (ns, at): (str, u64) = (m.d.nodes[e].name[0..m.d.nodes[e].name.len() - 4].clone(), m.d.nodes[e].tag_end)
     // `spaced_texts` does not keep the spaces of these.
     let inside: str = ascii_lower(text[at..m.d.nodes[e].elem_end].clone())
-    if m.value(Now {}, e, "white-space").contains("pre-line") || ["<!", "xml:space", "role=", "pre-line", "&#32;", "&#x20;", "&#9;", "&#x9;", "&#10;", "&#xa;", "&#13;", "&#xd;"].any({ w => inside.contains(w) }) { return }
+    if m.value(Now {}, e, "white-space").contains("pre-line") || ["xml:space", "role=", "pre-line", "&#32;", "&#x20;", "&#9;", "&#x9;", "&#10;", "&#xa;", "&#13;", "&#xd;"].any({ w => inside.contains(w) }) { return }
     let .Some(end) = (try std.text.rfind(text[at..m.d.nodes[e].elem_end], "</")).ok() else { return }
     let kids: Vec<(u64, u64)> = []
     for k in m.d.nodes[e].kids { if m.d.nodes[k].kind == svgdom.ELEMENT { kids.push(svgdom.elem_range(m.d, k)) } }

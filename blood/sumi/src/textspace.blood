@@ -6,19 +6,32 @@ namespace sumi
 /// Whether `e` is a line as Inkscape writes them.
 priv fn own_line(d: svgdom.Dom, e: Option<u64>) -> bool { e is .Some(x) && attr_local(d, x, "role") == .Some("line") }
 
+/// Past the comment or the mark of a CDATA section at `i`, or `i`; `raw` inside such a section.
+priv fn past_mark(text: str, i: u64, end: u64, raw: bool) -> u64 {
+    let s: str = text[i..end].clone()
+    if raw { return if s.starts_with("]]>") { i + 3 } else { i } }
+    if s.starts_with("<![CDATA[") { return i + 9 }
+    if s.starts_with("<!--") { i + ((try s.find("-->")).ok() ?? 0) + 3 } else { i }
+}
+
 /// The edits that leave in text `t` the spaces a browser shows; None if none would be lost, or it keeps its spaces already.
 priv fn kept_spaces(text: str, d: svgdom.Dom, t: u64) -> Option<Vec<svgdom.Edit>> {
     let (from, end): (u64, u64) = (d.nodes[t].tag_end, d.nodes[t].elem_end)
     for a in svgdom.ancestors(d, t) { if svgdom.attr(d, a, "xml:space") is .Some(v) { if v == "preserve" { return .None }; break } }
-    if end <= from || text[from..end].contains("<!") || text[from..end].contains("xml:space") { return .None }
+    if end <= from || text[from..end].contains("xml:space") { return .None }
     let starts: Map<u64, u64> = Map.new()
     for e in svgdom.subtree_elements(d, t) { starts.insert(d.nodes[e].at, e) }
     let v: [u8] = text
     let (edits, i, depth, before): (Vec<svgdom.Edit>, u64, u64, Option<u64>) = ([], from, 0, .None)
     // After a space, whether a lost one waits for more text, and whether one is lost.
     let (gap, waits, lost, tail): (bool, bool, bool, Option<u64>) = (true, false, false, .None)
+    let raw: bool = false
     while i < end {
-        if v[i] == '<' {
+        if v[i] == '<' && v[i + 1] == '!' || raw && v[i] == ']' {
+            let past: u64 = past_mark(text, i, end, raw)
+            if past > i { raw = v[past - 1] == '['; i = past; continue }
+        }
+        if v[i] == '<' && !raw {
             match starts.get_cloned(i) {
                 .Some(e) => { if svgdom.local_name(d, e) == "title" || svgdom.local_name(d, e) == "desc" { i = d.nodes[e].elem_end; continue }; if d.nodes[e].elem_end != d.nodes[e].tag_end { depth += 1 }; i = d.nodes[e].tag_end; before = .Some(e) },
                 .None => { if depth > 0 { depth -= 1 }; while i < end && v[i] != '>' { i += 1 }; i += 1 },
@@ -28,9 +41,13 @@ priv fn kept_spaces(text: str, d: svgdom.Dom, t: u64) -> Option<Vec<svgdom.Edit>
         let z: u64 = i
         while z < end && css_space(v[z]) { z += 1 }
         if z == i { gap = false; tail = .None; lost = lost || waits; waits = false; i += 1; continue }
-        let (first, last): (bool, bool) = (v[i - 1] == '>', v[z] == '<')
+        let (first, last): (bool, bool) = (v[i - 1] == '>' || raw && v[i - 1] == '[', v[z] == '<' || raw && v[z] == ']')
         let ahead: u64 = z
-        while ahead < end && (css_space(v[ahead]) || v[ahead] == '<' && v[ahead + 1] == '/') { if v[ahead] == '<' { while v[ahead] != '>' { ahead += 1 } }; ahead += 1 }
+        while ahead < end && (css_space(v[ahead]) || v[ahead] == '<' && (v[ahead + 1] == '/' || v[ahead + 1] == '!')) {
+            if v[ahead] == '<' && v[ahead + 1] == '!' { ahead = past_mark(text, ahead, end, false); continue }
+            if v[ahead] == '<' { while v[ahead] != '>' { ahead += 1 } }
+            ahead += 1
+        }
         let next: Option<u64> = starts.get_cloned(ahead)
         // Nobody sees one before a part with its own place, but the box would grow.
         let unseen: bool = next is .Some(e) && svgdom.attr(d, e, "x") is .Some(_) && !text.contains("text-anchor")

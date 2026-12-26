@@ -828,12 +828,12 @@ test "a_drop_shadow_is_drawn_and_kept" { provide { std.sys.Host } {
         check(env.ok("s", "doc.export", "{\"path\": ${q(env.path("${c.0}.png"))}}")?.encode().contains("filter_not_drawn") == c.2, c.0)
     }
     check(read_bytes(env.path("css.png")) == read_bytes(env.path("fe.png")), "drop-shadow() looks like <feDropShadow>")
-    for c in [("letters", "Two <tspan fill='blue'>and</tspan> three"), ("spans", "<tspan>Two </tspan><tspan fill='blue'>and</tspan><tspan> three</tspan>")] {
+    for c in [("letters", "Two <tspan fill='blue'>and</tspan> three"), ("comment", "Two <!-- c --><tspan fill='blue'>and</tspan><![CDATA[ three]]>"), ("spans", "<tspan>Two </tspan><tspan fill='blue'>and</tspan><tspan> three</tspan>")] {
         write_file(env.path("t.svg"), "<svg xmlns='http://www.w3.org/2000/svg' width='200' height='90'><filter id='f'><feComponentTransfer><feFuncA type='linear' slope='.5'/></feComponentTransfer></filter><text x='9' y='40' font-family='DejaVu Sans' font-size='20' transform='rotate(9)' filter='url(#f)'>${c.1}</text></svg>")?
         env.ok("s", "session.open", "{\"path\": ${q(env.path("t.svg"))}}")?
         env.ok("s", "doc.export", "{\"path\": ${q(env.path("${c.0}.png"))}}")?
     }
-    check(read_bytes(env.path("letters.png")) == read_bytes(env.path("spans.png")), "a filter works once on letters directly in a <text>")
+    for n in ["letters", "comment"] { check(read_bytes(env.path("${n}.png")) == read_bytes(env.path("spans.png")), "a filter works once on letters directly in a <text>: ${n}") }
 } }
 
 @tag("e2e")
@@ -1015,7 +1015,7 @@ test "a_space_at_the_edge_of_a_tspan_is_kept" { provide { std.sys.Host } {
     let env: Env = Env.new()?
     defer env.cleanup()
     let parts: str = "font-family=\"DejaVu Sans\" font-size=\"20\"><tspan>Two </tspan><tspan>parts</tspan></text>"
-    write_file(env.path("a.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"120\"><text id=\"b\" y=\"60\" xml:space=\"preserve\" ${parts}<text id=\"c\" y=\"100\" style=\"white-space:nowrap;font:20px 'DejaVu Sans';fill:red\" ${std.text.replace(parts, " </tspan>", "  </tspan>\n ")}<g id=\"a\"><text y=\"20\" ${parts}</g></svg>")?
+    write_file(env.path("a.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"120\"><text id=\"b\" y=\"60\" xml:space=\"preserve\" ${parts}<text id=\"c\" y=\"100\" style=\"white-space:nowrap;font:20px 'DejaVu Sans';fill:red\" ${std.text.replace(parts, " </tspan>", "  </tspan>\n <!-- c -->")}<g id=\"a\"><text y=\"20\" ${parts}</g></svg>")?
     // As text and as paths, which "a" becomes; "c" stays a text as it was written, wherever it goes.
     let source: str = "return doc.getElementById('c').outerHTML.replace(/ (id=.tspan\\d+|x=.[-\\d.]+|y=.[-\\d.]+|transform=.[^\"]+)\"/g, '') + doc.getElementById('a').querySelectorAll('text').length"
     for (name, cmd, given, left) in [
@@ -1030,7 +1030,7 @@ test "a_space_at_the_edge_of_a_tspan_is_kept" { provide { std.sys.Host } {
         let w: [f64; 3] = [f64_at(r, "items/0/width"), f64_at(r, "items/1/width"), f64_at(r, "items/2/width")]
         check(w[0] > 50.0 && (w[0] - w[1]).abs() < 0.1 && (w[0] - w[2]).abs() < 0.1, "${name}: ${r.encode()}")
         let now: str = str_at(env.script(name, source, "")?.json, "result")
-        check(was.contains("Two  </tspan>\n <tspan") && now == "${was[0..was.len() - 1]}${left}", "${name}: ${now} was ${was}")
+        check(was.contains("Two  </tspan>\n <!-- c --><tspan") && now == "${was[0..was.len() - 1]}${left}", "${name}: ${now} was ${was}")
     }
     env.ok("q", "inkscape.action.run", "{\"actions\":[\"select-by-id:c\",\"object-set-property:opacity,0.5\"]}")?
     let s = env.script("q", "return /opacity:0.5.*white-space:nowrap\".*>Two  </.test(doc.getElementById('c').outerHTML)", "")?

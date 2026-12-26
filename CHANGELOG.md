@@ -21,6 +21,8 @@
   to look at.
 - **A turned PDF page with a trim box opens and is placed at its trim box, with its bleed.** It had a wrong size, and nothing checked it.
 - **A PDF page with unequal margins above and below its trim box opens and is placed at that box.** It showed the wrong part of the page.
+- **A text with a comment or CDATA keeps the spaces between its parts,** in pictures, PDF and PSD and when a command moves it, and a filter works once
+  on its letters. Words ran together. They still do with `xml:space` on a part of a text; two spaces with only a comment between them can stay two.
 
 ## 0.12.0
 

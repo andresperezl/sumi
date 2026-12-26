@@ -98,7 +98,7 @@ test "transforms from CSS are attributes in the drawn copy, as a browser reads t
         ("", "<pattern style=\"scale:2\"/>", "<pattern patternTransform=\"matrix(2 0 0 2 0 0)\" />${end}"),
         ("", "<feFlood flood-color=\"#00f\" flood-opacity=\".5\"/><text>flood-a=flood-b</text>", "none"),
         ("tspan{fill:red}", "<filter/><text filter=\"url(#f)\">a</text>", "none"), ("a{fill:red}", "<filter/><text filter=\"url(#f)\">a</text>", "<filter/><text filter=\"url(#f)\"><tspan>a</tspan></text>${end}"),
-        ("", "<filter/><text filter=\"url(#f)\">a <!-- c --><tspan>b</tspan></text>", "none"), ("", "<filter/><text filter=\"url(#f)\">a <tspan xml:space=\"default\">b</tspan> c</text>", "none"),
+        ("", "<filter/><text filter=\"url(#f)\">a <!-- c --><tspan>b</tspan></text>", "<filter/><text xml:space=\"preserve\" filter=\"url(#f)\"><tspan>a <!-- c --></tspan><tspan>b</tspan></text>${end}"), ("", "<filter/><text filter=\"url(#f)\">a <tspan xml:space=\"default\">b</tspan> c</text>", "none"),
         ("text{white-space:pre-line}", "<filter/><text filter=\"url(#f)\">a\n b</text>", "none"), ("", "<filter/><text filter=\"url(#f)\"><a/>&#32;b</text>", "none"),
         ("", "<svg style=\"scale:2\"/>", "<g transform=\"matrix(2 0 0 2 0 0)\"><svg /></g>${end}"),
     ]
