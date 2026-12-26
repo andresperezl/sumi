@@ -939,7 +939,7 @@ test "an_arrowhead_keeps_its_look_when_the_class_of_its_shape_is_outlined" { pro
     let env: Env = Env.new()?
     defer env.cleanup()
     let marker: str = "<marker id='m' markerWidth='5' markerHeight='5' refY='2' overflow='visible'><path d='M0 0L4 2L0 4z' ARROW/><circle cx='1' cy='2' r='1' fill='gold'/></marker>"
-    for (rule, arrow) in [(".k{stroke:#c00;stroke-width:5;fill:none}", ""), (".k{stroke:#c00;stroke-width:5;fill:blue}marker path{fill:green}", ""), (".k{stroke:#c00;stroke-width:5;fill:blue}", "fill='blue' stroke='green' stroke-width='.5'")] {
+    for (rule, arrow) in [(".k{stroke:#c00;stroke-width:5;fill:none}", ""), (".k{stroke:#c00;stroke-width:5;fill:blue}marker path{fill:green}", ""), (".k{stroke-width:5}@media (min-width:1px){.k{stroke:#c00;fill:blue}}</style><style media='print'>.k{stroke:none}", ""), (".k{stroke:#c00;stroke-width:5;fill:blue}", "fill='blue' stroke='green' stroke-width='.5'")] {
         let own: str = std.text.replace(marker, "ARROW", arrow)
         write_file(env.path("a.svg"), "<svg xmlns='http://www.w3.org/2000/svg' width='120' height='60'><style>${rule}</style>${own}<path id='a' class='k' d='M20 30h70' marker-end='url(#m)' marker-start='url(#m)'/></svg>")?
         env.ok("s", "session.open", "{\"path\": ${q(env.path("a.svg"))}}")?

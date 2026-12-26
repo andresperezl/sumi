@@ -111,7 +111,8 @@ pub fn read_motion(text: str) -> Result<Motion, SumiError> needs { Tick } {
         let tag: str = svgdom.local_name(m.d, e)
         if tag == "style" {
             m.sheets = true
-            m.read_items(css_items(without_comments(sheet_chars(m.d, e))), mut css, mut moving)
+            let kids: Vec<CssItem> = css_items(without_comments(sheet_chars(m.d, e)))
+            m.read_items(if svgdom.attr(m.d, e, "media") is .Some(q) { [CssItem { kind: CSS_GROUP, head: "@media ${q}", kids }] } else { kids }, mut css, mut moving)
         } else if tag == "script" {
             m.tell(svgdom.NONE, "script", "The file has a script, which only a browser runs. Write what it moves as CSS @keyframes.")
         } else if tag == "animate" || tag == "animateTransform" || tag == "animateMotion" || tag == "animateColor" || tag == "set" {

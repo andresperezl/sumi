@@ -153,7 +153,7 @@ priv fn plain_styles(d: svgdom.Dom) -> Styles {
         let items: Vec<CssItem> = []
         for it in css_items(without_comments(sheet_chars(d, e))) {
             let words: Vec<str> = media_words(ascii_lower(it.head))
-            let read: bool = it.kind == CSS_GROUP && words.len() == 2 && words[0] == "@media" && (words[1] == "screen" || words[1] == "all" || words[1] == "print")
+            let read: bool = it.kind == CSS_GROUP && words.len() == 2 && words[0] == "@media" && (words[1] == "screen" || words[1] == "all" || words[1] == "print" || words[1].starts_with("sumi-"))
             if it.kind == CSS_RULE || read { items.push(it.clone()) }
         }
         st.add(items, true)

@@ -34,7 +34,7 @@ test "a still has the values written in and no at-rules left" { provide { Tick.Q
 
 test "a still knows the initial value of a registered property" { provide { Tick.Quiet } {
     let css: str = "@property --x{syntax:'*';inherits:false;initial-value:60px}@keyframes k{to{opacity:0}}#a{transform:translate(var(--x,5px),0)}#b{--x:7px;transform:translate(var(--x),0);animation:k 1s}"
-    let s: str = t_still(css, "<g id=\"a\"/><g id=\"b\"/>", 0.0)
+    let s: str = t_still(css, "<style media=\"print\">@property --x{initial-value:90px}</style><g id=\"a\"/><g id=\"b\"/>", 0.0)
     assert(s.contains("matrix(1 0 0 1 60 0)") && s.contains("matrix(1 0 0 1 7 0)"))
 } }
 

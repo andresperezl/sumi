@@ -29,6 +29,8 @@
 - **`inkscape.action.run` refuses five actions that did nothing and reported success,** such as `text-put-on-path`, and says what to use instead.
 - **A wrong file path gets a hint about the path,** in the commands that read a file. It said to run `doc.inspect`.
 - **A script stopped by `timeout_ms` always answers `TIMEOUT`.** It said `SCRIPT_ERROR` if the time ran out inside a command.
+- **`<style media="print">` no longer counts in pictures with `time` and in `stroke_to_path`,** nor do other media that do not apply. And
+  `stroke_to_path` keeps the line whose colour comes from a rule in an `@media` with a condition, such as `(min-width: 1px)`. It was lost.
 
 ## 0.12.0
 
