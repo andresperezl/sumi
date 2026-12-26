@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **A script whose time runs out during a large picture no longer costs the undo history (Inkscape sessions).** An export or preview ran on past
+  `timeout_ms`, and 5 s later the session ended itself. Now Inkscape is stopped and only the script is lost.
+
 ## 0.10.0
 
 Close your 0.9.0 sessions before updating: 0.10.0 does not carry them on, and the installer refuses to switch while one runs or

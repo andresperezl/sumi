@@ -147,8 +147,8 @@ sumi --session guide-g script round.js --root . --params '{"n":2}' --json '{"pos
 - Files written by `post` (previews, exports) and by `fs` on success persist; `post` runs after the commit
   and reports its own failure in `post.error` without undoing the round.
 - Every warning of a script (its helpers, commands and `post` steps) is in its top-level `warnings`; steps keep their own copies too.
-- Script code ends within half a second of `timeout_ms`; a GIMP or Inkscape step runs on until its host is stopped, so
-  give heavy rounds a budget.
+- Script code and waits for Inkscape end within half a second of `timeout_ms` (Inkscape is stopped, the next command starts it again);
+  a GIMP step may run on until GIMP is stopped. Give heavy rounds a budget.
 - `result` over 1 MiB becomes `null` with `result_file`. Return names, counts and paths, not pixel dumps.
 - Stdout of the CLI is exactly one JSON value. Errors also print `error: CODE: message` and `fix:` on stderr.
 

@@ -110,12 +110,15 @@ pub fn shell_spawn(spec: ShellSpec, env: Vec<str>) -> Result<Shell, SumiError> n
     sh.unit = cmd.unit.clone()
     sh.oom_before = oom_before
     let deadline: u64 = std.sys.Clock.now() + spec.startup_timeout_ms * 1_000_000
+    let script: u64 = Tick.deadline_ns()
+    if script > 0 { deadline = std.num.min(deadline, script) }
     let r: Result<ShellOutput, ShellFail> = sh.read_until_prompt(deadline)
     match r {
         .Ok(_) => .Ok(sh),
         .Err(ShellFail.Timeout) => {
             let said: str = "${tail_text(sh.out, 200)}, errors ${tail_text(sh.err, 200)}"
             sh.kill()
+            if script == deadline { return .Err(Tick.timeout_answer()) }
             .Err(e_host_unavailable("no prompt from inkscape --shell within ${spec.startup_timeout_ms / 1000} s; it had printed ${said}").detail("reason", jstr("startup_timeout")))
         },
         .Err(ShellFail.Died { message, .. }) => {

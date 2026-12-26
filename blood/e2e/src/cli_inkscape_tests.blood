@@ -929,3 +929,28 @@ test "a_space_at_the_edge_of_a_tspan_is_kept" { provide { std.sys.Host } {
     let s = env.script("q", "return /opacity:0.5.*white-space:nowrap\".*>Two  </.test(doc.getElementById('c').outerHTML)", "")?
     check(je(s.json, "result", "true"), s.stdout)
 } }
+
+@tag("e2e")
+test "a_script_past_its_time_inside_inkscape_costs_the_round_and_not_the_session" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    // Inkscape's shell does not get the line with the word in `stuck`.
+    let (wrap, stuck): (str, str) = (env.path("inkscape"), env.path("stuck"))
+    let real: str = std.sys.Env.var_non_empty("SUMI_INKSCAPE_BINARY") ?? "/usr/bin/inkscape"
+    write_file(wrap, "#!/bin/sh\ncase \"$*\" in *--shell*) ;; *) exec ${real} \"$@\";; esac\nwhile IFS= read -r l; do [ -s '${stuck}' ] && case \"$$l\" in *$(cat '${stuck}')*) sleep 60;; esac; printf '%s\\n' \"$$l\"; done | ${real} \"$@\"\n")?
+    let _m: str = sh("chmod 755 '${wrap}'")?
+    let slow: Env = env.clone().with_env("SUMI_INKSCAPE_BINARY", wrap)
+    slow.ok("s", "session.new", "{\"backend\": \"inkscape\", \"width\": 100, \"height\": 100}")?
+    slow.script_ok("s", "svg.el('rect', {id: 'mine', width: 9, height: 9})", "")?
+    let daemon: u64 = u64_at(env.ok("s", "session.info", "{}")?, "daemon_pid")
+    for (word, call) in [("export-do", "sumi.doc.export({path: 'a.png'})"), ("export-do", "sumi.render.preview({})"), ("file-open", "sumi.doc.export({path: 'a.pdf'})"), ("query-all", "svg.bbox('#mine')")] {
+        write_file(stuck, word)?
+        let code: str = "svg.el('rect', {id: 'lost', width: 5, height: 5}); ${call}"
+        let e = env.cmd("s", "script.run", "{\"code\": ${q(code)}, \"root\": ${q(env.path(""))}, \"timeout_ms\": 1500}")?.err()?
+        write_file(stuck, "")?
+        check(str_at(e, "code") == "TIMEOUT" && u64_at(env.ok("s", "session.info", "{}")?, "daemon_pid") == daemon, "${call}: ${e.encode()}")
+        check(bool_at(env.script_ok("s", "svg.bbox('#mine'); return !!svg.byId('mine') && !svg.byId('lost')", "")?, "result"), call)
+    }
+    check(env.ok("s", "snapshot.undo", "{}")?.encode().contains("undone"), "no undo")
+    check(sh("ls '${env.path("")}'")?.contains("a.p") == false, "a file was left")
+} }

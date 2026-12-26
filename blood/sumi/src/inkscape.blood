@@ -287,19 +287,24 @@ priv fn Inkscape.spawn_shell(mut b: Inkscape) -> Result<(), SumiError> needs { s
 pub fn Inkscape.ensure_shell(mut b: Inkscape) -> Result<(), SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
     if b.is_alive() { return .Ok(()) }
     b.drop_shell()
+    if Tick.deadline_ns() > 0 && std.sys.Clock.now() >= Tick.deadline_ns() { return .Err(Tick.timeout_answer()) }
     b.spawn_shell()
 }
 
 /// One shell line. A dead or stuck Inkscape is torn down (the text is safe in sumi, so the next
 /// call starts it again) and reported as HOST_CRASHED; a script's spent budget as TIMEOUT.
+/// Without `deadline_ns` a running script's deadline counts: some seconds past it the daemon would end itself.
 pub fn Inkscape.run_line(mut b: Inkscape, line: str, deadline_ns: Option<u64>) -> Result<ShellOutput, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
     b.ensure_shell()?
     b.pictured = .None
     let timeout: u64 = b.env.op_timeout_ms
     let script_bound: bool = false
-    if deadline_ns is .Some(d) {
+    let d: u64 = deadline_ns ?? Tick.deadline_ns()
+    if d > 0 {
         let now: u64 = std.sys.Clock.now()
-        let left: u64 = if d > now { (d - now) / 1_000_000 } else { 0 }
+        // Inkscape is idle here and need not be stopped.
+        if d <= now { return .Err(Tick.timeout_answer()) }
+        let left: u64 = (d - now) / 1_000_000
         if left < timeout {
             timeout = std.num.max(left, 50)
             script_bound = true
