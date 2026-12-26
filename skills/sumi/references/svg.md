@@ -602,7 +602,7 @@ sumi --session ref-set session.close
   Each masked element costs an image of its own area: 200 small ones take a second, 20 that fill a 1200x1600 page 18 s and
   1.7 GB at 300 dpi. File size goes with the square of `dpi`: a board with a full-page grain filter is 28 MB at 300 and 6 MB at
   96, so pass `dpi: 144` for a PDF that is read on screen. If they need more memory than there is, they are drawn at a lower dpi with a `low_resolution_mask` warning.
-- **Colour.** Output is RGB; a PDF can be CMYK with `doc.export {cmyk: {profile}}`. There is no spot colour or PDF/X: do that in another program.
+- **Colour.** Output is RGB; a PDF can be CMYK (PDF/X-4) with `doc.export {cmyk: {profile}}`. There are no spot colours: do that in another program.
 - **Trim and bleed.** Make the page the finished size plus bleed, then pass `bleed` (user units) and, if the finished page
   is not simply the page inset by it, `trim: {x, y, width, height}`. This sets `TrimBox` and `BleedBox`.
 - **Always pass `bleed` for a printer, `bleed: 0` when there is none:** only `bleed` or `trim` switches these warnings on.

@@ -3,7 +3,7 @@ namespace sumi
 test "the operators of a page get inks for their colours, and only these change" {
     let r: Result<InkProfile, SumiError> = default_profile()
     let .Ok(k) = r else { assert false; return }
-    let p = Printer { k, room: 0 }
+    let p = Printer { k, title: "", room: 0 }
     for (c, want) in [
         ("q 0 0 0 rg 0.5 0.5 0.5 RG (0 0 0 rg) Tj 1 g Q", "q 0 0 0 1 k 0 0 0 0.5496 K (0 0 0 rg) Tj 0 0 0 0 k Q"),
         ("0 0 1 rg /Pattern cs /p1 scn f", "0.9313 0.8465 0 0 k /Pattern cs /p1 scn f"), ("0 0 9 9 re f", "0 0 9 9 re f"),
@@ -17,8 +17,8 @@ test "the operators of a page get inks for their colours, and only these change"
 
 priv fn inked(more: Vec<str>) -> Result<Vec<u8>, SumiError> {
     let r: Result<InkProfile, SumiError> = default_profile()
-    let data: Vec<u8> = small_pdf(["/Contents 4 0 R /Group << /S /Transparency /CS /DeviceRGB >> /Resources << /XObject << /P 5 0 R >> /Shading << /S 6 0 R >> >>"], "", more)
-    provide { Tick.Quiet } { pdf_in_inks(data.view_of(), r?, 1000) }
+    let data: Vec<u8> = small_pdf(["/MediaBox [0 0 300 200] /Contents 4 0 R /Group << /S /Transparency /CS /DeviceRGB >> /Resources << /XObject << /P 5 0 R >> /Shading << /S 6 0 R >> >>"], "", more)
+    provide { Tick.Quiet } { pdf_in_inks(data.view_of(), r?, "Größe", 1000) }
 }
 
 test "a PDF is written anew in inks, or refused" {
@@ -31,12 +31,14 @@ test "a PDF is written anew in inks, or refused" {
     let said: str = std.text.from_utf8_lossy(out.view_of())
     // Grey to grey is black ink all the way, and the mask is no picture.
     assert said.contains("/C0 [ 0 0 0 1 ]") && said.contains("/C1 [ 0 0 0 0.5496 ]") && !said.contains("DeviceRGB") && said.contains("/ColorSpace /DeviceGray") && said.contains("\nstream\nx\nendstream")
+    // This one does not say when it was made.
+    assert said.contains("/S /GTS_PDFX") && said.contains("PDF/X-4</pdfxid") && said.contains(">Größe</rdf:li>") && said.contains("2026-01-01T12:00:00Z") && said.contains("/TrimBox [ 0 0 300 200 ]")
     let read: Result<PdfPage, SumiError> = pdf_page("a.pdf", out.view_of(), 1, true)
     assert (match read { .Ok(p) => p.inks.cmyk && !p.inks.unread && p.damage is .None, _ => false })
     for (i, with, why) in [
         (2u64, "<< /ShadingType 7 /ColorSpace /DeviceRGB >>", "a mesh gradient"), (1u64, std.text.replace(photo, "/Width 9", "/Width 900"), "of memory"),
         (1u64, std.text.replace(photo, "/Height 2", "/Height 3"), ""), (1u64, std.text.replace(photo, "/DeviceGray", "[/ICCBased 9 0 R]"), ""),
-        (2u64, std.text.replace(fade, "/N 1", "/N 2"), ""), (3u64, "<< /X /DeviceRGB >>", ""), (3u64, "<< /S /Luminosity /G 4 0 R >>", ""),
+        (2u64, std.text.replace(fade, "/N 1", "/N 2"), ""), (3u64, "<< /Type /FontDescriptor /FontName /Odd >>", "the font Odd is not embedded"), (3u64, "<< /X /DeviceRGB >>", ""), (3u64, "<< /S /Luminosity /G 4 0 R >>", ""),
     ] {
         let more: Vec<str> = base.clone()
         more[i] = with.clone()

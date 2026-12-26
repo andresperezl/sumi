@@ -151,12 +151,13 @@ pub fn InkProfile.color_notes(k: InkProfile, text: str, shown: bool) -> Result<V
     let d: svgdom.Dom = parse_checked(text)?
     let st: Styles = plain_styles(d)
     let users: Map<str, Vec<str>> = Map.new()
-    let (out, mixed, blends): (Vec<std.json.Value>, Vec<str>, bool) = ([], [], false)
+    let (out, mixed, blends, links): (Vec<std.json.Value>, Vec<str>, bool, Vec<str>) = ([], [], false, [])
     for e in svgdom.elements(d) {
         if (st.value(d, e, "mix-blend-mode") ?? "normal") != "normal" {
             blends = true
             if svgdom.attr(d, e, "id") is .Some(id) && mixed.len() < 8 { mixed.push(id) }
         }
+        if svgdom.local_name(d, e) == "a" && (attr_local(d, e, "href") ?? "") != "" { links.push(svgdom.attr(d, e, "id") ?? "") }
         for prop in ["fill", "stroke", "stop-color"] {
             let .Some(said) = st.value(d, e, prop) else { continue }
             let .Some((hex, alpha)) = read_colour(said) else { continue }
@@ -182,6 +183,7 @@ pub fn InkProfile.color_notes(k: InkProfile, text: str, shown: bool) -> Result<V
         far.push((off, hex.clone(), "#${std.enc.hex_str(s)}"))
     }
     if blends { out.push(mwarning("cmyk_blending", mixed, "Blended colours (mix-blend-mode) are mixed as on screen in ${if shown { "this picture" } else { "render.preview" }} and may print differently: check a proof of the PDF.${if shown { "" } else { " With multiply, overlaps can hold more ink than max_ink." }}")) }
+    if links.len() > 0 && !shown { out.push(mwarning("links_dropped", links.filter({ i => i != "" }), "PDF/X-4 allows no links on the page, so ${links.len()} ${if links.len() == 1 { "was" } else { "were" }} left out. What they were on is still there.")) }
     if large_black(text)? is .Some(w) { out.push(w) }
     if k.small_text(text)? is .Some(w) { out.push(w) }
     if far.len() == 0 { return .Ok(out) }

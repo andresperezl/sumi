@@ -1067,7 +1067,7 @@ test "a_pdf_in_inks_has_what_the_preview_showed" { provide { std.sys.Host } {
     env.ok("a", "session.open", "{\"path\":${q(env.path("a.svg"))}}")?
     let shown = env.ok("a", "render.preview", "{\"max_size\":${cells.len() * 50},\"cmyk\":{}}")?
     let r = env.ok("a", "doc.export", "{\"path\":${q(env.path("a.pdf"))},\"bleed\":2,\"cmyk\":{}}")?
-    check(at_path(r, "cmyk/max_ink").as_u64() == .Some(300), r.encode())
+    check(at_path(r, "cmyk/max_ink").as_u64() == .Some(300) && str_at(r, "cmyk/standard") == "PDF/X-4" && !r.encode().contains("links") && text(std.sys.Fs.read(env.path("a.pdf")) catch { _ => [] }).contains(">Untitled<"), r.encode())
     env.ok("b", "session.open", "{\"path\":${q(env.path("a.pdf"))}}")?
     let back = env.ok("b", "render.preview", "{\"max_size\":${cells.len() * 50}}")?
     let (a, b): (image.Image, image.Image) = (load_rgba(str_at(shown, "path"))?, load_rgba(str_at(back, "path"))?)
@@ -1077,6 +1077,13 @@ test "a_pdf_in_inks_has_what_the_preview_showed" { provide { std.sys.Host } {
         // Inkscape turns inks back in a simpler way, which is a little off.
         check(abs_diff(x, y) <= 12 && (cells[i].1 == 0 || abs_diff(x, cells[i].1) < 4), "${cells[i].0}: ${x} in the preview, ${y} in the PDF")
     }
+    write_file(env.path("t.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"99\" height=\"99\"><title>Tür &amp; Tor</title><a id=\"web\" href=\"https://example.com\"><text y=\"30\">x</text></a></svg>")?
+    env.ok("t", "session.open", "{\"path\":${q(env.path("t.svg"))}}")?
+    let bad = env.cmd("t", "doc.export", "{\"path\":${q(env.path("t.pdf"))},\"cmyk\":{\"profile\":${q(env.path("fade.png"))}}}")?
+    check(bad.err_code()? == "VALIDATION_ERROR" && !is_file(env.path("t.pdf")), bad.stdout)
+    let t = env.ok("t", "doc.export", "{\"path\":${q(env.path("t.pdf"))},\"cmyk\":{}}")?
+    let raw: str = text(std.sys.Fs.read(env.path("t.pdf")) catch { _ => [] })
+    check(str_at(t, "warnings/0/code") == "links_dropped" && je(t, "warnings/0/ids", "[\"web\"]") && raw.contains(">Tür &amp; Tor<") && !raw.contains("example.com"), t.encode())
     write_file(env.path("m.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\"><defs><meshgradient id=\"m\" x=\"0\" y=\"0\" gradientUnits=\"userSpaceOnUse\"><meshrow><meshpatch><stop path=\"c 33,0 66,0 100,0\" stop-color=\"#f00\"/><stop path=\"c 0,33 0,66 0,100\" stop-color=\"#0f0\"/><stop path=\"c -33,0 -66,0 -100,0\" stop-color=\"#00f\"/><stop path=\"c 0,-33 0,-66 0,-100\" stop-color=\"#ff0\"/></meshpatch></meshrow></meshgradient></defs><rect width=\"100\" height=\"100\" fill=\"url(#m)\"/></svg>")?
     env.ok("m", "session.open", "{\"path\":${q(env.path("m.svg"))}}")?
     let e = env.cmd("m", "doc.export", "{\"path\":${q(env.path("m.pdf"))},\"cmyk\":{}}")?

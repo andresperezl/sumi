@@ -269,7 +269,7 @@ EOF
   `page: N` (from 1, as in the PDF; `doc.inspect` lists `pages`) picks one, which also gives a one-page PDF or SVG.
   `cmyk: {}` writes the PDF in printing inks instead of RGB, for a printer that wants CMYK (`profile` and `max_ink` as in
   `render.preview`, which shows it first). Black text and areas get black ink alone, pictures four inks, so a grey photo may
-  print with a slight colour cast. It is not PDF/X, and mesh gradients are refused.
+  print with a slight colour cast. It is PDF/X-4, so links are left out (`links_dropped`); mesh gradients are refused.
 - For a small SVG to ship, `doc.export {clean: true}` drops editor data, unused ids and definitions, and extra digits.
 
 ```sh
