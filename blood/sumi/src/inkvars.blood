@@ -53,8 +53,16 @@ priv fn is_missed(it: CssItem) -> bool {
 
 /// Whether some style sheet in `text` has such rules; the text is not parsed for it.
 priv fn may_miss(text: str) -> bool {
-    let l: Vec<str> = std.text.split(text, "style")
-    for k in 1..l.len() { if (l[k - 1].ends_with("<") || l[k - 1].ends_with(":")) && (std.text.split(l[k], ">")[0].contains("media") || css_items(without_comments(l[k])).any({ it => is_missed(it) })) { return true } }
+    for open in ["<style", ":style"] {
+        for part in std.text.split(text, open)[1..] {
+            let at: u64 = (try part.find(">")).ok() ?? part.len()
+            if part[0..at].contains("media") { return true }
+            let css: str = part[std.num.min(at + 1, part.len())..part.len()].clone()
+            css = css[0..(try css.find("</")).ok() ?? css.len()].clone()
+            css = std.text.replace(std.text.replace(std.text.replace(css, "<![CDATA[", ""), "]]>", ""), "&gt;", ">")
+            if css.contains("&") || css_items(without_comments(css)).any({ it => is_missed(it) }) { return true }
+        }
+    }
     false
 }
 
@@ -199,8 +207,12 @@ pub fn filled_variables(text0: str, colours: bool) -> Result<(Option<str>, Vec<s
     // What is no picture comes back into the file.
     let decided: Option<str> = if colours { for_medium(text0, false)? } else { .None }
     let text: str = decided ?? text0.clone()
-    if var_at(text) is .None && !may_size(text) && !may_miss(text) { return .Ok((decided, [])) }
+    let valued: bool = var_at(text) is .Some(_) || may_size(text)
+    if !valued && !may_miss(text) { return .Ok((decided, [])) }
     let vs: Variables = read_variables(text)?
+    // With a large sheet, all rules for each element would take seconds.
+    let odd: Vec<StyleRule> = []
+    for k in 0..vs.styles.rules.len() { if vs.missed.contains(k) { odd.push(vs.styles.rules[k].clone()) } }
     let edits: Vec<svgdom.Edit> = []
     // Else Inkscape would give the values to others too.
     for e in svgdom.elements(vs.d) {
@@ -210,6 +222,7 @@ pub fn filled_variables(text0: str, colours: bool) -> Result<(Option<str>, Vec<s
     let (said, ids): (Vec<str>, Vec<Vec<str>>) = ([], [])
     for e in svgdom.elements(vs.d) {
         heard_stop()?
+        if !valued && !odd.any({ r => svgdom.selector_matches(r.sel, vs.d, e) }) { continue }
         let add: Vec<str> = []
         let told: Vec<str> = []
         for u in vs.uses(e) {
