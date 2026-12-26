@@ -392,6 +392,12 @@ pub fn search(r: Registry, query: str) -> Found {
     Found { more: ranked.len() - out.len(), commands: out }
 }
 
+/// Where the guide shows what no command does by itself.
+pub fn guide_place(query: str) -> str {
+    let asked: bool = split_words(query).any({ w => w.starts_with("translat") || " language languages multilingual localize localise ".contains(" ${w} ") })
+    if asked { "One design in several languages: *Several sizes and languages* in references/svg.md." } else { "" }
+}
+
 /// The line under a search for what it left out. `all` is how to list every command.
 pub fn more_text(more: u64, all: str) -> str { "and ${more} more: add a word to narrow the search; ${all} lists every command" }
 

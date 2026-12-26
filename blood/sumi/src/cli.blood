@@ -329,8 +329,10 @@ priv fn pad_right(s: str, n: u64) -> str {
 
 pub fn search_text(reg: Registry, q: str) -> str {
     let found: Found = search(reg, q)
+    let place: str = guide_place(q)
+    if found.commands.len() == 0 && place != "" { return "${place}\n" }
     if found.commands.len() == 0 { return "no commands match '${q}'; `sumi --help` lists them all. ${ELSEWHERE}\n" }
-    let s: str = ""
+    let s: str = if place != "" { "${place}\n" } else { "" }
     for h in found.commands { s.push("${pad_right(h.0, 22)} ${h.1}\n") }
     if found.more > 0 { s.push("${more_text(found.more, "`sumi --help`")}\n") }
     s

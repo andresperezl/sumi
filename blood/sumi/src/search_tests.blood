@@ -62,6 +62,9 @@ bounding box of an element | inkscape.query | 3
 cancel a running script | session.cancel | 3
 selection | gimp.select.set gimp.select.rect gimp.select.modify gimp.select.bounds | 5
 list the elements in the document | doc.inspect | 3
+spot colour | doc.export | 1
+spot color | doc.export | 1
+cutting line | doc.export | 1
 """
 
 /// Where the first of `want` stands; 0 when it is not shown.
@@ -83,7 +86,7 @@ test "a search for what one wants to do finds the command near the top" {
         let at: u64 = place(search(reg, p[0]), want)
         if at == 0 || at > (parse_u64_opt(p[2]) ?? 0) { bad.push("'${p[0]}': ${std.text.join(want, " or ")} is ${if at == 0 { "not shown" } else { "number ${at}" }}, wanted in the first ${p[2]}") }
     }
-    assert n == 59
+    assert n == 62
     assert std.text.join(bad, "\n") == ""
 }
 
@@ -105,6 +108,12 @@ test "a search shows few commands, says how many more there are, and why an exam
     assert search_text(reg, "layer").contains("and ${f.more} more: add a word")
     assert !search_text(reg, "align").contains(" more: ")
     assert search_text(reg, "text on a path").contains("has an example: Text on a path")
+}
+
+test "a search for languages leads to the guide" {
+    let reg: Registry = registry_load()
+    for q in ["translate", "Translation", "a poster in two languages"] { assert search_text(reg, q).starts_with("One design in several languages: *Several sizes and languages* in references/svg.md.\n") }
+    assert !search_text(reg, "align").contains("languages") && !search_text(reg, "zzz").contains("languages")
 }
 
 test "every command has words people use for its job" {

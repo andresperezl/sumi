@@ -284,6 +284,7 @@ pub fn Inkscape.font_list(mut b: Inkscape, params: std.json.Value) -> Result<std
     o.push("fonts", jlist(shown))
     o.push("total", ju(total))
     o.push("truncated", jbool(total > limit))
+    if total > limit { o.push("note", jstr("Only the first ${limit} of ${total} families. For all: limit: ${std.num.min(total, 2000)}; for some: query with a part of the name.")) }
     .Ok(o.finish())
 }
 

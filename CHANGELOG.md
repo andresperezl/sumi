@@ -13,6 +13,8 @@
   enlarged. Texts and `<use>` still are: turn them into paths first (`inkscape.object.to_path`, `inkscape.action.run` with `object-unlink-clones`).
 - **`short_of_bleed` no longer names a line with `cut: true`.** It advised extending it past the cut, which would ruin it.
 - **`render.preview --icons` draws `currentColor` white on the dark half,** as a dark page would. It was black there. Icons with colours of their own stay as they are.
+- **`sumi search` finds spot colours and cutting lines,** which are in `doc.export`. "translate" and "languages" lead to the place in the guide.
+- **`inkscape.font.list` says in a `note` when it left out families,** how many there are and how to get them. By default it lists 40.
 
 ## 0.15.0
 

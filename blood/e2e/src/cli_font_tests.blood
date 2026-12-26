@@ -254,3 +254,14 @@ test "an_export_of_single_elements_names_only_their_texts" { provide { std.sys.H
     let page = env.ok("s", "doc.export", "{\"path\": ${q(env.path("p.png"))}}")?
     check(je(page, "warnings/0/ids", "[\"all\"]") && items_at(page, "warnings/1/ids").len() == 20, page.encode())
 } }
+
+@tag("e2e")
+test "a_cut_font_list_says_so" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    env.ok("i", "session.new", "{\"backend\": \"inkscape\", \"width\": 9, \"height\": 9}")?
+    let all: std.json.Value = env.ok("i", "inkscape.font.list", "{\"limit\": 2000}")?
+    let r: std.json.Value = env.ok("i", "inkscape.font.list", "{\"limit\": 1}")?
+    check(u64_at(all, "total") > 1 && !has(all, "note"), "nothing was left out: ${u64_at(all, "total")}")
+    check(str_at(r, "note").contains("Only the first 1 of ${u64_at(all, "total")} families") && !has(r, "fonts/1"), r.encode())
+} }
