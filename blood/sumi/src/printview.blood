@@ -89,7 +89,7 @@ priv fn Motion.black(mut mo: Motion, text: str, now: Now, e: u64, prop: str) -> 
         if stops.len() > 0 { return if stops.all({ s => match read_colour(mo.value(now, s, "stop-color")) { .Some(c) => c.0 == "#000000", .None => false } }) { 3 } else { 1 } }
         link = href_of(text, mo.d, g) ?? ""
     }
-    let much: f64 = match svgdom.parse_length(mo.value(now, e, "${prop}-opacity")) { .Some((o, _)) => o, .None => 1.0 }
+    let much: f64 = css_number(mo.value(now, e, "${prop}-opacity")) ?? 1.0
     match read_colour(said) { .Some((hex, alpha)) => if hex != "#000000" { 1 } else if alpha * much < 1.0 { 3 } else { 2 }, .None => 1 }
 }
 
@@ -106,7 +106,7 @@ pub fn without_black(text: str, base: Option<str>) -> Result<(Option<str>, Optio
         if !drawn && !mo.paints(e) || up.any({ a => seen.contains(a) || mo.value(now, a, "mix-blend-mode") != "normal" || svgdom.local_name(mo.d, a) == "pattern" }) { continue }
         // The outermost group that is mixed with what lies below as a whole.
         let (at, hide): (u64, str) = (e, "")
-        for a in up { if pixels.contains(a) || mo.value(now, a, "filter") != "none" || (svgdom.parse_length(mo.value(now, a, "opacity")) ?? (1.0, "")).0 < 1.0 { at = a; seen.insert(a) } }
+        for a in up { if pixels.contains(a) || mo.value(now, a, "filter") != "none" || (css_number(mo.value(now, a, "opacity")) ?? 1.0) < 1.0 { at = a; seen.insert(a) } }
         if seen.contains(at) {
             let within: Vec<u64> = all.filter({ x => mo.d.nodes[x].at >= mo.d.nodes[at].at && mo.d.nodes[x].at < mo.d.nodes[at].elem_end })
             if within.all({ x => if svgdom.local_name(mo.d, x) == "image" { match black_picture(text, mo.d, x, base) { .Some(clear) => clear || pixels.contains(at), .None => false } } else { !mo.paints(x) || mo.black(text, now, x, "fill") != 1 && mo.black(text, now, x, "stroke") != 1 } }) { hide = ";display:none" }
@@ -158,8 +158,8 @@ pub fn Inkscape.in_print(mut b: Inkscape, k: InkProfile, text: str, e: Exp) -> R
 
 /// Whether `e` is there and hides what lies below it.
 priv fn Motion.solid(mut mo: Motion, now: Now, e: u64) -> bool {
-    for a in svgdom.ancestors(mo.d, e) { if mo.value(now, a, "display") == "none" || svgdom.parse_length(mo.value(now, a, "opacity")) is .Some((o, _)) && o < 1.0 { return false } }
-    mo.value(now, e, "visibility") != "hidden" && match svgdom.parse_length(mo.value(now, e, "fill-opacity")) { .Some((o, _)) => o >= 1.0, .None => true }
+    for a in svgdom.ancestors(mo.d, e) { if mo.value(now, a, "display") == "none" || (css_number(mo.value(now, a, "opacity")) ?? 1.0) < 1.0 { return false } }
+    mo.value(now, e, "visibility") != "hidden" && (css_number(mo.value(now, e, "fill-opacity")) ?? 1.0) >= 1.0
 }
 
 /// `large_black_area`: shapes in black ink alone whose box is at least 10 mm on each side and 10 cm² large.

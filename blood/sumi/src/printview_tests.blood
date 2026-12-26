@@ -35,7 +35,7 @@ test "large black areas are named by their printed size" {
         ("<g transform='scale(4)' style='fill:black'><circle id='a' r='5'/></g><g fill='#111'><rect width='99' height='99'/></g>", "[\"a\"]"), ("<rect width='50' height='50'/>", "[]"),
         ("<rect width='99' height='99' fill='#000001'/><rect width='99' height='99' fill='none' stroke='#000'/><g opacity='.5'><rect width='99' height='99'/></g>", ""),
         ("<g filter='url(#f)'><rect width='99' height='99'/></g><text font-size='90'>x</text><rect width='99' height='99' fill-opacity='.5'/>", ""),
-        ("<defs><rect id='a' width='10' height='10'/></defs><use href='#a'/><use href='#a' transform='scale(4)'/>", "[\"a\"]"),
+        ("<defs><rect id='a' width='10' height='10'/></defs><use href='#a'/><use href='#a' transform='scale(4)'/>", "[\"a\"]"), ("<rect id='a' width='40' height='25' fill-opacity='100%' style='opacity:100%'/>", "[\"a\"]"),
     ] {
         let said: str = note_of("<svg xmlns='http://www.w3.org/2000/svg' width='200mm' height='100mm' viewBox='0 0 200 100'>${body}</svg>", "large_black_area")
         if (ids == "") != (said == "") || !said.contains(ids) { std.r#test.fail_msg("${body}: ${said}") }
@@ -52,4 +52,21 @@ test "small text in a colour of many inks is named by its printed size, once for
         let said: str = note_of("<svg xmlns='http://www.w3.org/2000/svg' width='200mm' height='100mm' viewBox='0 0 200 100'>${body}</svg>", "small_text_inks")
         if (want == "") != (said == "") || !said.contains(want) { std.r#test.fail_msg("${body}: ${said}") }
     }
+}
+
+test "black at 50% is as see-through as at .5" {
+    let (shape, wrong): (str, str) = ("<rect width='99' height='99'", "")
+    for prop in ["opacity", "fill-opacity"] {
+        for body in ["${shape} ${prop}='50%'/>", "${shape} style='${prop}:50%'/>", "<style>rect{${prop}:50%}</style>${shape}/>"] {
+            let svg: str = "<svg xmlns='http://www.w3.org/2000/svg' width='200mm' height='100mm' viewBox='0 0 200 100'>${body}</svg>"
+            let said: str = note_of(svg, "large_black_area")
+            let seen: Vec<str> = []
+            for t in [svg.clone(), std.text.replace(svg, "50%", ".5")] {
+                let r: Result<(Option<str>, Option<std.json.Value>), SumiError> = provide { std.sys.Host, Tick.Quiet } { without_black(t, .None) }
+                seen.push(match r { .Ok((.Some(bare), _)) => std.text.replace(bare, "50%", ".5"), .Ok(_) => "nothing taken out", .Err(e) => e.message.clone() })
+            }
+            if said != "" || seen[0] != seen[1] || !seen[0].contains(":none") { wrong.push("${body}: ${said} ${seen[0]}\n") }
+        }
+    }
+    if wrong != "" { std.r#test.fail_msg(wrong) }
 }
