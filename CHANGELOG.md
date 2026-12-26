@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **A page of a PDF can be opened and changed:** `session.open {path: "flyer.pdf", page: 2}` makes it an Inkscape document, also from an
+  `.ai` saved with its PDF part. Texts whose font is there stay texts (give missing ones as `fonts`), others become shapes that keep their
+  words in `aria-label`; the bleed is kept. Inkscape often loses parts of a PDF, so sumi compares the page with it and warns
+  (`import_differs`) with a picture and the call that opens it looking right, `import: "exact"`, with all texts as shapes. The PDF itself is
+  never written. Colours become RGB. Passwords, forms and PostScript `.ai` files are not supported.
+
 ## 0.9.0
 
 Close your 0.8.1 sessions before updating: 0.9.0 does not carry them on, and the installer refuses to switch while one runs or

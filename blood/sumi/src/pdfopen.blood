@@ -3,7 +3,6 @@ namespace sumi
 // What sumi reads from a PDF before Inkscape opens it.
 
 /// A page of a PDF that is to be opened.
-@derive(Show)
 pub struct PdfPage {
     pub number: u64
     /// None when only Inkscape can tell: the file is locked or damaged.
@@ -11,6 +10,8 @@ pub struct PdfPage {
     pub locked: bool = false
     /// What is wrong with a file that Inkscape may still repair.
     pub damage: Option<str> = .None
+    /// The page as cut within the page as shown, in points: x, y from the top, width, height. None when not known.
+    pub trim: Option<[f64; 4]> = .None
     /// How far the bleed reaches past the trim box, in points: left, top, right, bottom.
     pub bleed: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
 }
@@ -47,22 +48,24 @@ priv fn read_page(data: [u8], page: u64) -> PdfPage fails { pdf.Error } {
     let doc: pdf.Doc = pdf.parse_doc(data)?
     let all: Vec<pdf.PageInfo> = pdf.collect_pages(data, mut doc)?
     let out = PdfPage { number: page, pages: .Some(all.len()) }
-    if page <= all.len() { out.bleed = page_bleed(data, mut doc, all[page - 1]) ?? out.bleed }
+    if page <= all.len() { let _b: Option<()> = page_boxes(data, mut doc, all[page - 1], mut out) }
     out
 }
 
-/// None without a trim box of its own, and on a turned page, whose sides are others.
-priv fn page_bleed(data: [u8], mut doc: pdf.Doc, page: pdf.PageInfo) -> Option<[f64; 4]> {
+/// None for a turned page, whose sides are others.
+priv fn page_boxes(data: [u8], mut doc: pdf.Doc, page: pdf.PageInfo, mut out: PdfPage) -> Option<()> {
     if (page.inh_rotate ?? 0) != 0 { return .None }
     let id: pdf.ObjId = (try pdf.get_obj(data, mut doc, page.obj_num)).ok()?
     let media: [f64; 4] = pdf_rect(data, mut doc, page.inh_mediabox?)?
-    let at: pdf.ObjId = pdf_entry(data, mut doc, id, "TrimBox")?
-    let trim: [f64; 4] = pdf_rect(data, mut doc, at)?
-    at = pdf_entry(data, mut doc, id, "BleedBox")?
+    let crop: [f64; 4] = match page.inh_cropbox { .Some(c) => pdf_box_inside(pdf_rect(data, mut doc, c)?, media.to_vec()), .None => media }
+    let trim: [f64; 4] = match pdf_entry(data, mut doc, id, "TrimBox") { .Some(t) => pdf_rect(data, mut doc, t)?, .None => crop }
+    out.trim = .Some([trim[0] - crop[0], crop[3] - trim[3], trim[2] - trim[0], trim[3] - trim[1]])
+    let at: pdf.ObjId = pdf_entry(data, mut doc, id, "BleedBox")?
     let bleed: [f64; 4] = pdf_box_inside(pdf_rect(data, mut doc, at)?, media.to_vec())
-    let out: [f64; 4] = [trim[0] - bleed[0], bleed[3] - trim[3], bleed[2] - trim[2], trim[1] - bleed[1]]
-    for v in out { if v < -BOX_TOLERANCE { return .None } }
-    .Some([std.num.max(out[0], 0.0), std.num.max(out[1], 0.0), std.num.max(out[2], 0.0), std.num.max(out[3], 0.0)])
+    let past: [f64; 4] = [trim[0] - bleed[0], bleed[3] - trim[3], bleed[2] - trim[2], trim[1] - bleed[1]]
+    for v in past { if v < -BOX_TOLERANCE { return .None } }
+    out.bleed = [std.num.max(past[0], 0.0), std.num.max(past[1], 0.0), std.num.max(past[2], 0.0), std.num.max(past[3], 0.0)]
+    .Some(())
 }
 
 /// The corners in order, whichever two the file names.
@@ -77,6 +80,198 @@ priv fn pdf_rect(data: [u8], mut doc: pdf.Doc, id: pdf.ObjId) -> Option<[f64; 4]
         v.push(number_of(data, doc, n)?)
     }
     .Some([std.num.min(v[0], v[2]), std.num.min(v[1], v[3]), std.num.max(v[0], v[2]), std.num.max(v[1], v[3])])
+}
+
+/// How `session.open` takes a PDF: as Inkscape reads it, or through Poppler with every text as shapes.
+priv const EDITABLE: str = "editable"
+priv const EXACT: str = "exact"
+
+pub fn is_pdf(path: str) -> bool { let n: str = ascii_lower(path); n.ends_with(".pdf") || n.ends_with(".ai") }
+
+/// An SVG made of a page, and what to say about it.
+pub struct PdfImport {
+    pub svg: str
+    pub about: std.json.Value
+    pub warnings: Vec<std.json.Value>
+}
+
+/// Makes an SVG in the session's scratch directory of the page `p` asks for. Inkscape runs apart from the session's own,
+/// whose shell ignores the font option, and one import has ended before the next begins.
+pub fn Session.import_pdf(mut s: Session, path: str, p: std.json.Value) -> Result<PdfImport, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
+    let name: str = file_name(path)
+    let exact: bool = jget_str(p, "import") == .Some(EXACT)
+    s.policy.require((file_bytes(path) ?? 0) * 2, "opening ${path}")?
+    let data: Vec<u8> = std.sys.Fs.read(path) catch { std.sys.IoError { kind, .. } => return .Err(io_error(kind, path)) }
+    let page: PdfPage = pdf_page(name, data.view_of(), jget_u64(p, "page") ?? 1, jflag(p, "strict", false))?
+    let dir: str = "${s.layout.scratch_dir(s.name)}/pdf"
+    // The check's exact import serves the open that its warning asks for.
+    let made_of: str = "${page.number} ${std.text.show(file_id(path))} ${path}"
+    let kept: bool = exact && s.pdf_checked == .Some(made_of.clone()) && is_file("${dir}/${EXACT}.svg")
+    s.pdf_checked = .None
+    if !kept { std.sys.Fs.remove_tree(dir) catch { std.sys.IoError { .. } => {} } }
+    mkdirs(dir)?
+    write_atomic("${dir}/in.pdf", data)?
+    let warnings: Vec<std.json.Value> = []
+    if page.locked { warnings.push(mwarning("pdf_protected", [], "${name} forbids some uses, such as changing it, though it opens without a password: ask whoever made it")) }
+    if page.damage is .Some(d) { warnings.push(mwarning("pdf_damaged", [], "${name} is damaged (${d}) and was repaired as well as possible: compare the page with the PDF")) }
+    let about = std.json.object()
+    about.push("file", jstr(path))
+    about.push("page", ju(page.number))
+    about.push("pages", jopt_u(page.pages))
+    about.push("import", jstr(if exact { EXACT } else { EDITABLE }))
+    let mode: str = if exact { EXACT } else { EDITABLE }
+    if !kept { s.run_import(name, page, dir, mode, !exact)? }
+    let svg: str = "${dir}/${mode}.svg"
+    let text: str = s.bk.ink.read_svg(svg)?
+    if !exact {
+        let (texts, shapes): (u64, u64) = (std.text.split(text, "<text").len() - 1, std.text.split(text, "aria-label=").len() - 1)
+        about.push("texts", ju(texts))
+        about.push("texts_as_shapes", ju(shapes))
+        if s.check_import(path, page, dir, texts + shapes > 0)? is .Some(w) { warnings.push(w) }
+        if is_file("${dir}/${EXACT}.svg") { s.pdf_checked = .Some(made_of) }
+    }
+    let framed: str = "${dir}/page.svg"
+    write_atomic(framed, std.bytes.of_str(on_page(text, page, exact)?))?
+    .Ok(PdfImport { svg: framed, about: about.finish(), warnings })
+}
+
+/// The page with its bleed. Inkscape's own import starts at the trim box and counts in px, Poppler's at the page as shown, in points.
+priv fn on_page(text: str, page: PdfPage, exact: bool) -> Result<str, SumiError> needs { Tick } {
+    let .Some(t) = page.trim else { return .Ok(text.clone()) }
+    let b: [f64; 4] = page.bleed
+    let px: f64 = 1.0 / POINTS_PER_PX
+    let k: f64 = if exact { 1.0 } else { px }
+    let (x, y): (f64, f64) = if exact { (t[0], t[1]) } else { (0.0, 0.0) }
+    let (w, h): (f64, f64) = (t[2] + b[0] + b[2], t[3] + b[1] + b[3])
+    reframed(text, [(x - b[0]) * k, (y - b[1]) * k, w * k, h * k], w * px, h * px)
+}
+
+/// Pictures for the check: the threshold was measured at this width.
+priv const CHECK_WIDTH: u64 = 1000
+priv const CHECK_MAX_PIXELS: f64 = 8000000.0
+/// What an import may print; Inkscape has a line for each empty letter.
+priv const IMPORT_MAX_PRINT: u64 = 16777216
+
+/// Writes `mode`.svg, and `mode`.png of the page as cut with `picture`.
+priv fn Session.run_import(mut s: Session, name: str, page: PdfPage, dir: str, mode: str, picture: bool) -> Result<(), SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
+    let args: Vec<str> = ["--pages=${page.number}", "--export-type=${if picture { "svg,png" } else { "svg" }}", "--export-filename=${dir}/${mode}"]
+    if mode == EXACT { args.push("--pdf-poppler") }
+    if picture {
+        let width: f64 = CHECK_WIDTH.to_f64()
+        if page.trim is .Some(t) {
+            width = std.num.min(width, (CHECK_MAX_PIXELS * t[2] / t[3]).sqrt())
+            let k: f64 = 1.0 / POINTS_PER_PX
+            if mode == EXACT { args.push("--export-area=${svgdom.fmt_num(t[0] * k)}:${svgdom.fmt_num(t[1] * k)}:${svgdom.fmt_num((t[0] + t[2]) * k)}:${svgdom.fmt_num((t[1] + t[3]) * k)}") }
+        }
+        for a in ["--export-width=${width.to_u64()}", "--export-background=white", "--export-background-opacity=1"] { args.push(a.clone()) }
+    }
+    args.push("${dir}/in.pdf")
+    let env: Vec<str> = with_conf(shell_env(ink_spec(s.env, s.policy)?), font_setup(s.env.layout, s.env.session)?)
+    let cmd: HostCommand = host_command(s.env.inkscape_binary, args, "import", s.policy.scoped(), s.policy.session_limit)
+    let oom_before: Option<u64> = own_oom_kills()
+    Tick.arm(s.policy, s.guard.clone())
+    let end: HelperEnd = run_helper_in(dir, cmd.program, cmd.args, .Some(env), s.env.op_timeout_ms, IMPORT_MAX_PRINT, true)
+    if Tick.disarm() is .Some(g) { s.guard = g }
+    let (ok, said): (bool, str) = match end {
+        .Done { ok, stdout, .. } => (ok, stdout),
+        .TimedOut => return .Err(e_timeout("opening page ${page.number} of ${name} took longer than ${s.env.op_timeout_ms / 1000} s").hint("Ask for the original file, or for a simpler page.")),
+        .Stopped { reason } => return .Err(e_stopped(reason)),
+        .NotRun { why } => return .Err(e_host_unavailable("cannot start Inkscape: ${why}")),
+    }
+    if memory_kill(mut s.guard, cmd.unit, oom_before, if ok { .None } else { .Some(SIGKILL) }, if ok { "" } else { said }) is .Some(k) {
+        return .Err(s.explain_memory(e_resource("page ${page.number} of ${name} needs more memory to open than there is: ${k.message}")
+            .detail("reason", jstr("memory")).detail("memory", k.details)).hint("Ask for the original file, or for a simpler page."))
+    }
+    if said.contains("Incorrect password") { return .Err(pdf_locked(name)) }
+    if said.contains("No pages selected") { return .Err(pdf_no_page(name, page.number, page.pages)) }
+    // Inkscape's exit code is 0 whatever happened.
+    if !is_file("${dir}/${mode}.svg") || (picture && !is_file("${dir}/${mode}.png")) {
+        return .Err(e_host("Inkscape could not open ${name}").detail("host_message", jstr(last_chars(said.trim(), 400))))
+    }
+    .Ok(())
+}
+
+/// Imports the page through Poppler too and says where the editable import looks different, or that this could not be checked.
+priv fn Session.check_import(mut s: Session, path: str, page: PdfPage, dir: str, has_text: bool) -> Result<Option<std.json.Value>, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
+    let (own, right): (str, str) = ("${dir}/${EDITABLE}.png", "${dir}/${EXACT}.png")
+    let failed: Option<str> = match s.run_import(file_name(path), page, dir, EXACT, true) {
+        .Ok(_) => .None,
+        .Err(e) => if Tick.stopped() != STOP_NONE { return .Err(e) } else { .Some(e.message) },
+    }
+    let share: Option<f64> = if failed is .None { differing(BlockMeans.of(own)?, BlockMeans.of(right)?) } else { .None }
+    let .Some(d) = share else {
+        return .Ok(.Some(mwarning("import_not_checked", [], "nothing compared this page with the PDF (${failed ?? "their sizes differ"}): look at both yourself, Inkscape's import may have lost something")))
+    }
+    if d == 0.0 { return .Ok(.None) }
+    let n: u64 = s.next_preview
+    s.next_preview += 1
+    let shown: str = "${s.layout.previews_dir(s.name)}/${pad4(n)}.cmp.png"
+    mkdirs(parent_dir(shown))?
+    let _c: std.json.Value = image_compare(right, own, "${dir}/diff.png", shown, 8)?
+    let again = std.json.object()
+    again.push("path", jstr(path))
+    again.push("page", ju(page.number))
+    again.push("import", jstr(EXACT))
+    let call: str = "session.open ${again.finish().encode()}"
+    let much: str = if d < 0.001 { "A small part" } else { "${svgdom.fmt_num((d * 1000.0).round() / 10.0)} %" }
+    let next: str = if has_text { "Look at ${shown} (the PDF, this document, the difference), then keep it or open it again, looking right but with its texts as shapes: ${call}" }
+        else { "It has no text to edit, so open it again, looking right: ${call} (${shown} shows the PDF, this document, the difference)" }
+    .Ok(.Some(jset(mwarning("import_differs", [], "${much} of the page looks different from the PDF: Inkscape's import lost or changed something. ${next}"), "path", jstr(shown))))
+}
+
+/// Mean colours of a picture's blocks of 8 px, with the picture moved by up to one pixel each way.
+priv struct BlockMeans {
+    w: u64
+    h: u64
+    across: u64
+    /// By shift (0,0 is the fifth), block and channel.
+    v: Vec<f64>
+}
+
+priv fn BlockMeans.of(path: str) -> Result<BlockMeans, SumiError> needs { std.sys.Fs, Tick } {
+    let img: image.Image = load_rgba(path)?
+    let (w, h): (u64, u64) = (img.w.to_u64(), img.h.to_u64())
+    let (across, down): (u64, u64) = ((std.num.max(w, 2) - 2) / 8, (std.num.max(h, 2) - 2) / 8)
+    let v: Vec<f64> = Vec.with_capacity(across * down * 27)
+    for shift in 0..9u64 {
+        heard_stop()?
+        for b in 0..across * down {
+            let sum: [u64; 3] = [0, 0, 0]
+            for y in 0..8u64 {
+                let at: u64 = ((b / across * 8 + y + shift / 3) * w + b % across * 8 + shift % 3) * 4
+                for i in 0..32u64 { if i % 4 < 3 { sum[i % 4] += img.pixels[at + i].to_u64() } }
+            }
+            for c in sum { v.push(c.to_f64() / 64.0) }
+        }
+    }
+    .Ok(BlockMeans { w, h, across, v })
+}
+
+/// How far apart the means of a block may be, of 255. Measured on 63 pages: with a second block over it the
+/// import had lost something each time, and it never had without.
+priv const BLOCK_DIFFERS: f64 = 24.0
+
+/// The share of blocks that differ at every shift, 0 when it is at most one. None when the pictures are not of one size.
+priv fn differing(a: BlockMeans, b: BlockMeans) -> Option<f64> {
+    let (dw, dh): (u64, u64) = (if a.w > b.w { a.w - b.w } else { b.w - a.w }, if a.h > b.h { a.h - b.h } else { b.h - a.h })
+    if dw > 2 || dh > 2 || a.across != b.across || a.v.len() == 0 || b.v.len() == 0 { return .None }
+    let (in_a, in_b): (u64, u64) = (a.v.len() / 27, b.v.len() / 27)
+    let blocks: u64 = std.num.min(in_a, in_b)
+    let n: u64 = 0
+    for k in 0..blocks {
+        let (ab, ba): (f64, f64) = (255.0, 255.0)
+        for shift in 0..9u64 {
+            let (x, y): (f64, f64) = (0.0, 0.0)
+            for c in 0..3u64 {
+                x = std.num.max(x, (a.v[(4 * in_a + k) * 3 + c] - b.v[(shift * in_b + k) * 3 + c]).abs())
+                y = std.num.max(y, (b.v[(4 * in_b + k) * 3 + c] - a.v[(shift * in_a + k) * 3 + c]).abs())
+            }
+            ab = std.num.min(ab, x)
+            ba = std.num.min(ba, y)
+        }
+        if std.num.max(ab, ba) > BLOCK_DIFFERS { n += 1 }
+    }
+    .Some(if n < 2 { 0.0 } else { n.to_f64() / blocks.to_f64() })
 }
 
 /// A PDF of one page object per entry of `pages`, each with these keys.

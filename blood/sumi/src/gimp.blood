@@ -5,7 +5,7 @@ pub const GIMP_OPEN_EXTENSIONS: [str; 13] = ["xcf", "xcf.gz", "png", "jpg", "jpe
 /// "gimp" or "inkscape" from a file name; "" when neither opens it.
 pub fn backend_for_path(path: str) -> str {
     let name: str = ascii_lower(file_name(path))
-    if name.ends_with(".svg") || name.ends_with(".svgz") { return "inkscape" }
+    if name.ends_with(".svg") || name.ends_with(".svgz") || is_pdf(name) { return "inkscape" }
     for e in GIMP_OPEN_EXTENSIONS { if name.ends_with(".${e}") { return "gimp" } }
     ""
 }

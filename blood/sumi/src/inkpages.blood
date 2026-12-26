@@ -186,22 +186,15 @@ priv fn value_range(svg: str, s: svgdom.AttrSpan) -> (u64, u64) {
     (i + 1, s.end - 1)
 }
 
-/// `svg` as a document of page `n` alone: its size, a viewBox from 0,0, the drawing moved onto it and
-/// no `inkscape:page`. What lies wholly off the page is left out, when it is not referenced; `boxes`
-/// are visual bounds in CSS px.
-pub fn page_document(svg: str, m: svgdom.Meta, n: u64, boxes: Map<str, [f64; 4]>) -> Result<str, SumiError> needs { Tick } {
-    let ub: [f64; 4] = page_user_box(m, svg, n)?
-    let area: [f64; 4] = page_px_area(m, svg, n)?
-    let d: svgdom.Dom = parse_checked(svg)?
-    let root: u64 = svgdom.NONE
-    for k in d.nodes[0].kids { if root == svgdom.NONE && d.nodes[k].kind == svgdom.ELEMENT { root = k } }
+/// The edits that give `svg` this viewBox and size in CSS px, and take its `inkscape:page` elements out.
+priv fn page_frame(svg: str, d: svgdom.Dom, view: [f64; 4], w: f64, h: f64) -> Result<Vec<svgdom.Edit>, SumiError> needs { Tick } {
+    let root: u64 = root_of(d)
     let edits: Vec<svgdom.Edit> = []
-    let (ux, uy): (f64, f64) = m.units_per_px()
     let rt_end: u64 = d.nodes[root].tag_end - 1
     let tag_end: u64 = if svg[0..rt_end].ends_with("/") { rt_end - 1 } else { rt_end }
     let added: str = ""
-    let wanted: Vec<(str, str)> = [("width", page_length(svgdom.attr(d, root, "width"), ub[2] / ux)),
-        ("height", page_length(svgdom.attr(d, root, "height"), ub[3] / uy)), ("viewBox", "0 0 ${page_num(ub[2])} ${page_num(ub[3])}")]
+    let wanted: Vec<(str, str)> = [("width", page_length(svgdom.attr(d, root, "width"), w)),
+        ("height", page_length(svgdom.attr(d, root, "height"), h)), ("viewBox", "${page_num(view[0])} ${page_num(view[1])} ${page_num(view[2])} ${page_num(view[3])}")]
     for kv in wanted {
         match span_of(svg, d, root, kv.0) {
             .Some(s) => {
@@ -219,6 +212,26 @@ pub fn page_document(svg: str, m: svgdom.Meta, n: u64, boxes: Map<str, [f64; 4]>
             edits.push(svgdom.Edit { start: a, end: b, with: "" })
         }
     }
+    .Ok(edits)
+}
+
+/// `svg` with another viewBox and size (`page_frame`).
+pub fn reframed(svg: str, view: [f64; 4], w: f64, h: f64) -> Result<str, SumiError> needs { Tick } {
+    let d: svgdom.Dom = parse_checked(svg)?
+    let edits: Vec<svgdom.Edit> = page_frame(svg, d, view, w, h)?
+    .Ok(svgdom.apply_edits(svg, edits))
+}
+
+/// `svg` as a document of page `n` alone: its size, a viewBox from 0,0, the drawing moved onto it and
+/// no `inkscape:page`. What lies wholly off the page is left out, when it is not referenced; `boxes`
+/// are visual bounds in CSS px.
+pub fn page_document(svg: str, m: svgdom.Meta, n: u64, boxes: Map<str, [f64; 4]>) -> Result<str, SumiError> needs { Tick } {
+    let ub: [f64; 4] = page_user_box(m, svg, n)?
+    let area: [f64; 4] = page_px_area(m, svg, n)?
+    let d: svgdom.Dom = parse_checked(svg)?
+    let root: u64 = root_of(d)
+    let (ux, uy): (f64, f64) = m.units_per_px()
+    let edits: Vec<svgdom.Edit> = page_frame(svg, d, [0.0, 0.0, ub[2], ub[3]], ub[2] / ux, ub[3] / uy)?
     let css_moves: bool = false
     for e in svgdom.elements(d) {
         if Tick.stopped() != 0 { return .Err(e_stopped(Tick.stopped())) }

@@ -583,23 +583,26 @@ priv fn Session.session_open(mut s: Session, p: std.json.Value) -> Result<std.js
             let k: str = backend_for_path(path)
             if k.len() == 0 {
                 return .Err(e_validation("cannot tell which backend opens '${path}'")
-                    .hint("Use one of: gimp ${gimp_open_list()}; inkscape svg svgz; or pass backend."))
+                    .hint("Use one of: gimp ${gimp_open_list()}; inkscape svg svgz pdf ai; or pass backend."))
             }
             k
         },
     }
     if !is_file(path) { return .Err(e_not_found("${path} is not a file")) }
+    for k in ["page", "import"] { if jhas(p, k) && !is_pdf(path) { return .Err(e_validation("${k} is for .pdf and .ai files")) } }
     let fonts: Option<StagedFonts> = s.stage_fonts(font_paths(p, "fonts"))?
     s.commit_before_load()?
     s.use_fonts(fonts)?
     let released: bool = s.set_reproducible(p, kind)? || (kind == "gimp" && s.release_large_document(false)?)
     let strict: bool = jflag(p, "strict", false)
+    let pdf: Option<PdfImport> = if kind == "inkscape" && is_pdf(path) { .Some(s.import_pdf(path, p)?) } else { .None }
+    let file: str = match pdf { .Some(i) => i.svg.clone(), .None => path }
     // Into the other program: the old document stays until the new one is loaded.
     let info: std.json.Value = if s.has_doc && s.kind != .Some(kind.clone()) {
-        s.open_beside(kind, path, strict)?
+        s.open_beside(kind, file, strict)?
     } else {
         s.ensure_backend(kind)?
-        match s.bk.open(mut s.guard, path, strict) {
+        match s.bk.open(mut s.guard, file, strict) {
             .Ok(i) => i,
             .Err(e) => {
                 if released && e.code != "HOST_CRASHED" { return .Err(s.reload_released(e)) }
@@ -607,9 +610,15 @@ priv fn Session.session_open(mut s: Session, p: std.json.Value) -> Result<std.js
             },
         }
     }
+    // A page of a PDF is a document without a file: saving asks for a path, and a crash brings the checkpoint back.
+    if pdf is .Some(i) {
+        s.bk.set_doc_path(.None)
+        info = jset(jset(jset(info, "path", jnull()), "format", jnull()), "pdf", i.about)
+        if i.warnings.len() > 0 { info = jset(info, "warnings", jlist(i.warnings)) }
+    }
     s.adopt_document(info)
     s.weigh()
-    s.origin = .Some(Origin.File { f: saved_file_new(path, 0, s.rev) })
+    s.origin = if pdf is .None { .Some(Origin.File { f: saved_file_new(path, 0, s.rev) }) } else { .None }
     s.with_fonts(info, fonts)
 }
 

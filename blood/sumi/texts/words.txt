@@ -1,5 +1,5 @@
 session.new: create a document, blank canvas, empty page, start, artboard, new file, canvas size
-session.open: load, import a file, photo, picture, edit an existing file, read, jpg, psd
+session.open: load, import a file, photo, picture, edit an existing file, read, jpg, psd, pdf, ai, illustrator
 session.info: status, state, unsaved changes, current file, what is open
 session.save: save as, write to disk, keep my work, store, project file, source file
 session.close: quit, exit, end, finish, shut down

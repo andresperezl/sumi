@@ -118,6 +118,8 @@ pub struct Session {
     pub env: BackendEnv
     pub policy: MemoryPolicy
     pub guard: GuardState
+    /// The PDF page whose exact import the last check left in the scratch directory.
+    pub pdf_checked: Option<str> = .None
     pub stopping: bool = false
 
     pub has_backend: bool = false

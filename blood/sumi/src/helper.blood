@@ -19,14 +19,15 @@ pub fn run_helper(program: str, args: Vec<str>, env: Vec<str>, timeout_ms: u64, 
 
 /// Runs a short helper with no input, in this process's environment when `env` is .None and its
 /// directory when `cwd` is empty. It leads a process group of its own, and it and its group are killed
-/// when `timeout_ms` passes, when its output passes `max_out` or when the round is stopped.
-pub fn run_helper_in(cwd: str, program: str, args: Vec<str>, env: Option<Vec<str>>, timeout_ms: u64, max_out: u64) -> HelperEnd needs { std.sys.Process, std.sys.ProcSys, std.sys.Clock, Tick } {
+/// when `timeout_ms` passes, when its output passes `max_out` or when the round is stopped. `errors`: stdout with stderr.
+pub fn run_helper_in(cwd: str, program: str, args: Vec<str>, env: Option<Vec<str>>, timeout_ms: u64, max_out: u64, errors: bool = false) -> HelperEnd needs { std.sys.Process, std.sys.ProcSys, std.sys.Clock, Tick } {
+    let stderr: std.sys.Stream = if errors { .MergeStdout } else { .Null }
     let until: u64 = std.sys.Clock.now() + timeout_ms * 1_000_000
     let cmd = std.sys.Command {
         program: program.clone(), args: args.clone(), cwd: cwd.clone(), env: env.clone(),
-        stdout: std.sys.Stream.Capture, stderr: std.sys.Stream.Null, timeout_ns: 0,
+        stdout: std.sys.Stream.Capture, stderr: stderr.clone(), timeout_ns: 0,
     }
-    let opts = std.sys.SpawnOptions { stdin: std.sys.StdinMode.Null, stdout: std.sys.Stream.Capture, stderr: std.sys.Stream.Null, own_group: true, reset_sigpipe: true }
+    let opts = std.sys.SpawnOptions { stdin: std.sys.StdinMode.Null, stdout: std.sys.Stream.Capture, stderr, own_group: true, reset_sigpipe: true }
     let c: std.sys.IoChild = std.sys.spawn_io(cmd, opts) catch {
         std.sys.IoError { kind, .. } => return .NotRun { why: io_kind_text(kind) }
     }

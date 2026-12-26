@@ -66,6 +66,9 @@ Behaviour of the hosts and libraries that the code depends on, seen with GIMP 3.
   and the document stays as it was. None of the allowed actions does that; a new one has to be tried for it.
 - A copy that is only drawn or measured has the values of variables (`inkvars.blood`); one that comes back never has, so a command whose
   result needs a value is refused. `PASSES` lists what each kind of command was seen to get right without it; the rest is refused.
+- Importing a PDF, Inkscape exits with 0 whatever happened, opens page 1 for a page that is not there, and drops or changes gradients,
+  Type 3 fonts and blended pictures without a word. Its shell ignores `--pdf-font-strategy`, and an open there would replace the document: each
+  import is a process of its own. `--pdf-poppler` draws every page right but keeps no text, so it is what `pdfopen.blood` compares with.
 - `object-trace` segfaults headless: `inkscape.trace` runs `potrace` instead (§10.1).
 
 **Scripts and the DOM**

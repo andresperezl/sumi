@@ -228,15 +228,19 @@ priv fn inkscape_version(bin: str, env: Vec<str>) -> Option<str> needs { std.sys
     }
 }
 
+pub fn ink_spec(env: BackendEnv, p: MemoryPolicy) -> Result<ShellSpec, SumiError> needs { std.sys.Fs, std.sys.Env } {
+    let profile: str = "${env.session_dir}/inkscape-profile"
+    mkdirs(profile)?
+    .Ok(ShellSpec {
+        binary: env.inkscape_binary.clone(), profile, data_home: env.layout.host_data_home()?,
+        startup_timeout_ms: env.startup_timeout_ms, scoped: p.scoped(), session_limit: p.session_limit,
+    })
+}
+
 /// Where the shell runs from, worked out once per session start.
 priv fn Inkscape.prepare_shell(mut b: Inkscape, p: MemoryPolicy) -> Result<(), SumiError> needs { std.sys.Fs, std.sys.Env } {
     b.scratch_dir()?
-    let profile: str = "${b.env.session_dir}/inkscape-profile"
-    mkdirs(profile)?
-    let spec = ShellSpec {
-        binary: b.env.inkscape_binary.clone(), profile, data_home: b.env.layout.host_data_home()?,
-        startup_timeout_ms: b.env.startup_timeout_ms, scoped: p.scoped(), session_limit: p.session_limit,
-    }
+    let spec: ShellSpec = ink_spec(b.env, p)?
     let conf: str = font_setup(b.env.layout, b.env.session)?
     b.shell_env = with_conf(shell_env(spec), conf)
     b.shell_spec = .Some(spec)

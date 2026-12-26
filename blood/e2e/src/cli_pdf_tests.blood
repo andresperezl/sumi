@@ -1,0 +1,101 @@
+namespace e2e
+
+// A page of a PDF opened for editing (`session.open` with `page` and `import`).
+
+/// A PDF of one page, 300 x 200 points, that draws `content`; `Fade` is a gradient. Not cairo's, so sumi takes it as it is.
+fn hand_pdf(env: Env, name: str, content: str, trailer: str) -> str needs { std.sys.Fs } fails { Stop } {
+    let objs: Vec<str> = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources << /Shading << /Fade 5 0 R >> >> >>",
+        "<< /Length ${content.len()} >>\nstream\n${content}\nendstream",
+        "<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 300 0] /Extend [true true] /Function << /FunctionType 2 /Domain [0 1] /C0 [0 0.4 0.8] /C1 [0.8 0 0.4] /N 1 >> >>"]
+    let (out, table): (str, str) = ("%PDF-1.4\n", "0000000000 65535 f \n")
+    for i in 0..objs.len() {
+        let at: str = "${out.len()}"
+        while at.len() < 10 { at = "0${at}" }
+        table.push("${at} 00000 n \n")
+        out.push("${i + 1} 0 obj\n${objs[i]}\nendobj\n")
+    }
+    let end: u64 = out.len()
+    out.push("xref\n0 6\n${table}trailer\n<< /Size 6 /Root 1 0 R ${trailer} >>\nstartxref\n${end}\n%%EOF\n")
+    write_file(env.path(name), out)?
+    env.path(name)
+}
+
+/// Inkscape draws a gradient only into a clip, and this one has none.
+const FADE: str = "/Fade sh 1 1 1 rg 40 40 80 60 re f"
+
+fn corner(env: Env, s: str) -> [u8; 3] needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    let r = env.ok(s, "doc.export", "{\"path\": ${q(env.path("corner.png"))}, \"overwrite\": true, \"background\": \"#fff\"}")?
+    let img: image.Image = load_rgba(str_at(r, "path"))?
+    [img.pixels[0], img.pixels[1], img.pixels[2]]
+}
+
+@tag("e2e")
+test "a_page_of_a_pdf_opens_for_editing_and_is_never_written" { provide { std.sys.Host } {
+    let env: Env = Env.new()?.with_env("SUMI_IDLE_TIMEOUT_SECS", "3")
+    defer env.cleanup()
+    let (file, svg): (str, str) = (env.path("two.pdf"), env.path("two.svg"))
+    write_file(svg, """
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" width="200" height="100" viewBox="0 0 200 100"><sodipodi:namedview><inkscape:page id="a" x="0" y="0" width="200" height="100"/><inkscape:page id="b" x="300" y="0" width="200" height="100"/></sodipodi:namedview><rect width="60" height="60" fill="#c00"/><rect id="r" x="290" y="-10" width="220" height="120" fill="#0a0"/><text x="320" y="60" font-size="30" font-family="DejaVu Sans">Second</text></svg>
+""".trim())?
+    env.ok("m", "session.open", "{\"path\": ${q(svg)}}")?
+    env.ok("m", "doc.export", "{\"path\": ${q(file)}, \"bleed\": 8}")?
+    env.ok("m", "session.close", "{}")?
+    let was: Vec<u8> = read_bytes(file)
+    let r = env.ok("p", "session.open", "{\"path\": ${q(file)}, \"page\": 2}")?
+    check(je(r, "pdf/page", "2") && je(r, "pdf/pages", "2") && je(r, "pdf/import", "\"editable\"") && !has(r, "path") && !has(r, "warnings"), r.encode())
+    // With its bleed around it, from which it can be exported again.
+    check(je(r, "width", "200") && je(r, "height", "100") && corner(env, "p")? == [0, 170, 0], r.encode())
+    check(je(env.script_ok("p", "return doc.querySelector('text').textContent.replace(/\\s/g, '')", "")?, "result", "\"Second\""), "no text")
+    let unsaved: str = "{\"path\": ${q(file)}, \"overwrite\": true}"
+    for how in ["open", "killed", "parked"] {
+        if how == "killed" { kill9_wait(u64_at(env.ok("p", "session.info", "{}")?, "daemon_pid"))? }
+        if how == "parked" { check(wait_dead(u64_at(env.ok("p", "session.info", "{}")?, "daemon_pid"), 15000), "did not park") }
+        check(je(env.ok("p", "doc.inspect", "{}")?, "width", "200") && !has(env.ok("p", "session.info", "{}")?, "doc/path"), how)
+        for params in ["{}", unsaved.clone()] { check(env.cmd("p", "session.save", params)?.err_code()? == "VALIDATION_ERROR", "${how}: saved") }
+    }
+    // What cannot be opened leaves the document as it is.
+    let junk: str = env.path("junk.pdf")
+    write_file(junk, "<html>404</html>")?
+    let locked: str = hand_pdf(env, "locked.pdf", FADE, "/ID [<00> <00>] /Encrypt << /Filter /Standard /V 1 /R 2 /P -4 /O <${"00".repeat(32)}> /U <${"00".repeat(32)}> >>")?
+    for (params, says) in [("{\"path\": ${q(file)}, \"page\": 3}", "two.pdf has no page 3: it has 2 pages"), ("{\"path\": ${q(junk)}}", "junk.pdf is not a PDF"),
+        ("{\"path\": ${q(locked)}}", "locked.pdf needs a password to open"), ("{\"path\": ${q(svg)}, \"page\": 2}", "page is for .pdf and .ai files")] {
+        let o = env.cmd("p", "session.open", params)?
+        check(!o.ok() && str_at(o.err()?, "message") == says, "${says}: ${o.stdout}")
+    }
+    check(je(env.ok("p", "doc.inspect", "{}")?, "width", "200") && read_bytes(file) == was, "the document or the PDF changed")
+} }
+
+@tag("e2e")
+test "what_the_import_of_a_pdf_loses_is_said_with_the_call_that_keeps_it" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let file: str = hand_pdf(env, "fade.pdf", FADE, "")?
+    let r = env.ok("p", "session.open", "{\"path\": ${q(file)}}")?
+    let said: str = str_at(r, "warnings/0/message")
+    check(str_at(r, "warnings/0/code") == "import_differs" && is_file(str_at(r, "warnings/0/path")) && said.contains(str_at(r, "warnings/0/path")), r.encode())
+    check(said.contains("no text to edit") && corner(env, "p")? == [255, 255, 255], said)
+    // The call as the warning gives it.
+    let from: u64 = said.find("session.open {")? + 13
+    let next: str = said[from..said.find_from("}", from)? + 1].clone()
+    let exact = env.ok("p", "session.open", next)?
+    check(je(exact, "pdf/import", "\"exact\"") && !has(exact, "warnings") && corner(env, "p")?[2] > 190, "${next}: ${exact.encode()}")
+    // Another file in its place is imported anew.
+    env.ok("p", "session.open", "{\"path\": ${q(file)}}")?
+    let _f: str = hand_pdf(env, "fade.pdf", "0 0 0 rg 0 0 300 200 re f", "")?
+    env.ok("p", "session.open", next)?
+    check(corner(env, "p")? == [0, 0, 0], "the old import came back")
+} }
+
+@tag("e2e")
+test "a_pdf_that_could_not_be_checked_says_so" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let real: str = std.sys.Env.var_non_empty("SUMI_INKSCAPE_BINARY") ?? "/usr/bin/inkscape"
+    let wrap: str = env.path("inkscape")
+    write_file(wrap, "#!/bin/sh\ncase \" $* \" in *\" --pdf-poppler \"*) exit 1;; esac\nexec ${real} \"$@\"\n")?
+    let _m: str = sh("chmod 755 '${wrap}'")?
+    let e: Env = env.clone().with_env("SUMI_INKSCAPE_BINARY", wrap)
+    let r = e.ok("p", "session.open", "{\"path\": ${q(hand_pdf(env, "fade.pdf", FADE, "")?)}}")?
+    check(str_at(r, "warnings/0/code") == "import_not_checked" && !has(r, "warnings/1"), r.encode())
+} }
