@@ -1,0 +1,20 @@
+namespace sumi
+
+/// `text` with the addresses of links percent-encoded (None if they are): at a character outside ASCII or a `'` in one Inkscape stops
+/// writing the PDF, and it loses a `\`.
+pub fn linkable(text: str) -> Option<str> {
+    if !text.contains("href") { return .None }
+    let d: svgdom.Dom = svgdom.dom_parse(text) catch { _ => return .None }
+    let edits: Vec<svgdom.Edit> = []
+    for e in svgdom.elements(d) {
+        if svgdom.local_name(d, e) != "a" { continue }
+        for s in svgdom.attr_spans(text, d, e) {
+            // One to an element of the page has no address in the PDF.
+            if svgdom.local_part(s.name) != "href" || s.value.starts_with("#") && find_id(d, percent_decode(s.value[1..].clone()) ?? "") is .Some(_) { continue }
+            let to: str = ""
+            for c in std.bytes.of_str(s.value.trim()) { if c > 0x20 && c < 0x7f && c != '\'' && c != '\\' { to.push_byte(c) } else { to.push("%${std.enc.hex_str([c])}") } }
+            if to != s.value { edits.push(svgdom.Edit { start: s.start, end: s.end, with: "${s.name}=\"${svgdom.xml_escape(to)}\"" }) }
+        }
+    }
+    if edits.len() == 0 { .None } else { .Some(svgdom.apply_edits(text, edits)) }
+}

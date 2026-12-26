@@ -139,6 +139,22 @@ test "a_text_in_a_pdf_has_its_gradient_and_pattern" { provide { std.sys.Host } {
 } }
 
 @tag("e2e")
+test "a_pdf_has_its_links_whatever_their_address" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let links: str = ""
+    for to in ["#é", "#nö", "https://a.org/é'(\\ b)"] { links.push("<a href=\"${to}\"><rect width=\"9\" height=\"9\"/></a>") }
+    write_file(env.path("t.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"99\" height=\"99\">${links}<path id=\"é\" d=\"M50 0h9v9z\"/></svg>")?
+    env.ok("t", "session.open", "{\"path\":${q(env.path("t.svg"))}}")?
+    env.ok("t", "doc.export", "{\"path\":${q(env.path("t.pdf"))}}")?
+    let data: Vec<u8> = read_bytes(env.path("t.pdf"))
+    let .Ok(doc) = try pdf.parse_doc(data) else { check(false, "the PDF does not open"); return }
+    for n in 1..40u32 { let _o = try pdf.get_obj(data, mut doc, n) }
+    let said: str = std.text.from_utf8_lossy(doc.objstm_pool.view_of())
+    check(["<FEFF00E9>", "(#n%c3%b6)", "(https://a.org/%c3%a9%27\\(%5c%20b\\))"].all({ x => said.contains(x) }), said)
+} }
+
+@tag("e2e")
 test "a_pdf_whose_copy_inkscape_refuses_opens_as_it_is" { provide { std.sys.Host } {
     let env: Env = Env.new()?
     defer env.cleanup()

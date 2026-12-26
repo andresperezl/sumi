@@ -837,6 +837,7 @@ priv fn Inkscape.export_doc(mut b: Inkscape, path: str, fmt: str, o: std.json.Va
         source = drawn_values(source)?.0 ?? source
         let own: bool = text_to_path
         if b.unboxed_texts(source)? is .Some(t) { source = t; own = true }
+        if linkable(source) is .Some(t) { source = t; own = true }
         let named: Option<str> = name_rasterised(source)?
         let frame: Option<VectorFrame> = .None
         if named is .Some(t) {

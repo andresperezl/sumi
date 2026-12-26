@@ -6,6 +6,7 @@
 
 - **A script whose time runs out during a large picture no longer costs the undo history (Inkscape sessions).** An export or preview ran on past
   `timeout_ms`, and 5 s later the session ended itself. Now Inkscape is stopped and only the script is lost.
+- **A link with `é` or an apostrophe in its address no longer ruins the PDF.** Inkscape stopped in the middle of the file, which nothing could open.
 
 ## 0.10.0
 

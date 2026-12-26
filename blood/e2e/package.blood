@@ -5,5 +5,5 @@ Package {
     caps: [.Fs, .Env, .Process, .Clock, .Stdio]
     test_caps: [.Fs, .Env, .Process, .Clock, .Stdio]
     ffi: Ffi {}
-    deps: [Dep { name: "image", source: .Blood, caps: [] }]
+    deps: [Dep { name: "image", source: .Blood, caps: [] }, Dep { name: "pdf", source: .Blood, caps: [] }]
 }
