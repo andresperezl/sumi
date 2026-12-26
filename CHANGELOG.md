@@ -18,7 +18,7 @@
 - **A text with a shadow keeps its colour and strength when a rule selects by `[filter]`.** It could have the wrong colour or be too pale, also with
   `g[filter]`, or `g text` with a line break or tab in between.
 - **An icon made with `ids` and `id_only` has the `opacity`, filter, clip, mask and blend mode of a rule on `svg` once.** With a percentage or
-  `center` in the drawing it had them twice and came out too pale. In a PDF or EPS, filter and mask stay as they were.
+  `center` in the drawing it had them twice and came out too pale. In a PDF or EPS, a filter or mask still counts twice.
 - **A PDF page too narrow for the picture that checks it opens, with the warning `import_not_checked`.** It was refused. The warning now says what
   to look at.
 - **A turned PDF page with a trim box opens and is placed at its trim box, with its bleed.** It had a wrong size, and nothing checked it.
@@ -27,7 +27,7 @@
   on its letters. Words ran together. They still do with `xml:space` on a part of a text; two spaces with only a comment between them can stay two.
 - **`text_off_page` says "or its shadow or filter" in a drawing with filters.** It said the text ran past the page when only its shadow did.
 - **`inkscape.action.run` refuses five actions that did nothing and reported success,** such as `text-put-on-path`, and says what to use instead.
-- **A wrong file path gets a hint about the path,** in every command that reads a file. It said to run `doc.inspect`.
+- **A wrong file path gets a hint about the path,** in the commands that read a file. It said to run `doc.inspect`.
 - **A script stopped by `timeout_ms` always answers `TIMEOUT`.** It said `SCRIPT_ERROR` if the time ran out inside a command.
 
 ## 0.12.0

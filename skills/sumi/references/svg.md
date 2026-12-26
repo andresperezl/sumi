@@ -309,7 +309,8 @@ commands that turn text into paths (`to_path`, `stroke_to_path`, booleans):
   hide them). Use an outline emoji font or place an `<image>`.
 - `marker_shapes`: in PDF, EPS and PS only the first shape of these markers is drawn, as rules reach both `<g>` and `<a>`; put their shapes into one `<g>`.
 - `filter_not_drawn`: filter functions of CSS (`blur()`), except `drop-shadow()` with nothing beside it; use a `<filter>`. Not reported: letters directly in
-  a `<text>` with a filter get it twice, so a shadow can be too dark. Put the filter on a `<g>` around the text.
+  a `<text>` get a filter twice where the CSS has nested rules or a selector with `tspan`, `*`, `:`, `+` or `~`. Put the filter on a `<g>` around the text.
+- `hidden_drawn`: something with `visibility: hidden` is drawn, as a `<use>` shows it or only some words of a text are hidden. Give hidden words `fill: none`.
 - `text_overflow`: flowed text (`shape-inside`, `flowRoot`) that does not fit is not drawn, and converting it to paths
   draws the rest outside the shape. `inkscape.query` lists such ids under `overflow`, with the same warning. (`inline-size` only wraps, so nothing
   is lost; text running off the end of a `textPath` is not checked, and `textLength` on a `textPath` has no effect.)
