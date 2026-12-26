@@ -166,7 +166,7 @@ reaches only the script root; GIMP procedures and Inkscape actions are allowlist
 - One document per session and one round at a time; `session.ping` answers while a round runs, with what is running. Use
   more sessions for more documents.
 - GIMP has no adjustment layers, and sumi cannot find objects in photos or fill in missing content.
-- Colours are RGB. Only a PDF from an Inkscape session can be CMYK (`cmyk`, as PDF/X-4). No spot colours or print marks.
+- Colours are RGB. Only a PDF from an Inkscape session can be CMYK (`cmyk`, as PDF/X-4). No spot colours; crop marks are the only print marks.
 - GIMP sessions export raster formats; PDF, SVG, EPS and PS come from Inkscape sessions.
 - GIMP 3.2 and Inkscape 1.4 only.
 - Results are equal to the byte on one machine, not across systems: fonts and builds differ.

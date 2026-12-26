@@ -1,6 +1,6 @@
 ---
 name: sumi
-description: "Graphic design with headless Inkscape 1.4 and GIMP 3.2, through sumi (the `sumi` CLI or `sumi mcp`). Use for logos, icons, illustrations, posters and layouts, type and CSS animation: SVG in Inkscape (DOM edits, boolean paths, alignment, icon export, animated GIF and WebP) and raster art in GIMP (layers, text, selections, filters, colour). Also edits photos and other images. Open a document once in a named session, edit it in JavaScript with one `sumi script` call per round, look at a preview PNG each round, then export."
+description: "Graphic design with headless Inkscape 1.4 and GIMP 3.2, through sumi (the `sumi` CLI or `sumi mcp`). Use for logos, icons, illustrations, posters and layouts, type and CSS animation: SVG in Inkscape (DOM edits, boolean paths, alignment, icon export, barcodes and QR codes, PDF for print, PSD with layers, animated GIF and WebP) and raster art in GIMP (layers, text, selections, filters, colour). Also edits photos and other images. Open a document once in a named session, edit it in JavaScript with one `sumi script` call per round, look at a preview PNG each round, then export."
 ---
 
 # sumi

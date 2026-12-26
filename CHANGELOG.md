@@ -31,6 +31,10 @@
   `*`, `:`, `+` or `~`, or nested rules, or a comment in the text; a `<tspan>` around the letters helps there. The same goes for a text with
   `xml:space` on a part of it, `white-space: pre-line`, a line of Inkscape's between bare letters or a space written as `&#32;`.
 
+Known limits:
+
+- **`visibility: hidden` is drawn,** in PNG, PDF and PSD, without a warning, as in earlier versions. Use `display: none` instead.
+
 ## 0.11.0
 
 Close your 0.10.1 sessions before updating: 0.11.0 does not carry them on, and the installer refuses to switch while one runs or is parked.
