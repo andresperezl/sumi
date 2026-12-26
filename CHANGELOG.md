@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.10.1
+
+Close your 0.10.0 sessions before updating: 0.10.1 does not carry them on, and the installer refuses to switch while one runs or is parked.
 
 ### Fixed
 
@@ -14,6 +16,7 @@
   the code that gives each element its own arrowhead.
 - **Stroke widths and dashes in `calc()`, `rem`, `vw` and the like are drawn.** Drawings with them look different than in 0.10.0, which drew the
   stroke 1 px wide without a word. What sumi cannot work out, such as `calc()` with mixed units, gives a `css_size` warning.
+  Commands such as `align` and `stroke_to_path` still lose such a value.
 
 ## 0.10.0
 
