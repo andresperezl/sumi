@@ -202,7 +202,9 @@ pub fn Inkscape.export_psd(mut b: Inkscape, path: str, o: std.json.Value) -> Res
         // Without `page` other pages can lie outside the picture.
         for t in a.trims { if t[0] >= s[0] - 0.01 && t[1] >= s[1] - 0.01 && t[2] <= s[2] + 0.01 && t[3] <= s[3] + 0.01 { for i in 0..4 { guides.push((i % 2 == 1, (t[i] - s[i % 2]) * (if i % 2 == 0 { w } else { h }).to_f64() / (s[i % 2 + 2] - s[i % 2]))) } } }
     }
-    f.finish(path, whole, 96.0 * w.to_f64() / (s[2] - s[0]), guides)?
+    // As asked: the picture's whole pixels alone would make 300.06 of 300.
+    let dpi: f64 = if jhas(o, "width") || jhas(o, "height") { 96.0 * w.to_f64() / (s[2] - s[0]) } else { jget_f64(o, "dpi") ?? 96.0 }
+    f.finish(path, whole, dpi, guides)?
     let warnings: Vec<std.json.Value> = jitems(jat(r, "warnings"))
     let (merged, blended, near, cut): (Vec<u64>, Vec<u64>, Vec<(u64, [f64; 4])>, Vec<u64>) = ([], [], [], [])
     m.lost_in(items, boxes, page, mut merged, mut blended, mut near)
