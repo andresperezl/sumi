@@ -353,13 +353,15 @@ priv fn rectangle_of(l: Vec<Outline>, by: svg.Transform) -> Option<[f64; 4]> {
     if pieces == along && full >= 3 { .Some(b) } else { .None }
 }
 
-/// `short_of_bleed`: pictures and rectangles that end on the cut or just past it, told from their boxes alone.
-pub fn short_of_bleed(text: str, m: svgdom.Meta, a: PrintArea, boxes: Map<str, [f64; 4]>) -> Result<Option<std.json.Value>, SumiError> needs { Tick } {
+/// `short_of_bleed`: pictures and rectangles that end on the cut or just past it, told from their boxes alone. `cuts`: the colours of
+/// cutting lines, which belong there.
+pub fn short_of_bleed(text: str, m: svgdom.Meta, a: PrintArea, boxes: Map<str, [f64; 4]>, cuts: Vec<str>) -> Result<Option<std.json.Value>, SumiError> needs { Tick } {
     let mo: Motion = read_motion(text)?
     let now: Now = mo.at_rest()
     let reuse: Reuse = read_reuse(mo.d, m.user_size())
     let ((ux, uy), (ox, oy)): ((f64, f64), (f64, f64)) = (m.units_per_px(), m.user_origin())
     let found: Vec<PrintFlaw> = []
+    let both: bool = false
     // Whether something that is not white was drawn on each page before.
     let behind: Vec<bool> = Vec.filled(a.pages.len(), false)
     for e in svgdom.elements(mo.d) {
@@ -368,6 +370,10 @@ pub fn short_of_bleed(text: str, m: svgdom.Meta, a: PrintArea, boxes: Map<str, [
         if !(is_shape(name) || name == "image" || name == "text" || name == "use") || mo.value(now, e, "visibility") == "hidden" { continue }
         let fill: Option<(str, f64)> = read_colour(mo.value(now, e, "fill"))
         let stroked: bool = match read_colour(mo.value(now, e, "stroke")) { .Some(c) => c.1 > 0.0, .None => true }
+        let line: str = match read_colour(mo.value(now, e, "stroke")) { .Some(c) if name != "image" => c.0, _ => "" }
+        let (cut, filled): (bool, str) = (cuts.contains(line), match fill { .Some(c) if c.1 > 0.0 => c.0, .Some(_) => "none", .None => mo.value(now, e, "fill") })
+        // Only what else is painted has to run past the cut.
+        if name != "image" && (cuts.contains(filled) || cut && filled == "none") { continue }
         let seen: bool = name == "image" || stroked || match fill { .Some(c) => c.1 > 0.0, .None => true }
         for up in svgdom.ancestors(mo.d, e) { if mo.value(now, up, "display") == "none" || mo.value(now, up, "opacity") == "0" { seen = false } }
         let at: Vec<svg.Transform> = []
@@ -389,12 +395,12 @@ pub fn short_of_bleed(text: str, m: svgdom.Meta, a: PrintArea, boxes: Map<str, [
             let b: [f64; 4] = [(r[0] - ox) / ux, (r[1] - oy) / uy, (r[2] - ox) / ux, (r[3] - oy) / uy]
             // Inkscape's own box knows clips and strokes, but only of the first place.
             if known is .Some(own) { b = box_corners(own) }
-            for p in 0..a.trims.len() { if a.short_at(p, b, white && !behind[p]) is .Some(said) { found.push(PrintFlaw { id: id.clone(), rank: found.len().to_f64(), said: "${name} ${match id { .Some(i) => "'${i}'", .None => "without id" }}${a.on(p)} ends ${said}" }) } }
+            for p in 0..a.trims.len() { if a.short_at(p, b, white && !behind[p]) is .Some(said) { both = both || cut; found.push(PrintFlaw { id: id.clone(), rank: found.len().to_f64(), said: "${name} ${match id { .Some(i) => "'${i}'", .None => "without id" }}${a.on(p)} ends ${said}" }) } }
         }
         if !white { for p in 0..a.pages.len() { if match known { .Some(own) => box_overlaps(own, a.pages[p]), .None => true } { behind[p] = true } } }
     }
     let mm: str = svgdom.fmt_num((a.bleed / PX_PER_MM * 10.0).round() / 10.0)
-    .Ok(print_warning("short_of_bleed", found, "A cut slightly off leaves a strip there: extend them ${mm} mm past the cut, unless the same colour lies behind."))
+    .Ok(print_warning("short_of_bleed", found, "A cut slightly off leaves a strip there: extend them ${mm} mm past the cut, unless the same colour lies behind.${if both { " Leave a shape that is also the cutting line as it is, and draw its area once more behind it, larger." } else { "" }}"))
 }
 
 /// Where the box `b` ends between the cut of page `p` and its bleed. A white background of the finished size is `alone`.

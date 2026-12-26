@@ -259,7 +259,7 @@ pub fn Inkscape.export_psd(mut b: Inkscape, path: str, o: std.json.Value) -> Res
     m.lost_in(items, boxes, page, mut merged, mut blended, mut near)
     for (e, box) in near { if b.seen_outside(m.d, e, box, page, png)? { cut.push(e) } }
     b.loaded_gen = .None
-    if print is .Some(a) { for w in b.print_warnings(a, m.meta, only, .None)? { warnings.push(w.clone()) } }
+    if print is .Some(a) { for w in b.print_warnings(a, m.meta, only, .None, [])? { warnings.push(w.clone()) } }
     for w in m.psd_warnings(move merged, move blended, move cut) { warnings.push(w.clone()) }
     if warnings.len() > 0 { r = jset(r, "warnings", jlist(warnings)) }
     .Ok(jset(jset(jset(jset(r, "path", jstr(path)), "bytes", ju(file_len(path))), "layers", ju(f.layers)), "groups", ju(f.groups)))

@@ -11,6 +11,7 @@
   Ghostscript could not draw at all, is fixed the same way.
 - **`inkscape.path.stroke_to_path` is exact in small drawings too.** On an icon of 24 units the outline of a curved line was about 0.1 units off, which showed when
   enlarged. Texts and `<use>` still are: turn them into paths first (`inkscape.object.to_path`, `inkscape.action.run` with `object-unlink-clones`).
+- **`short_of_bleed` no longer names a line with `cut: true`.** It advised extending it past the cut, which would ruin it.
 
 ## 0.15.0
 

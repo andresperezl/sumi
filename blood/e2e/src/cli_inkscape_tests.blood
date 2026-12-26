@@ -1402,3 +1402,16 @@ test "a_stroke_in_a_small_drawing_becomes_an_exact_outline" { provide { std.sys.
     let large: str = env.script_ok("s", "inkscape.path.stroke_to_path({ids: ['a']}); return svg.byId('a').getAttribute('d')", "")?.encode()
     check(large.contains("m 300,800 c -219.729513,0 -400,180.27066"), large)
 } }
+
+@tag("e2e")
+test "a_cutting_line_need_not_run_into_the_bleed" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    for (paint, spots, has) in [("fill='none' stroke='#f0f'", "\"color\": \"#ff00ff\", \"cut\": true", ""), ("fill='#f0f'", "\"color\": \"#ff00ff\", \"cut\": true", ""), ("fill='gold' stroke='#f0f'", "\"color\": \"#ff00ff\", \"cut\": true", "draw its area once more"), ("fill='none' stroke='#f0f'", "\"color\": \"#ff00ff\"", "extend them 3 mm past the cut")] {
+        write_file(env.path("a.svg"), "<svg xmlns='http://www.w3.org/2000/svg' width='126mm' height='66mm' viewBox='0 0 126 66'><rect width='126' height='66' fill='#1d7a5f'/><rect id='line' x='3' y='3' width='120' height='60' stroke-width='.1' ${paint}/></svg>")?
+        env.ok("s", "session.open", "{\"path\": ${q(env.path("a.svg"))}}")?
+        let r: std.json.Value = env.ok("s", "doc.export", "{\"path\": ${q(env.path("a.pdf"))}, \"overwrite\": true, \"bleed\": 3, \"cmyk\": {\"spots\": {\"CutContour\": {${spots}}}}}")?
+        let said: str = at(r, "warnings").encode()
+        check(said.contains("short_of_bleed") == (has != "") && said.contains(has), "${paint} ${spots}: ${r.encode()}")
+    }
+} }

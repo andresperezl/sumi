@@ -776,7 +776,8 @@ sumi --session ref-lang session.close
   - `text_near_trim`: text less than 3 mm inside the finished page, or over the cut. `text_off_page` tells of text that runs off the page
     altogether; ignore it for letters that are cut on purpose.
   - `short_of_bleed`: a picture or rectangle (also as a path or polygon) of 5 mm or more ends on the cut or before the bleed does.
-    It knows only their boxes: ignore it where the same colour lies behind.
+    It knows only their boxes: ignore it where the same colour lies behind. A line with `cut: true` is left out; `render.preview` and a PSD know
+    nothing of `cut`, so ignore it there for a cutting line: it stays where the cut is.
 - **Look at the cut before you export:** `render.preview {bleed: 3}` draws it as a dashed line in the picture, never in the document,
   and gives the same warnings. Look there for what `short_of_bleed` does not see: curved or irregular paths, groups clipped at the
   cut, and edges hidden by something else.
