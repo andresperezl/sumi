@@ -60,3 +60,14 @@ test "image.compare refuses inputs over a third of the pixel limit before decodi
     }) catch { _ => "no temp dir" } }
     assert got == "RESOURCE_LIMIT 25000000 true | allowed"
 }
+
+test "a PNG in many small chunks is read, as Inkscape writes large ones" {
+    let png: Vec<u8> = image.png_encode(image.Image { w: 1, h: 1, pixels: [9, 8, 7, 255] }) catch { _ => [] }
+    // Past the signature and the header.
+    let many: std.bytes.Bytes = std.bytes.Bytes.new()
+    many.push_bytes(png[0..33])
+    for _i in 0..5000 { many.push_bytes([0, 0, 0, 0, 73, 68, 65, 84, 0x35, 0xaf, 0x06, 0x1e]) }
+    many.push_bytes(png[33..png.len()])
+    let got: image.Image = image.decode(many.view_of(), image_caps()) catch { _ => image.Image { w: 0, h: 0, pixels: [] } }
+    assert(got.pixels == [9, 8, 7, 255])
+}

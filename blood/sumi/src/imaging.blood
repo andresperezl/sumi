@@ -2,7 +2,8 @@ namespace sumi
 
 // render.preview, image.stats and image.compare on decoded RGBA8.
 
-priv fn image_caps() -> image.Caps { image.Caps { max_pixels: image.MAX_RASTER_PIXELS } }
+/// Inkscape writes a PNG in chunks of 8 KB.
+priv fn image_caps() -> image.Caps { image.Caps { max_pixels: image.MAX_RASTER_PIXELS, max_chunks: 65536 } }
 
 pub fn image_error(path: str, e: image.Error) -> SumiError {
     match e {
