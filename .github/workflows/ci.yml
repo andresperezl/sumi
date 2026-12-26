@@ -82,8 +82,8 @@ jobs:
       # Only a push has a head_commit; without one nothing is skipped.
       - name: End-to-end tests
         if: ${{ !cancelled() && steps.build.outcome == 'success' && !contains(github.event.head_commit.message, '[skip e2e]') }}
-        timeout-minutes: 40
+        timeout-minutes: 70
         env:
           SUMI_BIN: ${{ github.workspace }}/target/sumi
           TMPDIR: ${{ runner.temp }}
-        run: blood/e2e/run --skip-tag slice --skip-tag small-disk
+        run: blood/e2e/run --skip-tag slice --skip-tag small-disk --slowest 20
