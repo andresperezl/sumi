@@ -12,6 +12,8 @@
   `align` left only `url(#f)` of the attribute `filter="url(#f) blur(1px)"`. `FILTER:` in capitals is drawn.
 - **`stroke_to_path` no longer hangs when an arrowhead comes from a group or a rule.** It ran into its time limit; it is refused at once now, with
   the code that gives each element its own arrowhead.
+- **Stroke widths and dashes in `calc()`, `rem`, `vw` and the like are drawn.** Drawings with them look different than in 0.10.0, which drew the
+  stroke 1 px wide without a word. What sumi cannot work out, such as `calc()` with mixed units, gives a `css_size` warning.
 
 ## 0.10.0
 

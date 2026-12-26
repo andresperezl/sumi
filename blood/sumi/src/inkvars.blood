@@ -173,6 +173,26 @@ priv fn Variables.size_attr(vs: Variables, tag: str, p: str, v: str) -> Option<s
     .Some(pnum9(css_length(l, 0.0)?))
 }
 
+/// Whether `p: v` is a stroke width or dashes that Inkscape draws as if not set.
+priv fn odd_width(p: str, v: str) -> bool { (p == "stroke-width" || p.starts_with("stroke-dash")) && (v.contains("(") || ["rem", "vw", "vh", "vmin", "vmax"].any({ u => ascii_lower(v).contains(u) })) }
+priv fn may_width(text: str) -> bool {
+    for p in ["stroke-width", "stroke-dasharray", "stroke-dashoffset"] { for part in std.text.split(text, p)[1..] { if odd_width(p, part[0..css_until(part, std.num.min(2, part.len()), [';', '"', '\'', '}', '<'])].clone()) { return true } } }
+    false
+}
+
+/// `v` with the units that depend on the window or the root in px.
+priv fn Variables.in_px(mut vs: Variables, v: str) -> str {
+    let (root, m, out): (u64, svgdom.Meta, Vec<str>) = (svgdom.elements(vs.d)[0], svgdom.dom_meta(vs.d), [])
+    let font: str = match best_hit(vs.of(root), "font-size", true) { .Some(h) => h.decl.value.clone(), .None => svgdom.attr(vs.d, root, "font-size") ?? "16" }
+    let (w, h): (f64, f64) = (m.width_px / 100.0, m.height_px / 100.0)
+    for part in css_split(v, [' ', ',']) {
+        let (n, unit): (f64, str) = css_quantity(part) ?? (0.0, "")
+        let by: f64 = match unit { "rem" => css_length(font, 16.0) ?? 16.0, "vw" => w, "vh" => h, "vmin" => std.num.min(w, h), "vmax" => std.num.max(w, h), _ => 0.0 }
+        if part != "" { out.push(if by > 0.0 { "${pnum9(n * by)}px" } else { part.clone() }) }
+    }
+    std.text.join(out, " ")
+}
+
 /// The properties of `e` that count and use a variable, or are a size Inkscape reads only from an attribute.
 pub fn Variables.uses(mut vs: Variables, e: u64) -> Vec<VarUse> {
     let said: Vec<(str, str)> = []
@@ -192,11 +212,12 @@ pub fn Variables.uses(mut vs: Variables, e: u64) -> Vec<VarUse> {
     let out: Vec<VarUse> = []
     for k in 0..said.len() {
         let s: (str, str) = said[k].clone()
-        if var_at(s.1) is .None && !missed.contains(s.0) && !(k < in_css && is_size(s.0) && takes(tag, s.0) && svgdom.attr(vs.d, e, s.0) != .Some(s.1.clone())) { continue }
+        if var_at(s.1) is .None && !missed.contains(s.0) && !(k < in_css && is_size(s.0) && takes(tag, s.0) && svgdom.attr(vs.d, e, s.0) != .Some(s.1.clone())) && !odd_width(s.0, s.1) { continue }
         // The shorthand `font` cannot be taken apart before its variables are known.
         let p: str = if whole == .Some(s.1.clone()) { if s.0 != "font-size" { continue }; "font" } else { s.0.clone() }
         if p != "font" && !not_drawn(p) && css_start(p) is .None || p.starts_with("animation") || p.starts_with("transition") { continue }
         let v: Option<str> = match vs.fill(e, s.1) { .Some(x) if std.text.trim(x).len() > 0 => .Some(std.text.trim(x).clone()), _ => .None }
+        if odd_width(p, v ?? "") { v = .Some(vs.in_px(v ?? "")) }
         out.push(VarUse { prop: p, said: s.1.clone(), value: v, important: strong.contains(s.0) })
     }
     out
@@ -207,7 +228,7 @@ pub fn filled_variables(text0: str, colours: bool) -> Result<(Option<str>, Vec<s
     // What is no picture comes back into the file.
     let decided: Option<str> = if colours { for_medium(text0, false)? } else { .None }
     let text: str = decided ?? text0.clone()
-    let valued: bool = var_at(text) is .Some(_) || may_size(text)
+    let valued: bool = var_at(text) is .Some(_) || may_size(text) || may_width(text)
     if !valued && !may_miss(text) { return .Ok((decided, [])) }
     let vs: Variables = read_variables(text)?
     // With a large sheet, all rules for each element would take seconds.
@@ -240,7 +261,7 @@ pub fn filled_variables(text0: str, colours: bool) -> Result<(Option<str>, Vec<s
             } else if not_drawn(u.prop) && !css_transform_prop(u.prop) { told.push("${what} is not drawn: Inkscape reads no variable and no CSS there. Write the number itself into the attribute ${u.prop}."); continue }
             if u.value is .Some(v) {
                 if !sized { add.push("${u.prop}:${v}!important") }
-                if v.contains("calc(") && !css_transform_prop(u.prop) { told.push("${what} is not drawn: sumi works out calc() only with units of one kind, and this is ${v}. Write the result.") }
+                if (v.contains("calc(") || odd_width(u.prop, v)) && !css_transform_prop(u.prop) { told.push("${what} is not drawn: sumi works out calc() only with units of one kind, and this is ${v}. Write the result.") }
                 continue
             }
             if !sized { add.push("${u.prop}:${if start.0 { "inherit" } else { start.1 }}!important") }
@@ -429,7 +450,7 @@ pub fn refuse_variables(text: str, ids: Option<Vec<str>>, acts: Vec<str>) -> Res
         let names: Vec<str> = css.get_cloned(e) ?? []
         for u in vs.uses(e) {
             let p: str = u.prop.clone()
-            if css_transform_prop(p) { continue }
+            if css_transform_prop(p) || var_at(u.said) is .None && odd_width(p, u.said) { continue }
             if var_at(u.said) is .None && is_size(p) {
                 let kind: str = size_kind(svgdom.local_name(vs.d, e), p)
                 // Out of a group with a transform the attributes are written anew.
