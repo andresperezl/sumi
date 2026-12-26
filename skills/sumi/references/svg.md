@@ -725,6 +725,7 @@ sumi --session ref-set session.close
   the ids that got each ink. With `cut` the line overprints, shows as magenta, and is painted last, on top of everything.
   - **Several stickers in one drawing:** `ids: ["sticker-1"], id_only: true` exports one, and only its own spot colours count. For a sheet,
     export the whole drawing; each cutting line can stay in the group of its sticker.
+    `bleed` cannot be combined with `ids`: for one sticker with bleed, let its artwork reach past the cutting line, inside the same group.
   - **The printer's own rules for name and width count:** many want `CutContour`, a thin closed stroke and no fill; sumi changes neither. It warns of
     a line that is not closed (`cut_line_open`), has a fill (`cut_line_filled`) or runs past the edge of the exported page (`cut_line_off_page`).
   - Refused, with the ids: a spot colour that is see-through, in a gradient, pattern, filter or mask, off the page, or nowhere. Also in an
