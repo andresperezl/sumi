@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **`align` and other commands keep stroke widths and dashes in `calc()`, `rem`, `vw` and the like,** and `stroke_to_path` takes the right width.
+  If the command works a scale into the width, the new number stays. Of a value sumi cannot work out, such as `calc()` with mixed units, the text
+  stays, but the stroke is not scaled along, and `stroke_to_path` still takes 1 px.
+
 ## 0.10.1
 
 Close your 0.10.0 sessions before updating: 0.10.1 does not carry them on, and the installer refuses to switch while one runs or is parked.

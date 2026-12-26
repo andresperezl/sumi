@@ -193,6 +193,44 @@ priv fn Variables.in_px(mut vs: Variables, v: str) -> str {
     std.text.join(out, " ")
 }
 
+/// The widths and dashes Inkscape would delete, by element: the property, its value in px ("" if sumi cannot work it out), and the declaration in `style`.
+priv fn widths_kept(text: str, more: str) -> Result<Map<u64, Vec<(str, str, str)>>, SumiError> needs { Tick } {
+    let out: Map<u64, Vec<(str, str, str)>> = Map.new()
+    if !may_width(text) { return .Ok(out) }
+    let vs: Variables = read_variables(text)?
+    for e in svgdom.elements(vs.d) {
+        heard_stop()?
+        let l: Vec<(str, str, str)> = []
+        for u in vs.uses(e) {
+            let (p, px, own): (str, str, str) = (u.prop.clone(), (u.value ?? "").clone(), "")
+            if !odd_width(p, u.said) || var_at(u.said) is .Some(_) || more.contains(p) { continue }
+            for x in css_split(without_comments(svgdom.attr(vs.d, e, "style") ?? ""), [';']) { if decl_name(x) == p { own = x.clone() } }
+            l.push((p, if odd_width(u.prop, px) { "" } else { px }, own))
+        }
+        if l.len() > 0 { out.insert(e, l) }
+    }
+    .Ok(out)
+}
+
+/// `style` with what `widths` were, unless Inkscape worked a scale into them.
+priv fn widths_back(style: str, widths: Vec<(str, str, str)>) -> str {
+    let out: Vec<str> = css_split(style, [';'])
+    for w in widths {
+        let (got, at): (str, u64) = ("", out.len())
+        for i in 0..out.len() { if decl_name(out[i]) == w.0 { got = std.text.trim(out[i][std.text.split(out[i], ":")[0].len() + 1..]).clone(); at = std.num.min(at, i); out[i] = "" } }
+        if at == out.len() { out.push("") }
+        out[at] = if w.1 == "" || same_sizes(std.text.split(got, "!")[0].clone(), w.1) { w.2.clone() } else if got == "" { "" } else { "${w.0}:${got}" }
+    }
+    std.text.join(out.filter({ x => x != "" }), ";")
+}
+
+/// Apart by rounding only.
+priv fn same_sizes(a: str, b: str) -> bool {
+    let (x, y): (Vec<str>, Vec<str>) = (css_split(a, [' ', ',']).filter({ s => s != "" }), css_split(b, [' ', ',']).filter({ s => s != "" }))
+    for i in 0..std.num.min(x.len(), y.len()) { let (p, q): (f64, f64) = (css_length(x[i], 0.0) ?? -1.0, css_length(y[i], 0.0) ?? -2.0); if (p - q).abs() > 0.00001 * std.num.max(1.0, q.abs()) { return false } }
+    x.len() == y.len()
+}
+
 /// The properties of `e` that count and use a variable, or are a size Inkscape reads only from an attribute.
 pub fn Variables.uses(mut vs: Variables, e: u64) -> Vec<VarUse> {
     let said: Vec<(str, str)> = []

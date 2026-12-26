@@ -120,6 +120,7 @@ priv fn odd_values(text: str, d: svgdom.Dom, all: bool) -> Result<Vec<Odd>, Sumi
 
 /// Whether a copy of `text` that comes back needs marks.
 pub fn odd_colors(text: str) -> Result<bool, SumiError> needs { Tick } {
+    if may_width(text) { return .Ok(true) }
     if !maybe_odd(text) && !text.contains("style") && !text.contains("filter=") { return .Ok(false) }
     let d: svgdom.Dom = parse_checked(text)?
     .Ok(css_only(d)?.len() > 0 || svgdom.elements(d).any({ e => look_decls(svgdom.attr(d, e, "style") ?? "").len() + look_attrs(d, e, "").len() > 0 }) || maybe_odd(text) && (odd_values(text, d, false)?.len() > 0 || variables_kept(text, d)?.len() > 0))
@@ -246,6 +247,8 @@ pub struct Mark {
     pub vars: Vec<VarUse> = []
     /// Its transforms that are.
     pub turned: Vec<str> = []
+    /// From `widths_kept`.
+    pub widths: Vec<(str, str, str)> = []
 }
 
 pub struct Marks {
@@ -388,10 +391,11 @@ pub fn marked_colors(text: str, more: str) -> Result<(str, Marks), SumiError> ne
     let css: Map<u64, Vec<str>> = css_only(d)?
     let named: Set<u64> = Set.new()
     let looks: Map<u64, str> = Map.new()
+    let widths: Map<u64, Vec<(str, str, str)>> = widths_kept(text, more)?
     for e in svgdom.elements(d) {
         let l: Vec<str> = []
         for x in look_decls(svgdom.attr(d, e, "style") ?? "") { if !more.contains(x.0) && d.nodes[e].parent != 0 { l.push(x.1.clone()) } }
-        if l.len() > 0 || d.nodes[e].parent != 0 && look_attrs(d, e, more).len() > 0 { looks.insert(e, std.text.join(l, ";")) }
+        if l.len() > 0 || d.nodes[e].parent != 0 && look_attrs(d, e, more).len() > 0 || widths.contains(e) { looks.insert(e, std.text.join(l, ";")) }
     }
     for k in variables_kept(text, d)? { wanted.push((if looks.get_cloned(k.0) is .Some(l) { "${k.1};${l}" } else { k.1.clone() }, true, .None, k.0)); named.insert(k.0) }
     for e in svgdom.elements(d) { if !named.contains(e) { if looks.get_cloned(e) is .Some(l) { wanted.push((l, true, .None, e)); named.insert(e) } } }
@@ -410,12 +414,14 @@ pub fn marked_colors(text: str, more: str) -> Result<(str, Marks), SumiError> ne
                 tries += 1
                 if tries > 0xffffff { return .Err(e_validation("the document uses every colour there is")) }
                 let h: str = "#${hex16(next)[10..16]}"
-                if !taken.contains(h) && !(h[1..2] == h[2..3] && h[3..4] == h[4..5] && h[5..6] == h[6..7]) { of.insert(key.clone(), h.clone()); hex = .Some(h.clone()); marks.push(Mark { hex: h, value: std.text.replace(w.0, "\"", "&quot;"), decls: w.1, e: w.3, id: svgdom.attr(d, w.3, "id") ?? "", attrs: if w.1 { look_attrs(d, w.3, more) } else { [] }, css: own }); break }
+                if !taken.contains(h) && !(h[1..2] == h[2..3] && h[3..4] == h[4..5] && h[5..6] == h[6..7]) { of.insert(key.clone(), h.clone()); hex = .Some(h.clone()); marks.push(Mark { hex: h, value: std.text.replace(w.0, "\"", "&quot;"), decls: w.1, e: w.3, id: svgdom.attr(d, w.3, "id") ?? "", attrs: if w.1 { look_attrs(d, w.3, more) } else { [] }, css: own, widths: if w.1 { widths.get_cloned(w.3) ?? [] } else { [] } }); break }
             }
         }
+        let px: str = ""
+        if w.1 { for x in widths.get_cloned(w.3) ?? [] { if x.1 != "" { px = "${px};${x.0}:${x.1}" } } }
         edits.push(match w.2 {
             .Some(o) => svgdom.Edit { start: o.start, end: o.end, with: hex ?? "" },
-            .None => style_edit(text, d, w.3, "solid-color:${hex ?? ""}"),
+            .None => style_edit(text, d, w.3, "solid-color:${hex ?? ""}${px}"),
         })
     }
     .Ok((svgdom.apply_edits(text, edits), Marks { list: marks, known: taken, deletes: more.contains("delete") }))
@@ -484,7 +490,7 @@ pub fn unmarked(text0: str, m: Marks) -> Result<str, SumiError> needs { Tick } {
                 while up != 0 { if (svgdom.attr(d, up, "style") ?? "").contains(mark) || source.id != "" && svgdom.attr(d, up, "id") == .Some(source.id.clone()) { whole = up }; up = d.nodes[up].parent }
                 let looks: Vec<(str, str)> = look_decls(value)
                 if whole == e {
-                    left = with_looks(left, looks)
+                    left = widths_back(with_looks(left, looks), source.widths)
                     for a in source.attrs {
                         let (start, end): (u64, u64) = match span_of(colours, d, e, a.0) { .Some(s) => (s.start, s.end), .None => (span.1 + 1, span.1 + 1) }
                         if start == end || a.0 == "filter" { edits.push(svgdom.Edit { start, end, with: "${if start == end { " " } else { "" }}${a.0}=\"${svgdom.xml_escape(a.1)}\"" }) }

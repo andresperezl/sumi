@@ -838,6 +838,16 @@ test "a_command_leaves_the_regions_of_filters" { provide { std.sys.Host } {
         let saved: str = env.script_ok("s", "inkscape.${act}; return doc.documentElement.outerHTML", "")?.encode()
         check(std.text.split(saved, "blur(2px)").len() == n && (n == 2 || std.text.split(saved, "a:b;'c'").len() == n), "${look}: ${saved}")
     }
+    let right: str = "object.align({ids: ['a'], h: 'right', relative_to: 'page'})"
+    for (act, look, has) in [(right.clone(), "style='stroke-width:calc(4px + 2px)!important'", "stroke-width:calc(4px + 2px)!important"), (right.clone(), "stroke-width='.5rem'", "stroke-width=\\\".5rem\\\""), (right.clone(), "class='r'", "class=\\\"r\\\""), (right.clone(), "class='r' transform='scale(2)'", "stroke-width:12"),
+        (right.clone(), "transform='scale(2)' style='stroke-width:.5rem'", "stroke-width:16"), (right.clone(), "transform='scale(2)' style='stroke-width:calc(1rem + 2px)'", "stroke-width:calc(1rem + 2px)"), (right.clone(), "style='stroke-dasharray:calc(1px + 1px),2vw'", "stroke-dasharray:calc(1px + 1px),2vw"), ("path.stroke_to_path({ids: ['a']})", "style='stroke-width:.5rem'", ",16")] {
+        for (open, close) in [("", ""), ("<g transform='scale(2)'>", "</g>")] {
+            write_file(env.path("w.svg"), "<svg xmlns='http://www.w3.org/2000/svg' width='90' height='90'><style>.r{stroke-width:calc(5px + 1px)}</style>${open}<path id='a' d='M9 20h9' stroke='red' ${look}/>${close}</svg>")?
+            env.ok("s", "session.open", "{\"path\": ${q(env.path("w.svg"))}}")?
+            let saved: str = env.script_ok("s", "inkscape.${act}; return doc.documentElement.outerHTML", "")?.encode()
+            check(saved.contains(has) && !saved.contains("solid-color") && (look != "class='r'" || !saved.contains("stroke-width:6")), "${look} ${open}: ${saved}")
+        }
+    }
     // A region in the drawing's own coordinates goes along when all that has the filter moved alike; otherwise it stays, with a warning.
     for (act, place, told) in [("'select-by-id:r','transform-translate:100,50'", "x=\"100\" y=\"50\"", false), ("'select-by-id:t','transform-translate:100,50'", "x=\"0\" y=\"0\"", true), ("'select-by-id:r','duplicate','transform-translate:100,50'", "x=\"0\" y=\"0\"", true), ("'select-by-id:g','transform-translate:100,50'", "x=\"0\" y=\"0\"", false)] {
         let on: str = if act.contains(":r") { "<rect id='r' x='9' y='9' width='30' height='20' filter='url(#f)'/>" } else { "<g id='g' filter='url(#f)'><path d='M9 9h9v9z'/><text id='t' x='9' y='29' font-family='DejaVu Sans'>Ab</text></g>" }
