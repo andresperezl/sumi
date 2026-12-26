@@ -5,7 +5,7 @@ namespace e2e
 /// A PDF of one page, 300 x 200 points, that draws `content`; `Fade` is a gradient. As by an old cairo: sumi can make no copy with clips of it.
 fn hand_pdf(env: Env, name: str, content: str, trailer: str, page: str = "", more: Vec<str> = []) -> str needs { std.sys.Fs } fails { Stop } {
     let objs: Vec<str> = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] ${page} /Contents 4 0 R /Resources << /Shading << /Fade 5 0 R >>${if more.len() > 0 { " /Font << /F 7 0 R >>" } else { "" }} >> >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] ${page} /Contents 4 0 R /Resources << /Shading << /Fade 5 0 R >>${if more.len() > 0 { " /Font << /F 7 0 R >> /ColorSpace << /Own [/ICCBased 8 0 R] >>" } else { "" }} >> >>",
         "<< /Length ${content.len()} >>\nstream\n${content}\nendstream",
         "<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 300 0] /Extend [true true] /Function << /FunctionType 2 /Domain [0 1] /C0 [0 0.4 0.8] /C1 [0.8 0 0.4] /N 1 >> >>", "<< /Producer (cairo 1.16.0) >>"]
     for m in more { objs.push(m.clone()) }
@@ -345,4 +345,19 @@ test "a_pdf_that_takes_longer_than_its_script_may_leaves_the_session" { provide 
     let o = e.cmd("p", "script.run", "{\"root\": ${q(e.work)}, \"timeout_ms\": 1500, \"code\": ${q("svg.place(${q(file)}, {})")}}")?
     check(o.err_code()? == "TIMEOUT", o.stdout)
     check(u64_at(e.ok("p", "session.info", "{}")?, "daemon_pid") == pid && str_at(e.script_ok("p", WHOLE, "")?, "result") == was, "the session was ended")
+} }
+
+@tag("e2e")
+test "black_from_a_pdf_is_not_printed_in_four_inks_without_a_word" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let coated: str = std.enc.hex_str(sumi.default_profile()?.bytes.view_of())
+    let own: Vec<str> = ["<< /Type /Font /Subtype /TrueType /BaseFont /DejaVuSans >>", "<< /N 4 /Filter /ASCIIHexDecode /Length ${coated.len()} >>\nstream\n${coated}\nendstream"]
+    // Opens without a password, but sumi cannot read it.
+    let lock: str = "/ID [<00> <00>] /Encrypt << /Filter /Standard /V 4 /R 4 /Length 128 /P -4 /StmF /Identity /StrF /Identity /O <${"00".repeat(32)}> /U <54eda445a7e784cf8969f0236c2a009e${"00".repeat(16)}> >>"
+    for (content, trailer, more, says) in [("/Own cs 0 0 0 1 scn BT /F 30 Tf 20 100 Td (Black) Tj ET", "", own, "own colour profile"), ("0 0 0 1 k 0 0 99 99 re f", "", [], ""), ("0 0 0 1 k 0 0 99 99 re f", lock, [], "could not check the colours")] {
+        let o = env.ok("p", "session.open", "{\"path\": ${q(hand_pdf(env, "black.pdf", content, trailer, "", more)?)}}")?
+        let r = env.ok("p", "doc.export", "{\"path\": ${q(env.path("out.pdf"))}, \"overwrite\": true, \"cmyk\": {}}")?
+        check(r.encode().contains("print_colors_new") == (says != "") && r.encode().contains(says), "${o.encode()} ${r.encode()}")
+    }
 } }

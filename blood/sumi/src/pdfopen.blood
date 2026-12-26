@@ -188,7 +188,11 @@ pub fn Session.import_pdf(mut s: Session, path: str, p: std.json.Value, placing:
     let bleed: Vec<f64> = []
     for b in page.bleed { bleed.push(b / POINTS_PER_PX) }
     if placing { page.bleed = [0.0, 0.0, 0.0, 0.0] }
-    write_atomic(framed, std.bytes.of_str(on_page(text, page, exact)?))?
+    let whole: str = on_page(text, page, exact)?
+    let at: u64 = whole.find("<svg") ?? whole.len()
+    let mark: str = "${if page.inks.profiled { "profile" } else if page.inks.cmyk { "cmyk" } else { "" }}${if page.inks.unread { " unread" } else { "" }}"
+    if mark != "" && at < whole.len() { whole = "${whole[0..at + 4]} ${INKS_MARK}=\"${mark.trim()}\"${whole[at + 4..whole.len()]}" }
+    write_atomic(framed, std.bytes.of_str(whole))?
     .Ok(PdfImport { svg: framed, about: about.finish(), warnings, bleed })
 }
 

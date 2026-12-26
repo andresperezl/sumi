@@ -4,6 +4,8 @@ namespace sumi
 
 pub struct PdfInks {
     pub cmyk: bool = false
+    /// CMYK with a colour profile of its own, whose black sumi cannot tell.
+    pub profiled: bool = false
     /// Names of spot colours, such as a Pantone.
     pub spots: Vec<str> = []
     /// The objects that say which letters the signs of its fonts stand for.
@@ -109,7 +111,7 @@ priv fn InkScan.content(mut s: InkScan, data: [u8], mut doc: pdf.Doc, c: [u8], r
             }
             if (b >= '0' && b <= '9') || b == '-' || b == '+' || b == '.' || word.len() > 3 { continue }
             match std.text.from_utf8_lossy(word) {
-                "k" | "K" => { s.inks.cmyk = true },
+                "k" | "K" => s.used(data, mut doc, mut used, res, "ColorSpace", "DeviceCMYK", depth),
                 "cs" | "CS" => s.used(data, mut doc, mut used, res, "ColorSpace", name, depth),
                 "scn" | "SCN" => if name != "" { s.used(data, mut doc, mut used, res, "Pattern", name, depth) },
                 "sh" => s.used(data, mut doc, mut used, res, "Shading", name, depth),
@@ -144,7 +146,7 @@ priv fn after_image(c: [u8], from: u64) -> u64 {
 priv fn InkScan.used(mut s: InkScan, data: [u8], mut doc: pdf.Doc, mut used: Set<str>, res: Option<pdf.ObjId>, kind: str, name: str, depth: u64) {
     if !used.insert("${kind} ${name}") { return }
     if kind == "ColorSpace" {
-        if name == "DeviceCMYK" { s.inks.cmyk = true }
+        if name == "DeviceCMYK" { s.inks.cmyk = true; let _own: Option<()> = s.resource(data, mut doc, res, kind, "DefaultCMYK", depth) }
         if name.starts_with("Device") || name == "Pattern" || name == "G" || name == "RGB" { return }
     }
     if s.resource(data, mut doc, res, kind, name, depth) is .None { s.inks.unread = true }
@@ -197,7 +199,7 @@ priv fn InkScan.space(mut s: InkScan, data: [u8], mut doc: pdf.Doc, id: pdf.ObjI
     match name_of(data, doc, .Some(head)) {
         "ICCBased" => {
             let n: pdf.ObjId = pdf_entry(data, mut doc, dict_of(doc, of), "N")?
-            if number_of(data, doc, n) == .Some(4.0) { s.inks.cmyk = true }
+            if number_of(data, doc, n) == .Some(4.0) { s.inks.cmyk = true; s.inks.profiled = true }
         },
         "Separation" => s.ink(name_of(data, doc, .Some(of))),
         "DeviceN" => for n in pdf_items(doc, of) { let one: pdf.ObjId = pdf_resolved(data, mut doc, n)?; s.ink(name_of(data, doc, .Some(one))) },

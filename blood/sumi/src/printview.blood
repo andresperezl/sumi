@@ -227,6 +227,9 @@ priv fn InkProfile.small_text(k: InkProfile, text: str) -> Result<Option<std.jso
     .Ok(.Some(mwarning("small_text_inks", ids, "Text below 12 pt in ${std.text.join(named[0..std.num.min(named.len(), 4)].to_vec(), ", ")}${more} prints with three or four inks, and gets coloured edges when they shift. A true grey is printed with black ink alone.")))
 }
 
+/// On what came from a PDF, for `print_colors_new`: "cmyk", or "profile" when its black may have become a colour, and "unread" when sumi could not tell.
+pub const INKS_MARK: str = "data-sumi-inks"
+
 /// `print_color_shift`: colours of text, areas and gradients that come out clearly different, worst first; greys never do.
 /// `cmyk_blending`: what is mixed with the colours below it, which inks do otherwise.
 pub fn InkProfile.color_notes(k: InkProfile, text: str, shown: bool) -> Result<Vec<std.json.Value>, SumiError> needs { Tick } {
@@ -234,7 +237,10 @@ pub fn InkProfile.color_notes(k: InkProfile, text: str, shown: bool) -> Result<V
     let st: Styles = plain_styles(d)
     let users: Map<str, Vec<str>> = Map.new()
     let (out, mixed, blends, links): (Vec<std.json.Value>, Vec<str>, bool, Vec<str>) = ([], [], false, [])
+    let (from, picture): (str, bool) = ("", false)
     for e in svgdom.elements(d) {
+        if svgdom.attr(d, e, INKS_MARK) is .Some(m) && !from.contains(m) { from.push("${m} ") }
+        if svgdom.local_name(d, e) == "image" { picture = true }
         if (st.value(d, e, "mix-blend-mode") ?? "normal") != "normal" {
             blends = true
             if svgdom.attr(d, e, "id") is .Some(id) && mixed.len() < 8 { mixed.push(id) }
@@ -253,11 +259,14 @@ pub fn InkProfile.color_notes(k: InkProfile, text: str, shown: bool) -> Result<V
             users.insert(hex, l)
         }
     }
+    // Greys come back as they were with the built-in profile alone.
+    let (opened, new): (InkProfile, bool) = (default_profile()?, picture || from.contains("profile"))
     let far: Vec<(f64, str, str)> = []
     for hex in users.keys_view() {
         heard_stop()?
         let .Some(v) = color.parse_hex(hex) else { continue }
         let (r, g, b): (f64, f64, f64) = ((v >> 24).to_f64() / 255.0, (v >> 16 & 255).to_f64() / 255.0, (v >> 8 & 255).to_f64() / 255.0)
+        if r != g || g != b || (opened.black_ink(r) - k.black_ink(r)).abs() > 0.005 { new = true }
         let ink: [f64; 4] = k.inks(r, g, b)
         let off: f64 = lab_distance(k.wanted(r, g, b), k.lab(ink))
         if r == g && g == b || off < FAR_OFF { continue }
@@ -266,6 +275,12 @@ pub fn InkProfile.color_notes(k: InkProfile, text: str, shown: bool) -> Result<V
     }
     if blends { out.push(mwarning("cmyk_blending", mixed, "Blended colours (mix-blend-mode) are mixed as on screen in ${if shown { "this picture" } else { "render.preview" }} and may print differently: check a proof of the PDF.${if shown { "" } else { " With multiply, overlaps can hold more ink than max_ink." }}")) }
     if links.len() > 0 && !shown { out.push(mwarning("links_dropped", links.filter({ i => i != "" }), "PDF/X-4 allows no links on the page, so ${links.len()} ${if links.len() == 1 { "was" } else { "were" }} left out. What they were on is still there.")) }
+    if from != "" && new && !shown {
+        let black: str = if from.contains("profile") { " That PDF has its own colour profile, so its black may print in four inks." } else if from.contains("unread") { " Part of it could not be checked: black there may print in four inks." } else { "" }
+        let known: str = if from.contains("cmyk") || from.contains("profile") { "This page was opened from a CMYK PDF. Its colours were converted to RGB and back, so the ink values differ from the original's.${black}" }
+            else { "sumi could not check the colours of the PDF this page was opened from. If it used CMYK, black may print in four inks and other ink values may differ." }
+        out.push(mwarning("print_colors_new", [], "${known} For exact values, use the original file."))
+    }
     if large_black(text)? is .Some(w) { out.push(w) }
     if k.small_text(text)? is .Some(w) { out.push(w) }
     if far.len() == 0 { return .Ok(out) }
