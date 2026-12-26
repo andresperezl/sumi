@@ -633,7 +633,12 @@ test "css_transforms_are_drawn_and_never_come_back" { provide { std.sys.Host } {
     env.script_ok("c", "${look} inkscape.object.to_path({ids: ['p']}); ${look} sumi.doc.export({path: ${q(env.path("css.png"))}}); sumi.doc.export({path: ${q(env.path("paths.svg"))}, text_to_path: true})", "")?
     check(compare(env.path("css.png"), env.path("attr.png"))?.changed_pct < 0.1, "the picture after a command")
     env.ok("c", "session.save", "{\"path\": ${q(env.path("out.svg"))}}")?
-    for f in ["out.svg", "paths.svg"] { let t: str = read_file(env.path(f)); check(t.contains("50%") && !t.contains("matrix(") && !t.contains("sumi:"), t) }
+    // The percentage in an icon is still of the whole page.
+    for f in ["icon.png", "icon.svg"] { env.ok("c", "doc.export", "{\"path\": ${q(env.path(f))}, \"ids\": [\"r\"], \"id_only\": true}")? }
+    env.ok("i", "session.open", "{\"path\": ${q(env.path("icon.svg"))}}")?
+    env.ok("i", "doc.export", "{\"path\": ${q(env.path("again.png"))}}")?
+    check(compare(env.path("again.png"), env.path("icon.png"))?.changed_pct < 0.1 && !read_file(env.path("icon.svg")).contains("id=\"p\""), "the icon")
+    for f in ["out.svg", "paths.svg", "icon.svg"] { let t: str = read_file(env.path(f)); check(t.contains("50%") && !t.contains("matrix(") && !t.contains("sumi:"), t) }
 } }
 
 @tag("e2e")

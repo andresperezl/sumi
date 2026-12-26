@@ -261,3 +261,55 @@ pub fn page_document(svg: str, m: svgdom.Meta, n: u64, boxes: Map<str, [f64; 4]>
     }
     .Ok(svgdom.apply_edits(svg, edits))
 }
+
+/// `svg` with only the elements `only`, what they lie in and what is not drawn itself, as large as `area` in CSS px.
+pub fn crop_document(svg: str, m: svgdom.Meta, area: [f64; 4], only: Vec<str>) -> Result<str, SumiError> needs { Tick } {
+    let d: svgdom.Dom = parse_checked(svg)?
+    let (way, chosen, used): (Set<u64>, Set<u64>, Set<u64>) = (Set.new(), Set.new(), Set.new())
+    let refs: Vec<str> = []
+    hash_refs(svg, mut refs)
+    let named: Set<str> = to_set(refs)
+    let root: u64 = root_of(d)
+    let (relative, counted): (bool, bool) = (false, false)
+    for e in svgdom.elements(d) {
+        heard_stop()?
+        let id: str = svgdom.attr(d, e, "id") ?? ""
+        if only.contains(id) { chosen.insert(e); for a in svgdom.ancestors(d, e) { way.insert(a) } }
+        if id != "" && named.contains(id) { for a in svgdom.ancestors(d, e) { used.insert(a) } }
+        let tag: str = svgdom.local_name(d, e)
+        let said: str = if tag == "style" { sheet_chars(d, e) } else { svg[d.nodes[e].at..d.nodes[e].tag_end].clone() }
+        if e != root && tag != "stop" { for w in ["%", "center", "left", "right", "top", "bottom"] { if said.contains(w) { relative = true } } }
+        if tag == "style" { for w in [":nth", ":first", ":last", ":only", "+", "~"] { if said.contains(w) { counted = true } } }
+    }
+    let ((ux, uy), (ox, oy)): ((f64, f64), (f64, f64)) = (m.units_per_px(), m.user_origin())
+    let (x, y): (f64, f64) = (ox + area[0] * ux, oy + area[1] * uy)
+    let size: str = "${page_num((area[2] - area[0]) * ux)} ${page_num((area[3] - area[1]) * uy)}"
+    let (w, h): (str, str) = (page_length(svgdom.attr(d, root, "width"), area[2] - area[0]), page_length(svgdom.attr(d, root, "height"), area[3] - area[1]))
+    let edits: Vec<svgdom.Edit> = []
+    let set: Vec<(str, str)> = [("width", w.clone()), ("height", h.clone()), ("viewBox", "${page_num(x)} ${page_num(y)} ${size}")]
+    if relative {
+        // Percentages and `center` are of the whole drawing.
+        let v: [f64; 4] = m.view_box
+        edits.push(svgdom.Edit { start: d.nodes[root].at, end: d.nodes[root].at, with: "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"${w}\" height=\"${h}\" viewBox=\"0 0 ${size}\">" })
+        edits.push(svgdom.Edit { start: d.nodes[root].elem_end, end: d.nodes[root].elem_end, with: "</svg>" })
+        set = [("x", page_num(v[0] - x)), ("y", page_num(v[1] - y)), ("width", page_num(v[2])), ("height", page_num(v[3])), ("viewBox", "${page_num(v[0])} ${page_num(v[1])} ${page_num(v[2])} ${page_num(v[3])}"), ("overflow", "visible")]
+    }
+    let at: u64 = d.nodes[root].at + 1 + d.nodes[root].name.len()
+    for kv in set {
+        let (a, z, gap): (u64, u64, str) = match span_of(svg, d, root, kv.0) { .Some(s) => (s.start, s.end, ""), .None => (at, at, " ") }
+        edits.push(svgdom.Edit { start: a, end: z, with: "${gap}${kv.0}=\"${kv.1}\"" })
+    }
+    for p in svgdom.elements(d) {
+        if !way.contains(p) || svgdom.ancestors(d, p).any({ a => chosen.contains(a) }) { continue }
+        for c in d.nodes[p].kids {
+            if d.nodes[c].kind != svgdom.ELEMENT || way.contains(c) || !in_list16(svgdom.local_name(d, c), DRAWN) { continue }
+            let (a, z): (u64, u64) = svgdom.elem_range(d, c)
+            // An empty one stays where rules count or follow them.
+            if !used.contains(c) { edits.push(svgdom.Edit { start: a, end: z, with: if counted { "<${d.nodes[c].name} display=\"none\"/>" } else { "" } }); continue }
+            let ns: str = d.nodes[c].name[0..d.nodes[c].name.len() - svgdom.local_name(d, c).len()].clone()
+            edits.push(svgdom.Edit { start: a, end: a, with: "<${ns}defs>" })
+            edits.push(svgdom.Edit { start: z, end: z, with: "</${ns}defs>" })
+        }
+    }
+    .Ok(svgdom.apply_edits(svg, edits))
+}

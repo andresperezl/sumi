@@ -657,17 +657,22 @@ priv fn Inkscape.export_page(mut b: Inkscape, path: str, format: str, o: std.jso
     // Percentages in a transform are of the whole document. What comes back keeps them.
     let drawn: (Option<str>, Vec<std.json.Value>) = if format == "svg" || format == "plain-svg" { (.None, []) } else { drawn_values(b.text)? }
     let single: str = page_document(drawn.0 ?? b.text, m, n, boxes)?
+    let r: std.json.Value = b.export_alone(single, path, format, jremove(o, "page"))?
+    .Ok(if drawn.0 is .Some(_) { with_warnings(r, drawn.1) } else { r })
+}
+
+priv fn Inkscape.export_alone(mut b: Inkscape, single: str, path: str, format: str, o: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
     let (text, gen): (str, u64) = (b.text.clone(), b.gen)
-    // The page alone stands in for the document; the generation comes back with it, so the DOM a
+    // The page or icon alone stands in for the document; the generation comes back with it, so the DOM a
     // running script holds stays valid.
-    b.text = single
+    b.text = single.clone()
     b.gen += 1
-    let r: Result<std.json.Value, SumiError> = b.export_doc(path, format, jremove(o, "page"))
+    let r: Result<std.json.Value, SumiError> = b.export_doc(path, format, o)
     b.text = text
     b.gen = gen
     b.loaded_gen = .None
     if b.findings_gen == .Some(gen + 1) { b.findings_gen = .None }
-    if drawn.0 is .Some(_) { .Ok(with_warnings(r?, drawn.1)) } else { r }
+    r
 }
 
 /// A PNG with `id_only` leaves Inkscape's copy with another page and other definitions, but the next one comes out the
@@ -700,6 +705,14 @@ priv fn Inkscape.export_doc(mut b: Inkscape, path: str, fmt: str, o: std.json.Va
         return .Ok(with_warnings(b.write_svg(path, o, text)?, warnings))
     }
     b.require_ids(ids)?
+    // Inkscape's own crop loses what only CSS knows, and places the rest without it.
+    if svg_like && ids.len() > 0 && jflag(o, "id_only", false) && (!drawn_as_is(text) || css_only(parse_checked(text)?)?.len() > 0) {
+        let (drawn, said): (Option<str>, Vec<std.json.Value>) = drawn_values(text)?
+        let motion: Motion = read_motion(text)?
+        let from: str = if motion.declared(motion.root).any({ x => css_transform_prop(x.prop) }) { drawn ?? text } else { text }
+        let icon: str = crop_document(from, b.meta()?, ids_area(b.query_px(.None)?, ids)?, ids)?
+        return .Ok(with_warnings(b.export_alone(icon, path, fmt, jset(o, "ids", jlist([])))?, said))
+    }
     let purpose: u8 = if text_to_path { PURPOSE_OUTLINE } else if fmt == "png" { PURPOSE_RENDER } else if !svg_like { PURPOSE_VECTOR } else { PURPOSE_NONE }
     let m: svgdom.Meta = b.meta()?
     let paged: bool = fmt == "pdf" && ids.len() == 0 && jget_str(o, "area") != .Some("drawing")
@@ -841,7 +854,7 @@ priv fn Inkscape.write_svg(b: Inkscape, path: str, o: std.json.Value, text: str)
         let opts = CleanOptions {
             precision: std.num.min(jget_u64(o, "precision") ?? 3, 8),
             keep_ids: jget_bool(o, "keep_ids") == .Some(true),
-            isolated: jget_bool(o, "id_only") == .Some(true) && str_list(o, "ids").len() > 0,
+            isolated: jget_bool(o, "id_only") == .Some(true) && jhas(o, "ids"),
         }
         return .Ok(jset(b.write_final(path, clean_svg(t, opts)?, fonts)?, "bytes_before", ju(before)))
     }

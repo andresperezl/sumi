@@ -506,7 +506,7 @@ return {ids: wash.ids, opacities: wash.items.map(i => i.opacity), box: wash.box}
   flat art; for photos, gradients and blurs pass `lossless: false` (with `quality`), often a tenth of the size. Each WebP takes about a
   second, because GIMP starts for it.
 - `area` and `ids` crop PNG, JPG and WebP. SVG and PDF crop only with `ids` and `id_only: true`; EPS and PS are always the whole page. Other
-  combinations are refused.
+  combinations are refused. An SVG icon keeps `transform`, `cursor`, `animation` and variables; its `viewBox` may then not start at 0.
 - Inkscape draws the space-separated `hsl(0 90% 50%)` black: write `hsl(0, 90%, 50%)`.
 - To export a fixed frame, draw a `rect` with `fill: "none"` around it and pass its id in `ids`; unpainted elements still
   define the area.

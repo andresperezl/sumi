@@ -215,7 +215,7 @@ priv fn read_keys(body: str) -> Vec<Key> {
 }
 
 /// What rules and `style` declare on `e`, weakest first.
-priv fn Motion.declared(mut m: Motion, e: u64) -> Vec<CssDecl> {
+pub fn Motion.declared(mut m: Motion, e: u64) -> Vec<CssDecl> {
     if m.decls.get_cloned(e) is .Some(l) { return l }
     let hits: Vec<StyleHit> = m.styles.hits(m.d, e, true)
     hits.sort_by({ a, b => if a.beats(b) { std.Ordering.Greater } else if b.beats(a) { std.Ordering.Less } else { std.Ordering.Equal } })

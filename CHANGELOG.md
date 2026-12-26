@@ -25,7 +25,8 @@
 - **Drawings with `transform` in `style` or a style sheet look different from before: as in a browser.** Pictures, PDF, `svg.bbox` and an SVG
   opened in GIMP ignored `transform`, `translate`, `rotate`, `scale` and `transform-origin` there. The document stays as written.
   `css_transform` warns where a browser shows something else. Geometry commands that would go wrong are refused with the code to run first.
-  `doc.export` with `text_to_path` now keeps `transform`, `animation` and `cursor` of the text.
+  `doc.export` with `text_to_path` now keeps `transform`, `animation` and `cursor` of the text, and an SVG of `ids` with `id_only` keeps
+  all CSS of an icon and places it as in the PNG.
 - **`width` in `svg.text`, `svg.wrap` and `svg.fit` counts in the text's own units, before its `transform`,** as `x` and `font-size` do.
   Until now `transform: "scale(2)"` halved the width of the lines, and `rotate(90)` switched wrapping off. A script that doubled its
   `width` to make up for `scale(2)` has to pass the plain width now. `svg.measure` still gives the box after the transform.
