@@ -261,7 +261,7 @@ of the same name, undo does not take it away, and `session.close` removes it, so
   between them.
 - **Hyphenation** splits words only when asked: `svg.text(body, {x: 10, y: 20, width: 150, hyphenate: "de"})`, the same in `svg.wrap`.
   Languages: `da`, `de`, `en-gb`, `en-us`, `es`, `fr`, `it`, `nl`, `pl`, `pt`. Give `hyphenate` again with `replace`. `svg.fit` breaks no
-  lines, so it changes nothing there. At least two letters stay before a break and three after it; web and mail addresses, file names and words
+  lines and refuses it. At least two letters stay before a break and three after it; web and mail addresses, file names and words
   with a digit stay whole. To choose the breaks of a word yourself, write soft hyphens in it (`"Druck\u00aderzeugnis"`): only those are used.
 - **Hyphens and the words.** `svg.runs` gives the text without the hyphens it drew at line ends. They are part of the drawing, though:
   `textContent` holds them, and in a browser or a PDF a split word may be read aloud, copied or found only with its hyphen. For a

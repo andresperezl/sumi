@@ -1483,6 +1483,7 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
   // Width grows linearly with the font size (letter-spacing in absolute units is the offset).
   function fit(content, width, attrs, parent) {
     if (!(Number(width) > 0)) throw new Error("svg.fit: width must be a positive number");
+    if (attrs && given(attrs.hyphenate)) throw new Error("svg.fit: hyphenate has no effect, as svg.fit breaks no lines; use it in svg.text or svg.wrap with a width");
     var runs = Array.isArray(content) ? runsOf(content, "svg.fit") : null;
     var lines = runs ? unwrapped(runs).map(function (l) { return l.text; }).filter(Boolean)
       : String(content).split("\n").filter(function (l) {
