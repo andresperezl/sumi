@@ -7,6 +7,8 @@
 - **Hyphenation.** `hyphenate: "de"` in `svg.text` and `svg.wrap` splits long words at line ends, by the patterns TeX uses, for Danish, German,
   British and American English, Spanish, French, Italian, Dutch, Polish and Portuguese. `svg.hyphenate(text, "de")` gives the text with soft
   hyphens, for a text box in GIMP. Addresses stay whole, and so do words with a digit or soft hyphens of their own.
+- **Helpers for charts.** `svg.ticks` finds round axis values and writes their labels, `svg.slice` gives the path of a piece of a pie or ring, and
+  `svg.spread` moves labels apart. `references/svg.md` has a recipe for bars, stacked bars and lines.
 
 ### Fixed
 

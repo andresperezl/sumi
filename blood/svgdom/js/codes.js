@@ -306,4 +306,4 @@ function qr(svg, text, o) {
   code.facts = { version: code.version, level: o.level, module_mm };
   return draw(svg, 'qr', code, o, { parent, mm, unit, part: [0.2126, 0.7152, 0.0722], seen: 'brightness', bars: 'modules', why: module_mm < 0.4 ? [`a module is ${module_mm} mm in print, less than 0.4 mm`] : [] });
 }
-return { barcode, qr };
+return { barcode, qr, ticks, slice, spread };

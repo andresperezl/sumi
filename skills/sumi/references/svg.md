@@ -26,6 +26,7 @@ sumi --session ref-v doc.inspect
 | `svg.uid(prefix)` | a fresh unique id |
 | `svg.barcode({kind, value, x, y})` | an EAN-13, UPC-A, EAN-8 or Code 128 in its real size (see *Barcodes*) |
 | `svg.qr(text, {x, y, width})` | a QR code (see *QR codes*) |
+| `svg.ticks`, `svg.slice`, `svg.spread` | axis values, pie pieces and label places for a chart (see *Charts*) |
 | `svg.layer(label)`, `svg.layers()` | find or create an Inkscape layer (`<g inkscape:groupmode="layer" inkscape:label=...>`) |
 | `svg.style(el, {prop: value})` | merge into `style=""`; `null` removes a property |
 | `svg.bbox(elOrId)` | `{x, y, width, height}` visual box via Inkscape (assigns an id when needed) |
@@ -457,6 +458,61 @@ sumi --session ref-qr script - <<'EOF'
 return svg.qr("https://example.com", {x: 60, y: 30, width: 25});
 EOF
 sumi --session ref-qr session.close
+```
+
+## Charts
+
+Draw the shapes yourself, in the design's own style; these do the arithmetic. They draw nothing, and refuse anything that is not a number.
+
+- **`svg.ticks(min, max, {count, decimal, thousands, unit})`** gives `[{value, label}]`: round values in even steps, the first at or below
+  `min`, the last at or above `max`. Use these two as the ends of the axis. `count` is the most steps (5). Labels have the signs you give:
+  `{decimal: ",", thousands: ".", unit: " €"}`. `toLocaleString` does not format here.
+- **`svg.slice({cx, cy, r, inner, from, to})`** gives the `d` of a piece of a pie, or of a ring with `inner`: degrees, clockwise from the top.
+  A full circle works; a piece of 0 gives `""`.
+- **`svg.spread([{at, size}], {gap, min, max})`** gives new middles in the order of the list, moved as little as it takes for no two to overlap.
+  It throws when they do not fit between `min` and `max`.
+
+Rules for a correct chart: bars start at 0, so take 0 into `svg.ticks`; every position comes from the one function `y`; add up stacked values
+above and below 0 separately; give the pieces of a pie `360 * value / total`. For long names wrap under the bars, or lay the bars down.
+
+```sh
+sumi --session ref-chart session.new --backend inkscape --width 640 --height 300 --background white
+sumi --session ref-chart script - --json '{"post":{"preview":{"max_size":640}}}' <<'EOF'
+const rows = [["Fresh bread and rolls", 420, 180], ["Cakes for special occasions", 260, -90], ["Coffee", 310, 75]];
+const series = [["Shop", "#1b6ca8"], ["Online", "#f2a65a"]], font = {"font-family": "sans-serif", "font-size": 12, fill: "#333"};
+const sum = (r, sign) => r.slice(1).reduce((s, v) => s + (v * sign > 0 ? v : 0), 0);
+const ticks = svg.ticks(Math.min(0, ...rows.map(r => sum(r, -1))), Math.max(0, ...rows.map(r => sum(r, 1))), {unit: " €"});
+const left = 70, top = 40, width = 280, height = 190, low = ticks[0].value, high = ticks[ticks.length - 1].value;
+const y = v => top + height * (high - v) / (high - low), step = width / rows.length;
+for (const t of ticks) {
+  svg.el("line", {x1: left, x2: left + width, y1: y(t.value), y2: y(t.value), stroke: t.value ? "#ddd" : "#333"});
+  svg.text(t.label, {...font, x: left - 8, y: y(t.value) + 4, "text-anchor": "end"});
+}
+rows.forEach(([name, ...values], i) => {
+  const from = {1: 0, "-1": 0};
+  values.forEach((v, s) => {
+    const sign = v < 0 ? -1 : 1, a = y(from[sign]), b = y(from[sign] += v);
+    svg.el("rect", {x: left + step * (i + 0.2), y: Math.min(a, b), width: step * 0.6, height: Math.abs(a - b), fill: series[s][1]});
+  });
+  svg.text(name, {...font, x: left + step * (i + 0.5), y: top + height + 20, width: step - 8, "text-anchor": "middle"});
+});
+let x = left;
+for (const [name, fill] of series) {
+  svg.el("rect", {x, y: 14, width: 10, height: 10, fill});
+  x += 30 + svg.measure(svg.text(name, {...font, x: x + 15, y: 23})).width;
+}
+// Lines: names at their ends, spread so that they stay apart.
+const lines = [["2024", "#1b6ca8", [3.1, 4.4, 5.2]], ["2025", "#f2a65a", [2.8, 4.9, 5.3]]];
+const all = lines.flatMap(l => l[2]), axis = svg.ticks(Math.min(...all), Math.max(...all)), end = axis[axis.length - 1].value;
+const at = v => top + height * (end - v) / (end - axis[0].value);
+const names = svg.spread(lines.map(l => ({at: at(l[2][2]), size: 14})), {min: top, max: top + height});
+lines.forEach(([name, stroke, values], i) => {
+  svg.path("M" + values.map((v, k) => `${430 + 70 * k} ${at(v)}`).join("L"), {fill: "none", stroke, "stroke-width": 2});
+  svg.text(name, {...font, x: 578, y: names[i] + 4, fill: stroke});
+});
+for (const t of axis) svg.text(t.label, {...font, x: 420, y: at(t.value) + 4, "text-anchor": "end"});
+EOF
+sumi --session ref-chart session.close
 ```
 
 ## Raster ink to vector paths
