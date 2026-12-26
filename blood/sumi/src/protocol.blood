@@ -5,7 +5,7 @@ pub const MAX_FRAME_BYTES: u64 = 33_554_432
 pub const KEEPALIVE_MS: u64 = 250
 pub const SILENCE_LIMIT_MS: u64 = 30_000
 
-pub fn build_id() -> str { "sumi 0.12.0" }
+pub fn build_id() -> str { "sumi 0.13.0" }
 
 pub struct Request {
     pub id: Option<str> = .None
