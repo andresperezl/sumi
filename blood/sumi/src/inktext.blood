@@ -44,6 +44,8 @@ pub struct TextFindings {
     pub bled: bool = false
     /// Page areas: x0, y0, x1, y1 in CSS px.
     pub pages: Vec<[f64; 4]> = []
+    /// Whether the drawing has filters: the boxes hold what they paint.
+    pub filters: bool = false
     /// User units per CSS px.
     pub ux: f64 = 1.0
     pub uy: f64 = 1.0
@@ -122,7 +124,7 @@ pub fn TextFindings.beyond(f: TextFindings, t: Placed) -> Option<str> {
         if px[k] > t.slack { runs.push("${svgdom.fmt_num((px[k] * scale[k] * 10.0).round() / 10.0)} past the ${edge[k]} edge") }
     }
     let page: str = if several { "page ${i + 1}" } else { "the page" }
-    .Some("runs ${std.text.join(runs, " and ")} of ${page}")
+    .Some("${if f.filters { "or its shadow or filter " } else { "" }}runs ${std.text.join(runs, " and ")} of ${page}")
 }
 
 pub fn TextFindings.warnings(f: TextFindings, purpose: u8, only: Option<Vec<str>>) -> Vec<std.json.Value> {
@@ -364,6 +366,7 @@ priv struct Plan {
     pub flowed: Vec<FlowedAt> = []
     /// Text drawn in place.
     pub placed: Vec<PlacedAt> = []
+    pub filters: bool = false
     pub pages: Vec<[f64; 4]> = []
     pub ux: f64 = 1.0
     pub uy: f64 = 1.0
@@ -387,6 +390,7 @@ priv fn Inkscape.plan(mut b: Inkscape, text: str) -> Result<Plan, SumiError> nee
     for e in svgdom.elements(d) { if svgdom.local_name(d, e) == "style" && own_chars(d, e).contains("shape-inside") { sheet = true } }
     let faces: Option<Vec<Face>> = match b.installed_fonts() { .Ok(f) => .Some(f), .Err(_) => .None }
     let lower: str = ascii_lower(text)
+    p.filters = lower.contains("filter")
     let named: bool = false
     if faces is .Some(fs) {
         for f in fs { if f.color { for n in f.families { if lower.contains(ascii_lower(n)) { named = true } } } }
@@ -483,7 +487,7 @@ priv fn off_page_of(p: Plan, live: Vec<PxBox>) -> TextFindings {
         if reached == 0 || !held { off.push(t.clone()) }
         all.push(t)
     }
-    TextFindings { off_page: off, placed: all, pages: p.pages.clone(), ux: p.ux, uy: p.uy }
+    TextFindings { off_page: off, placed: all, pages: p.pages.clone(), filters: p.filters, ux: p.ux, uy: p.uy }
 }
 
 priv fn safe_selector_id(id: str) -> bool { !id.contains("\"") && !id.contains("\\") && !id.contains("<") && !id.contains("&") }
@@ -628,6 +632,7 @@ test "text past the page edges is described edge by edge" {
     let w: Vec<std.json.Value> = f.warnings(PURPOSE_RENDER, .None)
     assert(w.len() == 1 && jget_str(w[0], "message") == .Some("text 't' runs 10 past the right edge of the page, so a page export or preview cuts it off. Check x, y, width and text-anchor."))
     assert(f.warnings(PURPOSE_RENDER, .Some(["t"])).len() == 0)
+    assert(TextFindings { filters: true, ..f.clone() }.beyond(f.off_page[0]) == .Some("or its shadow or filter runs 10 past the right edge of the page"))
     let two: TextFindings = TextFindings { off_page: [Placed { element: TElement { id: .None, excerpt: "Hi there", related: [] }, ink: [300.0, 0.0, 5.0, 5.0], slack: 0.5, rtl: true }], pages: [[0.0, 0.0, 100.0, 100.0], [100.0, 0.0, 200.0, 100.0]] }
     let m: str = jget_str(two.warnings(PURPOSE_RENDER, .None)[0], "message") ?? ""
     assert(m.starts_with("text without id (\"Hi there\") lies wholly outside every page") && m.contains("right-to-left"))
