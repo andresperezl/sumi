@@ -277,7 +277,7 @@ of the same name, undo does not take it away, and `session.close` removes it, so
 - **Changing a text later.** `svg.runs("#body")` gives its list back; `svg.text(runs, {replace: "#body", width: 220})` sets a list or
   string in it. Id, place, classes, `<title>`, animation and line height stay; give `width` again, the SVG does not hold it.
   Other attributes are set on the text. Parts placed by hand (`x`, `dx`, `rotate`), `<textPath>`, `<a>` and flowed text are refused.
-- `textContent` of wrapped text keeps the spaces and paragraph breaks (in `tspan`s of size 0), so it can be wrapped again.
+- `textContent` of wrapped text keeps the spaces and paragraph breaks (in `tspan`s of size 0; a PDF gets a tiny size instead), so it can be wrapped again.
 - **`warnings` in the `script.run` result** name anything a helper could not get right: `measured_without_parent`,
   `measured_as_text` (a `"#id"` nobody has), `not_measured`, `emoji_not_measured`, `wrap_overflow` (a line wider than asked)
   and `wrap_unsupported_script`.

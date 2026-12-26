@@ -909,6 +909,8 @@ priv fn Inkscape.export_doc(mut b: Inkscape, path: str, fmt: str, o: std.json.Va
         source = drawn_values(source)?.0 ?? source
         let own: bool = text_to_path || wanted.len() > 0
         if source.contains(UNSEEN) { source = std.text.replace(source, UNSEEN, "display:none!important"); own = true }
+        // Between two wrapped lines. A PDF font of no size is an error to some readers, and without the space Arabic joins across the break.
+        if source.contains("\"font-size:0;letter") { source = std.text.replace(source, "\"font-size:0;letter", "\"font-size:0.0001em;letter"); own = true }
         if b.unboxed_texts(source)? is .Some(t) { source = t; own = true }
         if linkable(source) is .Some(t) { source = t; own = true }
         let named: Option<str> = name_rasterised(source)?

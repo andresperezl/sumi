@@ -396,3 +396,17 @@ test "black_from_a_pdf_is_not_printed_in_four_inks_without_a_word" { provide { s
         check(r.encode().contains("print_colors_new") == (says != "") && r.encode().contains(says), "${o.encode()} ${r.encode()}")
     }
 } }
+
+/// What stands between two wrapped lines has no size in the document, and a tiny one in a PDF.
+@tag("e2e")
+test "line_breaks_leave_no_font_without_size_in_a_pdf" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    new_ink(env, "breaks")?
+    let e = env.script("breaks", "return svg.text('one two', {'font-family': 'DejaVu Sans', 'font-size': 20, x: 9, y: 30, width: 50}).outerHTML", "")?
+    let path: str = env.path("breaks.pdf")
+    env.ok("breaks", "doc.export", "{\"path\": ${q(path)}}")?
+    let said: str = "${sh("pdftocairo -png '${path}' '${env.path("breaks")}' 2>&1")?}${sh("pdftotext '${path}' - | tr '\\n' ' '")?}"
+    let kept = env.script("breaks", "return svg.root.querySelector('text').outerHTML", "")?
+    check(said.trim() == "one two" && str_at(e.json, "result").contains("font-size:0;") && str_at(kept.json, "result") == str_at(e.json, "result"), "${said} ${kept.stdout}")
+} }

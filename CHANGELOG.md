@@ -6,6 +6,9 @@
 
 - **`hyphenate` and soft hyphens use the font's own hyphen.** Where a font has no U+2010, such as Open Sans, the line now ends in its ordinary "-"
   instead of a hyphen from another font, and there is no `glyph_fallback` warning. Nor does the invisible soft hyphen itself cause one.
+- **Wrapped text leaves no font of size 0 in a PDF.** Programs that check or draw the PDF no longer complain about it
+  ("font matrix not invertible" in poppler). The picture and the copied words stay the same. An EPS with wrapped text, which
+  Ghostscript could not draw at all, is fixed the same way.
 
 ## 0.15.0
 
