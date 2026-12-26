@@ -621,14 +621,20 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
       return item;
     }));
   }
+  // `width` is in the text's own units, like its x and font-size.
+  function unturned(attrs) {
+    var a = without(attrs, ["transform"]), style = a.style && typeof a.style === "object" ? styleText(a.style) : String(a.style || "");
+    var css = style + D().querySelectorAll("style").map(function (c) { return c.textContent; }).join();
+    if (/transform|translate|rotate|scale/i.test(css)) a.style = style + ";transform:none!important;translate:none!important;rotate:none!important;scale:none!important";
+    return a;
+  }
   // Greedy wrapping. Line ends are first estimated from the unit widths, then every line and
   // "line plus one more" is measured for real until both agree; a unit wider than `width` gets
   // a line of its own.
   function wrapLines(content, width, attrs, parent, runs) {
     if (!(Number(width) > 0)) throw new Error("svg.wrap: width must be a positive number");
     width = Number(width);
-    // `width` is in the text's own units, like its x and font-size.
-    attrs = without(attrs, ["transform"]);
+    attrs = unturned(attrs);
     var path = parentPath(parent);
     var joined = runs ? runJoin : join;
     function sizesOf(list) {
@@ -745,7 +751,7 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
     }
     if (!lines.length) throw new Error("svg.fit: the text is blank");
     var path = parentPath(parent);
-    var base = without(attrs, ["font-size", "transform"]);
+    var base = without(unturned(attrs), ["font-size"]);
     var st = base.style;
     var decls = parseStyle(typeof st === "object" && st ? styleText(st) : String(st || "")).filter(function (d) {
       return d[0] !== "font-size" && d[0] !== "font";

@@ -188,7 +188,7 @@ pub fn with_values(text: str) -> Result<str, SumiError> needs { Tick } { .Ok(fil
 priv const PASSES: [(str, str); 11] = [
     ("selection-raise selection-lower selection-top selection-bottom selection-stack-up selection-stack-down selection-group selection-hide selection-set-backup selection-empty-backup selection-lock selection-unlock selection-unlock-below unlock-all delete delete-selection object-set-attribute object-set-property object-set-clip object-set-mask object-set-clip-group swap-fill-and-stroke path-combine path-fill-between-paths", "*"),
     ("object-to-path object-stroke-to-path path-simplify path-break-apart path-split", "around"),
-    ("object-to-path", "fill:none fill:url stroke:none stroke:url opacity fill-opacity stroke-opacity visibility display fill-rule stroke-* marker* clip-path mask filter"),
+    ("object-to-path", "kept fill:none fill:url stroke:none stroke:url opacity fill-opacity stroke-opacity visibility display fill-rule stroke-* marker* clip-path mask filter"),
     ("object-align object-distribute object-align-text object-distribute-text object-remove-overlaps object-rearrange fit-canvas-to-selection page-fit-to-selection", "fill:none opacity fill-opacity stroke-opacity visibility display fill-rule"),
     ("transform-translate transform-scale transform-rotate transform-rotate-step transform-grow transform-grow-step object-flip-horizontal object-flip-vertical object-rotate-90-cw object-rotate-90-ccw", "fill:none opacity fill-opacity stroke-opacity visibility display fill-rule marker*"),
     ("path-union path-difference path-intersection path-exclusion path-division path-cut path-fracture", "fill:none fill:url stroke:none stroke:url opacity fill-opacity stroke-opacity visibility display stroke-* marker*"),
@@ -231,6 +231,14 @@ priv fn Variables.turned(mut vs: Variables, e: u64) -> Vec<str> {
     }
     for p in ["transform-origin", "transform-box"] { if svgdom.attr(vs.d, e, p) is .Some(_) { note(mut out, p) } }
     if moves { out } else { [] }
+}
+
+/// Whether only rules for a lone id or class transform the shape `e`, and none may start to: they reach its path too.
+priv fn Variables.keeps_turn(mut vs: Variables, e: u64) -> bool {
+    if !is_shape(svgdom.local_name(vs.d, e)) || svgdom.attr(vs.d, e, "transform") is .Some(_) || svgdom.attr(vs.d, e, "transform-origin") is .Some(_) { return false }
+    let rules: Vec<StyleRule> = vs.styles.rules.clone()
+    if rules.any({ r => r.label.contains("path") || r.label.contains(":not") }) { return false }
+    vs.of(e).all({ h => !css_transform_prop(h.decl.prop) || h.level == 1 && (rules[h.rule].label.starts_with(".") || rules[h.rule].label.starts_with("#")) && css_name_end(rules[h.rule].label, 1) == rules[h.rule].label.len() })
 }
 
 /// The elements `e` draws with: its clip, mask, markers, pattern, filter and what a <use> repeats.
@@ -298,7 +306,7 @@ pub fn refuse_variables(text: str, ids: Option<Vec<str>>, acts: Vec<str>) -> Res
             bad.push(u.clone())
             if not_drawn(u.prop) && svgdom.attr(vs.d, e, u.prop) != .Some(u.said.clone()) { names.push(u.prop.clone()) }
         }
-        let turned: Vec<str> = if all_pass(acts, if on.contains(e) { "transform" } else { "around" }) { [] } else { vs.turned(e) }
+        let turned: Vec<str> = if all_pass(acts, if !on.contains(e) { "around" } else if vs.keeps_turn(e) { "kept" } else { "transform" }) { [] } else { vs.turned(e) }
         for p in turned { note(mut names, p) }
         if bad.len() > 0 || turned.len() > 0 { found.push(Mark { hex: "", value: "", decls: true, e, css: names, vars: bad, turned }) }
     }

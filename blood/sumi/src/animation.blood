@@ -709,14 +709,14 @@ pub fn Motion.still(mut m: Motion, t: Option<f64>) -> Result<Option<str>, SumiEr
     for e in svgdom.elements(m.d) {
         heard_stop()?
         let tag: str = svgdom.local_name(m.d, e)
-        if tag == "style" && all {
+        if tag == "style" && (all || m.css_transforms) {
             let (from, to): (u64, u64) = (m.d.nodes[e].tag_end, m.d.nodes[e].elem_end)
             let close: u64 = match (try std.text.rfind(text[from..to], "</")).ok() { .Some(k) => from + k, .None => continue }
             let css: str = without_comments(sheet_chars(m.d, e))
-            if !css.contains("@") { continue }
+            if !all || !css.contains("@") { if m.css_transforms { edits.push(svgdom.Edit { start: from, end: close, with: without_turns(text[from..close].clone()) }) }; continue }
             let out = std.text.Builder.new()
             m.sheet(css_items(css), mut out)
-            edits.push(svgdom.Edit { start: from, end: close, with: escaped_text(out.finish()) })
+            edits.push(svgdom.Edit { start: from, end: close, with: escaped_text(without_turns(out.finish())) })
             continue
         }
         let cut: Option<(str, Vec<Outline>)> = if m.dashed_now(now) && is_shape(tag) { m.cut_of(now, e, all) } else { .None }
@@ -732,8 +732,8 @@ pub fn Motion.still(mut m: Motion, t: Option<f64>) -> Result<Option<str>, SumiEr
         }
         let to_root: bool = root_way is .Some(_) && m.d.nodes[e].parent == m.root && in_list16(tag, DRAWN)
         let turned: bool = if all { m.css_transforms || now.vals.contains(at_key(e, "transform")) || now.vals.contains(at_key(e, "translate")) || now.vals.contains(at_key(e, "rotate")) || now.vals.contains(at_key(e, "scale")) } else { m.css_transforms && (m.declared(e).any({ x => css_transform_prop(x.prop) }) || svgdom.attr(m.d, e, "transform-origin") is .Some(_) || svgdom.attr(m.d, e, "transform-box") is .Some(_)) }
-        if e == m.root { if !all && root_way is .Some(_) { style.push("transform:none") } }
-        else if (turned || to_root) && tag != "stop" {
+        if turned { for p in ["transform-origin", "transform-box"] { if svgdom.attr(m.d, e, p) is .Some(_) { attrs.push((p.clone(), "")) } } }
+        if e != m.root && (turned || to_root) && tag != "stop" {
             let own: Option<svg.Transform> = m.transform(now, e)
             let x: Option<svg.Transform> = if to_root { .Some(svg.tf_mul(root_way ?? svg.tf_identity(), own ?? svg.tf_identity())) } else { own }
             let name: str = attr_of(tag, "transform")
@@ -745,13 +745,12 @@ pub fn Motion.still(mut m: Motion, t: Option<f64>) -> Result<Option<str>, SumiEr
                 edits.push(svgdom.Edit { start: to, end: to, with: prefixed(m.d.nodes[e].name, "</g>") })
                 as_text = ""
             }
-            if as_text != "" || svgdom.attr(m.d, e, name) is .Some(_) { attrs.push((name, as_text.clone())) }
-            // GIMP would take that of a rule.
-            if !all && (m.sheets || tag == "svg") { style.push("transform:${if as_text == "" { "none" } else { std.text.replace(as_text, " ", ",") }}") }
+            if as_text != "" || svgdom.attr(m.d, e, name) is .Some(_) { attrs.push((name, as_text)) }
         }
-        if cut is .None && attrs.len() == 0 && style.len() == 0 { continue }
+        let said: str = svgdom.attr(m.d, e, "style") ?? ""
+        let had: str = if m.css_transforms && may_turn(said) { decl_text(css_decls(without_comments(said)).filter({ x => !css_transform_prop(x.prop) })) } else { said.clone() }
+        if cut is .None && attrs.len() == 0 && style.len() == 0 && had == said { continue }
         let spans: Vec<svgdom.AttrSpan> = svgdom.attr_spans(text, m.d, e)
-        let had: str = svgdom.attr(m.d, e, "style") ?? ""
         for i in 0..style.len() { style[i] = "${style[i]}!important" }
         if cut is .Some((path, shape)) {
             let at_transform: Option<str> = .None
@@ -759,7 +758,7 @@ pub fn Motion.still(mut m: Motion, t: Option<f64>) -> Result<Option<str>, SumiEr
             let kept = std.text.Builder.new()
             for s in spans {
                 let n: str = s.name.clone()
-                if n == "style" || n == "d" || n == "points" || n == "pathLength" || is_geometry(n) || n == "x1" || n == "x2" || n == "y1" || n == "y2" || n.contains(":") && !n.starts_with("xml") || (n == "transform" && at_transform is .Some(_)) { continue }
+                if n == "style" || n == "d" || n == "points" || n == "pathLength" || is_geometry(n) || n == "x1" || n == "x2" || n == "y1" || n == "y2" || n.contains(":") && !n.starts_with("xml") || n.starts_with("transform") && at_transform is .Some(_) { continue }
                 kept.push_str(" ${text[s.start..s.end]}")
             }
             if at_transform is .Some(w) { if w != "" { kept.push_str(" transform=\"${w}\"") } }
@@ -786,9 +785,7 @@ pub fn Motion.still(mut m: Motion, t: Option<f64>) -> Result<Option<str>, SumiEr
             edits.push(svgdom.Edit { start: from, end: to, with: prefixed(m.d.nodes[e].name, out.finish()) })
             continue
         }
-        // Inkscape complains of each, which takes long.
-        if !all && m.css_transforms { had = decl_text(css_decls(without_comments(had)).filter({ x => !css_transform_prop(x.prop) })) }
-        if style.len() > 0 || !all && svgdom.attr(m.d, e, "style") is .Some(_) { attrs.push(("style", "${had}${if had == "" || had.trim().ends_with(";") { "" } else { ";" }}${std.text.join(style, ";")}")) }
+        if style.len() > 0 || had != said { attrs.push(("style", "${had}${if had == "" || had.trim().ends_with(";") { "" } else { ";" }}${std.text.join(style, ";")}")) }
         let fresh = std.text.Builder.new()
         for a in attrs {
             let at: Option<svgdom.AttrSpan> = .None
@@ -803,7 +800,7 @@ pub fn Motion.still(mut m: Motion, t: Option<f64>) -> Result<Option<str>, SumiEr
         }
     }
     if edits.len() == 0 { return .Ok(.None) }
-    .Ok(.Some("${svgdom.apply_edits(text, edits)}${if all { PLACED } else { "" }}"))
+    .Ok(.Some(svgdom.apply_edits(text, edits)))
 }
 
 /// The document with those dashes cut that Inkscape would lose pieces of; .None when it has none.
@@ -814,20 +811,32 @@ pub fn whole_dashes(text: str) -> Result<Option<str>, SumiError> needs { Tick } 
     m.still(.None)
 }
 
-/// At the end of a copy whose transforms are in attributes already: what CSS says there no longer counts.
-priv const PLACED: str = "<!--sumi:placed-->"
+/// Where a declaration that transforms starts, if its colon is at `i`.
+priv fn turn_at(s: str, i: u64) -> Option<u64> {
+    let v: [u8] = s
+    let k: u64 = i
+    while k > 0 && css_space(v[k - 1]) { k -= 1 }
+    let from: u64 = name_end_back(v, k)
+    if !css_transform_prop(ascii_lower(s[from..k].clone())) { return .None }
+    k = from
+    while k > 0 && css_space(v[k - 1]) { k -= 1 }
+    if k == 0 || v[k - 1] == '{' || v[k - 1] == ';' || v[k - 1] == '/' || v[k - 1] == '"' || v[k - 1] == '\'' { .Some(from) } else { .None }
+}
 
 /// Whether CSS may transform something; without it the text is not even parsed.
 priv fn may_turn(s: str) -> bool {
     if s.contains("transform-origin") || s.contains("transform-box") { return true }
     let v: [u8] = s
-    for i in 0..v.len() {
-        if v[i] != ':' { continue }
-        let k: u64 = i
-        while k > 0 && css_space(v[k - 1]) { k -= 1 }
-        if css_transform_prop(ascii_lower(s[name_end_back(v, k)..k].clone())) { return true }
-    }
+    for i in 0..v.len() { if v[i] == ':' && turn_at(s, i) is .Some(_) { return true } }
     false
+}
+
+/// A stylesheet without what transforms, so that the copy stays the same when it is worked out again.
+priv fn without_turns(css: str) -> str {
+    let v: [u8] = css
+    let edits: Vec<svgdom.Edit> = []
+    for i in 0..v.len() { if v[i] == ':' { if turn_at(css, i) is .Some(from) { edits.push(svgdom.Edit { start: from, end: css_until(v, i, [';', '}']), with: "" }) } } }
+    svgdom.apply_edits(css, edits)
 }
 
 /// Whether a copy that comes back also shows the document as it is drawn.
@@ -838,7 +847,7 @@ pub fn drawn_as_is(text: str) -> bool { var_at(text) is .None && !may_turn(text)
 pub fn drawn_values(text: str) -> Result<(Option<str>, Vec<std.json.Value>), SumiError> needs { Tick } {
     let (filled, out): (Option<str>, Vec<std.json.Value>) = filled_variables(text, true)?
     let t: str = filled ?? text.clone()
-    if t.ends_with(PLACED) || !may_turn(t) { return .Ok((filled, out)) }
+    if !may_turn(t) { return .Ok((filled, out)) }
     let m: Motion = read_motion(t)?
     m.dashed = false
     let said: Vec<Unshown> = m.unshown.filter({ u => u.property == "nesting" || u.property.starts_with("@") && u.property != "@starting-style" || u.message.contains("does not read the selector") })
@@ -846,7 +855,7 @@ pub fn drawn_values(text: str) -> Result<(Option<str>, Vec<std.json.Value>), Sum
     let placed: Option<str> = m.still(.None)?
     for u in m.unshown { said.push(u.clone()) }
     for u in said { out.push(mwarning("css_transform", u.ids, u.message)) }
-    .Ok((match placed { .Some(p) => .Some("${p}${PLACED}"), .None => filled }, out))
+    .Ok((if placed is .Some(_) { placed } else { filled }, out))
 }
 
 /// `<g>` and `<path>` under the prefix the document gives SVG elements.

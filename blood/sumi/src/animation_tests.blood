@@ -71,17 +71,22 @@ priv fn t_placed(css: str, body: str) -> str needs { Tick } {
 }
 
 test "transforms from CSS are attributes in the drawn copy, as a browser reads them" { provide { Tick.Quiet } {
-    let end: str = "</svg>${PLACED}"
-    let by_rule: str = "<a transform=\"matrix(1 0 0 1 9 0)\" style=\"transform:matrix(1,0,0,1,9,0)!important\"/>${end}"
+    let end: str = "</svg>"
+    let by_rule: str = "<a transform=\"matrix(1 0 0 1 9 0)\"/>${end}"
     let cases: Vec<(str, str, str)> = [
-        ("a{transform:translate(9px,0)}", "<a/>", by_rule.clone()), (":root{--x:9px}a{TRANSFORM : translate(var(--x),0)}", "<a/>", by_rule.clone()),
+        ("a{transform:translate(9px,0)}", "<a/>", by_rule.clone()), (":root{--x:9px}a{TRANSFORM : translate(var(--x),0)}", "<a/>", std.text.replace(by_rule, "/>", " />")),
         ("a{fill:red}", "<a transform=\"scale(2)\"/><text rotate=\"9\"/>", "none"), ("@keyframes a{to{rotate:9deg}}", "<a/>", "none"),
-        ("", "<a style=\"translate:9px;fill:red\" transform=\"scale(2)\"/>", "<a style=\"fill:red;transform:matrix(2,0,0,2,9,0)!important\" transform=\"matrix(2 0 0 2 9 0)\"/>${end}"),
-        ("", "<a style=\"transform:rotate(30)\" transform=\"scale(2)\" id=\"größe\"/>", "none"),
-        ("", "<pattern style=\"scale:2\"/>", "<pattern patternTransform=\"matrix(2 0 0 2 0 0)\" style=\"transform:matrix(2,0,0,2,0,0)!important\"/>${end}"),
-        ("", "<svg style=\"scale:2\"/>", "<g transform=\"matrix(2 0 0 2 0 0)\"><svg style=\"transform:none!important\"/></g>${end}"),
+        ("", "<a style=\"translate:9px;fill:red\" transform=\"scale(2)\"/>", "<a style=\"fill:red;\" transform=\"matrix(2 0 0 2 9 0)\"/>${end}"),
+        ("", "<a style=\"transform:rotate(30)\" transform=\"scale(2)\" id=\"größe\"/>", "<a  transform=\"scale(2)\" id=\"größe\"/>${end}"),
+        ("", "<pattern style=\"scale:2\"/>", "<pattern patternTransform=\"matrix(2 0 0 2 0 0)\" />${end}"),
+        ("", "<svg style=\"scale:2\"/>", "<g transform=\"matrix(2 0 0 2 0 0)\"><svg /></g>${end}"),
     ]
     for c in cases { std.testing.assert_eq_str("${c.0} ${c.1}", t_placed(c.0, c.1), c.2) }
+    // Drawing the copy again changes nothing, and no comment in a file stands for "drawn already".
+    match drawn_values("${t_svg("a{scale:2}@media all{a{fill:red}}", "<a style=\"rotate:9deg\"/>")}<!--sumi:placed-->") {
+        .Ok((.Some(once), _)) => assert(once.contains("transform=\"matrix(") && drawn_as_is(once)),
+        _ => assert(false),
+    }
     for w in ["<a style=\"translate:2em\"/>", "<text style=\"scale:2;transform-box:fill-box\"/>", "<a style=\"scale:2;transform-box:stroke-box\"/>"] { assert(t_placed("", w).contains(". ")) }
     let still: str = t_still("a{transform:scale(3)}@keyframes k{to{transform:scale(5)}}a{animation:k 1s both}", "<a/>", 1.0)
     assert(still.contains("matrix(5 0 0 5 0 0)") && drawn_colors(still) is .Ok(.None))

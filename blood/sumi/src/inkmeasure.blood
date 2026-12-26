@@ -168,6 +168,9 @@ priv fn dropped_name(name: str, local: str, in_text: bool) -> bool {
         || (in_text && (name == "id" || name == "x" || name == "y" || name == "dx" || name == "dy" || name == "rotate"))
 }
 
+/// Over any rule.
+priv const UNTURNED: str = "transform:none!important;translate:none!important;rotate:none!important;scale:none!important"
+
 /// An ancestor's start and end tags without what moves or hides its content, so that boxes come out
 /// in the user units of the innermost one.
 priv fn wrapper(text: str, d: svgdom.Dom, e: u64, in_text: bool) -> (str, str) {
@@ -178,15 +181,16 @@ priv fn wrapper(text: str, d: svgdom.Dom, e: u64, in_text: bool) -> (str, str) {
     }
     let open = std.text.Builder.new()
     open.push_str("<${tag}")
+    let style: str = if may_turn(text) { UNTURNED } else { "" }
     for a in svgdom.attr_spans(text, d, e) {
         if a.name == "style" {
-            open.push_str(" style=\"${svgdom.xml_escape(kept_declarations(a.value, local, in_text))}\"")
+            style = "${kept_declarations(a.value, local, in_text)};${style}"
         } else if !dropped_name(a.name, local, in_text) {
             open.push_str(" ")
             open.push_str(text[a.start..a.end])
         }
     }
-    open.push_str(">")
+    open.push_str("${tag_attr("style", if style.len() > 0 { .Some(style) } else { .None })}>")
     (open.finish(), "</${tag}>")
 }
 
@@ -221,6 +225,7 @@ priv fn MGroup.scratch(g: MGroup, text: str, d: svgdom.Dom) -> Result<(str, Vec<
     let root: u64 = root_of(d)
     let start: u64 = d.nodes[root].at
     let head: str = text[start..d.nodes[root].tag_end - 1].clone()
+    if may_turn(text) { let x: svgdom.Edit = style_edit(text, d, root, UNTURNED); head = svgdom.apply_edits(head, [svgdom.Edit { start: x.start - start, end: x.end - start, with: x.with }]) }
     while head.ends_with("/") { head = head[0..head.len() - 1].clone() }
     let out = std.text.Builder.new()
     out.push_str(head)
