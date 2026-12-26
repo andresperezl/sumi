@@ -70,3 +70,18 @@ test "black at 50% is as see-through as at .5" {
     }
     if wrong != "" { std.r#test.fail_msg(wrong) }
 }
+
+test "a colour with its inks from a CMYK PDF counts like the colour alone" {
+    let wrong: str = ""
+    for body in ["<linearGradient id='g'><stop style='stop-color:#ff0000~'/><stop style='stop-color:#808080'/></linearGradient><path/>", "<linearGradient id='g'><stop style='stop-color:#000000~'/></linearGradient><rect width='99' height='99' fill='url(#g)'/>", "<rect width='99' height='99' style='fill:#000000~;fill-opacity:.5'/>", "<rect id='a' width='99' height='99' style='fill:#000000~'/>"] {
+        let seen: Vec<str> = []
+        for inks in ["", " icc-color(Coated, 0, 0, 0, 1)"] {
+            let svg: str = "<svg xmlns='http://www.w3.org/2000/svg' width='200mm' height='100mm' viewBox='0 0 200 100'>${std.text.replace(body, "~", inks)}</svg>"
+            let bare: str = match provide { Tick.Quiet } { without_pictures(svg) } { .Ok(t) => t ?? "all stays", .Err(e) => e.message.clone() }
+            let below: str = match provide { std.sys.Host, Tick.Quiet } { without_black(svg, .None) } { .Ok(t) => t.0 ?? "all stays", .Err(e) => e.message.clone() }
+            seen.push(std.text.replace("${bare} ${below} ${note_of(svg, "large_black_area")}", " icc-color(Coated, 0, 0, 0, 1)", ""))
+        }
+        if seen[0] != seen[1] || std.text.split(seen[0], "all stays").len() > 2 && !seen[0].contains("large_black_area") { wrong.push("${body}: ${seen[0]} / ${seen[1]}\n") }
+    }
+    if wrong != "" { std.r#test.fail_msg(wrong) }
+}
