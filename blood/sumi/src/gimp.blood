@@ -413,6 +413,13 @@ pub fn Gimp.save(mut b: Gimp, mut g: GuardState, path: str) -> Result<u64, SumiE
     .Ok(jget_u64(v, "bytes") ?? 0)
 }
 
+/// With layers, groups and masks: {path, bytes, width, height, layers, groups, warnings}.
+pub fn Gimp.export_psd(mut b: Gimp, mut g: GuardState, path: str) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    let o = std.json.object()
+    o.push("path", jstr(path))
+    b.op(mut g, "_doc.export_psd", o.finish())
+}
+
 /// The bridge's export answer as ExportResult fields: path, bytes, width, height, location, warnings.
 pub fn Gimp.export(mut b: Gimp, mut g: GuardState, path: str, format: str, options: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
     let o = std.json.object()

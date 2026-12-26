@@ -113,6 +113,7 @@ pub fn export_option_applies(kind: str, format: str, key: str) -> bool {
     let g: bool = kind == "gimp"
     let ink: bool = kind == "inkscape"
     let raster: bool = format == "png" || format == "jpg" || format == "webp"
+    if g && format == "psd" { return false }
     match key {
         "quality" => format == "webp" || format == "jpg",
         "layer" | "crop_to_layer" => g,
@@ -1005,7 +1006,7 @@ priv fn Session.doc_export(mut s: Session, p: std.json.Value) -> Result<std.json
     let path: str = jget_str(p, "path") ?? ""
     let overwrite: bool = jflag(p, "overwrite", false)
     let format: str = match jget_str(p, "format") { .Some(f) => f, .None => export_format_from_ext(path)? }
-    let allowed: Vec<str> = if kind == "gimp" { ["png", "jpg", "webp", "tif", "bmp", "gif", "ico"] } else { ["png", "jpg", "webp", "ico", "pdf", "svg", "plain-svg", "eps", "ps", "psd"] }
+    let allowed: Vec<str> = if kind == "gimp" { ["png", "jpg", "webp", "tif", "bmp", "gif", "ico", "psd"] } else { ["png", "jpg", "webp", "ico", "pdf", "svg", "plain-svg", "eps", "ps", "psd"] }
     let moves: bool = jget_bool(p, "animate") == .Some(true)
     let movie: bool = kind == "inkscape" && (format == "gif" || (format == "webp" && moves))
     let still: bool = kind == "inkscape" && !movie && (format == "jpg" || format == "webp")
@@ -1070,7 +1071,7 @@ priv fn Session.doc_export(mut s: Session, p: std.json.Value) -> Result<std.json
     let file: Output = s.files.output(path)?
     let part: str = file.part.clone()
     s.need_backend()?
-    let written: Result<std.json.Value, SumiError> = if movie { s.bk.ink.export_movie(s.policy, mut s.guard, part, format, options) } else if still { s.bk.ink.export_still(s.policy, mut s.guard, part, format, options) } else if format == "psd" { s.bk.ink.export_psd(part, options) } else { s.bk.export(mut s.guard, part, format, options) }
+    let written: Result<std.json.Value, SumiError> = if movie { s.bk.ink.export_movie(s.policy, mut s.guard, part, format, options) } else if still { s.bk.ink.export_still(s.policy, mut s.guard, part, format, options) } else if format == "psd" && kind == "gimp" { s.bk.gimp.export_psd(mut s.guard, part) } else if format == "psd" { s.bk.ink.export_psd(part, options) } else { s.bk.export(mut s.guard, part, format, options) }
     let r: std.json.Value = match written {
         .Ok(x) => x,
         .Err(e) => {

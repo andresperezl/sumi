@@ -269,6 +269,12 @@ palette (with `dither`): flat art at a fraction of the size. Exports carry no ti
 same bytes. The image's colour profile is kept (png, jpg, webp, tif) unless it is the built-in sRGB. `srgb: true` converts the file to sRGB for the web;
 `gimp.image.convert {profile: "srgb"}` converts the document. Previews are always sRGB. A picture that is opaque is written without alpha.
 
+`doc.export {path: "poster.psd"}` is for someone who goes on in a picture editor: layers, groups and masks stay, with name, opacity, blend mode,
+visibility and guides; texts and live filters become pixels. It takes no options, and no EXIF, IPTC or XMP is written. The file looks as other programs show it, which is not always as in GIMP: they
+blend see-through parts in gamma. `psd_blending` in `warnings` says how much of the picture changes; then send a PNG along. `psd_mode` and
+`psd_mode_differs` name the layers whose blend mode is missing or calculated differently, `psd_merged` the groups that a filter made one layer.
+Tried with Krita (shows groups at 100 % opacity), ImageMagick and `psd-tools`. Many large layers take a minute and more: raise `timeout_ms` in a script. Over 2 GB is refused, but only after writing.
+
 `metadata: true` (png, jpg, webp, tif; no IPTC in webp) also writes the opened file's EXIF, IPTC and XMP, without where it was taken:
 GPS and place names go unless `keep_location: true`, and `location` in the result says `removed`, `kept` or `none`.
 `copyright` and `creator` set those fields, with or without `metadata`.

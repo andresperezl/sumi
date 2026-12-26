@@ -1,6 +1,6 @@
 namespace e2e
 
-// PSD files from Inkscape sessions, as GIMP and ImageMagick read them.
+// PSD files from both kinds of session, as GIMP and ImageMagick read them.
 
 const LAYERED: str = """
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" width="300" height="200"><defs><mask id="m"><rect x="180" y="50" width="50" height="100" fill="#fff"/></mask><filter id="b"><feGaussianBlur stdDeviation="4"/></filter></defs>
@@ -112,4 +112,158 @@ test "a_psd_has_what_the_svg_element_does_to_all_layers" { provide { std.sys.Hos
         let got: str = tree(items_at(env.ok("g", "doc.inspect", "{}")?, "layers"))
         check(got == want && je(c, "changed_pct", "0") && r.encode().contains("psd_merged") == all.contains("mask"), "${all}: ${got} ${c.encode()} ${r.encode()}")
     }
+} }
+
+// ---- from GIMP sessions
+
+const BOX: str = "const box = (name, color, x, y, width, height, more = {}) => { gimp.layer.new({name, x, y, width, height, ...more}); gimp.draw.fill({layer: name, fill: 'color', color}) };"
+
+/// All that an export must leave as it is, with what `doc.inspect` does not show.
+const STATE: str = """
+const run = (p, a = {}) => gimp.pdb.run({procedure: p, args: a}).values;
+const all = (ls) => ls.flatMap((l) => [l.name, ...all(l.children ?? [])]);
+const d = sumi.doc.inspect({});
+return JSON.stringify([d, gimp.select.bounds({}), run('gimp-image-get-selected-layers'),
+  all(d.layers).map((l) => ['mode', 'blend-space', 'composite-space', 'composite-mode'].map((k) => run('gimp-layer-get-' + k, {layer: l})))])
+"""
+
+fn codes(r: std.json.Value) -> str {
+    let said: Vec<str> = []
+    for w in items_at(r, "warnings") { said.push("${str_at(w, "code")} ${at(w, "ids").encode()}") }
+    std.text.join(said, " ")
+}
+
+fn exported(env: Env, s: str, name: str) -> std.json.Value needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    env.ok(s, "doc.export", "{\"path\": ${q(env.path(name))}, \"overwrite\": true}")?
+}
+
+@tag("e2e")
+test "a_psd_from_gimp_has_its_layers_and_leaves_the_document" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    env.ok("g", "session.new", "{\"backend\": \"gimp\", \"width\": 300, \"height\": 200, \"resolution\": 300, \"background\": \"#f4ead8\"}")?
+    let rounds: [str; 5] = [
+        "gimp.layer.new_group({name: 'pair', mode: 'multiply', opacity: 60}); box('in', '#c1121f', 20, 20, 80, 80, {parent: 'pair'})",
+        "gimp.layer.new_group({name: 'soft'}); box('dot', '#2a9d8f', 120, 40, 60, 60, {parent: 'soft'}); gimp.layer.mask({layer: 'dot', action: 'add', init: 'white'}); gimp.filter.add({layer: 'soft', op: 'gegl:pixelize', props: {'size-x': 12, 'size-y': 12}})",
+        "box('faded', '#457b9d', 0, 100, 150, 60, {opacity: 40}); gimp.layer.mask({layer: 'faded', action: 'add', init: 'white'}); box('grain', '#777777', 200, 10, 40, 40, {mode: 'grain_merge'})",
+        "gimp.pdb.run({procedure: 'gimp-layer-set-composite-space', args: {layer: 'faded', composite_space: 'rgb-perceptual'}}); gimp.text.new({text: 'Words', name: 'Words', x: 20, y: 150, size: 20, font: 'DejaVu Sans Book'})",
+        "gimp.pdb.run({procedure: 'gimp-image-add-vguide', args: {xposition: 70}}); box('hidden', '#000000', 0, 0, 9, 9); gimp.layer.set({layer: 'hidden', visible: false}); gimp.select.rect({x: 0, y: 0, width: 9, height: 9})"]
+    let states: Vec<str> = []
+    for r in rounds {
+        env.script_ok("g", "${BOX} ${r}", "")?
+        states.push(str_at(env.script_ok("g", STATE, "")?, "result"))
+    }
+    // Selection, active layer, and mode and composite space of 'faded' are in it.
+    for part in ["[0,0,9,9]", "[[\"hidden\"]]", "[[28],[0],[4],[0]]"] { check(states[4].contains(part), states[4].clone()) }
+    env.ok("g", "snapshot.save", "{\"name\": \"full\"}")?
+    exported(env, "g", "before.png")?
+    let r = exported(env, "g", "a.psd")?
+    check(je(r, "layers", "7") && je(r, "groups", "1"), r.encode())
+    // The selection does not narrow what is measured.
+    check(codes(r) == "psd_blending [] psd_mode [\"grain\"] psd_merged [\"soft\"] psd_pixels [\"Words\"]" && str_at(r, "warnings/0/message").starts_with("14 % "), r.encode())
+    exported(env, "g", "after.png")?
+    check(read_bytes(env.path("after.png")) == read_bytes(env.path("before.png")), "the picture changed")
+    check(str_at(env.script_ok("g", STATE, "")?, "result") == states[4], "the document changed")
+    // GIMP would add EXIF (resource 1058) through a copy of the whole file in memory.
+    let b: Vec<u8> = read_bytes(env.path("a.psd"))
+    for i in 0..b.len() - 6 { check(!(b[i] == 56 && b[i + 1] == 66 && b[i + 2] == 73 && b[i + 3] == 77 && b[i + 4] == 4 && b[i + 5] == 34), "EXIF at ${i}") }
+    check(env.cmd("g", "doc.export", "{\"path\": ${q(env.path("m.psd"))}, \"metadata\": true}")?.err_code()? == "VALIDATION_ERROR", "metadata was dropped")
+    // One that GIMP refuses while it writes leaves as much.
+    env.script_ok("g", "gimp.layer.new({name: 'long', width: 30001, height: 1})", "")?
+    let no = env.cmd("g", "doc.export", "{\"path\": ${q(env.path("long.psd"))}}")?
+    check(no.err()?.encode().contains("30,000 pixels") && !exists(env.path("long.psd")), no.stdout)
+    env.ok("g", "snapshot.undo", "{}")?
+    for i in [4u64, 3, 2, 1, 0] {
+        let now: str = str_at(env.script_ok("g", STATE, "")?, "result")
+        check(now == states[i], "round ${i + 1}:\n${now}\n${states[i]}")
+        env.ok("g", "snapshot.undo", "{}")?
+    }
+    env.ok("g", "snapshot.restore", "{\"name\": \"full\"}")?
+    check(str_at(env.script_ok("g", STATE, "")?, "result") == states[4], "the snapshot is not the document")
+
+    env.ok("p", "session.open", "{\"path\": ${q(env.path("a.psd"))}}")?
+    let layers = items_at(env.ok("p", "doc.inspect", "{}")?, "layers")
+    check(tree(layers) == "Background 100 normal, pair 60 multiply {in 100 normal}, soft 100 normal, faded 40 normal, grain 100 normal, Words 100 normal, (hidden 100 normal)", tree(layers))
+    for l in layers { check(bool_at(l, "has_mask") == (str_at(l, "name") == "faded"), "masks: ${l.encode()}") }
+    let guide = env.script_ok("p", "return gimp.pdb.run({procedure: 'gimp-image-get-guide-position', args: {guide: gimp.pdb.run({procedure: 'gimp-image-find-next-guide', args: {guide: 0}}).values[0]}}).values[0]", "")?
+    check(je(guide, "result", "70") && je(env.ok("p", "doc.inspect", "{}")?, "resolution", "300"), guide.encode())
+    // The picture for programs without layers is the one the layers give.
+    exported(env, "p", "own.png")?
+    magick(["${env.path("a.psd")}[0]"], env.path("flat.png"))?
+    let c = env.ok("p", "image.compare", "{\"a\": ${q(env.path("flat.png"))}, \"b\": ${q(env.path("own.png"))}, \"threshold\": 3}")?
+    check(je(c, "changed_pct", "0"), c.encode())
+} }
+
+@tag("e2e")
+test "a_psd_keeps_every_blend_mode_or_says_so" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    env.ok("g", "session.new", "{\"backend\": \"gimp\", \"width\": 90, \"height\": 60, \"background\": \"#ffe9b0\"}")?
+    // The key each has in the file, from the bottom up.
+    let want: [(str, str); 38] = [("normal", "norm"), ("dissolve", "diss"), ("multiply", "mul "), ("screen", "scrn"), ("overlay", "over"), ("difference", "diff"),
+        ("addition", "lddg"), ("subtract", "fsub"), ("darken_only", "dark"), ("lighten_only", "lite"), ("hsv_hue", "hue "), ("hsv_saturation", "sat "),
+        ("hsl_color", "colr"), ("hsv_value", "lum "), ("divide", "fdiv"), ("dodge", "div "), ("burn", "idiv"), ("hardlight", "hLit"), ("softlight", "sLit"),
+        ("grain_extract", "norm"), ("grain_merge", "norm"), ("color_erase", "norm"), ("exclusion", "smud"), ("linear_burn", "lbrn"), ("vivid_light", "vLit"),
+        ("pin_light", "pLit"), ("linear_light", "lLit"), ("hard_mix", "hMix"), ("luma_darken_only", "dkCl"), ("luma_lighten_only", "lgCl"), ("luminance", "lum "),
+        ("lch_hue", "hue "), ("lch_chroma", "sat "), ("lch_color", "colr"), ("lch_lightness", "lum "), ("erase", "norm"), ("merge", "norm"), ("split", "norm")]
+    let code: str = BOX
+    for m in want { code = "${code}\nbox('${m.0}', '#b5651d', 9, 9, 60, 40, {mode: '${m.0}', opacity: 70});" }
+    env.script_ok("g", code, "")?
+    let r = exported(env, "g", "m.psd")?
+    let b: Vec<u8> = read_bytes(env.path("m.psd"))
+    // In a layer's record: "8BIM", the key, then its opacity of 70 %.
+    let keys: Vec<str> = []
+    for i in 0..b.len() - 9 {
+        if b[i] == 56 && b[i + 1] == 66 && b[i + 2] == 73 && b[i + 3] == 77 && (b[i + 8] == 178 || b[i + 8] == 179) { keys.push(text(b[i + 4..i + 8].to_vec())) }
+    }
+    check(keys.len() == want.len(), "${keys}")
+    for i in 0..want.len() { check(keys[i] == want[i].1, "${want[i].0}: ${keys[i]}") }
+    check(codes(r).contains("psd_mode [\"split\",\"erase\",\"color_erase\",\"grain_merge\",\"grain_extract\"]")
+        && codes(r).contains("psd_mode_differs [\"lch_color\",\"lch_chroma\",\"lch_hue\",\"luminance\",\"linear_light\",\"linear_burn\",\"hsv_value\",\"hsl_color\",\"hsv_saturation\",\"hsv_hue\",\"dissolve\"]"), r.encode())
+} }
+
+@tag("e2e")
+test "a_psd_of_indexed_and_linear_pixels_looks_right" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    for (name, args) in [("indexed", "dither_type: 'none', palette_type: 'generate', num_cols: 32, alpha_dither: false, remove_unused: false, palette: ''"), ("precision", "precision: 'float-linear'")] {
+        env.ok(name, "session.new", "{\"backend\": \"gimp\", \"width\": 90, \"height\": 60, \"background\": \"#ffe9b0\"}")?
+        env.script_ok(name, "${BOX} box('a', '#b5651d', 9, 9, 40, 40); gimp.pdb.run({procedure: 'gimp-image-convert-${name}', args: {${args}}})", "")?
+        exported(env, name, "want.png")?
+        let r = exported(env, name, "a.psd")?
+        env.ok("p", "session.open", "{\"path\": ${q(env.path("a.psd"))}}")?
+        exported(env, "p", "got.png")?
+        let c = env.ok("p", "image.compare", "{\"a\": ${q(env.path("want.png"))}, \"b\": ${q(env.path("got.png"))}, \"threshold\": 3}")?
+        check(je(r, "layers", "2") && codes(r) == "" && je(c, "changed_pct", "0"), "${name}: ${r.encode()} ${c.encode()}")
+    }
+} }
+
+// Without BABL_LUT=0, GIMP's memory runs away on such a file.
+@tag("e2e")
+test "a_file_with_a_composite_space_of_its_own_exports_as_psd" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let xcf: str = env.path("own.xcf")
+    env.ok("g", "session.new", "{\"backend\": \"gimp\", \"width\": 200, \"height\": 120, \"background\": \"#ffe9b0\"}")?
+    env.script_ok("g", "${BOX} for (const s of ['rgb-perceptual', 'lab']) { box(s, '#b5651d', 9, 9, 99, 99, {opacity: 60}); gimp.pdb.run({procedure: 'gimp-layer-set-composite-space', args: {layer: s, composite_space: s}}) }", "")?
+    env.ok("g", "session.save", "{\"path\": ${q(xcf)}}")?
+    env.ok("h", "session.open", "{\"path\": ${q(xcf)}}")?
+    let was: str = str_at(env.script_ok("h", STATE, "")?, "result")
+    for _i in 0..5 { exported(env, "h", "own.psd")? }
+    check(str_at(env.script_ok("h", STATE, "")?, "result") == was, "the document changed")
+} }
+
+@tag("e2e")
+test "a_psd_stopped_halfway_leaves_the_old_file_and_the_session" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let dir: str = env.path("out")
+    mkdirs(dir)?
+    write_file("${dir}/a.psd", "mine")?
+    env.ok("g", "session.new", "{\"backend\": \"gimp\", \"width\": 3000, \"height\": 2000}")?
+    env.script_ok("g", "for (let i = 0; i < 6; i++) gimp.draw.gradient({layer: gimp.layer.new({name: 'l' + i, opacity: 60}).layer, start: [0, 0], end: [3000, 300 * i + 300], colors: ['#ff0000', '#0000ff']})", "")?
+    let e = env.cmd("g", "script.run", "{\"root\": ${q(dir)}, \"timeout_ms\": 700, \"code\": \"sumi.doc.export({path: 'a.psd', overwrite: true})\"}")?
+    check(e.err_code()? == "TIMEOUT" && str_at(e.err()?, "fix_hint").contains("timeout_ms"), e.stdout)
+    check(files_in(dir)? == "a.psd=mine", files_in(dir)?)
+    check(items_at(env.ok("g", "doc.inspect", "{}")?, "layers").len() == 7, "the document did not come back")
 } }

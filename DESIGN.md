@@ -156,7 +156,7 @@ Spec flags: `scope` (session | gimp | inkscape | local), `effect` (read | mutate
 
 **Both backends** — session.new, session.open, session.info, session.save, session.close,
 session.ping · script.run · snapshot.save, snapshot.restore, snapshot.list, snapshot.delete,
-snapshot.undo · font.add · ext.run (§6.7) · render.preview · doc.export (GIMP: raster formats only; PDF, SVG, EPS and PS come from Inkscape), doc.inspect · image.stats, image.compare.
+snapshot.undo · font.add · ext.run (§6.7) · render.preview · doc.export (GIMP: raster formats and PSD; PDF, SVG, EPS and PS come from Inkscape), doc.inspect · image.stats, image.compare.
 
 **GIMP** (`gimp.*`, coordinates in pixels, layers by unique name; drawing ops respect a non-empty
 selection; an empty one left by a select call is refused) — image: resize_canvas, scale, crop, flip, rotate, flatten, convert · layer: new,
@@ -289,6 +289,7 @@ whatever failed inside it.
 | `_doc.info` | {} | DocInfo |
 | `_doc.save` | {path} (.xcf / .xcf.gz) | {path, bytes}; path becomes the doc path; image marked clean |
 | `_doc.export` | {path, format, options} | {path, bytes, width, height}; works on a flattened duplicate |
+| `_doc.export_psd` | {path} | {path, bytes, width, height, layers, groups, warnings}; a duplicate in older blend modes, or the perceptual blend and composite space, blends in gamma as other programs do |
 | `_doc.export_size` | {options} | {width, height} the export would have by itself |
 | `_doc.preview` | {path, max_size, region?, background?} | {path, width, height}; thumbnail path when no region and max_size ≤ 1024, capped at image size; else duplicate→crop→flatten(bg)→scale→PNG |
 | `_doc.inspect` | doc.inspect params | doc.inspect result |
@@ -736,7 +737,7 @@ Two separate things: not wasting memory, and not taking the machine down when a 
 
 - babl builds lookup tables of 256 MiB per thread and conversion for colour spaces with alpha: hosts run with `BABL_LUT=0`.
   `BABL_PATH_LENGTH=2`: 1 makes curves up to 4 times slower, more gains nothing. `BABL_LUT=1` in the environment brings the tables back
-  where memory is plentiful.
+  where memory is plentiful; GIMP can then run out of it with layers that have a composite space of their own.
 - GIMP's own undo is disabled on every image: sumi's ring replaces it.
 - Snapshots are kept with a 1x1 canvas, or GIMP would render a projection for each. A layer group still costs about
   2.4 bytes per pixel of its size in each snapshot; hiding the group or the layers in it does not avoid it.

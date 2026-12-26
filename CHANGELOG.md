@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- **`doc.export {path: "poster.psd"}` works in GIMP sessions too:** layers, groups and masks with opacity, blend mode and visibility, and guides. Texts and filters
+  are pixels. Other programs blend see-through parts differently: a warning says how much of the picture that changes. Tried with Krita, ImageMagick and `psd-tools`.
+
 ### Fixed
 
 - **`stroke_to_path` keeps the `class` of a shape without a fill,** so it still works for `opacity`, `transform` and animations.
