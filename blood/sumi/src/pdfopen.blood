@@ -78,12 +78,14 @@ priv fn page_boxes(data: [u8], mut doc: pdf.Doc, page: pdf.PageInfo, mut out: Pd
         keep.push("/${key} ${pdf_box(b)} ")
     }
     let (way, bled): (i64, Option<pdf.ObjId>) = (((page.inh_rotate ?? 0) % 360 + 360) % 360, pdf_entry(data, mut doc, id, "BleedBox"))
-    // Inkscape scales the boxes of a turned page and does not turn them.
-    out.whole = way != 0
+    // Inkscape scales the boxes of a turned page and does not turn them, and takes the margin below for the one above.
+    let shown: [f64; 4] = crop
+    out.whole = way != 0 || (trim[1] - crop[1] - crop[3] + trim[3]).abs() > BOX_TOLERANCE
     if out.whole { crop = media; let c: str = pdf_box(media); keep = "/CropBox ${c} /TrimBox ${c} /BleedBox ${c} " }
     let reset: bool = out.whole && (trim != crop || bled is .Some(_))
     if empty || reset { out.mended = with_page(data, mut doc, page.obj_num, keep) }
-    if way % 90 != 0 || reset && out.mended is .None { return .None }
+    if way == 0 && reset && out.mended is .None { out.whole = false; crop = shown }
+    if way % 90 != 0 || way != 0 && reset && out.mended is .None { return .None }
     let (t, past, high, wide): ([f64; 4], [f64; 4], f64, f64) = ([trim[0] - crop[0], crop[3] - trim[3], trim[2] - trim[0], trim[3] - trim[1]], [0.0, 0.0, 0.0, 0.0], crop[3] - crop[1], crop[2] - crop[0])
     if bled is .Some(at) { if pdf_rect(data, mut doc, at) is .Some(r) {
         let l: [f64; 4] = pdf_box_inside(r, media.to_vec())

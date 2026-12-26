@@ -203,6 +203,14 @@ test "a_page_too_narrow_to_draw_opens_with_a_warning" { provide { std.sys.Host }
 } }
 
 @tag("e2e")
+test "a_pdf_page_with_uneven_margins_opens_at_its_trim_box" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let r = env.ok("p", "session.open", "{\"path\": ${q(hand_pdf(env, "margins.pdf", "1 0 0 rg 0 0 300 200 re f 0 1 0 rg 12 9 240 132 re f", "", "/TrimBox [12 9 252 141]")?)}}")?
+    check(je(r, "width", "320") && !has(r, "warnings") && corner(env, "p")? == [0, 255, 0], r.encode())
+} }
+
+@tag("e2e")
 test "a_pdf_with_a_user_unit_has_its_real_size" { provide { std.sys.Host } {
     let env: Env = Env.new()?
     defer env.cleanup()
