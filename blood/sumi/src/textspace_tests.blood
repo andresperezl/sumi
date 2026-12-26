@@ -1,0 +1,17 @@
+namespace sumi
+
+test "texts keep the spaces between their parts that a browser shows" { provide { Tick.Quiet } {
+    for (own, inside, want) in [
+        ("", "<tspan>Two </tspan><tspan> parts </tspan>", "<tspan>Two </tspan><tspan>parts</tspan>"),
+        ("", "\n <tspan>A <tspan>b\n </tspan></tspan>c", "<tspan>A <tspan>b </tspan></tspan>c"),
+        ("", "<tspan>a</tspan>\n<tspan y=\"9\">b</tspan>\n", "<tspan>a</tspan> <tspan y=\"9\">b</tspan>"),
+        ("", "Two <tspan>parts</tspan> end", ""), ("", "\n<tspan>a</tspan><tspan>b</tspan>\n", ""), (" xml:space=\"preserve\"", "<tspan>a </tspan>b", ""),
+        ("", "<title>T</title> <tspan>a </tspan><tspan x=\"9\"> b </tspan>c", "</title><tspan>a</tspan><tspan x=\"9\">b </tspan>c"), ("", "<tspan>a </tspan>\n<tspan x=\"9\">b</tspan>", ""),
+        ("", "<tspan role=\"line\">a</tspan> <tspan role=\"line\">b</tspan>", ""),
+        (" style=\"white-space:nowrap\"", "<tspan>a </tspan>b", "<tspan>a </tspan>b"),
+    ] {
+        let .Ok(got) = spaced_texts("<svg xmlns=\"http://www.w3.org/2000/svg\"><text${own}>${inside}</text></svg>") else { std.r#test.fail_msg(inside); return }
+        let said: str = got.clone() ?? ""
+        if (want == "") != (got is .None) || !said.contains(want) || want != "" && !said.contains(" xml:space=\"preserve\"") { std.r#test.fail_msg("${inside}: ${said}") }
+    }
+} }

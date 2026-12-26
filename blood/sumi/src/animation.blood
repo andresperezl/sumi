@@ -850,13 +850,14 @@ priv fn without_turns(css: str) -> str {
 }
 
 /// Whether a copy that comes back also shows the document as it is drawn.
-pub fn drawn_as_is(text: str) -> bool { values_as_is(text) && !may_filter(text) }
+pub fn drawn_as_is(text: str) -> bool { values_as_is(text) && !may_filter(text) && !loses_space(text) }
 pub fn values_as_is(text: str) -> bool { var_at(text) is .None && !may_turn(text) && !may_size(text) && !may_miss(text) }
 
 /// `text` as it is drawn: with the values of its variables and its transforms from CSS (None if it has none), and warnings
 /// where a browser shows something else.
 pub fn drawn_values(text: str) -> Result<(Option<str>, Vec<std.json.Value>), SumiError> needs { Tick } {
     let (filled, out): (Option<str>, Vec<std.json.Value>) = filled_variables(text, true)?
+    if spaced_texts(filled ?? text.clone())? is .Some(s) { filled = .Some(s) }
     let shadows: (Option<str>, Vec<std.json.Value>) = drawn_filters(filled ?? text)?
     if shadows.0 is .Some(_) { filled = shadows.0 }
     for w in shadows.1 { out.push(w.clone()) }

@@ -86,6 +86,7 @@ pub fn Inkscape.outline(mut b: Inkscape, svg: str) -> Result<str, SumiError> nee
     b.loaded_gen = .None
     // The sizes and fonts must be known; a colour stays a variable in the file.
     scratch = for_medium(scratch, false)? ?? scratch
+    scratch = spaced_texts(scratch)? ?? scratch
     b.load_copy(filled_variables(scratch, false)?.0 ?? scratch.clone(), .Some(""))?
     let out: str = b.scratch_file("svg")?
     let ran: Result<ShellOutput, SumiError> = b.export_outlines(out)

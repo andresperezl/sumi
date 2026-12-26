@@ -1,0 +1,77 @@
+namespace sumi
+
+// Inkscape and GIMP drop a space at the edge of a <tspan>, which a browser shows. The copy they draw gets the spaces a browser leaves, and
+// `xml:space="preserve"`, with which they keep them.
+
+/// Whether `e` is a line as Inkscape writes them.
+priv fn own_line(d: svgdom.Dom, e: Option<u64>) -> bool { e is .Some(x) && attr_local(d, x, "role") == .Some("line") }
+
+/// The edits that leave in text `t` the spaces a browser shows; None if none would be lost, or it keeps its spaces already.
+priv fn kept_spaces(text: str, d: svgdom.Dom, t: u64) -> Option<Vec<svgdom.Edit>> {
+    let (from, end): (u64, u64) = (d.nodes[t].tag_end, d.nodes[t].elem_end)
+    for a in svgdom.ancestors(d, t) { if svgdom.attr(d, a, "xml:space") is .Some(v) { if v == "preserve" { return .None }; break } }
+    if end <= from || text[from..end].contains("<!") || text[from..end].contains("xml:space") { return .None }
+    let starts: Map<u64, u64> = Map.new()
+    for e in svgdom.subtree_elements(d, t) { starts.insert(d.nodes[e].at, e) }
+    let v: [u8] = text
+    let (edits, i, depth, before): (Vec<svgdom.Edit>, u64, u64, Option<u64>) = ([], from, 0, .None)
+    // After a space, whether a lost one waits for more text, and whether one is lost.
+    let (gap, waits, lost, tail): (bool, bool, bool, Option<u64>) = (true, false, false, .None)
+    while i < end {
+        if v[i] == '<' {
+            match starts.get_cloned(i) {
+                .Some(e) => { if svgdom.local_name(d, e) == "title" || svgdom.local_name(d, e) == "desc" { i = d.nodes[e].elem_end; continue }; if d.nodes[e].elem_end != d.nodes[e].tag_end { depth += 1 }; i = d.nodes[e].tag_end; before = .Some(e) },
+                .None => { if depth > 0 { depth -= 1 }; while i < end && v[i] != '>' { i += 1 }; i += 1 },
+            }
+            continue
+        }
+        let z: u64 = i
+        while z < end && css_space(v[z]) { z += 1 }
+        if z == i { gap = false; tail = .None; lost = lost || waits; waits = false; i += 1; continue }
+        let (first, last): (bool, bool) = (v[i - 1] == '>', v[z] == '<')
+        let ahead: u64 = z
+        while ahead < end && (css_space(v[ahead]) || v[ahead] == '<' && v[ahead + 1] == '/') { if v[ahead] == '<' { while v[ahead] != '>' { ahead += 1 } }; ahead += 1 }
+        let next: Option<u64> = starts.get_cloned(ahead)
+        // Nobody sees one before a part with its own place, but the box would grow.
+        let unseen: bool = next is .Some(e) && svgdom.attr(d, e, "x") is .Some(_) && !text.contains("text-anchor")
+        // Inkscape's own lines are one text only without anything between them.
+        let keep: bool = !gap && !unseen && !(first && last && depth == 0 && (own_line(d, next) || own_line(d, before)))
+        if keep { tail = .Some(edits.len()) }
+        edits.push(svgdom.Edit { start: i, end: z, with: if keep { " " } else { "" } })
+        waits = waits || keep && (first || last) && (depth > 0 || first && last)
+        gap = gap || keep || unseen
+        i = z
+    }
+    if tail is .Some(k) { edits[k].with = "" }
+    if lost { .Some(edits) } else { .None }
+}
+
+pub fn loses_space(text: str) -> bool {
+    if !text.contains("tspan>") && !text.contains("textPath>") && !text.contains("</a>") { return false }
+    let d: svgdom.Dom = svgdom.dom_parse(text) catch { _ => return true }
+    svgdom.elements(d).any({ t => svgdom.local_name(d, t) == "text" && kept_spaces(text, d, t) is .Some(_) })
+}
+
+/// `text` with the spaces a browser shows between the parts of its texts; None if none would be lost.
+pub fn spaced_texts(text: str) -> Result<Option<str>, SumiError> needs { Tick } {
+    if !loses_space(text) { return .Ok(.None) }
+    let (d, all): (svgdom.Dom, Vec<svgdom.Edit>) = (parse_checked(text)?, [])
+    let mo: Option<Motion> = .None
+    for t in svgdom.elements(d) {
+        if svgdom.local_name(d, t) != "text" { continue }
+        let .Some(edits) = kept_spaces(text, d, t) else { continue }
+        if text.contains("white-space") {
+            let m: Motion = match mo { .Some(x) => x, .None => read_motion(text)? }
+            let set: str = m.value(m.at_rest(), t, "white-space")
+            mo = .Some(m)
+            // Inkscape does not read it from a rule, and any other value beats xml:space.
+            let keeps: bool = set.starts_with("pre") || set.starts_with("break")
+            all.push(style_edit(text, d, t, "white-space:${if keeps { set } else { "pre" }}!important"))
+            if keeps { edits = [] }
+        }
+        for x in edits { all.push(x.clone()) }
+        let k: u64 = d.nodes[t].at + attr_insert_at(text, d.nodes[t].at)
+        all.push(match span_of(text, d, t, "xml:space") { .Some(s) => svgdom.Edit { start: s.start, end: s.end, with: "xml:space=\"preserve\"" }, .None => svgdom.Edit { start: k, end: k, with: " xml:space=\"preserve\"" } })
+    }
+    .Ok(if all.len() > 0 { .Some(svgdom.apply_edits(text, all)) } else { .None })
+}
