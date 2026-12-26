@@ -158,7 +158,7 @@ pub fn help_text(r: Registry) -> str {
     "sumi ${v} - warm headless GIMP and Inkscape sessions for agents\n\nUsage: sumi [--session NAME] [--runtime-dir DIR] [--no-spawn] [--pretty] <command> [--key value ...] [--json '{...}']\nsumi script FILE|- [--root DIR] [--module_paths DIR:DIR] [--params JSON] [--timeout_ms N] [--rollback]   (script.run)\nsumi guide [topic] | describe <command> [--full] | describe --errors | search <words> | doctor\nsumi <command> --help     one command's parameters\n\nSession: --session, else $$SUMI_SESSION, else 'default'. Values parse as JSON when the schema type is\nnot a string (--width 640, --points '[[0,0],[5,5]]'); a bare --flag is true. Relative paths are sent\nabsolute. stdout is one JSON document (the result, or {\"ok\":false,\"error\":...}); exit 0 ok, 1 failure,\n2 usage, 3 not found, 4 permission, 5 state, 6 host.\n\n${category_index(r)}"
 }
 
-/// "0.10.1": the version without the program name.
+/// "0.11.0": the version without the program name.
 pub fn version_number() -> str { std.text.strip_prefix(build_id(), "sumi ") ?? build_id() }
 
 /// The guide's `## ` headings.
