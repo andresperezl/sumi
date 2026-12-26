@@ -6,6 +6,10 @@
 
 - **An arrowhead keeps its look in `inkscape.path.stroke_to_path` when its shape has a class.** It took on the colours of the class.
   It still does where a rule reaches deeper into the marker, such as `marker g path`. One painted by a group or a rule is still refused.
+- **`visibility: hidden` and `collapse` hide in every picture, PDF and PSD,** and the box stays as in a browser. A warning says where a `<use>` keeps
+  something drawn, or a text with only some words hidden. What only an animation shows is missing without a `time`, as with `opacity: 0`. Still
+  drawn: patterns, markers and symbols hidden only by a group around them, and what nested CSS rules hide. Not drawn, unlike in a browser: a filter
+  that paints by itself, such as `<feFlood>`, on something hidden.
 
 ## 0.12.0
 

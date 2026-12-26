@@ -9,7 +9,8 @@ const LAYERED: str = """
 <g id="mul" inkscape:groupmode="layer" inkscape:label="multiply" style="mix-blend-mode:multiply;opacity:.8"><circle cx="120" cy="60" r="40" fill="#ffd166"/></g>
 <g id="masked" inkscape:groupmode="layer" inkscape:label="masked" mask="url(#m)"><rect x="180" y="50" width="100" height="100" fill="#2a9d8f"/></g>
 <g id="top" inkscape:groupmode="layer" inkscape:label="top"><circle id="soft" cx="230" cy="150" r="25" filter="url(#b)"/><text id="t" x="20" y="180" font-family="DejaVu Sans" font-size="20">Words</text></g>
-<g id="hidden" inkscape:groupmode="layer" inkscape:label="hidden" style="display:none"><rect x="100" y="100" width="99" height="50" fill="#0f0"/></g></svg>
+<g id="hidden" inkscape:groupmode="layer" inkscape:label="hidden" style="display:none"><rect x="100" y="100" width="99" height="50" fill="#0f0"/></g>
+<g id="unseen" inkscape:groupmode="layer" inkscape:label="unseen" visibility="hidden"><rect x="100" y="100" width="99" height="50" fill="#0f0"/></g></svg>
 """
 
 /// Name, opacity, mode and the layers within, from the bottom up; a hidden one in brackets.
@@ -34,13 +35,13 @@ test "a_psd_from_inkscape_has_its_layers_and_looks_the_same_in_gimp" { provide {
     env.ok("i", "session.open", "{\"path\": ${q(svg)}}")?
     env.ok("i", "doc.export", "{\"path\": ${q(png)}, \"width\": 600}")?
     let r = env.ok("i", "doc.export", "{\"path\": ${q(psd)}, \"width\": 600}")?
-    check(je(r, "layers", "8") && je(r, "groups", "1") && je(r, "width", "600") && je(r, "height", "400"), r.encode())
+    check(je(r, "layers", "9") && je(r, "groups", "1") && je(r, "width", "600") && je(r, "height", "400"), r.encode())
     let said: Vec<str> = []
     for w in items_at(r, "warnings") { said.push("${str_at(w, "code")} ${at(w, "ids").encode()}") }
     check(std.text.join(said, " ") == "psd_pixels [\"t\"] psd_merged [\"masked\",\"soft\"]", r.encode())
     env.ok("g", "session.open", "{\"path\": ${q(psd)}}")?
     let got: str = tree(items_at(env.ok("g", "doc.inspect", "{}")?, "layers"))
-    check(got == "Größe 我们 🎨 100 normal, 2 shapes 100 normal, pair 60 normal {red 100 normal, blue 100 normal}, multiply 80 multiply, masked 100 normal, top 100 normal, (hidden 100 normal)", got)
+    check(got == "Größe 我们 🎨 100 normal, 2 shapes 100 normal, pair 60 normal {red 100 normal, blue 100 normal}, multiply 80 multiply, masked 100 normal, top 100 normal, (hidden 100 normal), (unseen 100 normal)", got)
     let (shown, flat): (str, str) = (env.path("gimp.png"), env.path("flat.png"))
     env.ok("g", "doc.export", "{\"path\": ${q(shown)}}")?
     magick(["${psd}[0]"], flat)?

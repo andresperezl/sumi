@@ -55,6 +55,10 @@ pub struct Motion {
     sheets: bool = false
     pub unshown: Vec<Unshown> = []
     off: Set<u64> = Set.new()
+    /// What `visibility` hides, what has something visible in it, and what a `<use>` shows all the same.
+    hid: Set<u64> = Set.new()
+    seen: Set<u64> = Set.new()
+    used: Set<u64> = Set.new()
 }
 
 /// A document that may hold an animation; only then is it read.
@@ -833,8 +837,8 @@ priv fn may_turn(s: str) -> bool {
 }
 
 priv fn declares(s: str, what: fn(str) -> bool) -> bool {
-    let v: [u8] = s
-    for i in 0..v.len() { if v[i] == ':' && decl_at(s, i, what) is .Some(_) { return true } }
+    let i: u64 = std.bytes.find_byte(s, 0, s.len(), ':')
+    while i < s.len() { if decl_at(s, i, what) is .Some(_) { return true }; i = std.bytes.find_byte(s, i + 1, s.len(), ':') }
     false
 }
 
@@ -850,8 +854,57 @@ priv fn without_turns(css: str) -> str {
     svgdom.apply_edits(css, edits)
 }
 
+/// Inkscape draws what `visibility` hides. This keeps its box, as in a browser; for a PDF, which should not hold hidden words, it becomes `display:none`.
+priv const UNSEEN: str = "opacity:0!important;visibility:hidden!important"
+priv fn may_hide(s: str) -> bool { (s.contains("isibility") || s.contains("ISIBILITY")) && ["hidden", "collapse", "HIDDEN", "COLLAPSE"].any({ w => s.contains(w) }) }
+/// The value of `visibility` on `e` itself, "" if it takes that of its parent.
+priv fn Motion.visibility_of(mut m: Motion, e: u64) -> str {
+    let v: str = match m.own(e, "visibility") { .Some(x) => ascii_lower(x.value), .None => ascii_lower(svgdom.attr(m.d, e, "visibility") ?? "") }
+    if v == "inherit" || v == "unset" { "" } else { v }
+}
+
+priv fn mark_up(d: svgdom.Dom, e: u64, mut l: Set<u64>) { let n: u64 = e; while n != svgdom.NONE && !l.contains(n) { l.insert(n); n = d.nodes[n].parent } }
+
+/// Fills `hid`, `seen` and `used`, looking at each element a fixed number of times.
+pub fn Motion.find_hidden(mut m: Motion) {
+    let (all, ids, uses, shown): (Vec<u64>, Map<str, u64>, Vec<(u64, str)>, Set<u64>) = (svgdom.elements(m.d), Map.new(), [], Set.new())
+    for e in all {
+        let (v, tag): (str, str) = (m.visibility_of(e), svgdom.local_name(m.d, e))
+        if v == "visible" { mark_up(m.d, e, mut shown) }
+        if v == "hidden" || v == "collapse" || v == "" && m.hid.contains(m.d.nodes[e].parent) { m.hid.insert(e) }
+        else if in_list16(tag, DRAWN) || tag == "tspan" || tag == "textPath" { mark_up(m.d, e, mut m.seen) }
+        if svgdom.attr(m.d, e, "id") is .Some(i) { ids.insert("#${i}", e) }
+        if tag == "use" { uses.push((e, href_of(m.text, m.d, e) ?? "")) }
+    }
+    for (e, h) in uses {
+        let .Some(o) = ids.get_cloned(h) else { continue }
+        if !m.hid.contains(e) && m.visibility_of(o) == "" { m.used.insert(o) }
+        if shown.contains(o) { mark_up(m.d, e, mut m.seen) }
+    }
+    for e in all { if m.used.contains(m.d.nodes[e].parent) && m.visibility_of(e) == "" { m.used.insert(e) } }
+}
+
+priv fn without_hidden(text: str, mut out: Vec<std.json.Value>) -> Result<str, SumiError> needs { Tick } {
+    let m: Motion = read_motion(text)?
+    m.find_hidden()
+    let (edits, kept, done): (Vec<svgdom.Edit>, Vec<str>, Set<u64>) = ([], [], Set.new())
+    for e in svgdom.elements(m.d) {
+        heard_stop()?
+        let (tag, seen, used): (str, bool, bool) = (svgdom.local_name(m.d, e), m.seen.contains(e), m.used.contains(e))
+        if done.contains(m.d.nodes[e].parent) { done.insert(e); continue }
+        let parts: Vec<u64> = if tag == "text" { svgdom.subtree_elements(m.d, e) } else { [e] }
+        if e == m.root || !in_list16(tag, DRAWN) || !parts.any({ x => m.hid.contains(x) }) { continue }
+        if (used || seen) && ["g", "a", "svg", "switch"].any({ n => n == tag }) { continue }
+        done.insert(e)
+        if used || seen { kept.push(svgdom.attr(m.d, e, "id") ?? tag) }
+        else { edits.push(style_edit(text, m.d, e, if svgdom.ancestors(m.d, e).any({ a => svgdom.local_name(m.d, a) == "clipPath" }) { "display:none!important" } else { UNSEEN })) }
+    }
+    if kept.len() > 0 { out.push(mwarning("hidden_drawn", kept, "Drawn although 'visibility' hides it: a <use> shows it, it is a <use> of something with a visible part, or a text with only some words hidden. Put what <use> shows into <defs>, give hidden words fill: none, or hide with display: none.")) }
+    .Ok(svgdom.apply_edits(text, edits))
+}
+
 /// Whether a copy that comes back also shows the document as it is drawn.
-pub fn drawn_as_is(text: str) -> bool { values_as_is(text) && !may_filter(text) && !loses_space(text) }
+pub fn drawn_as_is(text: str) -> bool { values_as_is(text) && !may_hide(text) && !may_filter(text) && !loses_space(text) }
 pub fn values_as_is(text: str) -> bool { var_at(text) is .None && !may_turn(text) && !may_size(text) && !may_width(text) && !may_miss(text) }
 
 /// `text` as it is drawn: with the values of its variables and its transforms from CSS (None if it has none), and warnings
@@ -859,6 +912,7 @@ pub fn values_as_is(text: str) -> bool { var_at(text) is .None && !may_turn(text
 pub fn drawn_values(text: str) -> Result<(Option<str>, Vec<std.json.Value>), SumiError> needs { Tick } {
     let (filled, out): (Option<str>, Vec<std.json.Value>) = filled_variables(text, true)?
     if spaced_texts(filled ?? text.clone())? is .Some(s) { filled = .Some(s) }
+    if may_hide(filled ?? text) { filled = .Some(without_hidden(filled ?? text.clone(), mut out)?) }
     let shadows: (Option<str>, Vec<std.json.Value>) = drawn_filters(filled ?? text)?
     // It may have put letters into a `<tspan>`, where Inkscape drops the spaces at the edges.
     if shadows.0 is .Some(s) { filled = .Some(spaced_texts(s)? ?? s.clone()) }

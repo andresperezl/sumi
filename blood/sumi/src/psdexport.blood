@@ -46,7 +46,7 @@ priv fn Motion.look_of(mut m: Motion, e: u64) -> PsdLook {
     let words: str = if tag == "text" { first_chars(words_in(m.d, e), 100) } else { "" }
     let name: str = svgdom.attr_ns(m.d, e, svgdom.INKSCAPE_NS, "label") ?? (if words != "" { words } else { svgdom.attr(m.d, e, "id") ?? tag })
     let much: str = m.value(m.at_rest(), e, "opacity")
-    PsdLook { name, opacity: std.num.min(std.num.max(css_number(m.filled(e, much)) ?? 1.0, 0.0), 1.0), mode: psd_mode(m.value(m.at_rest(), e, "mix-blend-mode")) ?? "norm", shown: !m.is(e, "display", "none") }
+    PsdLook { name, opacity: std.num.min(std.num.max(css_number(m.filled(e, much)) ?? 1.0, 0.0), 1.0), mode: psd_mode(m.value(m.at_rest(), e, "mix-blend-mode")) ?? "norm", shown: !m.is(e, "display", "none") && (!m.hid.contains(e) || m.seen.contains(e) || m.used.contains(e)) }
 }
 
 /// What lies wholly outside `page`. All stays with a nested <svg>: Inkscape gets the boxes in it wrong.
@@ -99,8 +99,8 @@ priv fn Motion.psd_layers(mut m: Motion) -> Vec<PsdItem> {
     if look.opacity < 1.0 && (items.len() > 0 || m.off.len() == 0) { [PsdItem { look, es: [m.root], group: true, kids: items }] } else { items }
 }
 
-/// `text` with nothing but `es`, without what the layer says itself.
-priv fn only_these(text: str, d: svgdom.Dom, es: Vec<u64>) -> str {
+/// `text` with nothing but `es`, without what the layer says itself. One that is not `shown` has its pixels.
+priv fn only_these(text: str, d: svgdom.Dom, es: Vec<u64>, shown: bool) -> str {
     let edits: Vec<svgdom.Edit> = []
     let plain: str = "opacity:1!important;mix-blend-mode:normal!important;display:inline!important"
     let up: Vec<u64> = svgdom.ancestors(d, d.nodes[es[0]].parent)
@@ -118,7 +118,7 @@ priv fn only_these(text: str, d: svgdom.Dom, es: Vec<u64>) -> str {
         if d.nodes[a].parent != svgdom.NONE && d.nodes[d.nodes[a].parent].kind == svgdom.ELEMENT { edits.push(style_edit(text, d, a, plain)) }
         else if svgdom.local_name(d, a) == "svg" { edits.push(style_edit(text, d, a, "opacity:1!important")) }
     }
-    if es.len() == 1 { edits.push(style_edit(text, d, es[0], plain)) }
+    if es.len() == 1 { edits.push(style_edit(text, d, es[0], if shown { plain } else { "${plain};visibility:visible!important" })) }
     svgdom.apply_edits(text, edits)
 }
 
@@ -147,7 +147,7 @@ priv fn Inkscape.draw_items(mut b: Inkscape, mut f: PsdFile, d: svgdom.Dom, item
             f.group(.Some(it.look.clone()))?
             continue
         }
-        b.export_alone(only_these(b.text, d, it.es), png, "png", o)?
+        b.export_alone(only_these(b.text, d, it.es, it.look.shown), png, "png", o)?
         psd_goes_on()?
         f.layer(load_rgba(png)?, it.look)?
     }
@@ -210,7 +210,7 @@ priv fn Inkscape.seen_outside(mut b: Inkscape, d: svgdom.Dom, e: u64, box: [f64;
     psd_goes_on()?
     let all: [f64; 4] = [std.num.min(box[0], page[0]), std.num.min(box[1], page[1]), std.num.max(box[0] + box[2], page[2]), std.num.max(box[1] + box[3], page[3])]
     b.loaded_gen = .None
-    b.load_scratch(only_these(b.text, d, [e]))?
+    b.load_scratch(only_these(b.text, d, [e], true))?
     let k: f64 = 800.0 / std.num.max(all[2] - all[0], all[3] - all[1])
     b.run_export(Exp { ty: "png", out: png.clone(), area: .Some(all), dpi: .Some(96.0 * k) }, .None)?
     let img: image.Image = load_rgba(png)?
@@ -223,6 +223,7 @@ priv fn Inkscape.seen_outside(mut b: Inkscape, d: svgdom.Dom, e: u64, box: [f64;
 
 pub fn Inkscape.export_psd(mut b: Inkscape, path: str, o: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
     let m: Motion = read_motion(b.text)?
+    if may_hide(b.text) { m.find_hidden() }
     let (all, png, data): (str, str, str) = (b.scratch_file("whole.png")?, b.scratch_file("layer.png")?, b.scratch_file("layers.bin")?)
     defer remove_quiet(all)
     defer remove_quiet(png)

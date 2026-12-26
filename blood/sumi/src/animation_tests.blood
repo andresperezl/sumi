@@ -63,6 +63,17 @@ test "a document without an animation is left alone" { provide { Tick.Quiet } {
     assert(long is .Ok(.Some(_)))
 } }
 
+test "what visibility hides is not drawn, and what shows in it is" { provide { Tick.Quiet } {
+    let hide: str = " visibility=\"hidden\""
+    for (css, body, times) in [("", "<g${hide}><rect/><image/></g>", 1u64), ("g{visibility:collapse}", "<g><rect/><path visibility=\"visible\"/><rect/></g>", 2), ("", "<path/><g visibility=\"visible\"/>", 0),
+        ("", "<rect id=\"a\"${hide}/><use href=\"#a\"/>", 1), ("", "<g${hide}><rect id=\"a\"/></g><use href=\"#a\"/>", 1), ("", "<g${hide}><rect id=\"a\"/><path visibility=\"visible\"/></g><use href=\"#a\"/>", 0), ("", "<g id=\"a\"><path visibility=\"visible\"/></g><use href=\"#a\"${hide}/>", 0)] {
+        let got: str = t_placed(css, body)
+        std.testing.assert_eq_str("${css} ${body}", "${std.text.split(got, UNSEEN).len() - 1} ${got.contains("Drawn although")}", "${times} ${times == 0 && body.contains("<use")}")
+    }
+    assert(t_placed("", "<text>a<tspan${hide}>b</tspan></text>").contains("<text>a<tspan${hide}>b</tspan></text></svg> Drawn although"))
+    for (t, gone) in [(0.5f64, false), (1.5, true)] { assert((drawn_values(t_still("a{animation:v 2s}@keyframes v{0%,49%{visibility:visible}50%,100%{visibility:hidden}}", "<a/>", t)) is .Ok((.Some(s), _)) && s.contains(UNSEEN)) == gone) }
+} }
+
 priv fn t_placed(css: str, body: str) -> str needs { Tick } {
     match drawn_values(t_svg(css, body)) {
         .Ok(f) => { let l: Vec<str> = std.text.split(f.0 ?? "none", "</style>"); let out: str = l[l.len() - 1].clone(); for w in f.1 { out = "${out} ${jget_str(w, "message") ?? ""}" }; out },
