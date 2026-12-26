@@ -231,6 +231,9 @@ EOF
 - `inkscape.place {path, x, y, width, height, fit}` (`svg.place` in a script) puts another SVG, a logo or icon, in as one editable
   group that looks as it does alone: names both files use are renamed (`renamed`), and the document's rules are kept off it
   (`warnings` says how). Rules added later can still reach it. An `<image>` is enough for one you will not change.
+- `inkscape.place {path: "ad.pdf", page: 2, ...}` places a page of a PDF or `.ai`, cut at its trimmed size (`box`); `bleed: true` also shows
+  what lies outside it (`bleed_box`). Warnings and `import` are as in `session.open`; missing fonts go in with `font.add` first. An import takes
+  seconds, 20 for a heavy page, and counts against the script's time limit: raise `timeout_ms` (60000 by default) for several pages.
 - `inkscape.trace {path, threshold | levels | colors, turdsize, alphamax, color, id, parent, x, y, width, height}` turns a PNG or JPEG
   (ink painted in GIMP and exported) into filled `<path>` elements, one per tone level, with ids it returns. Inkscape's own
   trace crashes headless, so sumi thresholds the image and runs `potrace` on it; `sumi doctor` says whether `potrace` is

@@ -93,11 +93,11 @@ test "what_the_import_of_a_pdf_loses_is_said_with_the_call_that_keeps_it" { prov
     }
 } }
 
-/// An Inkscape that fails when `word` is in its arguments.
-fn inkscape_without(env: Env, word: str) -> Env needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+/// An Inkscape that fails when `word` is in its arguments, or does `then`.
+fn inkscape_without(env: Env, word: str, then: str = "exit 1") -> Env needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
     let real: str = std.sys.Env.var_non_empty("SUMI_INKSCAPE_BINARY") ?? "/usr/bin/inkscape"
     let wrap: str = env.path("inkscape")
-    write_file(wrap, "#!/bin/sh\ncase \"$*\" in *${word}*) exit 1;; esac\nexec ${real} \"$@\"\n")?
+    write_file(wrap, "#!/bin/sh\ncase \"$*\" in *${word}*) ${then};; esac\nexec ${real} \"$@\"\n")?
     let _m: str = sh("chmod 755 '${wrap}'")?
     env.clone().with_env("SUMI_INKSCAPE_BINARY", wrap)
 }
@@ -270,4 +270,70 @@ test "the_texts_of_a_pdf_come_as_words_and_blocks" { provide { std.sys.Host } {
     let r = env.ok("p", "session.open", "{\"path\": ${q(env.path("flyer.pdf"))}}")?
     let got = env.script_ok("p", "return [...doc.querySelectorAll('text')].map(t => t.textContent).concat(doc.querySelectorAll('linearGradient').length)", "")?
     check(r.encode().contains("4 letters are texts") && !r.encode().contains("import_differs") && je(got, "result", "[\"Summerbig sale\",\"Now 9.99\",\"Fresh warm bread\",\"F\",\"a\",\"d\",\"e\",9]"), "${got.encode()} ${r.encode()}")
+} }
+
+/// A PDF of two pages, a red one and a green one, each a gradient and a text. Trimmed they are 196 x 96, with 2 around for the bleed.
+fn two_colours(env: Env) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    let (svg, file): (str, str) = (env.path("ad.svg"), env.path("ad.pdf"))
+    write_file(svg, """
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" width="200" height="100" viewBox="0 0 200 100"><sodipodi:namedview><inkscape:page id="a" x="0" y="0" width="200" height="100"/><inkscape:page id="b" x="300" y="0" width="200" height="100"/></sodipodi:namedview><linearGradient id="r"><stop stop-color="#c00"/><stop offset="1" stop-color="#a00"/></linearGradient><linearGradient id="g"><stop stop-color="#0a0"/><stop offset="1" stop-color="#080"/></linearGradient><rect x="-10" y="-10" width="220" height="120" fill="url(#r)"/><rect x="290" y="-10" width="220" height="120" fill="url(#g)"/><text x="60" y="60" font-size="30" font-family="DejaVu Sans">First one</text><text x="340" y="60" font-size="30" font-family="DejaVu Sans">Page two</text></svg>
+""".trim())?
+    env.ok("m", "session.open", "{\"path\": ${q(svg)}}")?
+    env.ok("m", "doc.export", "{\"path\": ${q(file)}, \"bleed\": 2}")?
+    env.ok("m", "session.close", "{}")?
+    file
+}
+
+const WHOLE: str = "return doc.documentElement.outerHTML"
+
+@tag("e2e")
+test "pages_of_a_pdf_are_placed_in_a_document" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let file: str = two_colours(env)?
+    env.ok("p", "session.new", "{\"backend\": \"inkscape\", \"width\": 500, \"height\": 300}")?
+    let r = env.ok("p", "inkscape.place", "{\"path\": ${q(file)}, \"x\": 20, \"y\": 20, \"width\": 200}")?
+    check(je(r, "id", "\"ad\"") && je(r, "box", "{\"x\":20,\"y\":20,\"width\":200,\"height\":97.959184}") && !has(r, "bleed_box") && !has(r, "warnings") && je(r, "pdf/pages", "2"), r.encode())
+    // From a script, the second page twice.
+    let code: str = "const p = o => svg.place(${q(file)}, {page: 2, width: 200, ...o}); return [p({x: 260, y: 20}), p({x: 20, y: 160, bleed: true, id: 'b'})]"
+    let two = env.script_ok("p", code, "")?
+    check(je(two, "result/1/box", "{\"x\":20,\"y\":160,\"width\":200,\"height\":97.959184}") && je(two, "result/1/bleed_box", "{\"x\":17.959184,\"y\":157.959184,\"width\":204.081633,\"height\":102.040816}"), two.encode())
+    let out = env.ok("p", "doc.export", "{\"path\": ${q(env.path("all.png"))}, \"background\": \"#fff\"}")?
+    let img: image.Image = load_rgba(str_at(out, "path"))?
+    let seen: str = ""
+    let spots: [u64; 6] = [30 * 500 + 30, 60 * 500 + 19, 30 * 500 + 270, 60 * 500 + 259, 200 * 500 + 19, 200 * 500 + 9]
+    for at in spots {
+        let (red, green): (u8, u8) = (img.pixels[at * 4], img.pixels[at * 4 + 1])
+        seen.push(if red == 255 && green == 255 { "-" } else if red > 150 && green < 9 { "r" } else if green > 120 && red < 9 { "g" } else { "?" })
+    }
+    check(seen == "r-g-g-", seen)
+    check(!has(env.ok("p", "doc.inspect", "{}")?, "duplicate_ids"), "an id is there twice")
+    let texts = env.script_ok("p", "return [...doc.querySelectorAll('text')].map(t => svg.runs(t).join('|'))", "")?
+    check(je(texts, "result", "[\"First one\",\"Page two\",\"Page two\"]"), texts.encode())
+    // What is refused, and a script that fails later, leave the document as it was and no files.
+    let was: str = str_at(env.script_ok("p", WHOLE, "")?, "result")
+    for (more, says) in [("\"page\": 3", "ad.pdf has no page 3: it has 2 pages"), ("\"bleed\": true, \"fit\": \"cover\"", "bleed: true does not go with fit: \"cover\", which cuts at the box"),
+        ("\"id\": \"ad\"", "duplicate id 'ad': an element with that id is already in the document")] {
+        let o = env.cmd("p", "inkscape.place", "{\"path\": ${q(file)}, ${more}}")?
+        check(!o.ok() && str_at(o.err()?, "message") == says, "${says}: ${o.stdout}")
+    }
+    for k in ["page: 1", "import: 'exact'", "bleed: true"] {
+        check(env.script("p", "svg.place('<svg width=\"9\" height=\"9\"/>', {${k}})", "")?.stdout.contains("is for .pdf and .ai files"), k)
+    }
+    check(env.script("p", "svg.place(${q(file)}, {}); throw new Error('later')", "")?.stdout.contains("later"), "did not fail")
+    check(str_at(env.script_ok("p", WHOLE, "")?, "result") == was, "the document changed")
+    check(sh("find '${env.path("..")}' -name placed")?.trim() == "", "files were left")
+} }
+
+@tag("e2e")
+test "a_pdf_that_takes_longer_than_its_script_may_leaves_the_session" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let file: str = two_colours(env)?
+    let e: Env = inkscape_without(env, "--export-type=svg", "exec sleep 60")?
+    e.ok("p", "session.new", "{\"backend\": \"inkscape\", \"width\": 500, \"height\": 300}")?
+    let (pid, was): (u64, str) = (u64_at(e.ok("p", "session.info", "{}")?, "daemon_pid"), str_at(e.script_ok("p", WHOLE, "")?, "result"))
+    let o = e.cmd("p", "script.run", "{\"root\": ${q(e.work)}, \"timeout_ms\": 1500, \"code\": ${q("svg.place(${q(file)}, {})")}}")?
+    check(o.err_code()? == "TIMEOUT", o.stdout)
+    check(u64_at(e.ok("p", "session.info", "{}")?, "daemon_pid") == pid && str_at(e.script_ok("p", WHOLE, "")?, "result") == was, "the session was ended")
 } }

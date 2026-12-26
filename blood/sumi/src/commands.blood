@@ -494,11 +494,12 @@ priv fn Session.exec_command(mut s: Session, spec: std.json.Value, params: std.j
         },
         "image.stats" => s.image_stats_cmd(params),
         "image.compare" => s.image_compare_cmd(params),
+        "inkscape.place" => if is_pdf(jget_str(params, "path") ?? "") { s.place_pdf(spec, params, mut cx) } else { s.backend_command(spec, params, mut cx) },
         _ => s.backend_command(spec, params, mut cx),
     }
 }
 
-priv fn Session.backend_command(mut s: Session, spec: std.json.Value, params: std.json.Value, mut cx: Cx) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
+pub fn Session.backend_command(mut s: Session, spec: std.json.Value, params: std.json.Value, mut cx: Cx) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
     let name: str = spec_name(spec)
     let scope: str = spec_scope(spec)
     if scope != "gimp" && scope != "inkscape" { return .Err(e_internal("no handler for session command ${name}")) }

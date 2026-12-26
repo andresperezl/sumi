@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- **`inkscape.place` takes a page of a PDF or `.ai`:** `{path: "ad.pdf", page: 2, x: 40, y: 40, width: 200}`, also in a script and as
+  `svg.place`. It is imported as `session.open` would, at the size of the trimmed page and cut there; `bleed: true` keeps what lies
+  outside and says in `bleed_box` how far it reaches.
+
 ### Fixed
 
 - **`align` and other commands keep stroke widths and dashes in `calc()`, `rem`, `vw` and the like,** and `stroke_to_path` takes the right width.

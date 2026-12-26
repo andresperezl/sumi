@@ -887,10 +887,12 @@ priv fn group_name(path: Option<str>) -> str {
     first_chars(if std.text.is_ascii_alpha(s.byte(0)) { s } else { "svg-${s}" }, 40)
 }
 
-pub fn Inkscape.place(mut b: Inkscape, p: std.json.Value, deadline_ns: Option<u64>) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+/// The document, where in it a file goes, the names it has, the group's id and the options. Refuses what is wrong with them.
+pub fn Inkscape.place_spot(b: Inkscape, p: std.json.Value) -> Result<(svgdom.Dom, u64, CssNames, str, PlaceOpts), SumiError> needs { Tick } {
     let path: Option<str> = jget_str(p, "path")
     let given: Option<str> = jget_str(p, "svg")
     if path.is_some() == given.is_some() { return .Err(e_validation("give either path (a file) or svg (its text)")) }
+    for k in ["page", "import", "bleed"] { if jhas(p, k) && !is_pdf(path ?? "") { return .Err(e_validation("${k} is for .pdf and .ai files")) } }
     let o = PlaceOpts { x: in_range("x", tnum(p, "x")? ?? 0.0, -1e9, 1e9)?, y: in_range("y", tnum(p, "y")? ?? 0.0, -1e9, 1e9)?, width: trace_dim(p, "width")?, height: trace_dim(p, "height")?, fit: jget_str(p, "fit") ?? "contain" }
     if o.fit != "contain" && o.fit != "cover" && o.fit != "stretch" { return .Err(e_validation("'fit' is '${o.fit}', expected contain, cover or stretch")) }
 
@@ -917,6 +919,13 @@ pub fn Inkscape.place(mut b: Inkscape, p: std.json.Value, deadline_ns: Option<u6
         .None => { let busy: Set<str> = to_set(host.ids); fresh_name(group_name(path), mut busy) },
     }
 
+    .Ok((d, parent, host, id, o))
+}
+
+/// `_over` in `p`: how far around its page, in its px, the file is not cut off (left, top, right, bottom).
+pub fn Inkscape.place(mut b: Inkscape, p: std.json.Value, deadline_ns: Option<u64>) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    let (d, parent, host, id, o): (svgdom.Dom, u64, CssNames, str, PlaceOpts) = b.place_spot(p)?
+    let (text, path, given): (str, Option<str>, Option<str>) = (b.text.clone(), jget_str(p, "path"), jget_str(p, "svg"))
     // The file, with links that work in the document.
     let source: str = match path { .Some(f) => b.read_svg(f)?, .None => given ?? "" }
     let named: str = path.clone() ?? "svg"
@@ -979,7 +988,13 @@ pub fn Inkscape.place(mut b: Inkscape, p: std.json.Value, deadline_ns: Option<u6
     let offences: Vec<str> = refs.check(alone, b.doc_dir(), b.allowed)
     if offences.len() > 0 { return .Err(place_refused(offences)) }
     let cut: bool = cover || (!open && (g.moves() || b.sticks_out(alone, at.w, at.h, deadline_ns)?))
-    let clip: Option<[f64; 4]> = if cut { .Some([(box[0] - tx) / sx, (box[1] - ty) / sy, box[2] / sx, box[3] / sy]) } else { .None }
+    let edge: [f64; 4] = box
+    if jhas(p, "_over") {
+        let v: Vec<f64> = []
+        for x in jitems(jat(p, "_over")) { v.push(x.as_f64() ?? 0.0) }
+        edge = [box[0] - v[0] * kx, box[1] - v[1] * ky, box[2] + (v[0] + v[2]) * kx, box[3] + (v[1] + v[3]) * ky]
+    }
+    let clip: Option<[f64; 4]> = if cut { .Some([(edge[0] - tx) / sx, (edge[1] - ty) / sy, edge[2] / sx, edge[3] / sy]) } else { .None }
     if cover { g.edge_turns = false }
     let extra: str = g.namespaces(d, parent)
     for a in svgdom.ancestors(d, parent) { if svgdom.attr(d, a, "xml:space") == .Some("preserve") && svgdom.attr(g.d, g.root, "xml:space") is .None && !extra.contains("xml:space") { extra = "${extra} xml:space=\"default\"" } }
@@ -996,11 +1011,13 @@ pub fn Inkscape.place(mut b: Inkscape, p: std.json.Value, deadline_ns: Option<u6
     let placed: str = try { provide { TickStop } { svgdom.dom_element_text(whole, group)? } } catch { svgdom.DomError.Stopped { reason } => return .Err(e_stopped(reason)), svgdom.DomError.Bad { message } => return .Err(e_validation(message)) }
     b.commit_text("${mixed[0..gs]}${placed}${mixed[ge..mixed.len()]}", false)?
 
-    let bx = std.json.object()
-    for i in 0..4 { bx.push(["x", "y", "width", "height"][i], jf(round6(box[i]))) }
     let out = std.json.object()
     out.push("id", jstr(id))
-    out.push("box", bx.finish())
+    for (name, r) in [("box", box), ("bleed_box", edge)] {
+        let bx = std.json.object()
+        for i in 0..4 { bx.push(["x", "y", "width", "height"][i], jf(round6(r[i]))) }
+        if name == "box" || jhas(p, "_over") { out.push(name, bx.finish()) }
+    }
     if renames.encode() != "{}" { out.push("renamed", renames) }
     let warnings: Vec<std.json.Value> = place_warnings(g.changes)
     if warnings.len() > 0 { out.push("warnings", jlist(warnings)) }

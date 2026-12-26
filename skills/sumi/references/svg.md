@@ -138,7 +138,7 @@ All take element **ids** and need no selection. They run in Inkscape on the live
 | `inkscape.object.align {ids, h, v, relative_to, as_group}` | `h` left/hcenter/right, `v` top/vcenter/bottom; `relative_to` selection, page, drawing, first, last, biggest, smallest |
 | `inkscape.object.distribute {ids, mode}` | at least 3 ids; `hgap`, `vgap`, `left`, `hcenter`, `right`, `top`, `vcenter`, `bottom` |
 | `inkscape.effect.add {id, op, props}` and `list`, `stack`, `set`, `delete`, `flatten` | live path effects that stay editable (see *Path effects*) |
-| `inkscape.place {path, x, y, width, ...}` | puts another SVG (logo, icon) in as one group that looks as it does alone (see *Placing one SVG in another*) |
+| `inkscape.place {path, x, y, width, ...}` | puts another SVG (logo, icon) or a page of a PDF in as one group that looks as it does alone (see *Placing one SVG in another*) |
 | `inkscape.trace {path, threshold, levels, colors, ...}` | PNG/JPEG to filled paths with potrace, by tone or in colours (see *Raster ink to vector paths*); it adds elements rather than editing existing ones |
 | `inkscape.action.run {actions}` / `action.list {query}` | allowlisted Inkscape actions; file, export, window, dialog and quit actions are refused |
 
@@ -378,6 +378,10 @@ instead mixes the two: a `rect {}` rule of the poster repaints the logo, and two
 - `warnings` says what had to change: values written against the document's rules, what was left out, animations that no longer run.
 - **Rules you add to the document later can reach the logo.** Give them a class of their own (`.card rect`, not `rect`).
 - Inkscape lets `font:` in a rule win over an element's own style. Write `font-size`, `font-family` and so on in the document's rules.
+- **A page of a PDF or `.ai`** goes in the same way: `{path: "ad.pdf", page: 2}`. Its size is that of the trimmed page (`box`), cut there;
+  `bleed: true` keeps what lies outside and adds `bleed_box`. Give missing fonts with `font.add` before, or their texts become shapes. On
+  `import_differs`, look at the picture it names; to have it look right, undo and send the call it gives (`import: "exact"`, texts as shapes).
+  Each page takes seconds, a heavy one 20, within the script's `timeout_ms` (60000 by default): raise it for several.
 
 Place a logo and change the colour of one of its classes:
 

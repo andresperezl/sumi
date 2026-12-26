@@ -121,22 +121,24 @@ pub struct PdfImport {
     pub svg: str
     pub about: std.json.Value
     pub warnings: Vec<std.json.Value>
+    /// `PdfPage.bleed` in px.
+    pub bleed: Vec<f64> = []
 }
 
 /// Makes an SVG in the session's scratch directory of the page `p` asks for. Inkscape runs apart from the session's own,
 /// whose shell ignores the font option, and one import has ended before the next begins.
-pub fn Session.import_pdf(mut s: Session, path: str, p: std.json.Value) -> Result<PdfImport, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
+pub fn Session.import_pdf(mut s: Session, path: str, p: std.json.Value, placing: bool = false) -> Result<PdfImport, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
     let name: str = file_name(path)
     let exact: bool = jget_str(p, "import") == .Some(EXACT)
     s.policy.require((file_bytes(path) ?? 0) * 3, "opening ${path}")?
     let data: Vec<u8> = std.sys.Fs.read(path) catch { std.sys.IoError { kind, .. } => return .Err(io_error(kind, path)) }
     let page: PdfPage = pdf_page(name, data.view_of(), jget_u64(p, "page") ?? 1, jflag(p, "strict", false))?
     if page.mended is .Some(m) { data = m.clone() }
-    let dir: str = "${s.layout.scratch_dir(s.name)}/pdf"
+    let dir: str = "${s.layout.scratch_dir(s.name)}/${if placing { "placed" } else { "pdf" }}"
     // The check's exact import serves the open that its warning asks for.
     let made_of: str = "${page.number} ${std.text.show(file_id(path))} ${path}"
-    let kept: bool = exact && s.pdf_checked == .Some(made_of.clone()) && is_file("${dir}/${EXACT}.svg")
-    s.pdf_checked = .None
+    let kept: bool = exact && !placing && s.pdf_checked == .Some(made_of.clone()) && is_file("${dir}/${EXACT}.svg")
+    if !placing { s.pdf_checked = .None }
     if !kept { std.sys.Fs.remove_tree(dir) catch { std.sys.IoError { .. } => {} } }
     mkdirs(dir)?
     let (copy, signs, unread): (Option<Vec<u8>>, Vec<(str, str)>, bool) = if exact { (.None, [], false) } else { pdf_copy(data, page.number, page.inks.letters) }
@@ -156,7 +158,7 @@ pub fn Session.import_pdf(mut s: Session, path: str, p: std.json.Value) -> Resul
         match s.import_copy(name, page, dir, signs) {
             .Ok(_) => { done = true },
             .Err(e) => {
-                if Tick.stopped() != STOP_NONE { return .Err(e) }
+                if import_over() { return .Err(e) }
                 for ext in ["svg", "png"] { std.sys.Fs.remove("${dir}/${mode}.${ext}") catch { std.sys.IoError { .. } => {} } }
             },
         }
@@ -176,12 +178,47 @@ pub fn Session.import_pdf(mut s: Session, path: str, p: std.json.Value) -> Resul
         about.push("texts", ju(texts))
         about.push("texts_as_shapes", ju(shapes))
         if (!done && signs.len() > 0) || ((unread || page.locked) && texts > 0) { warnings.push(mwarning("letters_lost", [], "Where a font of ${name} has one sign for several letters, such as \"fi\", its texts may have only the first: compare them with the PDF")) }
-        if s.check_import(path, page, dir, texts + shapes > 0)? is .Some(w) { warnings.push(w) }
-        if is_file("${dir}/${EXACT}.svg") { s.pdf_checked = .Some(made_of) }
+        if s.check_import(path, page, dir, texts + shapes > 0, if placing { .Some(p.clone()) } else { .None })? is .Some(w) { warnings.push(w) }
+        if !placing && is_file("${dir}/${EXACT}.svg") { s.pdf_checked = .Some(made_of) }
     }
-    let framed: str = "${dir}/page.svg"
+    // What is placed is named after its file, and its page is the trimmed one.
+    let framed: str = "${dir}/${if placing { strip_suffix(name, ".${extension(name)}") ?? name } else { "page" }}.svg"
+    let bleed: Vec<f64> = []
+    for b in page.bleed { bleed.push(b / POINTS_PER_PX) }
+    if placing { page.bleed = [0.0, 0.0, 0.0, 0.0] }
     write_atomic(framed, std.bytes.of_str(on_page(text, page, exact)?))?
-    .Ok(PdfImport { svg: framed, about: about.finish(), warnings })
+    .Ok(PdfImport { svg: framed, about: about.finish(), warnings, bleed })
+}
+
+/// `inkscape.place` for a page of a PDF: the file that is placed is its import.
+pub fn Session.place_pdf(mut s: Session, spec: std.json.Value, p: std.json.Value, mut cx: Cx) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
+    if jflag(p, "bleed", false) && jget_str(p, "fit") == .Some("cover") { return .Err(e_validation("bleed: true does not go with fit: \"cover\", which cuts at the box")) }
+    // Before the import, which can take long.
+    let _spot: (svgdom.Dom, u64, CssNames, str, PlaceOpts) = s.bk.ink.place_spot(p)?
+    let r: Result<std.json.Value, SumiError> = s.place_page(spec, p, mut cx)
+    std.sys.Fs.remove_tree("${s.layout.scratch_dir(s.name)}/placed") catch { std.sys.IoError { .. } => {} }
+    r
+}
+
+priv fn Session.place_page(mut s: Session, spec: std.json.Value, p: std.json.Value, mut cx: Cx) -> Result<std.json.Value, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
+    let made: PdfImport = s.import_pdf(jget_str(p, "path") ?? "", p, true)?
+    let own: std.json.Value = jset(p, "path", jstr(made.svg))
+    for k in ["page", "import", "bleed"] { own = jremove(own, k) }
+    if jflag(p, "bleed", false) {
+        let over: Vec<std.json.Value> = []
+        for b in made.bleed { over.push(jf(b)) }
+        own = jset(own, "_over", jlist(over))
+    }
+    let out: std.json.Value = s.backend_command(spec, own, mut cx)?
+    let warnings: Vec<std.json.Value> = []
+    for w in made.warnings {
+        let ids: Vec<str> = []
+        for id in jitems(jat(w, "ids")) { if id is std.json.Value.Str { value } { ids.push(jget_str(jat(jat(out, "renamed"), "ids"), value) ?? value.clone()) } }
+        warnings.push(jset(w, "ids", jstrs(ids)))
+    }
+    for w in jitems(jat(out, "warnings")) { warnings.push(w.clone()) }
+    if warnings.len() > 0 { out = jset(out, "warnings", jlist(warnings)) }
+    .Ok(jset(out, "pdf", made.about))
 }
 
 /// The page with its bleed. Inkscape's own import starts at the trim box and counts in px, Poppler's at the page as shown, in points.
@@ -227,7 +264,7 @@ priv fn Session.tidy_texts(mut s: Session, name: str, page: PdfPage, dir: str, t
         write_atomic("${dir}/widths.svg", std.bytes.of_str(w.question()))?
         match s.run_import(name, page, dir, "widths.svg", "widths", "query") {
             .Ok(said) => w.learn(said),
-            .Err(e) => if Tick.stopped() != STOP_NONE { return .Err(e) } else { w.asked.clear() },
+            .Err(e) => if import_over() { return .Err(e) } else { w.asked.clear() },
         }
         made = w.tidied(text, d)
     }
@@ -235,10 +272,13 @@ priv fn Session.tidy_texts(mut s: Session, name: str, page: PdfPage, dir: str, t
     write_atomic("${dir}/tidy.svg", std.bytes.of_str(made.0))?
     let why: str = match s.run_import(name, page, dir, "tidy.svg", "tidy", "png") {
         .Ok(_) => if same_picture("${dir}/${EDITABLE}.png", "${dir}/tidy.png")? { return .Ok(made) } else { "with its texts in order the page looked different" },
-        .Err(e) => if Tick.stopped() != STOP_NONE { return .Err(e) } else { "the page with its texts in order could not be drawn: ${e.message}" },
+        .Err(e) => if import_over() { return .Err(e) } else { "the page with its texts in order could not be drawn: ${e.message}" },
     }
     .Ok((text.clone(), .Some(mwarning("texts_not_tidied", [], "The texts are as Inkscape imports them, often without spaces and with several paragraphs in one: ${why}"))))
 }
+
+/// A stop, or the script's time is up: no other way is tried then.
+priv fn import_over() -> bool needs { std.sys.Clock, Tick } { Tick.stopped() != STOP_NONE || (Tick.deadline_ns() > 0 && std.sys.Clock.now() >= Tick.deadline_ns()) }
 
 /// Writes `mode`.svg of `file`, or `mode`.png of the page as cut, or both: `types`. With "query" it writes nothing and returns where everything in `file` is.
 priv fn Session.run_import(mut s: Session, name: str, page: PdfPage, dir: str, file: str, mode: str, types: str) -> Result<str, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
@@ -260,11 +300,14 @@ priv fn Session.run_import(mut s: Session, name: str, page: PdfPage, dir: str, f
     let cmd: HostCommand = host_command(s.env.inkscape_binary, args, "import", s.policy.scoped(), s.policy.session_limit)
     let oom_before: Option<u64> = own_oom_kills()
     Tick.arm(s.policy, s.guard.clone())
-    let end: HelperEnd = run_helper_in(dir, cmd.program, cmd.args, .Some(env), s.env.op_timeout_ms, IMPORT_MAX_PRINT, true)
+    // A script that is still busy some seconds after its deadline costs the whole session.
+    let (until, now, time): (u64, u64, u64) = (Tick.deadline_ns(), std.sys.Clock.now(), s.env.op_timeout_ms)
+    if until > 0 { time = std.num.min(time, if until > now { (until - now) / 1_000_000 } else { 0 }) }
+    let end: HelperEnd = run_helper_in(dir, cmd.program, cmd.args, .Some(env), time, IMPORT_MAX_PRINT, true)
     if Tick.disarm() is .Some(g) { s.guard = g }
     let (ok, said): (bool, str) = match end {
         .Done { ok, stdout, .. } => (ok, stdout),
-        .TimedOut => return .Err(e_timeout("opening page ${page.number} of ${name} took longer than ${s.env.op_timeout_ms / 1000} s").hint("Ask for the original file, or for a simpler page.")),
+        .TimedOut => return .Err(e_timeout("opening page ${page.number} of ${name} took longer than ${time / 1000} s").hint("Ask for the original file, or for a simpler page.")),
         .Stopped { reason } => return .Err(e_stopped(reason)),
         .NotRun { why } => return .Err(e_host_unavailable("cannot start Inkscape: ${why}")),
     }
@@ -283,11 +326,11 @@ priv fn Session.run_import(mut s: Session, name: str, page: PdfPage, dir: str, f
 }
 
 /// Imports the page through Poppler too and says where the editable import looks different, or that this could not be checked.
-priv fn Session.check_import(mut s: Session, path: str, page: PdfPage, dir: str, has_text: bool) -> Result<Option<std.json.Value>, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
+priv fn Session.check_import(mut s: Session, path: str, page: PdfPage, dir: str, has_text: bool, placed: Option<std.json.Value>) -> Result<Option<std.json.Value>, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
     let (own, right): (str, str) = ("${dir}/${EDITABLE}.png", "${dir}/${EXACT}.png")
     let failed: Option<str> = match s.run_import(file_name(path), page, dir, "in.pdf", EXACT, "svg,png") {
         .Ok(_) => .None,
-        .Err(e) => if Tick.stopped() != STOP_NONE { return .Err(e) } else { .Some(e.message) },
+        .Err(e) => if import_over() { return .Err(e) } else { .Some(e.message) },
     }
     let share: Option<f64> = if failed is .None { differing(BlockMeans.of(own)?, BlockMeans.of(right)?) } else { .None }
     let .Some(d) = share else {
@@ -303,10 +346,13 @@ priv fn Session.check_import(mut s: Session, path: str, page: PdfPage, dir: str,
     again.push("path", jstr(path))
     again.push("page", ju(page.number))
     again.push("import", jstr(EXACT))
-    let call: str = "session.open ${again.finish().encode()}"
+    let (call, redo): (str, str) = match placed {
+        .Some(p) => ("inkscape.place ${jset(p, "import", jstr(EXACT)).encode()}", "place it again instead"),
+        .None => ("session.open ${again.finish().encode()}", "open it again"),
+    }
     let much: str = if d < 0.001 { "A small part" } else { "${svgdom.fmt_num((d * 1000.0).round() / 10.0)} %" }
-    let next: str = if has_text { "Look at ${shown} (the PDF, this document, the difference), then keep it or open it again, looking right but with its texts as shapes: ${call}" }
-        else { "It has no text to edit, so open it again, looking right: ${call} (${shown} shows the PDF, this document, the difference)" }
+    let next: str = if has_text { "Look at ${shown} (the PDF, this document, the difference), then keep it or ${redo}, looking right but with its texts as shapes: ${call}" }
+        else { "It has no text to edit, so ${redo}, looking right: ${call} (${shown} shows the PDF, this document, the difference)" }
     .Ok(.Some(jset(mwarning("import_differs", [], "${much} of the page looks different from the PDF: Inkscape's import lost or changed something. ${next}"), "path", jstr(shown))))
 }
 
