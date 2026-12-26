@@ -253,10 +253,13 @@ test "the_texts_of_a_pdf_come_as_words_and_blocks" { provide { std.sys.Host } {
     let r = inkscape_without(env, "/tidy.svg")?.ok("k", "session.open", "{\"path\": ${q(file)}}")?
     check(r.encode().contains("texts_not_tidied") && !r.encode().contains("text_gap_unclear") && je(r, "pdf/texts", "1"), r.encode())
     let svg: str = env.path("mixed.svg")
-    write_file(svg, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"300\" height=\"60\"><text x=\"9\" y=\"40\" font-family=\"DejaVu Sans\" font-size=\"16\"><tspan font-weight=\"bold\">Born:</tspan> flexible office</text></svg>")?
+    // Below it coloured words: with spaces, inside a word, with a gap of a space and of half a one, and with a line drawn in between.
+    let (red, line): (str, str) = ("<tspan fill=\"red\"", "</text><text font-family=\"DejaVu Sans\" font-size=\"20\" x=\"9\"")
+    write_file(svg, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"300\" height=\"260\"><text x=\"9\" y=\"40\" font-family=\"DejaVu Sans\" font-size=\"16\"><tspan font-weight=\"bold\">Born:</tspan> flexible office${line} y=\"90\">Big ${red}>red</tspan> sale${line} y=\"130\">Sum${red}>mer</tspan>${line} y=\"170\">Summer${red} dx=\"6.4\">sale</tspan>${line} y=\"210\">half${red} dx=\"3.2\">x</tspan>${line} y=\"250\">One</text><path d=\"M9 253h80v2H9z\"/><text>${std.text.replace(line, "\"9\"", "\"56\"")} y=\"250\" fill=\"red\">two</text></svg>")?
     env.ok("m", "session.open", "{\"path\": ${q(svg)}}")?
     env.ok("m", "doc.export", "{\"path\": ${q(env.path("mixed.pdf"))}}")?
-    env.ok("p", "session.open", "{\"path\": ${q(env.path("mixed.pdf"))}}")?
+    let r = env.ok("p", "session.open", "{\"path\": ${q(env.path("mixed.pdf"))}}")?
     let got = env.script_ok("p", all, "")?
-    check(je(got, "result", "[[\"Born: \",{\"text\":\"flexible office\",\"font-weight\":\"normal\"}]]"), got.encode())
+    let want: str = std.text.replace("[\"Big \",{\"text\":\"red\"}#,\" sale\\nSum\",{\"text\":\"mer\"}#],[\"Summer \",{\"text\":\"sale\"}#],[\"half\"],[\"x\"],[\"One\"],[\"two\"]]", "}#", ",\"fill\":\"#ff0000\"}")
+    check(r.encode().contains("in 1 place: \\\"half\\\" | \\\"x\\\"") && je(got, "result", "[[\"Born: \",{\"text\":\"flexible office\",\"font-weight\":\"normal\"}],${want}"), "${got.encode()} ${r.encode()}")
 } }

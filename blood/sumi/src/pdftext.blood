@@ -101,6 +101,18 @@ priv fn pdf_parts(d: svgdom.Dom, e: u64) -> Option<Vec<PdfPart>> {
     .Some(out)
 }
 
+/// The text right after `e` that goes on in the line of `parts` in another colour, where Inkscape starts a new text, and its parts as `first` has them.
+priv fn next_colour(d: svgdom.Dom, first: u64, e: u64, parts: Vec<PdfPart>) -> Option<(u64, Vec<PdfPart>)> {
+    let after: Vec<u64> = element_kids(d, d.nodes[e].parent).filter({ k => k > e })
+    if after.len() == 0 || svgdom.local_name(d, after[0]) != "text" { return .None }
+    let (n, more, m, o): (u64, Vec<PdfPart>, svg.Transform, svg.Transform) = (after[0], pdf_parts(d, after[0])?, own_matrix(d, first, (0.0, 0.0))?, own_matrix(d, after[0], (0.0, 0.0))?)
+    for i in 0..more.len() { more[i].x += (o.e - m.e) / m.a; more[i].y += (o.f - m.f) / m.d }
+    if more.len() == 0 || m.a != o.a || m.b != o.b || m.c != o.c || m.d != o.d || ["clip-path", "mask", "opacity", "filter", "style", "class"].any({ k => svgdom.attr(d, first, k) != svgdom.attr(d, n, k) }) { return .None }
+    let (p, q): (PdfPart, PdfPart) = (parts[parts.len() - 1].clone(), more[0].clone())
+    if (q.y - p.y).abs() > 0.01 * p.size || q.x <= p.x || p.style.filter({ s => s.0 != "fill" }) != q.style.filter({ s => s.0 != "fill" }) || [p, q].any({ x => (decl_of(x.style, "fill") ?? "").contains("url") }) { return .None }
+    .Some((n, more))
+}
+
 /// The letter spacing that most of the part has, in em, 0 when its letters have none in common.
 pub fn PdfPart.spacing(p: PdfPart) -> f64 {
     let gaps: Vec<f64> = []
@@ -248,11 +260,13 @@ priv fn place_num(v: f64) -> str { svgdom.fmt_num((v * 10000.0).round() / 10000.
 /// The SVG with its texts in blocks, and a warning for the gaps nobody can judge. A text that needs a width `w` lacks stays as it is.
 pub fn PdfWidths.tidied(mut w: PdfWidths, svg: str, d: svgdom.Dom) -> (str, Option<std.json.Value>) {
     let (edits, ids, places): (Vec<svgdom.Edit>, Vec<str>, Vec<str>) = ([], [], [])
-    let taken: Map<str, bool> = Map.new()
+    let (taken, last): (Map<str, bool>, u64) = (Map.new(), 0)
     for e in svgdom.elements(d) { if svgdom.attr(d, e, "id") is .Some(id) { taken.insert(id.clone(), true) } }
     for e in svgdom.elements(d) {
-        if svgdom.local_name(d, e) != "text" { continue }
+        if svgdom.local_name(d, e) != "text" || e <= last { continue }
         let .Some(parts) = pdf_parts(d, e) else { continue }
+        let upto: u64 = e
+        while next_colour(d, e, upto, parts) is .Some((n, more)) { upto = n; for p in more { parts.push(p.clone()) } }
         let (open, asked): (Vec<str>, u64) = ([], w.asked.len())
         let blocks: Vec<PdfBlock> = w.blocks(parts, mut open)
         if blocks.len() == 0 || w.asked.len() > asked { continue }
@@ -266,8 +280,8 @@ pub fn PdfWidths.tidied(mut w: PdfWidths, svg: str, d: svgdom.Dom) -> (str, Opti
             if open.len() > 0 { ids.push(own) }
         }
         for o in open { places.push(o.clone()) }
-        let (start, end): (u64, u64) = svgdom.elem_range(d, e)
-        edits.push(svgdom.Edit { start, end, with: made })
+        last = upto
+        edits.push(svgdom.Edit { start: d.nodes[e].at, end: d.nodes[upto].elem_end, with: made })
     }
     let n: u64 = places.len()
     let said: str = "It is unclear whether a space belongs in ${n} place${if n == 1 { "" } else { "s" }}: ${std.text.join(places.slice(0, std.num.min(n, 5)), ", ")}${if n > 5 { ", ..." } else { "" }}. The text is in separate parts there. If they belong together, set the words in the first with svg.text {replace} and remove the others."
