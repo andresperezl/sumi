@@ -75,6 +75,14 @@ priv fn Motion.psd_items(mut m: Motion, parent: u64) -> Vec<PsdItem> {
     out
 }
 
+/// All layers: opacity of `<svg>` itself is a group around them, and a clip, mask or filter makes them one. It has nothing below it to blend with.
+priv fn Motion.psd_layers(mut m: Motion) -> Vec<PsdItem> {
+    let look: PsdLook = PsdLook { mode: "norm", ..m.look_of(m.root) }
+    if m.wrapped(m.root) { return [PsdItem { look, es: [m.root] }] }
+    let items: Vec<PsdItem> = m.psd_items(m.root)
+    if look.opacity < 1.0 { [PsdItem { look, es: [m.root], group: true, kids: items }] } else { items }
+}
+
 /// `text` with nothing but `es`, without what the layer says itself.
 priv fn only_these(text: str, d: svgdom.Dom, es: Vec<u64>) -> str {
     let edits: Vec<svgdom.Edit> = []
@@ -92,6 +100,7 @@ priv fn only_these(text: str, d: svgdom.Dom, es: Vec<u64>) -> str {
             } else { edits.push(style_edit(text, d, k, "display:none!important")) }
         }
         if d.nodes[a].parent != svgdom.NONE && d.nodes[d.nodes[a].parent].kind == svgdom.ELEMENT { edits.push(style_edit(text, d, a, plain)) }
+        else if svgdom.local_name(d, a) == "svg" { edits.push(style_edit(text, d, a, "opacity:1!important")) }
     }
     if es.len() == 1 { edits.push(style_edit(text, d, es[0], plain)) }
     svgdom.apply_edits(text, edits)
@@ -189,7 +198,7 @@ priv fn Inkscape.seen_outside(mut b: Inkscape, d: svgdom.Dom, e: u64, box: [f64;
 
 pub fn Inkscape.export_psd(mut b: Inkscape, path: str, o: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
     let m: Motion = read_motion(b.text)?
-    let items: Vec<PsdItem> = m.psd_items(m.root)
+    let items: Vec<PsdItem> = m.psd_layers()
     let (all, png, data): (str, str, str) = (b.scratch_file("whole.png")?, b.scratch_file("layer.png")?, b.scratch_file("layers.bin")?)
     defer remove_quiet(all)
     defer remove_quiet(png)

@@ -88,3 +88,21 @@ test "a_psd_has_guide_lines_at_the_cut_and_its_resolution" { provide { std.sys.H
     }
     check(env.cmd("i", "doc.export", "{\"path\": ${q(psd)}, \"overwrite\": true, \"bleed\": 60}")?.err_code()? == "VALIDATION_ERROR", "no room for the cut")
 } }
+
+@tag("e2e")
+test "a_psd_has_what_the_svg_element_does_to_all_layers" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let (svg, psd, png, shown): (str, str, str, str) = (env.path("d.svg"), env.path("d.psd"), env.path("d.png"), env.path("e.png"))
+    for (all, want) in [("opacity='60%'", "whole 60 normal {a 100 normal, b 100 normal}"), ("style='opacity:.6'", "whole 60 normal {a 100 normal, b 100 normal}"), ("class='k'", "whole 60 normal {a 100 normal, b 100 normal}"), ("opacity='.6' mask='url(#m)'", "whole 60 normal"), ("style='mix-blend-mode:multiply'", "a 100 normal, b 100 normal")] {
+        write_file(svg, "<svg xmlns='http://www.w3.org/2000/svg' id='whole' width='90' height='60' ${all}><style>.k{opacity:60%}</style><mask id='m'><rect width='90' height='60' fill='#999'/></mask><rect id='a' width='90' height='60' fill='red'/><rect id='b' x='30' y='20' width='60' height='40' fill='blue'/></svg>")?
+        env.ok("i", "session.open", "{\"path\": ${q(svg)}}")?
+        env.ok("i", "doc.export", "{\"path\": ${q(png)}, \"overwrite\": true}")?
+        let r = env.ok("i", "doc.export", "{\"path\": ${q(psd)}, \"overwrite\": true}")?
+        env.ok("g", "session.open", "{\"path\": ${q(psd)}}")?
+        env.ok("g", "doc.export", "{\"path\": ${q(shown)}, \"overwrite\": true}")?
+        let c = env.ok("g", "image.compare", "{\"a\": ${q(png)}, \"b\": ${q(shown)}, \"threshold\": 3}")?
+        let got: str = tree(items_at(env.ok("g", "doc.inspect", "{}")?, "layers"))
+        check(got == want && je(c, "changed_pct", "0") && r.encode().contains("psd_merged") == all.contains("mask"), "${all}: ${got} ${c.encode()} ${r.encode()}")
+    }
+} }
