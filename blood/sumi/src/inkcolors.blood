@@ -249,6 +249,8 @@ pub struct Mark {
     pub turned: Vec<str> = []
     /// From `widths_kept`.
     pub widths: Vec<(str, str, str)> = []
+    /// From `paint_around`.
+    pub around: str = ""
 }
 
 pub struct Marks {
@@ -378,6 +380,20 @@ priv fn colours_in(text: str) -> Set<str> {
     out
 }
 
+/// The paint each shape would inherit, if there are rules. Inkscape does not state it on an outline, but gives the class of the shape to the
+/// group around the outlines.
+priv fn paint_around(text: str) -> Result<Map<u64, str>, SumiError> needs { Tick } {
+    let (m, out): (Motion, Map<u64, str>) = (read_motion(text)?, Map.new())
+    if m.styles.rules.len() == 0 { return .Ok(out) }
+    for e in svgdom.elements(m.d) {
+        if !is_shape(svgdom.local_name(m.d, e)) && !["text", "tspan"].any({ t => t == svgdom.local_name(m.d, e) }) { continue }
+        let (up, said): (u64, Vec<str>) = (m.d.nodes[e].parent, [])
+        for p in ["fill", "fill-opacity", "stroke"] { said.push("${p}:${svgdom.xml_escape(m.value(Now {}, up, p))}") }
+        out.insert(e, std.text.join(said, ";"))
+    }
+    .Ok(out)
+}
+
 /// `text` with a mark for each value Inkscape does not read, and the marks. No mark is a colour in `text` or `more`.
 pub fn marked_colors(text: str, more: str) -> Result<(str, Marks), SumiError> needs { Tick } {
     let marks: Vec<Mark> = []
@@ -392,10 +408,11 @@ pub fn marked_colors(text: str, more: str) -> Result<(str, Marks), SumiError> ne
     let named: Set<u64> = Set.new()
     let looks: Map<u64, str> = Map.new()
     let widths: Map<u64, Vec<(str, str, str)>> = widths_kept(text, more)?
+    let around: Map<u64, str> = if more.contains("object-stroke-to-path") { paint_around(text)? } else { Map.new() }
     for e in svgdom.elements(d) {
         let l: Vec<str> = []
         for x in look_decls(svgdom.attr(d, e, "style") ?? "") { if !more.contains(x.0) && d.nodes[e].parent != 0 { l.push(x.1.clone()) } }
-        if l.len() > 0 || d.nodes[e].parent != 0 && look_attrs(d, e, more).len() > 0 || widths.contains(e) { looks.insert(e, std.text.join(l, ";")) }
+        if l.len() > 0 || d.nodes[e].parent != 0 && look_attrs(d, e, more).len() > 0 || widths.contains(e) || around.contains(e) { looks.insert(e, std.text.join(l, ";")) }
     }
     for k in variables_kept(text, d)? { wanted.push((if looks.get_cloned(k.0) is .Some(l) { "${k.1};${l}" } else { k.1.clone() }, true, .None, k.0)); named.insert(k.0) }
     for e in svgdom.elements(d) { if !named.contains(e) { if looks.get_cloned(e) is .Some(l) { wanted.push((l, true, .None, e)); named.insert(e) } } }
@@ -414,7 +431,7 @@ pub fn marked_colors(text: str, more: str) -> Result<(str, Marks), SumiError> ne
                 tries += 1
                 if tries > 0xffffff { return .Err(e_validation("the document uses every colour there is")) }
                 let h: str = "#${hex16(next)[10..16]}"
-                if !taken.contains(h) && !(h[1..2] == h[2..3] && h[3..4] == h[4..5] && h[5..6] == h[6..7]) { of.insert(key.clone(), h.clone()); hex = .Some(h.clone()); marks.push(Mark { hex: h, value: std.text.replace(w.0, "\"", "&quot;"), decls: w.1, e: w.3, id: svgdom.attr(d, w.3, "id") ?? "", attrs: if w.1 { look_attrs(d, w.3, more) } else { [] }, css: own, widths: if w.1 { widths.get_cloned(w.3) ?? [] } else { [] } }); break }
+                if !taken.contains(h) && !(h[1..2] == h[2..3] && h[3..4] == h[4..5] && h[5..6] == h[6..7]) { of.insert(key.clone(), h.clone()); hex = .Some(h.clone()); marks.push(Mark { hex: h, value: std.text.replace(w.0, "\"", "&quot;"), decls: w.1, e: w.3, id: svgdom.attr(d, w.3, "id") ?? "", attrs: if w.1 { look_attrs(d, w.3, more) } else { [] }, css: own, widths: if w.1 { widths.get_cloned(w.3) ?? [] } else { [] }, around: around.get_cloned(w.3) ?? "" }); break }
             }
         }
         let px: str = ""
@@ -492,7 +509,7 @@ pub fn unmarked(text0: str, m: Marks) -> Result<str, SumiError> needs { Tick } {
                 if whole == e {
                     // The attribute or class of a group that was dissolved is gone: the number stays.
                     let sizes: Vec<(str, str, str)> = source.widths.map({ w => if w.2 == "" && w.1 != "" && svgdom.attr(d, e, w.0) is .None && !hits.any({ h => h.level == 1 && h.decl.prop == w.0 }) { (w.0.clone(), w.1.clone(), "${w.0}:${w.1}") } else { w.clone() } })
-                    left = widths_back(with_looks(left, looks), sizes)
+                    if looks.len() + sizes.len() > 0 { left = widths_back(with_looks(left, looks), sizes) }
                     for a in source.attrs {
                         let (start, end): (u64, u64) = match span_of(colours, d, e, a.0) { .Some(s) => (s.start, s.end), .None => (span.1 + 1, span.1 + 1) }
                         if start == end || a.0 == "filter" { edits.push(svgdom.Edit { start, end, with: "${if start == end { " " } else { "" }}${a.0}=\"${svgdom.xml_escape(a.1)}\"" }) }
@@ -501,6 +518,8 @@ pub fn unmarked(text0: str, m: Marks) -> Result<str, SumiError> needs { Tick } {
                     done.insert(whole)
                     edits.push(match style_of(colours, d, whole) { .Some(s) => svgdom.Edit { start: s.0, end: s.1, with: with_looks(colours[s.0..s.1].clone(), looks) }, .None => style_edit(colours, d, whole, with_looks("", looks)) })
                 }
+                // Only the outlines Inkscape made have this in `style`.
+                if source.around != "" && style.contains("enable-background:accumulate") { for x in css_split(source.around, [';']) { if !names.contains(decl_name(x)) { left = "${left};${x}" } } }
                 if left.len() > 0 { edits.push(svgdom.Edit { start: span.0, end: span.1, with: left }) } else {
                     let bytes: [u8] = colours
                     let from: u64 = span.0 - "style=\"".len()

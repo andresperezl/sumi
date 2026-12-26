@@ -293,7 +293,7 @@ priv fn Inkscape.geometry(mut b: Inkscape, params: std.json.Value, actions: str,
     // them into style for the operation and put them back afterwards.
     let original: str = b.text.clone()
     let moved: Vec<svgdom.Moved> = []
-    let folded: Option<(str, Vec<svgdom.Moved>)> = svgdom.presentation_to_style(original, ids, outlines) catch { svgdom.DomError.Bad { message } => return .Err(e_validation(message)), svgdom.DomError.Stopped { reason } => return .Err(e_stopped(reason)) }
+    let folded: Option<(str, Vec<svgdom.Moved>)> = svgdom.presentation_to_style(if actions == "object-stroke-to-path" { without_beaten(original, svgdom.id_set(ids))? } else { original }, ids, outlines) catch { svgdom.DomError.Bad { message } => return .Err(e_validation(message)), svgdom.DomError.Stopped { reason } => return .Err(e_stopped(reason)) }
     if folded is .Some(f) {
         b.commit_text(f.0, false)?
         moved = f.1.clone()
@@ -330,6 +330,15 @@ priv fn Inkscape.geometry(mut b: Inkscape, params: std.json.Value, actions: str,
         },
         .Err(e) => .Err(e),
     }
+}
+
+/// `text` without the attributes of `ids` that a rule beats: in `style` they would win.
+priv fn without_beaten(text: str, ids: Set<str>) -> Result<str, SumiError> needs { Tick } {
+    let (m, edits): (Motion, Vec<svgdom.Edit>) = (read_motion(text)?, [])
+    for e in svgdom.elements(m.d).filter({ e => under_ids(m.d, e, ids) }) {
+        for s in svgdom.attr_spans(text, m.d, e) { if m.styles.hits(m.d, e, true).any({ h => h.level == 1 && h.decl.prop == s.name }) { edits.push(svgdom.Edit { start: s.start, end: s.end, with: "" }) } }
+    }
+    .Ok(svgdom.apply_edits(text, edits))
 }
 
 priv fn read_produced(f: str, out: ShellOutput) -> Result<str, SumiError> needs { std.sys.Fs } {

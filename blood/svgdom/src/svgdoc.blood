@@ -198,7 +198,7 @@ priv fn paths_only(name: str) -> bool {
     false
 }
 
-priv fn id_set(ids: Vec<str>) -> Set<str> {
+pub fn id_set(ids: Vec<str>) -> Set<str> {
     let s: Set<str> = Set.new()
     for i in ids { s.insert(i.clone()) }
     s
@@ -362,17 +362,19 @@ pub fn tidy_outlines(text: str, ids: Vec<str>, as_attributes: Vec<str>) -> str f
     let d: Dom = dom_parse(text)?
     let wanted: Set<str> = id_set(ids)
     let as_attrs: Set<str> = id_set(as_attributes)
+    // Rules reach the outlines through their group and beat attributes.
+    let ruled: bool = elements(d).any({ e => local_name(d, e) == "style" })
     let edits: Vec<Edit> = []
     for e in elements(d) {
         if !listed_in(d, e, wanted) { continue }
         let style: Vec<Decl> = []
-        for x in declarations(d, e) { if !noise(d, e, x) { style.push(x.clone()) } }
-        if local_name(d, e) == "path" && !sets(d, e, "fill") && !inherited_set(d, e, "fill") { style.push(Decl { k: "fill", v: "#000000" }) }
+        for x in declarations(d, e) { if ruled && (x.k.starts_with("fill") || x.k == "stroke") || !noise(d, e, x) { style.push(x.clone()) } }
+        if local_name(d, e) == "path" && !ruled && !sets(d, e, "fill") && !inherited_set(d, e, "fill") { style.push(Decl { k: "fill", v: "#000000" }) }
         let attrs: Vec<str> = []
         if listed_in(d, e, as_attrs) {
             let kept: Vec<Decl> = []
             for x in style {
-                if presentation(x.k) && !x.v.contains("!") && attr(d, e, x.k) is .None { attrs.push("${x.k}=\"${xml_escape(x.v)}\"") } else { kept.push(x.clone()) }
+                if presentation(x.k) && !(ruled && local_name(d, e) != "g") && !x.v.contains("!") && attr(d, e, x.k) is .None { attrs.push("${x.k}=\"${xml_escape(x.v)}\"") } else { kept.push(x.clone()) }
             }
             style = kept
         }
