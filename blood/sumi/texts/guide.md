@@ -265,7 +265,7 @@ EOF
   print boxes and switch the print warnings on, so give a printer's PDF `bleed` (or `bleed: 0`); `inkscape:page` elements become the pages of one PDF. Previews and PNG show the document's own area unless
   `page: N` (from 1, as in the PDF; `doc.inspect` lists `pages`) picks one, which also gives a one-page PDF or SVG.
   `cmyk: {}` writes the PDF in printing inks instead of RGB, for a printer that wants CMYK (`profile` and `max_ink` as in
-  `render.preview`, which shows it first). Black text and areas get black ink alone (see-through black on a colour comes out clearly lighter than in the preview; opaque text prints over what lies below, so there the total ink can pass `max_ink`), pictures four inks, so a grey photo may
+  `render.preview`, which shows it first). Black text and areas get black ink alone (opaque text and all see-through black leave the inks below as they are, so there the total ink can pass `max_ink`, up to 329 %; the preview shows see-through black in a `<use>` a little too dark), pictures four inks except see-through ones in pure black, such as blurred shadows, so a grey photo may
   print with a slight colour cast. It is PDF/X-4, so links are left out (`links_dropped`); mesh gradients are refused.
 - For a small SVG to ship, `doc.export {clean: true}` drops editor data, unused ids and definitions, and extra digits.
 

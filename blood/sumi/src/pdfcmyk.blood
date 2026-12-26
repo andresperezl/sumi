@@ -130,7 +130,7 @@ priv fn Printer.object(mut p: Printer, data: [u8], mut doc: pdf.Doc, n: u32) -> 
     if pdf_entry(data, mut doc, d, "ExtGState") is .Some(states) {
         skip.push("ExtGState")
         extra.push_str("/ExtGState ")
-        emit_dict(mut extra, data, doc, states, [], "/over << /OP true /op true /OPM 1 >> /plain << /OP false /op false >> ", 1)?
+        emit_dict(mut extra, data, doc, states, [], "/over << /OP true /op true /OPM 1 >> /plain << /OP false /op false /BM /Normal >> /dark << /BM /Multiply >> ", 1)?
     }
     if kind == "Catalog" {
         for key in ["StructTreeRoot", "MarkInfo", "Metadata", "OutputIntents"] { skip.push(key.clone()) }
@@ -153,7 +153,8 @@ priv fn Printer.object(mut p: Printer, data: [u8], mut doc: pdf.Doc, n: u32) -> 
         let (changed, photo): (Option<Vec<u8>>, Option<Vec<u8>>) = (.None, .None)
         if sub == "Image" {
             if !p.masks.contains(n) && pdf_entry(data, mut doc, d, "ImageMask") is .None {
-                let inks: Vec<u8> = p.picture(data, mut doc, d, raw)?
+                let shadow: bool = all_black(data, mut doc, at, 0) ?? false
+                let inks: Vec<u8> = p.picture(data, mut doc, d, raw, shadow)?
                 if name_at(data, mut doc, d, "Filter") == "DCTDecode" {
                     let w: u64 = numbers_at(data, mut doc, d, "Width")?[0].to_u64()
                     photo = jpeg_of_inks(inks, w, inks.len() / 4 / w, PHOTO_QUALITY)
@@ -167,7 +168,7 @@ priv fn Printer.object(mut p: Printer, data: [u8], mut doc: pdf.Doc, n: u32) -> 
             let drawn: Vec<u8> = stream_bytes(data, doc, at, mut s)?
             // In a group nothing lies below to print over.
             let own: Option<u32> = if p.pages.get_cloned(n) is .Some(r) { r } else if tile is .None && space == "" { ref_of(data, doc, d, "Resources") } else { .None }
-            changed = .Some(p.drawing(drawn.view_of(), solid_states(data, mut doc, own) ?? [])?)
+            changed = .Some(p.drawing(drawn.view_of(), paints(data, mut doc, own, 0) ?? Paints {})?)
         }
         body = .Some(match changed {
             .Some(c) => {
@@ -212,42 +213,79 @@ priv fn Printer.about(p: Printer, id: str) -> str {
 
 priv fn ink_text(ink: [f64; 4]) -> str { "${pdf_num(ink[0])} ${pdf_num(ink[1])} ${pdf_num(ink[2])} ${pdf_num(ink[3])}" }
 
-/// The states among the resources `n` that paint with full opacity.
-priv fn solid_states(data: [u8], mut doc: pdf.Doc, n: Option<u32>) -> Option<Vec<str>> {
-    let r: pdf.ObjId = (try pdf.get_obj(data, mut doc, n?)).ok()?
-    let states: pdf.ObjId = pdf_entry(data, mut doc, r, "ExtGState")?
-    let .Dict { start, len } = pdf.arena_get(doc.arena, states) else { return .None }
-    let out: Vec<str> = []
-    for k in 0..len.to_u64() {
-        let name: str = span_text(data, doc, doc.arena.entries()[start.to_u64() + k].key)
-        let s: pdf.ObjId = pdf_entry(data, mut doc, states, name)?
-        if numbers_at(data, mut doc, s, "ca") == .Some([1.0]) && pdf_entry(data, mut doc, s, "SMask") is .None { out.push(name) }
+/// What a stream draws with, by name.
+pub struct Paints {
+    /// States that paint opaque (1) or see-through (2), and that start (3) or end (4) another blend mode.
+    states: Map<str, u64> = Map.new()
+    /// Gradients, groups and pictures with nothing but black in them, and whether it is a picture, which is see-through by itself.
+    black: Map<str, bool> = Map.new()
+}
+
+priv fn paints(data: [u8], mut doc: pdf.Doc, n: Option<u32>, depth: u64) -> Option<Paints> {
+    let (r, out): (pdf.ObjId, Paints) = ((try pdf.get_obj(data, mut doc, n?)).ok()?, Paints {})
+    for kind in ["ExtGState", "Shading", "XObject"] {
+        let .Some(all) = pdf_entry(data, mut doc, r, kind) else { continue }
+        let .Dict { start, len } = pdf.arena_get(doc.arena, all) else { return .None }
+        for k in start.to_u64()..start.to_u64() + len.to_u64() {
+            let name: str = span_text(data, doc, doc.arena.entries()[k].key)
+            let one: pdf.ObjId = pdf_entry(data, mut doc, all, name)?
+            if kind == "ExtGState" {
+                let (mode, mask): (str, str) = (name_at(data, mut doc, one, "BM"), name_at(data, mut doc, one, "SMask"))
+                let clear: bool = numbers_at(data, mut doc, one, "ca") != .Some([1.0]) || mask != "None" && pdf_entry(data, mut doc, one, "SMask") is .Some(_)
+                out.states.insert(name.clone(), if mode == "Normal" { 4 } else if mode != "" { 3 } else if clear { 2 } else { 1 })
+            } else if all_black(data, mut doc, one, depth) ?? false { out.black.insert(name.clone(), name_at(data, mut doc, one, "Subtype") == "Image") }
+        }
     }
     .Some(out)
 }
 
-/// The operators `c` with inks for their colours. In the states `solid`, black text overprints.
-pub fn Printer.drawing(p: Printer, c: [u8], solid: Vec<str>) -> Option<Vec<u8>> {
-    let (out, ops, done, past): (Vec<u8>, PdfOps, u64, u64) = ([], PdfOps {}, 0, 0)
-    // Black paint and full opacity; and whether overprint is on.
-    let (now, saved, on): ((bool, bool), Vec<(bool, bool)>, bool) = ((false, false), [], false)
+/// Whether the gradient, group or see-through picture `at` has no colour but black.
+priv fn all_black(data: [u8], mut doc: pdf.Doc, at: pdf.ObjId, depth: u64) -> Option<bool> {
+    if pdf_entry(data, mut doc, at, "Function") is .Some(f) {
+        let ends: Vec<[f64; 3]> = []
+        gradient_ends(data, mut doc, f, mut ends, 0)?
+        return .Some(ends.all({ e => prints_over(e[0], e[1], e[2]) }))
+    }
+    let .Stream { dict, .. } = pdf.arena_get(doc.arena, at) else { return .None }
+    // cairo writes a picture without colour as grey.
+    let (s, shadow): (InkScan, bool) = (InkScan {}, ref_of(data, doc, dict, "SMask") is .Some(_) && name_at(data, mut doc, dict, "ColorSpace") == "DeviceGray")
+    if depth > 8 || !shadow && name_at(data, mut doc, dict, "Subtype") != "Form" { return .None }
+    let c: Vec<u8> = stream_bytes(data, doc, at, mut s)?
+    if shadow { return .Some(c.all({ b => b == 0 })) }
+    let (ops, own): (PdfOps, Paints) = (PdfOps {}, paints(data, mut doc, ref_of(data, doc, dict, "Resources"), depth + 1)?)
+    while ops.next(c.view_of())? {
+        let black: bool = match ops.word { "rg" | "RG" => ops.nums.all({ v => v == 0.0 }), "Do" | "sh" => own.black.contains(ops.name_in(c.view_of())), "g" | "G" | "cs" | "CS" => false, _ => true }
+        if !black { return .None }
+    }
+    .Some(true)
+}
+
+/// The operators `c` with inks for their colours. Opaque black text overprints; see-through black multiplies, or it would thin the inks below.
+pub fn Printer.drawing(p: Printer, c: [u8], with: Paints) -> Option<Vec<u8>> {
+    let (out, ops, done, free): (Vec<u8>, PdfOps, u64, u64) = ([], PdfOps {}, 0, 0)
+    // Black fill, black line, how opaque, another blend mode.
+    let (now, saved): ((bool, bool, u64, bool), Vec<(bool, bool, u64, bool)>) = ((false, false, 0, false), [])
     while ops.next(c)? {
-        let (n, before): (Vec<f64>, u64) = (ops.nums.clone(), past)
-        past = ops.i
+        let (n, text): (Vec<f64>, bool) = (ops.nums.clone(), ops.word == "Tj" || ops.word == "TJ")
+        let paint: bool = match ops.word { "Tj" | "TJ" | "f" | "f*" => now.0, "S" | "s" => now.1, "B" | "B*" | "b" | "b*" => now.0 && now.1, "Do" | "sh" => with.black.contains(ops.name_in(c)), _ => false }
+        let soft: bool = now.2 == 2 || ops.word == "Do" && with.black.get_cloned(ops.name_in(c)) == .Some(true)
+        if paint && !now.3 && (soft || now.2 == 1 && text) {
+            // A state may not come between a path and its paint.
+            for x in c[done..free] { out.push(x) }
+            push_text(mut out, if soft { " /dark gs" } else { " /over gs" })
+            for x in c[free..ops.i] { out.push(x) }
+            push_text(mut out, " /plain gs")
+            done = ops.i
+        }
         match ops.word {
             "q" => saved.push(now),
             "Q" => { now = (try saved.pop()).ok()? },
-            "gs" => { now.1 = solid.contains(ops.name_in(c)) },
+            "gs" => match with.states.get_cloned(ops.name_in(c)) ?? 0 { 3 => { now.3 = true }, 4 => { now.3 = false }, v => { now.2 = v } },
             "rg" | "cs" | "g" => { now.0 = n.len() == 3 && prints_over(n[0], n[1], n[2]) },
-            "Tj" | "TJ" | "ET" if on != (ops.word != "ET" && now.0 && now.1) => {
-                on = !on
-                let at: u64 = if ops.word == "ET" { ops.i } else { before }
-                for x in c[done..at] { out.push(x) }
-                push_text(mut out, if on { " /over gs" } else { " /plain gs" })
-                done = at
-            },
+            "RG" | "CS" | "G" => { now.1 = n.len() == 3 && prints_over(n[0], n[1], n[2]) },
             _ => {},
         }
+        if !["m", "l", "c", "v", "y", "h", "re", "W", "W*"].any({ w => w == ops.word }) { free = ops.i }
         let (r, g, b): (f64, f64, f64) = match ops.word {
             "rg" | "RG" => { if n.len() != 3 { return .None }; (n[0], n[1], n[2]) },
             "g" | "G" => { if n.len() != 1 { return .None }; (n[0], n[0], n[0]) },
@@ -265,7 +303,7 @@ pub fn Printer.drawing(p: Printer, c: [u8], solid: Vec<str>) -> Option<Vec<u8>> 
 }
 
 /// The pixels of a picture as four inks each.
-priv fn Printer.picture(mut p: Printer, data: [u8], mut doc: pdf.Doc, d: pdf.ObjId, raw: [u8]) -> Option<Vec<u8>> needs { Tick } {
+priv fn Printer.picture(mut p: Printer, data: [u8], mut doc: pdf.Doc, d: pdf.ObjId, raw: [u8], shadow: bool) -> Option<Vec<u8>> needs { Tick } {
     let (w, h): (u64, u64) = (numbers_at(data, mut doc, d, "Width")?[0].to_u64(), numbers_at(data, mut doc, d, "Height")?[0].to_u64())
     if w == 0 || h == 0 || w > image.MAX_RASTER_PIXELS / h { return .None }
     // The pixels as they were, the inks, and both packed.
@@ -298,7 +336,7 @@ priv fn Printer.picture(mut p: Printer, data: [u8], mut doc: pdf.Doc, d: pdf.Obj
             let key: u32 = first.to_u32() << 16 | g.to_u32() << 8 | b.to_u32()
             let slot: u64 = (key.wrapping_mul(2654435761u32) >> 16).to_u64()
             if seen[slot] != key {
-                let ink: [f64; 4] = p.k.picture_inks(first.to_f64() / 255.0, g.to_f64() / 255.0, b.to_f64() / 255.0)
+                let ink: [f64; 4] = if shadow { p.k.inks(0.0, 0.0, 0.0) } else { p.k.picture_inks(first.to_f64() / 255.0, g.to_f64() / 255.0, b.to_f64() / 255.0) }
                 seen[slot] = key
                 // Down, not to the nearest: the limit holds.
                 for c in 0..4 { inks[slot][c] = (ink[c] * 255.0 + 0.0001).to_u8() }

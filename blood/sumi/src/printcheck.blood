@@ -247,8 +247,8 @@ pub fn Reuse.places(r: Reuse, e: u64, depth: u64, mut out: Vec<svg.Transform>, a
     if out.len() < MAX_PLACES { out.push(m) }
 }
 
-/// Pixels of the picture `href` names.
-priv fn pixels_of(href: str, base: Option<str>) -> Option<(u64, u64)> needs { std.sys.Fs } {
+/// Pixels of the picture `href` names, and its file.
+priv fn pixels_of(href: str, base: Option<str>) -> Option<(u64, u64, Vec<u8>)> needs { std.sys.Fs } {
     let bytes: Vec<u8> = if strip_prefix(href, "data:") is .Some(data) {
         let at: u64 = (try data.find(",")).ok()?
         if !data[0..at].contains("base64") { return .None }
@@ -258,7 +258,7 @@ priv fn pixels_of(href: str, base: Option<str>) -> Option<(u64, u64)> needs { st
         std.sys.Fs.read(image_path(base, href)?) catch { std.sys.IoError { .. } => return .None }
     }
     let h: image.Header = image.probe(bytes.view_of(), image.Caps { max_pixels: 0xffff_ffff_ffff_ffffu64 })?
-    .Some((h.w.to_u64(), h.h.to_u64()))
+    .Some((h.w.to_u64(), h.h.to_u64(), bytes))
 }
 
 /// Drawn with hard pixels on purpose.
@@ -306,7 +306,7 @@ pub fn coarse_images(svg_text: str, base: Option<str>, m: svgdom.Meta, a: PrintA
         }
         if name != "image" || pixelated(d, e) { continue }
         let href: str = (attr_local(d, e, "href") ?? "").trim().clone()
-        if !sizes.contains(href) { sizes.insert(href.clone(), pixels_of(href, base)) }
+        if !sizes.contains(href) { sizes.insert(href.clone(), match pixels_of(href, base) { .Some(p) => .Some((p.0, p.1)), .None => .None }) }
         let .Some((pw, ph)) = (try sizes.get(href)).ok() ?? .None else { continue }
         if pw <= TINY_IMAGE || ph <= TINY_IMAGE { continue }
         let .Some((w, h)) = image_size(d, e, reuse.page, pw.to_f64(), ph.to_f64()) else { continue }

@@ -1058,7 +1058,7 @@ test "a_pdf_in_inks_has_what_the_preview_showed" { provide { std.sys.Host } {
     // What it is, and whether its left edge is black ink alone (31), all four (7), or neither.
     let cells: Vec<(str, u8)> = [
         ("${box}/>", 31u8), (img.clone(), 7u8), ("${box} fill=\"url(#tile)\"/>", 7u8), ("${box} fill=\"url(#plain)\"/>", 31u8), ("<use href=\"#shared\"/>", 7u8),
-        ("<g mask=\"url(#hole)\">${img}</g>", 7u8), ("<g mask=\"url(#hole)\">${box}/></g>", 7u8), ("${box} filter=\"url(#blur)\"/>", 7u8), ("<image href=\"fade.png\" width=\"40\" height=\"40\"/>", 0u8), ("<image href=\"photo.jpg\" width=\"40\" height=\"40\"/>", 7u8),
+        ("<g mask=\"url(#hole)\">${img}</g>", 31u8), ("<g mask=\"url(#hole)\">${box}/></g>", 31u8), ("${box} filter=\"url(#blur)\"/>", 31u8), ("<image href=\"fade.png\" width=\"40\" height=\"40\"/>", 0u8), ("<image href=\"photo.jpg\" width=\"40\" height=\"40\"/>", 7u8),
         ("<g opacity=\".5\">${box}/></g>", 0u8), ("<g opacity=\".5\">${img}</g>", 0u8), ("${box} fill=\"url(#blue)\"/>", 7u8), ("${box} fill=\"url(#grey)\"/>", 31u8), ("${box} fill=\"#000001\"/>", 7u8),
     ]
     let doc: str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"${cells.len() * 50}\" height=\"50\"><defs><g id=\"shared\">${img}</g><pattern id=\"tile\" width=\"20\" height=\"20\" patternUnits=\"userSpaceOnUse\">${img}</pattern><pattern id=\"plain\" width=\"20\" height=\"20\" patternUnits=\"userSpaceOnUse\">${box}/></pattern><mask id=\"hole\">${box} fill=\"#fff\"/><circle cx=\"30\" cy=\"20\" r=\"8\"/></mask><filter id=\"blur\"><feGaussianBlur stdDeviation=\"1\"/></filter><linearGradient id=\"blue\"><stop offset=\".5\"/><stop offset=\"1\" stop-color=\"#06f\"/></linearGradient><linearGradient id=\"grey\"><stop offset=\".5\"/><stop offset=\"1\" stop-color=\"#aaa\"/></linearGradient></defs><rect width=\"100%\" height=\"100%\" fill=\"#fff\"/>"
@@ -1077,13 +1077,13 @@ test "a_pdf_in_inks_has_what_the_preview_showed" { provide { std.sys.Host } {
         // Inkscape turns inks back in a simpler way, which is a little off.
         check(abs_diff(x, y) <= 12 && (cells[i].1 == 0 || abs_diff(x, cells[i].1) < 4), "${cells[i].0}: ${x} in the preview, ${y} in the PDF")
     }
-    write_file(env.path("t.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"99\" height=\"99\"><title>Tür &amp; Tor</title><a id=\"web\" href=\"https://example.com\"><text y=\"30\">x</text></a></svg>")?
+    write_file(env.path("t.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"99\" height=\"99\"><title>Tür &amp; Tor</title><a id=\"web\" href=\"https://example.com\"><text y=\"30\">x</text></a><g id=\"white\" opacity=\".5\"><path d=\"M0 0h9v9\"/><path d=\"M9 0h9v9\" fill=\"red\"/></g><path d=\"M0 40h99v9\" fill=\"#05a\"/><g id=\"mix\" opacity=\".5\"><path d=\"M0 40h9v9\"/><path d=\"M9 40h9v9\" fill=\"red\"/></g></svg>")?
     env.ok("t", "session.open", "{\"path\":${q(env.path("t.svg"))}}")?
     let bad = env.cmd("t", "doc.export", "{\"path\":${q(env.path("t.pdf"))},\"cmyk\":{\"profile\":${q(env.path("fade.png"))}}}")?
     check(bad.err_code()? == "VALIDATION_ERROR" && !is_file(env.path("t.pdf")), bad.stdout)
     let t = env.ok("t", "doc.export", "{\"path\":${q(env.path("t.pdf"))},\"cmyk\":{}}")?
     let raw: str = text(std.sys.Fs.read(env.path("t.pdf")) catch { _ => [] })
-    check(str_at(t, "warnings/0/code") == "links_dropped" && je(t, "warnings/0/ids", "[\"web\"]") && raw.contains(">Tür &amp; Tor<") && !raw.contains("example.com"), t.encode())
+    check(str_at(t, "warnings/0/code") == "links_dropped" && je(t, "warnings/0/ids", "[\"web\"]") && je(t, "warnings/1/ids", "[\"mix\"]") && raw.contains(">Tür &amp; Tor<") && !raw.contains("example.com"), t.encode())
     write_file(env.path("m.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\"><defs><meshgradient id=\"m\" x=\"0\" y=\"0\" gradientUnits=\"userSpaceOnUse\"><meshrow><meshpatch><stop path=\"c 33,0 66,0 100,0\" stop-color=\"#f00\"/><stop path=\"c 0,33 0,66 0,100\" stop-color=\"#0f0\"/><stop path=\"c -33,0 -66,0 -100,0\" stop-color=\"#00f\"/><stop path=\"c 0,-33 0,-66 0,-100\" stop-color=\"#ff0\"/></meshpatch></meshrow></meshgradient></defs><rect width=\"100\" height=\"100\" fill=\"url(#m)\"/></svg>")?
     env.ok("m", "session.open", "{\"path\":${q(env.path("m.svg"))}}")?
     let e = env.cmd("m", "doc.export", "{\"path\":${q(env.path("m.pdf"))},\"cmyk\":{}}")?
@@ -1099,11 +1099,14 @@ test "a_pdf_in_inks_has_what_the_preview_showed" { provide { std.sys.Host } {
         ("${area}/>${t} fill=\"#fff\">I</text>", blue, false), ("${area}/>${t} fill=\"#000001\">I</text>", blue, false),
         ("${area}/>${t} fill-opacity=\".5\">I</text>", blue, false), ("${area}/><rect x=\"30\" y=\"20\" width=\"20\" height=\"40\"/>", blue, false),
     ]
-    let svg: str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"640\" height=\"80\">"
+    let svg: str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1600\" height=\"80\"><filter id=\"b\"><feGaussianBlur stdDeviation=\"2\"/></filter>"
     for i in 0..8 { svg.push("<g transform=\"translate(${i * 80})\">${over[i].0}</g>") }
+    // See-through black leaves the inks below as well, sharp or blurred.
+    let below: Vec<(str, [f64; 4])> = [("${area}/>", blue), ("<image href=\"red.png\" width=\"80\" height=\"80\"/>", red), ("<rect width=\"80\" height=\"80\" fill=\"#fff\"/>", [0.0, 0.0, 0.0, 0.0])]
+    for i in 0..12 { svg.push("<g transform=\"translate(${640 + i * 80})\">${below[i / 4].0}<rect x=\"10\" y=\"10\" width=\"60\" height=\"60\" ${["opacity=\".5\" filter=\"url(#b)\"", "fill-opacity=\".25\"", "opacity=\".5\"", "fill-opacity=\".75\""][i % 4]}/></g>") }
     write_file(env.path("o.svg"), "${svg}</svg>")?
     env.ok("o", "session.open", "{\"path\":${q(env.path("o.svg"))}}")?
-    let seen: image.Image = load_rgba(str_at(env.ok("o", "render.preview", "{\"max_size\":640,\"cmyk\":{}}")?, "path"))?
+    let seen: image.Image = load_rgba(str_at(env.ok("o", "render.preview", "{\"max_size\":1600,\"cmyk\":{}}")?, "path"))?
     env.ok("o", "doc.export", "{\"path\":${q(env.path("o.pdf"))},\"cmyk\":{}}")?
     let (bytes, page, ink): (Vec<u8>, str, [f64; 4]) = (std.sys.Fs.read(env.path("o.pdf")) catch { _ => [] }, "", [0.0, 0.0, 0.0, 0.0])
     for i in 7..bytes.len() {
@@ -1112,9 +1115,14 @@ test "a_pdf_in_inks_has_what_the_preview_showed" { provide { std.sys.Host } {
     }
     let parts: Vec<str> = std.text.split(page, "Tj")
     for i in 0..8 {
-        let (w, at, stays): (Vec<str>, u64, bool) = (std.text.split_whitespace(parts[i]), (40 * 640 + i * 80 + 40) * 4, parts[i].contains("/over gs"))
+        let (w, at, stays): (Vec<str>, u64, bool) = (std.text.split_whitespace(parts[i]), (40 * 1600 + i * 80 + 40) * 4, parts[i].contains("/over gs"))
         for j in 4..w.len() { if w[j] == "k" { for c in 0..4 { ink[c] = std.num.parse_f64(w[j - 4 + c]) catch { _ => 9.0 } } } }
         let want: [u8; 3] = k.on_screen(if stays { [over[i].1[0], over[i].1[1], over[i].1[2], ink[3]] } else { ink })
         check(stays == over[i].2 && (i == 6 || [0u64, 1u64, 2u64].all({ c => abs_diff(seen.pixels[at + c], want[c]) < 4 })), "${over[i].0}: ${stays}, ${seen.pixels[at..at + 3].to_vec()} for ${want[0]}, ${want[1]}, ${want[2]}")
+    }
+    for i in 0..12 {
+        let (at, u, o): (u64, [f64; 4], f64) = ((40 * 1600 + i * 80 + 680) * 4, below[i / 4].1, [0.5f64, 0.25, 0.5, 0.75][i % 4])
+        let want: [u8; 3] = k.on_screen([u[0], u[1], u[2], 1.0 - (1.0 - u[3]) * (1.0 - o)])
+        check(std.text.split(page, "/dark gs").len() == 14 && [0u64, 1u64, 2u64].all({ c => abs_diff(seen.pixels[at + c], want[c]) < 4 }), "see-through black ${i}: ${seen.pixels[at..at + 3].to_vec()} for ${want[0]}, ${want[1]}, ${want[2]}")
     }
 } }

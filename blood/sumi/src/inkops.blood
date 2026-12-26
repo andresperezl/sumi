@@ -644,6 +644,7 @@ pub fn Inkscape.preview(mut b: Inkscape, mut _g: GuardState, path: str, max_size
     b.ensure_synced()?
     if !apart { for w in b.image_warnings_for([])? { warnings.push(w.clone()) }; for w in color_warnings(b.text)? { warnings.push(w.clone()) } }
     if inks is .Some(k) { for w in k.color_notes(drawn_values(b.text)?.0 ?? b.text, true)? { warnings.push(w.clone()) } }
+    if inks is .Some(_) { if without_black(b.text, b.doc_dir())?.1 is .Some(w) { warnings.push(w) } }
     let out: str = b.scratch_file("png")?
     let e = Exp { ty: "png", out: out.clone(), area: .Some(area), width: if wide { .Some(size) } else { .None }, height: if wide { .None } else { .Some(size) }, bg, compression: 1 }
     if ask is .Some(a) {
@@ -822,6 +823,7 @@ priv fn Inkscape.export_doc(mut b: Inkscape, path: str, fmt: str, o: std.json.Va
     for w in b.image_warnings_for(ids)? { warnings.push(w.clone()) }
     if !svg_like { for w in color_warnings(text)? { warnings.push(w.clone()) } }
     if inks is .Some(k) { for w in k.color_notes(drawn_values(text)?.0 ?? text, false)? { warnings.push(w.clone()) } }
+    if inks is .Some(_) { if without_black(text, b.doc_dir())?.1 is .Some(w) { warnings.push(w) } }
     let ext: str = if svg_like { "svg" } else { fmt.clone() }
     // Asks Inkscape about the document itself, so before anything else is loaded.
     let area: Option<[f64; 4]> = if svg_like { .None } else if copy is .Some(c) { .Some(ids_area(c.boxes, ids)?) } else { .Some(b.export_area(o, m, ids)?) }
