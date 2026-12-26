@@ -518,7 +518,11 @@ pub fn StyleHit.beats(a: StyleHit, b: StyleHit) -> bool {
 /// Every declaration that applies to `e` itself.
 pub fn Styles.hits(st: Styles, d: svgdom.Dom, e: u64, placed: bool) -> Vec<StyleHit> {
     let out: Vec<StyleHit> = []
+    // With many rules nearly all fail here, which is much quicker than to match them.
+    let (id, words): (str, Vec<str>) = (svgdom.attr(d, e, "id") ?? "", std.text.split_whitespace(svgdom.attr(d, e, "class") ?? ""))
     for i in 0..st.rules.len() {
+        let n: u64 = st.rules[i].sel.parts.len()
+        if n > 0 && (st.rules[i].sel.parts[n - 1].classes.len() > 0 && !words.contains(st.rules[i].sel.parts[n - 1].classes[0]) || st.rules[i].sel.parts[n - 1].id is .Some(x) && x != id) { continue }
         if !svgdom.selector_matches(st.rules[i].sel, d, e) { continue }
         for k in 0..st.rules[i].decls.len() { out.push(StyleHit { decl: st.rules[i].decls[k].clone(), level: 1, spec: st.rules[i].spec, order: i * 1000 + k, placed: st.rules[i].placed, rule: i }) }
     }
