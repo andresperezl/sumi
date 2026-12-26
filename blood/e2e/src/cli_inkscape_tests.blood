@@ -713,6 +713,33 @@ test "sizes_from_css_are_drawn_as_from_attributes" { provide { std.sys.Host } {
     check(l[0] == l[2] && l[1] == l[2], "in a rule as from attributes: ${l[0] == l[2]}, in style: ${l[1] == l[2]}")
 } }
 
+@tag("e2e")
+test "a_command_that_needs_a_size_from_css_is_refused_with_the_code" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    // Two shapes share a rule with a size, a variable and a transform; the twin has the same as attributes.
+    let head = "<svg xmlns='http://www.w3.org/2000/svg' width='200' height='100'><style>:root{--n:60px}.r{rx:9px}"
+    let rest = "<rect id='c' x='150' y='60' width='20' height='20'/></svg>"
+    write_file(env.path("css.svg"), "${head}.k{fill:red;width:var(--n);rx:9px;translate:20px 5px}</style><rect id='a' class='k' width='20' height='30'/><rect id='b' class='k' y='50' width='20' height='30'/><circle id='o' cx='120' cy='30' r='5' style='r:20px'/><path id='p' d='M0 0h9v9z' style=\"d:path('M150 9h30v30z')\"/><rect id='q' class='r' x='90' y='60' width='30' height='30'/>${rest}")?
+    write_file(env.path("attr.svg"), "${head}.k{fill:red}</style><rect id='a' class='k' width='60' height='30' rx='9' transform='translate(20 5)'/><rect id='b' class='k' y='50' width='60' height='30' rx='9' transform='translate(20 5)'/><circle id='o' cx='120' cy='30' r='20'/><path id='p' d='M150 9h30v30z'/><rect id='q' x='90' y='60' width='30' height='30' rx='9'/>${rest}")?
+    for c in [("inkscape.object.to_path", "{\"ids\": [\"a\"]}", true), ("inkscape.path.boolean", "{\"op\": \"union\", \"ids\": [\"a\", \"o\"]}", true), ("inkscape.object.align", "{\"ids\": [\"o\", \"c\"], \"h\": \"right\"}", true), ("inkscape.action.run", "{\"actions\": [\"select-by-id:o,p\", \"transform-rotate:30\"]}", true),
+        ("inkscape.effect.add", "{\"id\": \"p\", \"op\": \"offset\", \"props\": {\"offset\": 3}}", true), ("inkscape.object.align", "{\"ids\": [\"q\", \"c\"], \"h\": \"right\"}", false)] {
+        for f in ["attr", "css"] { env.ok(f, "session.open", "{\"path\": ${q(env.path("${f}.svg"))}}")? }
+        if c.2 {
+            let e: std.json.Value = env.cmd("css", c.0, c.1)?.err()?
+            check(str_at(e, "message").contains("size in CSS") || str_at(e, "message").contains("variable"), e.encode())
+            env.ok("css", "session.save", "{\"path\": ${q(env.path("same.svg"))}, \"overwrite\": true}")?
+            check(read_file(env.path("same.svg")) == read_file(env.path("css.svg")), "${c.0} changed the document")
+            let hint: str = str_at(e, "fix_hint")
+            env.script_ok("css", hint[(try hint.find("\n")).ok() ?? 0..hint.len()].clone(), "")?
+            for f in ["attr", "css"] { env.ok(f, "doc.export", "{\"path\": ${q(env.path("${f}.png"))}, \"overwrite\": true}")? }
+            check(compare(env.path("css.png"), env.path("attr.png"))?.changed_pct < 0.1, "${c.0}: the code changes the look: ${hint}")
+        }
+        for f in ["attr", "css"] { env.ok(f, c.0, c.1)?; env.ok(f, "doc.export", "{\"path\": ${q(env.path("${f}.png"))}, \"overwrite\": true}")? }
+        check(compare(env.path("css.png"), env.path("attr.png"))?.changed_pct < 0.1, "${c.0} ${c.1}: another result")
+    }
+} }
+
 /// The picture, the boxes and a text's size in session `s`.
 fn looks_of(env: Env, s: str) -> (Vec<u8>, str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
     let png: str = env.path("${s}.png")

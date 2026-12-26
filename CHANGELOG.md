@@ -15,6 +15,9 @@
 
 - **Sizes set in CSS are drawn.** `rx`, `ry`, `x`, `y`, `width`, `height`, `cx`, `cy`, `r` and `d` in `style` or a rule (`rect {rx: 10px}`)
   were ignored without a warning in pictures, PDF, `svg.bbox` and an SVG opened in GIMP, so corners came out square.
+- **Geometry commands no longer use the wrong size when CSS sets it.** A union, `to_path`, moving or aligning took the attribute, or
+  nothing, where `width`, `x`, `r`, `d` or `rx` came from `style` or a rule. Where the result would be wrong they are refused now, with the code
+  that writes the sizes into attributes; `align` with only rounded corners from CSS still works, for example.
 
 ## 0.9.0
 

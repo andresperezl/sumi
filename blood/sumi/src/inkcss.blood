@@ -53,21 +53,29 @@ priv fn css_refusal(text: str, lost: Vec<Mark>) -> Result<SumiError, SumiError> 
     let all: Vec<u64> = svgdom.elements(m.d)
     let (said, unknown, turned, ways, items): (Vec<str>, Vec<str>, Vec<str>, Vec<str>, Vec<std.json.Value>) = ([], [], [], [], [])
     let (ruled, by_rule): (Vec<u64>, bool) = (m.turned_by_rules(), false)
+    // Sizes go into attributes all at once: a rule has them for several elements.
+    let (sized, sizes, unread): (Vec<u64>, Vec<str>, Vec<str>) = ([], [], [])
     for x in lost {
         let n: u64 = 0
         while all[n] != x.e { n += 1 }
         let id: Option<str> = svgdom.attr(m.d, x.e, "id")
         let who: str = match id { .Some(i) => "'${i}'", .None => "a <${svgdom.local_name(m.d, x.e)}> without id" }
         let own: Vec<str> = x.css.clone()
-        for u in x.vars { unknown.push("${u.prop}: ${u.said} of ${who}"); own = own.filter({ c => c != u.prop }) }
+        let (vars, plain): (Vec<VarUse>, Vec<str>) = ([], [])
+        for u in x.vars {
+            let what: str = "${u.prop}: ${u.said}"
+            if var_at(u.said) is .Some(_) { unknown.push("${what} of ${who}") } else { unread.push("${what} of ${who}"); plain.push(what) }
+            own = own.filter({ c => c != u.prop })
+            if is_size(u.prop) && takes(svgdom.local_name(m.d, x.e), u.prop) { note(mut sizes, u.prop); sized.push(x.e) } else { vars.push(u.clone()) }
+        }
         let deleted: Vec<str> = own.filter({ c => !x.turned.contains(c) })
         if deleted.len() > 0 { said.push("${std.text.join(deleted, ", ")} of ${who}") }
         if x.turned.len() > 0 { turned.push("${std.text.join(x.turned, ", ")} of ${who}") }
         // The code for the style sheets has the whole transform of all these elements.
-        let left: Vec<str> = x.css.clone()
-        if ruled.contains(x.e) { left = left.filter({ c => !css_transform_prop(c) }); if left.len() < x.css.len() { by_rule = true } }
+        let left: Vec<str> = x.css.filter({ c => !sizes.contains(c) })
+        if ruled.contains(x.e) { left = left.filter({ c => !css_transform_prop(c) }); if x.css.any({ c => css_transform_prop(c) }) { by_rule = true } }
         if ways.len() < if x.vars.len() > 0 { 50 } else { 5 } {
-            let (more, whys): (str, Vec<str>) = values_way(x.vars, x.css)
+            let (more, whys): (str, Vec<str>) = values_way(vars, x.css)
             let start: str = match m.way_out(x.e, n, left) { .Ok(code) => code, .Err(why) => { whys.push(why); match m.way_out(x.e, n, []) { .Ok(c) => c, .Err(_) => "" } } }
             if start.contains("; ") || more.len() > 0 { ways.push("{ ${start}${more} }") }
             for why in whys { ways.push("// ${who}: no exact replacement, ${why}") }
@@ -75,13 +83,16 @@ priv fn css_refusal(text: str, lost: Vec<Mark>) -> Result<SumiError, SumiError> 
         let o = std.json.object()
         o.push("id", match id { .Some(i) => jstr(i), .None => .Null })
         if own.len() > 0 { o.push("properties", jstrs(own)) }
-        if x.vars.len() > 0 { let l: Vec<str> = []; for u in x.vars { l.push("${u.prop}: ${u.said}") }; o.push("variables", jstrs(l)) }
+        if plain.len() > 0 { o.push("sizes", jstrs(plain)) }
+        if x.vars.len() > plain.len() { let l: Vec<str> = []; for u in x.vars { if var_at(u.said) is .Some(_) { l.push("${u.prop}: ${u.said}") } }; o.push("variables", jstrs(l)) }
         items.push(o.finish())
     }
     let why: str = if said.len() > 0 { "Inkscape would delete CSS from 'style': ${first_five(said)}. " } else { "" }
     if unknown.len() > 0 { why = "${why}Inkscape does not know the value of a variable, and the result would be wrong without it: ${first_five(unknown)}. " }
+    if unread.len() > 0 { why = "${why}Inkscape does not know a size in CSS, and the result would be wrong without it: ${first_five(unread)}. " }
     if turned.len() > 0 { why = "${why}Inkscape does not know a transform in CSS, or its origin, and the result would be wrong without it: ${first_five(turned)}. " }
-    if by_rule { ways.push(match m.rules_way(ruled) { .Ok(code) => code.clone(), .Err(x) => "// no exact replacement for the transforms in <style>, ${x}" }) }
+    if sizes.len() > 0 { for w in sizes_way(text, sized, sizes)? { ways.push(w.clone()) } }
+    if by_rule || sizes.len() > 0 { match m.rules_way(if by_rule { ruled } else { [] }, sizes) { .Ok(code) => if code != "" { ways.push(code.clone()) }, .Err(x) => ways.push("// no exact replacement for ${if sizes.len() > 0 { "all of <style>" } else { "the transforms in <style>" }}, ${x}") } }
     .Ok(e_validation("${why}Nothing was changed.")
         .hint("${if unknown.len() > 0 { "Write the value" } else { "Move it out of CSS" }} in a script first, then run the command again:\n${std.text.join(ways, "\n")}").detail("lost", jlist(items)))
 }
@@ -111,8 +122,9 @@ priv fn Motion.turned_by_rules(m: Motion) -> Vec<u64> {
     out
 }
 
-/// Code that takes the transforms out of the style sheets and gives each element they reach its own, or why there is none.
-priv fn Motion.rules_way(mut m: Motion, ruled: Vec<u64>) -> Result<str, str> {
+/// Code that takes the transforms and `sizes` out of the style sheets and gives each element they transform its own, or why
+/// there is none.
+priv fn Motion.rules_way(mut m: Motion, ruled: Vec<u64>, sizes: Vec<str>) -> Result<str, str> {
     if ruled.len() > 50 { return .Err("they reach ${ruled.len()} elements") }
     let (code, all): (Vec<str>, Vec<u64>) = ([], svgdom.elements(m.d))
     for n in 0..all.len() {
@@ -122,12 +134,13 @@ priv fn Motion.rules_way(mut m: Motion, ruled: Vec<u64>) -> Result<str, str> {
         code.push("{ ${m.way_out(e, n, ["transform"])?} }")
     }
     let _first: Map<str, str> = Map.new()
+    for e in all { if (svgdom.local_name(m.d, e) == "svg" || svgdom.local_name(m.d, e) == "foreignObject") && m.styles.hits(m.d, e, true).any({ h => h.level == 1 && sizes.contains(h.decl.prop) }) { return .Err("a rule also sizes a <${svgdom.local_name(m.d, e)}>") } }
     for e in all {
         if svgdom.local_name(m.d, e) != "style" { continue }
         let raw: str = sheet_chars(m.d, e)
         for it in viewer_items(css_items(without_comments(raw)), m.meta.width_px, m.meta.height_px, mut _first) {
             let decls: Vec<CssDecl> = css_decls(it.body)
-            let kept: Vec<CssDecl> = decls.filter({ x => !css_transform_prop(x.prop) })
+            let kept: Vec<CssDecl> = decls.filter({ x => !(ruled.len() > 0 && css_transform_prop(x.prop)) && !sizes.contains(x.prop) })
             let read: u64 = css_split(it.head, [',']).filter({ s => read_selector(s) is .Some(_) }).len()
             if kept.len() == decls.len() || read == 0 { continue }
             let body: str = "{${it.body}}"

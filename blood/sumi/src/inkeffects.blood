@@ -772,6 +772,7 @@ pub fn Inkscape.effect_call(mut b: Inkscape, cmd: str, params: std.json.Value, d
     let effs: Vec<Eff> = stack_of(d, e)
     if cmd == "inkscape.effect.stack" { return .Ok(effect_stack_json(id, effs)) }
     outside_effects(d, e, id)?
+    refuse_variables(b.text, .Some([id.clone()]), ["effect"])?
     let props: std.json.Value = jget(params, "props") ?? jempty()
     match cmd {
         "inkscape.effect.add" => {

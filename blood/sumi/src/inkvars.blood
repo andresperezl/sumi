@@ -198,10 +198,10 @@ pub fn with_values(text: str) -> Result<str, SumiError> needs { Tick } { .Ok(fil
 
 /// The properties that come out right in each kind of command although Inkscape does not see their value; anything else is
 /// refused. Tried with every action on drawings with and without transforms, in `style`, in rules and from a group.
-priv const PASSES: [(str, str); 11] = [
+priv const PASSES: [(str, str); 16] = [
     ("selection-raise selection-lower selection-top selection-bottom selection-stack-up selection-stack-down selection-group selection-hide selection-set-backup selection-empty-backup selection-lock selection-unlock selection-unlock-below unlock-all delete delete-selection object-set-attribute object-set-property object-set-clip object-set-mask object-set-clip-group swap-fill-and-stroke path-combine path-fill-between-paths", "*"),
     ("object-to-path object-stroke-to-path path-simplify path-break-apart path-split", "around"),
-    ("object-to-path", "kept fill:none fill:url stroke:none stroke:url opacity fill-opacity stroke-opacity visibility display fill-rule stroke-* marker* clip-path mask filter"),
+    ("object-to-path", "kept fill:none fill:url stroke:none stroke:url opacity fill-opacity stroke-opacity visibility display fill-rule stroke-* marker* clip-path mask filter path"),
     ("object-align object-distribute object-align-text object-distribute-text object-remove-overlaps object-rearrange fit-canvas-to-selection page-fit-to-selection", "fill:none opacity fill-opacity stroke-opacity visibility display fill-rule"),
     ("transform-translate transform-scale transform-rotate transform-rotate-step transform-grow transform-grow-step object-flip-horizontal object-flip-vertical object-rotate-90-cw object-rotate-90-ccw", "fill:none opacity fill-opacity stroke-opacity visibility display fill-rule marker*"),
     ("path-union path-difference path-intersection path-exclusion path-division path-cut path-fracture", "fill:none fill:url stroke:none stroke:url opacity fill-opacity stroke-opacity visibility display stroke-* marker*"),
@@ -210,6 +210,12 @@ priv const PASSES: [(str, str); 11] = [
     ("selection-ungroup selection-ungroup-pop", "fill:none fill:url stroke:none stroke:url opacity fill-opacity stroke-opacity visibility fill-rule stroke-linecap stroke-linejoin stroke-miterlimit"),
     ("duplicate clone", "fill:none fill:url stroke:none stroke:url opacity fill-opacity stroke-opacity visibility display fill-rule stroke-* marker* clip-path mask text"),
     ("selection-unhide selection-unhide-below unhide-all object-release-clip object-release-mask edit-remove-filter", "fill:none fill:url stroke:none stroke:url opacity fill-opacity stroke-opacity visibility fill-rule stroke-* marker* text"),
+    // Sizes from CSS, by `size_kind`.
+    ("selection-ungroup selection-ungroup-pop duplicate clone selection-unhide selection-unhide-below unhide-all object-release-clip object-release-mask edit-remove-filter", "corner box place path shift"),
+    ("selection-ungroup-pop duplicate clone selection-unhide selection-unhide-below unhide-all object-release-clip object-release-mask edit-remove-filter", "oval baked"),
+    ("object-align object-distribute object-align-text object-distribute-text object-remove-overlaps object-rearrange fit-canvas-to-selection page-fit-to-selection transform-translate transform-scale transform-grow transform-grow-step transform-rotate transform-rotate-step object-flip-horizontal object-flip-vertical object-rotate-90-cw object-rotate-90-ccw", "corner"),
+    ("transform-translate", "box shift"),
+    ("path-simplify path-break-apart path-split", "corner box place oval shift"),
 ]
 
 priv fn of_text(p: str) -> bool {
@@ -218,12 +224,19 @@ priv fn of_text(p: str) -> bool {
 }
 
 priv fn passes(act: str, what: str) -> bool {
+    // An effect works on the attribute `d`, and one in CSS would hide what it makes.
+    if act == "effect" { return what != "path" && what != "" }
     if act.starts_with("query-") || act.starts_with("select-") || act.starts_with("unselect") { return true }
     for k in PASSES {
         if !" ${k.0} ".contains(" ${act} ") { continue }
         for t in std.text.split(k.1, " ") { if t == what || t.ends_with("*") && what.starts_with(t[0..t.len() - 1]) || t == "text" && of_text(what) { return true } }
     }
     false
+}
+
+/// What a size from CSS decides: how a corner looks, how large a shape is, where it lies. Inkscape may make a circle of an ellipse.
+priv fn size_kind(tag: str, p: str) -> str {
+    if p == "d" { "path" } else if tag == "use" { "shift" } else if tag == "ellipse" && p.starts_with("r") { "oval" } else if p == "rx" || p == "ry" { "corner" } else if p == "width" || p == "height" || p == "r" { "box" } else { "place" }
 }
 
 priv fn all_pass(acts: Vec<str>, what: str) -> bool { for a in acts { if !passes(a, what) { return false } }; true }
@@ -272,7 +285,7 @@ priv fn Variables.drawn_with(mut vs: Variables, e: u64) -> Vec<u64> {
 
 /// Fails when the actions, on `ids` or anywhere, would come out wrong because Inkscape does not know a value.
 pub fn refuse_variables(text: str, ids: Option<Vec<str>>, acts: Vec<str>) -> Result<(), SumiError> needs { Tick } {
-    if var_at(text) is .None && !may_turn(text) || all_pass(acts, "") { return .Ok(()) }
+    if drawn_as_is(text) || all_pass(acts, "") { return .Ok(()) }
     let vs: Variables = read_variables(text)?
     let all: Vec<u64> = svgdom.elements(vs.d)
     let (on, words): (Set<u64>, bool) = (Set.new(), false)
@@ -302,7 +315,14 @@ pub fn refuse_variables(text: str, ids: Option<Vec<str>>, acts: Vec<str>) -> Res
         let names: Vec<str> = css.get_cloned(e) ?? []
         for u in vs.uses(e) {
             let p: str = u.prop.clone()
-            if css_transform_prop(p) || var_at(u.said) is .None { continue }
+            if css_transform_prop(p) { continue }
+            if var_at(u.said) is .None {
+                let kind: str = size_kind(svgdom.local_name(vs.d, e), p)
+                // Out of a group with a transform the attributes are written anew.
+                if acts.contains("selection-ungroup") && kind != "shift" { for a in svgdom.ancestors(vs.d, e) { if a != e && on.contains(a) && (svgdom.attr(vs.d, a, "transform") is .Some(_) || vs.turned(a).len() > 0) { kind = "baked" } } }
+                if on.contains(e) && !all_pass(acts, kind) { bad.push(u.clone()) }
+                continue
+            }
             if coloured(p) {
                 if p != "fill" && p != "stroke" { continue }
                 let v: str = ascii_lower(u.value ?? if p == "fill" { "url(" } else { "none" })
@@ -324,6 +344,22 @@ pub fn refuse_variables(text: str, ids: Option<Vec<str>>, acts: Vec<str>) -> Res
         if bad.len() > 0 || turned.len() > 0 { found.push(Mark { hex: "", value: "", decls: true, e, css: names, vars: bad, turned }) }
     }
     if found.len() == 0 { .Ok(()) } else { .Err(css_refusal(text, found)?) }
+}
+
+/// Code that gives the elements in `on`, and those whose rules set one of the sizes `props`, these sizes as attributes.
+priv fn sizes_way(text: str, on: Vec<u64>, props: Vec<str>) -> Result<Vec<str>, SumiError> needs { Tick } {
+    let vs: Variables = read_variables(text)?
+    let (out, all): (Vec<str>, Vec<u64>) = ([], svgdom.elements(vs.d))
+    for n in 0..all.len() {
+        let (e, code): (u64, str) = (all[n], "")
+        for u in vs.uses(e) {
+            if !props.contains(u.prop) || !takes(svgdom.local_name(vs.d, e), u.prop) || !on.contains(e) && !vs.of(e).any({ h => h.level == 1 && h.decl.prop == u.prop }) { continue }
+            let v: str = u.value ?? "auto"
+            code = "${code} el.style.removeProperty(\"${u.prop}\"); ${if v == "auto" { "el.removeAttribute(\"${u.prop}\");" } else { "el.setAttribute(\"${u.prop}\", ${jstr(v).encode()});" }}"
+        }
+        if code != "" { out.push("{ const el = ${match svgdom.attr(vs.d, e, "id") { .Some(i) => "svg.byId(${jstr(i).encode()})", .None => "doc.querySelectorAll(\"*\")[${n}]" }};${code} }") }
+    }
+    .Ok(out)
 }
 
 /// Code that writes the values on `el`, and why there is none for some.
