@@ -720,7 +720,15 @@ sumi --session ref-set session.close
   Each masked element costs an image of its own area: 200 small ones take a second, 20 that fill a 1200x1600 page 18 s and
   1.7 GB at 300 dpi. File size goes with the square of `dpi`: a board with a full-page grain filter is 28 MB at 300 and 6 MB at
   96, so pass `dpi: 144` for a PDF that is read on screen. If they need more memory than there is, they are drawn at a lower dpi with a `low_resolution_mask` warning.
-- **Colour.** Output is RGB; a PDF can be CMYK (PDF/X-4) with `doc.export {cmyk: {}}`, with `profile` if the printer names one. For spot colours use another program.
+- **Colour.** Output is RGB; a PDF can be CMYK (PDF/X-4) with `doc.export {cmyk: {}}`, with `profile` if the printer names one.
+- **Spot colours and cutting lines.** Draw them in a colour nothing else has, and name the ink the printer asks for:
+  `cmyk: {spots: {"CutContour": {color: "#ff00ff", cut: true}, "PANTONE 185 C": {color: "#e4002b"}}}`. `cmyk.spots` in the answer lists
+  the ids that got each ink. With `cut` the line overprints, shows as magenta, and must lie on top of everything.
+  - **The printer's own rules for name and width count:** many want `CutContour`, a thin closed stroke and no fill; sumi changes neither.
+  - Refused, with the ids: a spot colour that is see-through, in a gradient, pattern, filter or mask, off the page, or nowhere. A cutting line in a
+    clip too.
+  - Only in a CMYK PDF: some printers want RGB artwork with a cutting line, which sumi cannot write. Tints and layers it cannot either.
+  - **No print shop has tried such a file yet:** ask for a proof. PNG and previews show the line in its colour, so hide its layer there.
 - **Trim and bleed.** Make the page the finished size plus bleed, then pass `bleed` (user units) and, if the finished page
   is not simply the page inset by it, `trim: {x, y, width, height}`. This sets `TrimBox` and `BleedBox`.
 - **Crop marks** only if the printer asks: `marks: true` with `bleed` or `trim` (`bleed: 0` if the page is the finished size). At the corners of

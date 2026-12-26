@@ -272,7 +272,7 @@ EOF
   `page: N` (from 1, as in the PDF; `doc.inspect` lists `pages`) picks one, which also gives a one-page PDF or SVG.
 - A printer wants CMYK: `doc.export {path: "card.pdf", bleed: 3, cmyk: {}}`, after a look with `render.preview {cmyk: {}}`. Give both the
   profile and ink limit the printer names: `cmyk: {profile: "/work/printer.icc", max_ink: 280}`. Without them it is coated paper
-  (FOGRA39) and 300 %. `bleed` is in user units: in a drawing in px, 3 mm are 11.34.
+  (FOGRA39) and 300 %. `spots` names spot colours and cutting lines (svg.md, *PDF for print*). `bleed` is in user units: in a drawing in px, 3 mm are 11.34.
   - The printer gets a PDF/X-4, a PDF made for print shops. Black and grey text and areas print with black ink alone. Pictures print with
     four inks, so a grey photo may get a slight colour cast; see-through ones in pure black, such as blurred shadows, stay black ink alone.
   - Links are left out (`links_dropped`).
