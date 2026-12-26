@@ -5,8 +5,8 @@ namespace sumi
 // dialog-*, quit*, app-*, *-preferences, the clipboard, extensions, verbs that start processes or
 // write files (element-a-open-link, element-image-edit, selection-make-bitmap-copy, object-trace) and
 // the print-and-exit verbs.
-priv const ALLOWED_ACTIONS: [str; 105] = [
-    "clone", "clone-link", "clone-link-lpe", "clone-unlink", "clone-unlink-recursively", "delete",
+priv const ALLOWED_ACTIONS: [str; 100] = [
+    "clone", "clone-link-lpe", "clone-unlink", "clone-unlink-recursively", "delete",
     "delete-selection", "duplicate", "duplicate-transform", "edit-remove-filter", "fit-canvas-to-selection",
     "object-add-corners-lpe", "object-align", "object-align-text", "object-distribute", "object-distribute-text",
     "object-flip-horizontal", "object-flip-vertical", "object-rearrange", "object-release-clip",
@@ -23,11 +23,14 @@ priv const ALLOWED_ACTIONS: [str; 105] = [
     "selection-hide", "selection-lock", "selection-lower", "selection-raise",
     "selection-restore-backup", "selection-set-backup", "selection-stack-down", "selection-stack-up",
     "selection-top", "selection-ungroup", "selection-ungroup-pop", "selection-unhide", "selection-unhide-below",
-    "selection-unlock", "selection-unlock-below", "swap-fill-and-stroke", "text-flow-into-frame",
-    "text-flow-subtract-frame", "text-put-on-path", "text-unflow", "transform-grow", "transform-grow-step",
+    "selection-unlock", "selection-unlock-below", "swap-fill-and-stroke", "transform-grow", "transform-grow-step",
     "transform-reapply", "transform-remove", "transform-rotate", "transform-rotate-step", "transform-scale",
     "transform-translate", "unhide-all", "unlock-all", "unselect", "unselect-by-id",
 ]
+
+/// Without a window or a clipboard these do nothing and report success; what to use instead.
+priv const IDLE_ACTIONS: [(str, str); 5] = [("text-put-on-path", "put a <textPath href='#id'> with the words into the <text>, with svg.el"), ("text-flow-into-frame", "svg.text with width wraps words"),
+    ("text-flow-subtract-frame", "svg.text with width wraps words, but not around a shape"), ("text-unflow", "take shape-inside out of its style and set x and y"), ("clone-link", "set the href of the <use> with setAttribute")]
 
 /// Name part of `name[:args]`; None if the text is not a plain action name.
 pub fn action_name(action: str) -> Option<str> {
@@ -100,6 +103,7 @@ pub fn action_refusal(action: str) -> Option<str> {
         }
     }
     let .Some(name) = action_name(action) else { return .Some("not a plain action name") }
+    for x in IDLE_ACTIONS { if x.0 == name { return .Some("${name} does nothing in sumi; instead, ${x.1}") } }
     if !action_allowed(name) { return .Some("${name} is not on the allowlist") }
     if name == "object-set-attribute" || name == "object-set-property" {
         let arg: str = css_unescape_lower(action)
@@ -128,6 +132,7 @@ test "the action allowlist decides as before" {
     for ok in ["select-by-id:a,b", "object-flip-horizontal", "path-union", "query-all", "transform-rotate:45", "object-set-attribute:stroke-width,3"] {
         assert(action_refusal(ok) is .None)
     }
+    assert((action_refusal("clone-link") ?? "").contains("set the href") && IDLE_ACTIONS.all({ x => action_refusal(x.0) is .Some(_) && !action_allowed(x.0) }))
     for bad in ["file-open:/etc/x", "file-close", "export-do", "export-filename:/tmp/x", "quit-immediate", "quit", "app.quit", "app-quit",
         "window-close", "dialog-open", "object-trace", "copy", "paste-style", "last-effect", "element-a-open-link", "element-image-edit",
         "selection-make-bitmap-copy", "action-list", " file-open:x", "FILE-OPEN:x", "select-all; file-open:/etc/x", "select-all\nfile-open:x",

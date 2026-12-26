@@ -430,7 +430,7 @@ priv fn Inkscape.action_run(mut b: Inkscape, params: std.json.Value, deadline_ns
             o.push("action", jstr(a))
             o.push("reason", jstr(r))
             denied.push(o.finish())
-            names.push(a.clone())
+            names.push(if r.contains("does nothing in sumi") { r.clone() } else { a.clone() })
         }
     }
     if denied.len() > 0 {

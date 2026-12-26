@@ -24,6 +24,7 @@
 - **A text with a comment or CDATA keeps the spaces between its parts,** in pictures, PDF and PSD and when a command moves it, and a filter works once
   on its letters. Words ran together. They still do with `xml:space` on a part of a text; two spaces with only a comment between them can stay two.
 - **`text_off_page` says "or its shadow or filter" in a drawing with filters.** It said the text ran past the page when only its shadow did.
+- **`inkscape.action.run` refuses five actions that did nothing and reported success,** such as `text-put-on-path`, and says what to use instead.
 
 ## 0.12.0
 
