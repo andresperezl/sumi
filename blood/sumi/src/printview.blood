@@ -74,6 +74,37 @@ pub fn Inkscape.in_print(mut b: Inkscape, k: InkProfile, text: str, e: Exp) -> R
     .Ok(img)
 }
 
+/// Whether `e` is there and hides what lies below it.
+priv fn Motion.solid(mut mo: Motion, now: Now, e: u64) -> bool {
+    for a in svgdom.ancestors(mo.d, e) { if mo.value(now, a, "display") == "none" || svgdom.parse_length(mo.value(now, a, "opacity")) is .Some((o, _)) && o < 1.0 { return false } }
+    mo.value(now, e, "visibility") != "hidden" && match svgdom.parse_length(mo.value(now, e, "fill-opacity")) { .Some((o, _)) => o >= 1.0, .None => true }
+}
+
+/// `large_black_area`: shapes in black ink alone whose box is at least 10 mm on each side and 10 cm² large.
+priv fn large_black(text: str) -> Result<Option<std.json.Value>, SumiError> needs { Tick } {
+    let mo: Motion = read_motion(text)?
+    let (now, reuse, (ux, uy)): (Now, Reuse, (f64, f64)) = (mo.at_rest(), read_reuse(mo.d, mo.meta.user_size()), mo.meta.units_per_px())
+    let pixels: Vec<u64> = raster_targets(text, mo.d, read_sheet(mo.d))
+    let (ids, count): (Vec<str>, u64) = ([], 0)
+    for e in svgdom.elements(mo.d) {
+        heard_stop()?
+        if !is_shape(svgdom.local_name(mo.d, e)) || !mo.solid(now, e) { continue }
+        if match read_colour(mo.value(now, e, "fill")) { .Some(c) => c.0 != "#000000" || c.1 < 1.0, .None => true } { continue }
+        // Drawn as pixels it has four inks already.
+        if svgdom.ancestors(mo.d, e).any({ a => pixels.contains(a) || mo.value(now, a, "filter") != "none" }) { continue }
+        let (places, l): (Vec<svg.Transform>, Vec<Outline>) = ([], mo.outlines(now, e) ?? [])
+        reuse.places(e, 0, mut places, svg.tf_identity())
+        let large: bool = places.any({ t => match outline_box(l, t) {
+            .Some(b) => { let (w, h): (f64, f64) = ((b[2] - b[0]) / ux / PX_PER_MM, (b[3] - b[1]) / uy / PX_PER_MM); w > 9.99 && h > 9.99 && w * h > 999.0 },
+            .None => false,
+        } })
+        if !large { continue }
+        count += 1
+        if svgdom.attr(mo.d, e, "id") is .Some(id) && ids.len() < 8 { ids.push(id) }
+    }
+    .Ok(if count == 0 { .None } else { .Some(mwarning("large_black_area", ids, "${if count == 1 { "A large black area prints" } else { "${count} large black areas print" }} with black ink alone and may look washed out. For a deeper black, fill ${if count == 1 { "it" } else { "them" }} with #000001: that gets all four inks.")) })
+}
+
 /// `print_color_shift`: colours of text, areas and gradients that come out clearly different, worst first; greys never do.
 /// `cmyk_blending`: what is mixed with the colours below it, which inks do otherwise.
 pub fn InkProfile.color_notes(k: InkProfile, text: str, shown: bool) -> Result<Vec<std.json.Value>, SumiError> needs { Tick } {
@@ -111,6 +142,7 @@ pub fn InkProfile.color_notes(k: InkProfile, text: str, shown: bool) -> Result<V
         far.push((off, hex.clone(), "#${std.enc.hex_str(s)}"))
     }
     if blends { out.push(mwarning("cmyk_blending", mixed, "Blended colours (mix-blend-mode) are mixed as on screen in ${if shown { "this picture" } else { "render.preview" }} and may print differently: check a proof of the PDF.${if shown { "" } else { " With multiply, overlaps can hold more ink than max_ink." }}")) }
+    if large_black(text)? is .Some(w) { out.push(w) }
     if far.len() == 0 { return .Ok(out) }
     far.sort_by({ a, b => if a.0 > b.0 { std.Ordering.Less } else if a.0 < b.0 { std.Ordering.Greater } else { std.Ordering.Equal } })
     let (ids, parts): (Vec<str>, Vec<str>) = ([], [])

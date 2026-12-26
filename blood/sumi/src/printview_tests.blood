@@ -21,3 +21,23 @@ test "colours ink cannot reach are named with their elements, used ones only" {
     let bare: Result<Option<str>, SumiError> = provide { Tick.Quiet } { without_pictures(PRINT_DOC) }
     assert (match bare { .Ok(.Some(t)) => t.ends_with("x</text></svg>"), _ => false })
 }
+
+priv fn note_of(svg: str, code: str) -> str {
+    let r: Result<InkProfile, SumiError> = default_profile()
+    let .Ok(k) = r else { return "no profile" }
+    match provide { Tick.Quiet } { k.color_notes(svg, true) } { .Ok(l) => { for w in l { if jget_str(w, "code") == .Some(code.clone()) { return w.encode() } }; "" }, .Err(e) => e.message }
+}
+
+test "large black areas are named by their printed size" {
+    // 1 unit is 1 mm.
+    for (body, ids) in [
+        ("<rect id='a' width='40' height='25'/>", "[\"a\"]"), ("<rect id='a' width='40' height='24'/>", ""), ("<rect id='a' width='200' height='9'/>", ""),
+        ("<g transform='scale(4)' style='fill:black'><circle id='a' r='5'/></g><g fill='#111'><rect width='99' height='99'/></g>", "[\"a\"]"), ("<rect width='50' height='50'/>", "[]"),
+        ("<rect width='99' height='99' fill='#000001'/><rect width='99' height='99' fill='none' stroke='#000'/><g opacity='.5'><rect width='99' height='99'/></g>", ""),
+        ("<g filter='url(#f)'><rect width='99' height='99'/></g><text font-size='90'>x</text><rect width='99' height='99' fill-opacity='.5'/>", ""),
+        ("<defs><rect id='a' width='10' height='10'/></defs><use href='#a'/><use href='#a' transform='scale(4)'/>", "[\"a\"]"),
+    ] {
+        let said: str = note_of("<svg xmlns='http://www.w3.org/2000/svg' width='200mm' height='100mm' viewBox='0 0 200 100'>${body}</svg>", "large_black_area")
+        if (ids == "") != (said == "") || !said.contains(ids) { std.r#test.fail_msg("${body}: ${said}") }
+    }
+}

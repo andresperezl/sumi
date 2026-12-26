@@ -188,7 +188,7 @@ priv fn image_size(d: svgdom.Dom, e: u64, page: (f64, f64), pw: f64, ph: f64) ->
 }
 
 /// Where the document draws things a second time.
-priv struct Reuse {
+pub struct Reuse {
     d: svgdom.Dom
     /// Its size in user units.
     page: (f64, f64)
@@ -225,7 +225,7 @@ priv fn read_reuse(d: svgdom.Dom, page: (f64, f64)) -> Reuse {
 }
 
 /// The matrix to the document's user space of every place `e` is drawn at.
-priv fn Reuse.places(r: Reuse, e: u64, depth: u64, mut out: Vec<svg.Transform>, after: svg.Transform) {
+pub fn Reuse.places(r: Reuse, e: u64, depth: u64, mut out: Vec<svg.Transform>, after: svg.Transform) {
     if depth > 12 || out.len() >= MAX_PLACES { return }
     let m: svg.Transform = after
     let up: Vec<u64> = svgdom.ancestors(r.d, e)
