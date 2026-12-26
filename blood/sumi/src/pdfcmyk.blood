@@ -18,6 +18,7 @@ pub struct Printer {
     spots: Spots = Spots {}
     /// The spot uses on the page, each with what is wrong with it.
     found: Map<str, str> = Map.new()
+    drawn: Map<str, u64> = Map.new()
     /// Pictures that hold only the transparency of others, and streams that draw a page with what they draw with, by object number.
     masks: Set<u32> = Set.new()
     pages: Map<u32, Option<u32>> = Map.new()
@@ -38,10 +39,10 @@ pub fn pdf_in_inks(data: [u8], move k: InkProfile, title: str, room: u64, spots:
 priv fn Printer.spots_there(p: Printer) -> Result<(), SumiError> {
     for why in ["", "see-through", "covered"] {
         let ids: Vec<str> = []
-        for u in p.spots.uses { if (match p.found.get_cloned(u.hex) { .Some(w) => w != "" && w == why, .None => why == "" }) && !ids.contains(u.id) { ids.push(u.id.clone()) } }
+        for u in p.spots.uses { if (match p.found.get_cloned(u.hex) { .Some(w) => w != "" && w == why, .None => why == "" } || why == "" && u.times > 1 && p.drawn.get_cloned(u.hex) != .Some(u.times)) && !ids.contains(u.id) { ids.push(u.id.clone()) } }
         if ids.len() == 0 { continue }
         return .Err(match why {
-            "" => spot_refused("these have a spot colour but are not in the PDF as shapes: they have no width, lie off the page, or became part of a picture", ids, "Draw them as plain shapes on the page, outside filters and masks, or in another colour."),
+            "" => spot_refused("these have a spot colour but are not all in the PDF as shapes: they, or copies of them, have no width, lie off the page, or became part of a picture", ids, "Draw them as plain shapes on the page, outside filters and masks, or in another colour."),
             "covered" => spot_refused("something is drawn after these cutting lines and could cover them", ids, "Put the cutting lines on top of everything else."),
             _ => spot_refused("a spot colour would be lost, because these are see-through or in a group that is", ids, "Draw them opaque, outside such groups, or in another colour."),
         })
@@ -311,7 +312,7 @@ pub fn Printer.drawing(mut p: Printer, c: [u8], with: Paints, on: str = "page") 
         let used: Vec<str> = match ops.word { "Tj" | "TJ" | "f" | "f*" => [spot.0.clone()], "S" | "s" => [spot.1.clone()], "B" | "B*" | "b" | "b*" => [spot.0.clone(), spot.1.clone()], "Do" | "sh" => [""], _ => [] }
         if used.len() > 0 && p.spots.uses.len() > 0 {
             let cut: Vec<bool> = used.map({ h => p.spots.uses.any({ u => u.hex == h && p.spots.inks[u.ink].cut }) })
-            for i in 0..used.len() { let h: str = used[i].clone(); if h != "" { p.found.insert(h.clone(), if on == "pattern" || on == "group" && cut[i] || now.2 == 2 || now.3 { "see-through" } else { p.found.get_cloned(h) ?? "" }) } }
+            for i in 0..used.len() { let h: str = used[i].clone(); if h != "" { p.drawn.insert(h.clone(), (p.drawn.get_cloned(h) ?? 0) + 1); p.found.insert(h.clone(), if on == "pattern" || on == "group" && cut[i] || now.2 == 2 || now.3 { "see-through" } else { p.found.get_cloned(h) ?? "" }) } }
             if !cut.all({ x => x }) { for h in cuts { p.found.insert(h.clone(), "covered") } }
             for i in 0..cut.len() { if cut[i] { cuts.push(used[i].clone()) } }
             if cut.any({ x => x }) {

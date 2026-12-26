@@ -725,10 +725,11 @@ sumi --session ref-set session.close
   `cmyk: {spots: {"CutContour": {color: "#ff00ff", cut: true}, "PANTONE 185 C": {color: "#e4002b"}}}`. `cmyk.spots` in the answer lists
   the ids that got each ink. With `cut` the line overprints, shows as magenta, and must lie on top of everything.
   - **The printer's own rules for name and width count:** many want `CutContour`, a thin closed stroke and no fill; sumi changes neither.
-  - Refused, with the ids: a spot colour that is see-through, in a gradient, pattern, filter or mask, off the page, or nowhere. A cutting line in a
-    clip too.
+  - Refused, with the ids: a spot colour that is see-through, in a gradient, pattern, filter or mask, off the page, or nowhere. Also in an
+    arrowhead, and in a `<use>` where sumi cannot count that every copy arrives. A cutting line in a clip too.
   - Only in a CMYK PDF: some printers want RGB artwork with a cutting line, which sumi cannot write. Tints and layers it cannot either.
   - **No print shop has tried such a file yet:** ask for a proof. PNG and previews show the line in its colour, so hide its layer there.
+    `render.preview {cmyk}` takes no `spots` and shows that colour converted to CMYK.
 - **Trim and bleed.** Make the page the finished size plus bleed, then pass `bleed` (user units) and, if the finished page
   is not simply the page inset by it, `trim: {x, y, width, height}`. This sets `TrimBox` and `BleedBox`.
 - **Crop marks** only if the printer asks: `marks: true` with `bleed` or `trim` (`bleed: 0` if the page is the finished size). At the corners of

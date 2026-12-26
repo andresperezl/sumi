@@ -1332,7 +1332,11 @@ test "a_spot_colour_prints_with_its_own_ink_or_is_refused" { provide { std.sys.H
         ("<mask id='m'><path d='M0 0h300v200H0z' fill='#fff'/></mask><g mask='url(#m)'>${line}</g>", cut.clone(), "", "under a mask: cut."), ("<g opacity='.5'>${line}</g>", cut.clone(), "", "see-through: cut."), ("<g stroke-opacity='50%'>${line}</g>", cut.clone(), "", "see-through: cut."),
         ("<g style='mix-blend-mode:multiply'>${line}</g>", cut.clone(), "", "mix-blend-mode: cut."), ("<clipPath id='k'><path d='M0 0h30v30z'/></clipPath><g clip-path='url(#k)'>${line}</g>", cut.clone(), "", "clip-path: cut."),
         ("<pattern id='p' width='9' height='9' patternUnits='userSpaceOnUse'>${line}</pattern><path d='M0 0h99v99z' fill='url(#p)'/>", cut.clone(), "", ": cut."), ("${line}<use id='u' href='#cut' opacity='.5'/>", cut.clone(), "", "see-through: u."),
-        ("<g stroke-width='0'>${line}</g>", cut.clone(), "", "not in the PDF as shapes"), ("<g transform='translate(900)'>${line}</g>", cut.clone(), "", "not in the PDF as shapes"), (line.clone(), "\"Black\": {\"color\": \"#f0f\"}", "", "cannot be the name"), (line.clone(), "\"C\": {\"color\": \"#f0f\", \"cut\": 1}", "", "with cut: true"),
+        // Drawn more than once: every one has to be there.
+        ("<symbol id='s' overflow='visible'>${line}</symbol><use href='#s'/><use href='#s' y='40'/>", cut.clone(), "[\"cut\"]", ""), ("<symbol id='s' overflow='visible'>${line}</symbol><use href='#s' x='900'/><use href='#s'/>", cut.clone(), "", "copies of them"),
+        ("<filter id='f'><feGaussianBlur stdDeviation='2'/></filter><g filter='url(#f)'><use href='#u'/></g>${line}<use id='u' href='#cut' y='40'/>", cut.clone(), "", ": cut."), ("<marker id='k' overflow='visible'>${line}</marker><path d='M9 9h9' marker-end='url(#k)'/>", cut.clone(), "", "in an arrowhead"),
+        ("<defs><g id='q'><path d='M0 0h9v9z'/><path d='M900 0h9v9z'/></g></defs><use id='u' href='#q' fill='none' stroke='#f0f'/>", cut.clone(), "", "more than once"), ("<filter id='f'><feImage href='#cut'/></filter><path d='M0 0h9v9z' filter='url(#f)'/>${line}", cut.clone(), "", "more than once"),
+        ("<g stroke-width='0'>${line}</g>", cut.clone(), "", "in the PDF as shapes"), ("<g transform='translate(900)'>${line}</g>", cut.clone(), "", "in the PDF as shapes"), (line.clone(), "\"Black\": {\"color\": \"#f0f\"}", "", "cannot be the name"), (line.clone(), "\"C\": {\"color\": \"#f0f\", \"cut\": 1}", "", "with cut: true"),
     ] {
         write_file(env.path("s.svg"), "<svg xmlns='http://www.w3.org/2000/svg' width='300' height='200'>${body}</svg>")?
         env.ok("s", "session.open", "{\"path\": ${q(env.path("s.svg"))}}")?
@@ -1344,5 +1348,11 @@ test "a_spot_colour_prints_with_its_own_ink_or_is_refused" { provide { std.sys.H
         for i in 0..2 { if has(r.json, "cmyk/spots/${i}") { said.push(at_path(r.json, "cmyk/spots/${i}/ids").encode()) } }
         let raw: str = text(std.sys.Fs.read(out) catch { _ => [] })
         check(std.text.join(said, " ") == ids && !has(r.json, "warnings") && raw.contains("/Separation /CutContour /DeviceCMYK") == spots.contains("Cut") && raw.contains("/Separation /Gold#201 ") == spots.contains("Gold"), "${body}: ${r.stdout}")
+    }
+    for (shape, code, ids) in [("<path id='p' d='M9 9h90v90' fill='none' stroke='#f0f'/>", "cut_line_open", "[\"p\"]"), ("<path id='p' d='M9 9h90v90z' fill='#f0f' stroke='#f0f'/>", "cut_line_filled", "[\"p\"]"), ("${line}<path id='p' display='none' d='M9 9h90v90z' fill='none' stroke='#f0f'/>", "spot_hidden", "[\"p\"]")] {
+        write_file(env.path("s.svg"), "<svg xmlns='http://www.w3.org/2000/svg' width='300' height='200'>${shape}</svg>")?
+        env.ok("s", "session.open", "{\"path\": ${q(env.path("s.svg"))}}")?
+        let r: std.json.Value = env.ok("s", "doc.export", "{\"path\": ${q(env.path("w.pdf"))}, \"overwrite\": true, \"cmyk\": {\"spots\": {${cut}}}}")?
+        check(str_at(r, "warnings/0/code") == code && je(r, "warnings/0/ids", ids) && !has(r, "warnings/1"), "${shape}: ${r.encode()}")
     }
 } }

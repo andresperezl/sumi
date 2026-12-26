@@ -14,6 +14,8 @@ pub struct SpotUse {
     hex: str
     ink: u64
     id: str
+    /// How often it has to be drawn.
+    times: u64 = 1
 }
 
 pub struct Spots {
@@ -57,6 +59,23 @@ priv fn in_the_way(d: svgdom.Dom, st: Styles, e: u64, cut: bool) -> Option<str> 
     .None
 }
 
+/// How often `e` is drawn: where it stands, and by each `<use>` of it or of what it is in. None when that cannot be told.
+priv fn times_drawn(d: svgdom.Dom, st: Styles, e: u64, depth: u64) -> Option<u64> {
+    let up: Vec<u64> = svgdom.ancestors(d, e)
+    if depth > 8 || up.any({ a => svgdom.local_name(d, a) == "marker" }) { return .None }
+    if up.any({ a => unseen(d, st, a) || ["clipPath", "mask"].any({ t => t == svgdom.local_name(d, a) }) }) { return .Some(0) }
+    let n: u64 = if up.any({ a => ["defs", "symbol"].any({ t => t == svgdom.local_name(d, a) }) }) { 0 } else { 1 }
+    for u in svgdom.elements(d) {
+        let (tag, to): (str, str) = (svgdom.local_name(d, u), attr_local(d, u, "href") ?? "")
+        if tag != "use" && tag != "feImage" || !to.starts_with("#") || !up.any({ a => svgdom.attr(d, a, "id") == .Some(to[1..to.len()].clone()) }) { continue }
+        if tag == "feImage" { return .None }
+        n += times_drawn(d, st, u, depth + 1)?
+    }
+    .Some(n)
+}
+
+priv fn unseen(d: svgdom.Dom, st: Styles, e: u64) -> bool { st.value(d, e, "display") == .Some("none") || (svgdom.attr(d, e, "style") ?? "").contains(UNSEEN) }
+
 /// The copy of `text` with a colour of its own for each use of a spot ink, what these are, and warnings.
 pub fn spots_marked(text: str, inks: Vec<SpotInk>) -> Result<(str, Spots, Vec<std.json.Value>), SumiError> needs { Tick } {
     let d: svgdom.Dom = parse_checked(text)?
@@ -82,15 +101,20 @@ pub fn spots_marked(text: str, inks: Vec<SpotInk>) -> Result<(str, Spots, Vec<st
             let (hex, alpha): (str, f64) = read_colour(if ascii_lower(said) == "currentcolor" { inherited(d, st, e, "color") } else { said }) ?? ("", 0.0)
             for i in 0..inks.len() {
                 if inks[i].hex != hex || p == "fill" && tag == "line" { continue }
-                if up.any({ a => st.value(d, a, "display") == .Some("none") || (svgdom.attr(d, a, "style") ?? "").contains(UNSEEN) }) { if !hidden.contains(id) { hidden.push(id.clone()) }; continue }
+                if up.any({ a => unseen(d, st, a) }) { if !hidden.contains(id) { hidden.push(id.clone()) }; continue }
                 let why: Option<str> = if alpha < 1.0 || less_than_whole(inherited(d, st, e, "${p}-opacity")) { .Some("see-through") } else { in_the_way(d, st, e, inks[i].cut) }
                 if why is .Some(w) { return .Err(spot_refused("the spot colour '${inks[i].name}' would be lost, because this is ${w}", [id], "Draw it opaque, outside such groups, or in another colour.")) }
+                // Letters are drawn in pieces, and of a group nobody knows how many shapes take the colour.
+                let to: str = attr_local(d, e, "href") ?? ""
+                let single: bool = tag != "use" || svgdom.elements(d).any({ x => is_shape(svgdom.local_name(d, x)) && svgdom.attr(d, x, "id") == .Some(std.text.replace(to, "#", "")) })
+                let times: u64 = times_drawn(d, st, e, 0) ?? 0
+                if times == 0 || !single || letters && times > 1 { return .Err(spot_refused("the spot colour '${inks[i].name}' is in an arrowhead, or in something that is drawn more than once, and sumi cannot tell whether all of it would reach the PDF", [id], "Draw each as a shape of its own: inkscape.path.stroke_to_path for arrowheads, inkscape.object.to_path for text, plain copies instead of <use>.")) }
                 if inks[i].cut && p == "fill" { filled.push(id.clone()) }
                 if inks[i].cut && p == "stroke" && (tag == "line" || tag == "polyline" || tag == "path" && !ascii_lower(svgdom.attr(d, e, "d") ?? "").contains("z")) { open.push(id.clone()) }
                 loop { next = (next + 0x010305) % 0x1000000; if !taken.contains("#${hex16(next)[10..16]}") { break } }
                 let mark: str = "#${hex16(next)[10..16]}"
                 taken.insert(mark.clone())
-                uses.push(SpotUse { hex: mark.clone(), ink: i, id: id.clone() })
+                uses.push(SpotUse { hex: mark.clone(), ink: i, id: id.clone(), times })
                 more.push("${p}:${mark}!important")
                 marked.insert(e)
             }
