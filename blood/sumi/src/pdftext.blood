@@ -63,6 +63,12 @@ pub fn PdfWidths.judge(mut w: PdfWidths, p: PdfPart, em: f64, spaced: bool) -> G
     if em <= GAP_NONE * space { .None } else if em < GAP_SPACE * space { .Doubt } else { .Space { em: space } }
 }
 
+/// As `judge`, between two colours: running text has a space written there, up to 0.9 em wide in a justified line, or a gap of exactly one. The cells of a table have neither.
+priv fn PdfWidths.judge_colours(mut w: PdfWidths, p: PdfPart, em: f64, spaced: bool) -> Gap {
+    let .Some(space) = w.space(p) else { return .Doubt }
+    if (if spaced { em + space > 0.9 } else { em >= GAP_SPACE * space && (em / space - 1.0).abs() > 0.1 }) { .Column } else { w.judge(p, em, spaced) }
+}
+
 /// The parts of a text, or None for one that is left as it is: vertical, right to left, turned, going up or back, or not as Inkscape imports a line.
 priv fn pdf_parts(d: svgdom.Dom, e: u64) -> Option<Vec<PdfPart>> {
     let turn: str = svgdom.attr(d, e, "transform") ?? ""
@@ -102,8 +108,8 @@ priv fn pdf_parts(d: svgdom.Dom, e: u64) -> Option<Vec<PdfPart>> {
 }
 
 /// Whether two gradients lie in the same place, the second one in a text that stands `x` and `y` further on.
-priv fn same_gradient(d: svgdom.Dom, one: str, other: str, x: f64, y: f64, near: f64) -> bool {
-    let (.Some(a), .Some(b)) = (find_id(d, one), find_id(d, other)) else { return false }
+priv fn same_gradient(d: svgdom.Dom, ids: Map<str, u64>, one: str, other: str, x: f64, y: f64, near: f64) -> bool {
+    let (.Some(a), .Some(b)) = (ids.get_cloned(one), ids.get_cloned(other)) else { return false }
     let (l, r): (Vec<u64>, Vec<u64>) = (svgdom.subtree_elements(d, a), svgdom.subtree_elements(d, b))
     if l.len() != r.len() || !d.nodes[a].name.ends_with("Gradient") { return false }
     for i in 0..l.len() {
@@ -114,19 +120,28 @@ priv fn same_gradient(d: svgdom.Dom, one: str, other: str, x: f64, y: f64, near:
     [m.a - o.a, m.b - o.b, m.c - o.c, m.d - o.d, m.e - o.e - x, m.f - o.f - y].all({ v => v.abs() < near })
 }
 
-/// The text right after `e` that goes on in the line of `parts` in another colour or with the same gradient, where Inkscape starts a new text, and
-/// its parts as `first` has them.
-priv fn next_colour(d: svgdom.Dom, first: u64, e: u64, parts: Vec<PdfPart>) -> Option<(u64, Vec<PdfPart>)> {
-    let after: Vec<u64> = element_kids(d, d.nodes[e].parent).filter({ k => k > e })
-    if after.len() == 0 || svgdom.local_name(d, after[0]) != "text" { return .None }
-    let (n, more, m, o): (u64, Vec<PdfPart>, svg.Transform, svg.Transform) = (after[0], pdf_parts(d, after[0])?, own_matrix(d, first, (0.0, 0.0))?, own_matrix(d, after[0], (0.0, 0.0))?)
+/// Puts after each element the one drawn next beside it. Chrome and Ghostscript give each text a group with nothing but an id, which counts as not there.
+priv fn put_next(d: svgdom.Dom, e: u64, mut last: Option<u64>, mut next: Map<u64, u64>) {
+    for k in element_kids(d, e) {
+        if svgdom.local_name(d, k) == "g" && d.nodes[k].anames.all({ a => a == "id" }) { put_next(d, k, mut last, mut next); continue }
+        if last is .Some(l) { next.insert(l, k) }
+        let own: Option<u64> = .None
+        put_next(d, k, mut own, mut next)
+        last = .Some(k)
+    }
+}
+
+/// The text next to `e` that goes on after `parts` in another colour or with the same gradient, and its parts as `first` has them.
+priv fn next_colour(d: svgdom.Dom, next: Map<u64, u64>, ids: Map<str, u64>, first: u64, e: u64, parts: Vec<PdfPart>) -> Option<(u64, Vec<PdfPart>)> {
+    let n: u64 = next.get_cloned(e)?
+    let (more, m, o): (Vec<PdfPart>, svg.Transform, svg.Transform) = (pdf_parts(d, n)?, own_matrix(d, first, (0.0, 0.0))?, own_matrix(d, n, (0.0, 0.0))?)
     for i in 0..more.len() { more[i].x += (o.e - m.e) / m.a; more[i].y += (o.f - m.f) / m.d }
     if more.len() == 0 || m.a != o.a || m.b != o.b || m.c != o.c || m.d != o.d || ["clip-path", "mask", "opacity", "filter", "style", "class"].any({ k => svgdom.attr(d, first, k) != svgdom.attr(d, n, k) }) { return .None }
     let (p, q): (PdfPart, PdfPart) = (parts[parts.len() - 1].clone(), more[0].clone())
     if p.style.filter({ s => s.0 != "fill" && s.0 != "font-weight" }) != q.style.filter({ s => s.0 != "fill" && s.0 != "font-weight" }) { return .None }
     let (was, own): (str, str) = (decl_of(p.style, "fill") ?? "", decl_of(q.style, "fill") ?? "")
     if was.starts_with("url(#") && own.starts_with("url(#") {
-        if more.any({ x => decl_of(x.style, "fill") != .Some(own.clone()) }) || !same_gradient(d, was[5..was.len() - 1].clone(), own[5..own.len() - 1].clone(), (o.e - m.e) / m.a, (o.f - m.f) / m.d, 0.001 * p.size) { return .None }
+        if more.any({ x => decl_of(x.style, "fill") != .Some(own.clone()) }) || !same_gradient(d, ids, was[5..was.len() - 1].clone(), own[5..own.len() - 1].clone(), (o.e - m.e) / m.a, (o.f - m.f) / m.d, 0.001 * p.size) { return .None }
         for i in 0..more.len() { for k in 0..more[i].style.len() { if more[i].style[k].0 == "fill" { more[i].style[k].1 = was.clone() } } }
     } else if (q.y - p.y).abs() > 0.01 * p.size || q.x <= p.x || was.contains("url") || own.contains("url") { return .None }
     .Some((n, more))
@@ -198,7 +213,7 @@ pub fn PdfWidths.blocks(mut w: PdfWidths, parts: Vec<PdfPart>, mut open: Vec<str
                 let spaced: bool = c == " " || q.chars[q.chars.len() - 1] == " "
                 gap = match w.place(q, q.chars.len()) { 
                     // Parts that overlap: the font here is not as wide as the PDF's, so the gap says nothing.
-                    .Some(end) => if !spaced && (piece.x - end) / q.size < 0.0 - GAP_OVERLAP { .Doubt } else { w.judge(q, (piece.x - end) / q.size, spaced) },
+                    .Some(end) => if !spaced && (piece.x - end) / q.size < 0.0 - GAP_OVERLAP { .Doubt } else if decl_of(q.style, "fill") != decl_of(p.style, "fill") { w.judge_colours(q, (piece.x - end) / q.size, spaced) } else { w.judge(q, (piece.x - end) / q.size, spaced) },
                     .None => { let _asked: Option<f64> = w.space(q); .Doubt },
                 }
                 goes_on = true
@@ -285,13 +300,14 @@ priv fn ids_used(svg: str) -> Set<str> {
 /// The SVG with its texts in blocks, and a warning for the gaps nobody can judge. A text that needs a width `w` lacks stays as it is.
 pub fn PdfWidths.tidied(mut w: PdfWidths, svg: str, d: svgdom.Dom) -> (str, Option<std.json.Value>) {
     let (edits, ids, places): (Vec<svgdom.Edit>, Vec<str>, Vec<str>) = ([], [], [])
-    let (taken, last): (Map<str, bool>, u64) = (Map.new(), 0)
-    for e in svgdom.elements(d) { if svgdom.attr(d, e, "id") is .Some(id) { taken.insert(id.clone(), true) } }
+    let (taken, next, top, last): (Map<str, u64>, Map<u64, u64>, Option<u64>, u64) = (Map.new(), Map.new(), .None, 0)
+    put_next(d, 0, mut top, mut next)
+    for e in svgdom.elements(d) { if svgdom.attr(d, e, "id") is .Some(id) { taken.insert(id.clone(), e) } }
     for e in svgdom.elements(d) {
         if svgdom.local_name(d, e) != "text" || e <= last { continue }
         let .Some(parts) = pdf_parts(d, e) else { continue }
-        let upto: u64 = e
-        while next_colour(d, e, upto, parts) is .Some((n, more)) { upto = n; for p in more { parts.push(p.clone()) } }
+        let all: Vec<u64> = [e]
+        while next_colour(d, next, taken, e, all[all.len() - 1], parts) is .Some((n, more)) { all.push(n); for p in more { parts.push(p.clone()) } }
         let (open, asked): (Vec<str>, u64) = ([], w.asked.len())
         let blocks: Vec<PdfBlock> = w.blocks(parts, mut open)
         if blocks.len() == 0 || w.asked.len() > asked { continue }
@@ -300,13 +316,13 @@ pub fn PdfWidths.tidied(mut w: PdfWidths, svg: str, d: svgdom.Dom) -> (str, Opti
         for i in 0..blocks.len() {
             let own: str = id.clone()
             while (i > 0 || !own_id) && taken.contains(own) { n += 1; own = "${id}-${n}" }
-            taken.insert(own.clone(), true)
+            taken.insert(own.clone(), e)
             made.push(blocks[i].write(d, e, own))
             if open.len() > 0 { ids.push(own) }
         }
         for o in open { places.push(o.clone()) }
-        last = upto
-        edits.push(svgdom.Edit { start: d.nodes[e].at, end: d.nodes[upto].elem_end, with: made })
+        last = all[all.len() - 1]
+        for n in all { edits.push(svgdom.Edit { start: d.nodes[n].at, end: d.nodes[n].elem_end, with: if n == e { made.clone() } else { "" } }) }
     }
     // The gradients of the letters that took that of the first.
     let (was, now): (Set<str>, Set<str>) = (ids_used(svg), ids_used(svgdom.apply_edits(svg, edits)))
@@ -321,10 +337,8 @@ pub fn letters_apart(svg: str, d: svgdom.Dom) -> Option<std.json.Value> {
     let ids: Vec<str> = []
     for t in svgdom.elements(d) {
         if svgdom.local_name(d, t) != "text" || !svg[d.nodes[t].at..d.nodes[t].elem_end].contains("fill:url(") { continue }
-        let said: Vec<str> = []
-        text_descendants(d, t, mut said)
         let n: u64 = 0
-        for _c in std.text.join(said, "").trim().chars() { n += 1 }
+        for _c in chars_of(d, t).trim().chars() { n += 1 }
         if n == 1 { ids.push(svgdom.attr(d, t, "id") ?? "") }
     }
     if ids.len() < 3 { .None } else { .Some(mwarning("letters_apart", ids, "${ids.len()} letters are texts of their own, as each has its own gradient or pattern. To change the words, remove them and set a new text with svg.text.")) }
@@ -377,6 +391,23 @@ test "a gap is a space, none or unclear by the space of its font" {
         assert std.text.join(got.chars, "") == said && (got.dx[got.dx.len() - 1] - dx).abs() < 0.001
     }
     assert w.judge(p, 2.0, false) is .Column && w.judge(p, 0.3, true) is .None
+}
+
+// Some programs write no spaces: within one colour a wide gap is one, too.
+test "words in two colours go together by their space, cells of a table do not" {
+    for (one, x, around, want) in [
+        ("Big ", 20.0f64, "", "Big red"), ("Big", 20.0f64, "", "Big red"), ("Big", 15.0f64, "", "Bigred"), ("Big", 21.0f64, "", "Big|red"), ("Big ", 26.0f64, "", "Big |red"), ("Big ", 20.0f64, "opacity=\".5\"", "Big |red"),
+        ("Thesale", 52.0f64, "", "The sale red"),
+    ] {
+        let style: str = "x=\"0\" y=\"0\" dx=\"0 0 0${if one == "Thesale" { " 12" } else { "" }}\" style=\"font-size:10px;font-family:Sans;fill"
+        let svg: str = "<svg xmlns=\"http://www.w3.org/2000/svg\"><g id=\"g1\"><text id=\"a\"><tspan ${style}:#000\">${one}</tspan></text></g><g id=\"g2\" ${around}><text id=\"b\" transform=\"translate(${x},0)\"><tspan ${std.text.replace(style, " 12", "")}:red\">red</tspan></text></g></svg>"
+        let (w, d, said): (PdfWidths, svgdom.Dom, str) = (PdfWidths {}, svgdom.dom_parse(svg)?, "")
+        let _first: (str, Option<std.json.Value>) = w.tidied(svg, d)
+        for (font, words, dx) in w.asked { w.known.insert("${font}|${words}|${dx}", 5.0 * words.len().to_f64() + if dx == "" { 0.0 } else { 12.0 }) }
+        let made: svgdom.Dom = svgdom.dom_parse(w.tidied(svg, d).0)?
+        for t in svgdom.elements(made) { if svgdom.local_name(made, t) == "text" { said.push("|${chars_of(made, t)}") } }
+        assert said == "|${want}"
+    }
 }
 
 test "the texts a text becomes get ids that are free" {
