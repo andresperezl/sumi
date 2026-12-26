@@ -3,9 +3,9 @@ namespace e2e
 // A page of a PDF opened for editing (`session.open` with `page` and `import`).
 
 /// A PDF of one page, 300 x 200 points, that draws `content`; `Fade` is a gradient. As by an old cairo: sumi can make no copy with clips of it.
-fn hand_pdf(env: Env, name: str, content: str, trailer: str) -> str needs { std.sys.Fs } fails { Stop } {
+fn hand_pdf(env: Env, name: str, content: str, trailer: str, page: str = "") -> str needs { std.sys.Fs } fails { Stop } {
     let objs: Vec<str> = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources << /Shading << /Fade 5 0 R >> >> >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] ${page} /Contents 4 0 R /Resources << /Shading << /Fade 5 0 R >> >> >>",
         "<< /Length ${content.len()} >>\nstream\n${content}\nendstream",
         "<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 300 0] /Extend [true true] /Function << /FunctionType 2 /Domain [0 1] /C0 [0 0.4 0.8] /C1 [0.8 0 0.4] /N 1 >> >>", "<< /Producer (cairo 1.16.0) >>"]
     let (out, table): (str, str) = ("%PDF-1.4\n", "0000000000 65535 f \n")
@@ -59,7 +59,8 @@ test "a_page_of_a_pdf_opens_for_editing_and_is_never_written" { provide { std.sy
     write_file(junk, "<html>404</html>")?
     let locked: str = hand_pdf(env, "locked.pdf", FADE, "/ID [<00> <00>] /Encrypt << /Filter /Standard /V 1 /R 2 /P -4 /O <${"00".repeat(32)}> /U <${"00".repeat(32)}> >>")?
     for (params, says) in [("{\"path\": ${q(file)}, \"page\": 3}", "two.pdf has no page 3: it has 2 pages"), ("{\"path\": ${q(junk)}}", "junk.pdf is not a PDF"),
-        ("{\"path\": ${q(locked)}}", "locked.pdf needs a password to open"), ("{\"path\": ${q(svg)}, \"page\": 2}", "page is for .pdf and .ai files")] {
+        ("{\"path\": ${q(locked)}}", "locked.pdf needs a password to open"), ("{\"path\": ${q(svg)}, \"page\": 2}", "page is for .pdf and .ai files"),
+        ("{\"path\": ${q(file)}, \"backend\": \"gimp\", \"import\": \"exact\"}", "page and import do not work with backend: \"gimp\", which opens all pages as layers")] {
         let o = env.cmd("p", "session.open", params)?
         check(!o.ok() && str_at(o.err()?, "message") == says, "${says}: ${o.stdout}")
     }
@@ -139,4 +140,16 @@ test "a_pdf_that_could_not_be_checked_says_so" { provide { std.sys.Host } {
     let e: Env = inkscape_without(env, "--pdf-poppler")?
     let r = e.ok("p", "session.open", "{\"path\": ${q(hand_pdf(env, "fade.pdf", FADE, "")?)}}")?
     check(str_at(r, "warnings/0/code") == "import_not_checked" && !has(r, "warnings/1"), r.encode())
+} }
+
+@tag("e2e")
+test "a_pdf_with_empty_page_boxes_opens_whole" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    for boxes in ["/TrimBox [0 0 0 0]", "/CropBox [500 500 600 600] /TrimBox [400 400 600 600]"] {
+        for how in ["editable", "exact"] {
+            let r = env.ok("p", "session.open", "{\"path\": ${q(hand_pdf(env, "box.pdf", "0 1 0 rg 0 0 300 200 re f", "", boxes)?)}, \"import\": ${q(how)}}")?
+            check(je(r, "width", if how == "exact" { "300" } else { "400" }) && !has(r, "warnings") && corner(env, "p")? == [0, 255, 0], "${boxes} ${how}: ${r.encode()}")
+        }
+    }
 } }

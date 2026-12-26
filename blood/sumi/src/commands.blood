@@ -590,6 +590,7 @@ priv fn Session.session_open(mut s: Session, p: std.json.Value) -> Result<std.js
     }
     if !is_file(path) { return .Err(e_not_found("${path} is not a file")) }
     for k in ["page", "import"] { if jhas(p, k) && !is_pdf(path) { return .Err(e_validation("${k} is for .pdf and .ai files")) } }
+    if kind == "gimp" && (jhas(p, "page") || jhas(p, "import")) { return .Err(e_validation("page and import do not work with backend: \"gimp\", which opens all pages as layers").hint("Leave out backend: the page opens in Inkscape.")) }
     let fonts: Option<StagedFonts> = s.stage_fonts(font_paths(p, "fonts"))?
     s.commit_before_load()?
     s.use_fonts(fonts)?

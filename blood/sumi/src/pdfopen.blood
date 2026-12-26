@@ -15,6 +15,8 @@ pub struct PdfPage {
     /// How far the bleed reaches past the trim box, in points: left, top, right, bottom.
     pub bleed: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
     pub inks: PdfInks = PdfInks { unread: true }
+    /// The file without the page boxes that hold nothing, which Inkscape would open as an empty page.
+    pub mended: Option<Vec<u8>> = .None
 }
 
 pub fn pdf_locked(name: str) -> SumiError { e_validation("${name} needs a password to open").hint("Ask for a copy without one.") }
@@ -35,6 +37,7 @@ pub fn pdf_page(name: str, data: [u8], page: u64, strict: bool) -> Result<PdfPag
     if page == 0 { return .Err(e_validation("page counts from 1")) }
     let found: Result<PdfPage, pdf.Error> = try { read_page(data, page)? }
     match found {
+        .Ok(p) if p.trim is .Some(t) && t[2] <= 0.0 => .Err(e_validation("page ${page} of ${name} has no size").hint("Ask for the file again: its MediaBox is empty.")),
         .Ok(p) => match p.pages { .Some(n) if page > n => .Err(pdf_no_page(name, page, p.pages)), _ => .Ok(p) },
         .Err(pdf.Error.Unsupported { what }) if what.contains("encrypted") => .Ok(PdfPage { number: page, pages: .None, locked: true }),
         .Err(e) => {
@@ -58,11 +61,19 @@ priv fn read_page(data: [u8], page: u64) -> PdfPage fails { pdf.Error } {
 
 /// None for a turned page, whose sides are others.
 priv fn page_boxes(data: [u8], mut doc: pdf.Doc, page: pdf.PageInfo, mut out: PdfPage) -> Option<()> {
-    if (page.inh_rotate ?? 0) != 0 { return .None }
     let id: pdf.ObjId = (try pdf.get_obj(data, mut doc, page.obj_num)).ok()?
     let media: [f64; 4] = pdf_rect(data, mut doc, page.inh_mediabox?)?
-    let crop: [f64; 4] = match page.inh_cropbox { .Some(c) => pdf_box_inside(pdf_rect(data, mut doc, c)?, media.to_vec()), .None => media }
-    let trim: [f64; 4] = match pdf_entry(data, mut doc, id, "TrimBox") { .Some(t) => pdf_rect(data, mut doc, t)?, .None => crop }
+    if media[2] <= media[0] || media[3] <= media[1] { out.trim = .Some([0.0, 0.0, 0.0, 0.0]); return .None }
+    let (crop, trim): ([f64; 4], [f64; 4]) = (media, media)
+    let (keep, empty): (str, bool) = ("", false)
+    for (key, at) in [("CropBox", page.inh_cropbox), ("TrimBox", pdf_entry(data, mut doc, id, "TrimBox")), ("BleedBox", pdf_entry(data, mut doc, id, "BleedBox"))] {
+        let b: [f64; 4] = match at { .Some(v) => pdf_box_inside(pdf_rect(data, mut doc, v) ?? [0.0, 0.0, 0.0, 0.0], media.to_vec()), .None => if key == "TrimBox" { crop } else { trim } }
+        if b[2] - b[0] <= BOX_TOLERANCE || b[3] - b[1] <= BOX_TOLERANCE { empty = true; b = if key == "TrimBox" { crop } else { trim } }
+        if key == "CropBox" { crop = b; trim = b } else if key == "TrimBox" { trim = b }
+        keep.push("/${key} ${pdf_box(b)} ")
+    }
+    if empty { out.mended = with_page(data, mut doc, page.obj_num, keep) }
+    if (page.inh_rotate ?? 0) != 0 { return .None }
     out.trim = .Some([trim[0] - crop[0], crop[3] - trim[3], trim[2] - trim[0], trim[3] - trim[1]])
     let at: pdf.ObjId = pdf_entry(data, mut doc, id, "BleedBox")?
     let bleed: [f64; 4] = pdf_box_inside(pdf_rect(data, mut doc, at)?, media.to_vec())
@@ -70,6 +81,19 @@ priv fn page_boxes(data: [u8], mut doc: pdf.Doc, page: pdf.PageInfo, mut out: Pd
     for v in past { if v < -BOX_TOLERANCE { return .None } }
     out.bleed = [std.num.max(past[0], 0.0), std.num.max(past[1], 0.0), std.num.max(past[2], 0.0), std.num.max(past[3], 0.0)]
     .Some(())
+}
+
+/// The file with these boxes on the page that is object `n`.
+priv fn with_page(data: [u8], mut doc: pdf.Doc, n: u32, boxes: str) -> Option<Vec<u8>> {
+    let (out, o): (Vec<u8>, std.bytes.Bytes) = (data.to_vec(), std.bytes.Bytes.new())
+    let id: pdf.ObjId = (try pdf.get_obj(data, mut doc, n)).ok()?
+    emit_dict(mut o, data, doc, id, ["CropBox", "TrimBox", "BleedBox"], boxes, 0)?
+    let offsets: Vec<(u64, u64)> = [(n.to_u64(), out.len() + 1)]
+    push_text(mut out, "\n${n} 0 obj\n")
+    for b in o.view_of() { out.push(b) }
+    push_text(mut out, "\nendobj")
+    pdf_end_update(mut out, data, doc, mut offsets)?
+    .Some(out)
 }
 
 /// The corners in order, whichever two the file names.
@@ -107,6 +131,7 @@ pub fn Session.import_pdf(mut s: Session, path: str, p: std.json.Value) -> Resul
     s.policy.require((file_bytes(path) ?? 0) * 3, "opening ${path}")?
     let data: Vec<u8> = std.sys.Fs.read(path) catch { std.sys.IoError { kind, .. } => return .Err(io_error(kind, path)) }
     let page: PdfPage = pdf_page(name, data.view_of(), jget_u64(p, "page") ?? 1, jflag(p, "strict", false))?
+    if page.mended is .Some(m) { data = m.clone() }
     let dir: str = "${s.layout.scratch_dir(s.name)}/pdf"
     // The check's exact import serves the open that its warning asks for.
     let made_of: str = "${page.number} ${std.text.show(file_id(path))} ${path}"
@@ -202,7 +227,8 @@ priv fn Session.run_import(mut s: Session, name: str, page: PdfPage, dir: str, f
     if said.contains("No pages selected") { return .Err(pdf_no_page(name, page.number, page.pages)) }
     // Inkscape's exit code is 0 whatever happened.
     if !is_file("${dir}/${mode}.svg") || (picture && !is_file("${dir}/${mode}.png")) {
-        return .Err(e_host("Inkscape could not open ${name}").detail("host_message", jstr(last_chars(said.trim(), 400))))
+        let known: str = match page.damage { .Some(d) => "The file is damaged (${d}). ", .None => "" }
+        return .Err(e_host("Inkscape could not open ${name}").detail("host_message", jstr(last_chars(said.trim(), 400))).hint("${known}Ask for it again, or for the original."))
     }
     .Ok(())
 }
@@ -317,8 +343,20 @@ test "the page of a PDF and its bleed" {
     for i in 0..bleeds.len() {
         let .Ok(p) = pdf_page("a.pdf", data.view_of(), i + 1, true) else { std.r#test.fail_msg("page ${i + 1}"); return }
         assert p.pages == .Some(4) && !p.locked && p.damage is .None
-        assert p.bleed == bleeds[i]
+        assert p.bleed == bleeds[i] && p.mended is .None
     }
+}
+
+test "a page box that holds nothing counts as not there" {
+    let whole: [f64; 4] = [0.0, 0.0, 300.0, 200.0]
+    for (boxes, trim, mended) in [
+        ("/TrimBox [0 0 0 0]", whole, true), ("/TrimBox [10 10 200 10]", whole, true), ("/TrimBox [400 400 600 600] /BleedBox [0 0 0 0]", whole, true), ("/CropBox [500 500 600 600]", whole, true), ("/TrimBox [/a /b]", whole, true),
+        ("/CropBox [20 20 200 150] /TrimBox [0 0 0 0]", [0.0, 0.0, 180.0, 130.0], true), ("/TrimBox [-50 -50 400 300]", whole, false), ("/TrimBox [150 50 400 150]", [150.0, 50.0, 150.0, 100.0], false),
+    ] {
+        let .Ok(p) = pdf_page("a.pdf", small_pdf([boxes.clone()], "").view_of(), 1, true) else { std.r#test.fail_msg(boxes); return }
+        assert p.trim == .Some(trim) && p.mended is .Some(_) == mended
+    }
+    match pdf_page("a.pdf", small_pdf(["/MediaBox [0 0 0 0]"], "").view_of(), 1, false) { .Ok(_) => std.r#test.fail_msg("no size"), .Err(e) => assert e.message == "page 1 of a.pdf has no size" }
 }
 
 test "a PDF that cannot be opened is refused with what to do" {
