@@ -1381,3 +1381,24 @@ test "a_spot_colour_prints_with_its_own_ink_or_is_refused" { provide { std.sys.H
         check(if !got.starts_with("[") { str_at(r.json, "error/message").contains(got) } else { je(r.json, "cmyk/spots/0/ids", got) && !has(r.json, "warnings") }, "${ids}: ${r.stdout}")
     }
 } }
+
+@tag("e2e")
+test "a_stroke_in_a_small_drawing_becomes_an_exact_outline" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let arc: str = "M3 9a3 3 0 0 0 0 6"
+    // At 768 px the live line and its outline differ by less than 2; it was 4 to 7.
+    for body in ["<path id='a' d='${arc}'/>", "<g id='a' transform='translate(9)'><path d='${arc}'/><g><path d='${arc}' transform='rotate(9)' fill='gold'/></g></g>", "<path id='a' d='${arc}' stroke-dasharray='2 1' stroke-dashoffset='.5' stroke-linecap='round'/>",
+        "<path id='a' d='${arc}z' fill='gold' paint-order='stroke'/>", "<g transform='scale(.01)' stroke-width='200'><path id='a' d='M300 900a300 300 0 0 0 0 600'/></g>"] {
+        write_file(env.path("a.svg"), "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' fill='none' stroke='currentColor' stroke-width='2'>${body}</svg>")?
+        env.ok("s", "session.open", "{\"path\": ${q(env.path("a.svg"))}}")?
+        let done: std.json.Value = env.script_ok("s", "sumi.doc.export({path: ${q(env.path("live.png"))}, width: 768, background: '#fff', overwrite: true}); inkscape.path.stroke_to_path({ids: ['a']}); sumi.doc.export({path: ${q(env.path("line.png"))}, width: 768, background: '#fff', overwrite: true}); return doc.documentElement.outerHTML", "")?
+        let c: std.json.Value = env.ok("s", "image.compare", "{\"a\": ${q(env.path("live.png"))}, \"b\": ${q(env.path("line.png"))}}")?
+        check(f64_at(c, "rmse") < 2.0 && done.encode().contains("currentColor"), "${body}: ${c.encode()}")
+    }
+    // A large drawing comes out as before.
+    write_file(env.path("b.svg"), "<svg xmlns='http://www.w3.org/2000/svg' width='2400' height='2400'><path id='a' d='M300 900a300 300 0 0 0 0 600' fill='none' stroke='#000' stroke-width='200'/></svg>")?
+    env.ok("s", "session.open", "{\"path\": ${q(env.path("b.svg"))}}")?
+    let large: str = env.script_ok("s", "inkscape.path.stroke_to_path({ids: ['a']}); return svg.byId('a').getAttribute('d')", "")?.encode()
+    check(large.contains("m 300,800 c -219.729513,0 -400,180.27066"), large)
+} }

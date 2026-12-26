@@ -1,0 +1,101 @@
+namespace sumi
+
+// Inkscape expands strokes to about 0.1 of a shape's own units and rounds to 1/512 of one, which shows in an icon of 24 units.
+// So the shapes of a small drawing are expanded once more, enlarged, and only the path data of that is taken over.
+
+/// Drawings of this size stay as they are.
+priv const FINE_SIZE: f64 = 1024.0
+
+/// A shape that is expanded enlarged by `k`, a power of two, so that shrinking it again is exact.
+pub struct FineStroke {
+    /// The nearest id, and which child of which child from there: many shapes in a group have none.
+    id: str
+    steps: Vec<u64>
+    k: f64
+    d: str
+    /// The outline comes before the fill.
+    first: bool
+}
+
+/// A drawing of the strokes under `ids`, enlarged, and what is in it; none for a large document.
+pub fn fine_strokes(text: str, ids: Set<str>) -> Result<Option<(str, Vec<FineStroke>)>, SumiError> needs { Tick } {
+    let m: Motion = read_motion(drawn_values(text)?.0 ?? text.clone())?
+    let (now, page, drawn, out): (Now, (f64, f64), str, Vec<FineStroke>) = (Now {}, m.meta.user_size(), "", [])
+    for e in svgdom.elements(m.d) {
+        heard_stop()?
+        if !is_shape(svgdom.local_name(m.d, e)) || !under_ids(m.d, e, ids) || ["", "none"].any({ v => v == m.value(now, e, "stroke") }) { continue }
+        let (size, k): (f64, f64) = (std.num.max(page.0, page.1), 1.0)
+        for a in svgdom.ancestors(m.d, e) { if a != m.root { let t: svg.Transform = own_matrix(m.d, a, page) ?? svg.tf_identity(); size /= std.num.max((t.a * t.d - t.b * t.c).abs().sqrt(), 1e-9) } }
+        while size * k < FINE_SIZE && k < 1048576.0 { k *= 2.0 }
+        let (dash, lengths): (str, Vec<Option<f64>>) = (m.value(now, e, "stroke-dasharray"), [])
+        if dash != "" && dash != "none" { for w in fn_args(dash) { lengths.push(css_length(w, m.whole_for("stroke-dasharray"))) } }
+        let width: Option<f64> = css_length(m.value(now, e, "stroke-width"), m.whole_for("stroke-width"))
+        let shape: Option<Vec<Outline>> = m.outlines(now, e)
+        if k == 1.0 || width is .None || shape is .None || lengths.any({ l => l is .None }) { continue }
+        let large: Vec<Outline> = (shape ?? []).map({ o => Outline { start: [o.start[0] * k, o.start[1] * k], closed: o.closed, pieces: o.pieces.map({ q => let p: [f64; 8] = q.p; for i in 0..8 { p[i] *= k }; Curve { p, line: q.line } }) } })
+        let style: str = "fill:none;stroke:#000;stroke-width:${pnum9((width ?? 1.0) * k)}"
+        if lengths.len() > 0 { style = "${style};stroke-dasharray:${std.text.join(lengths.map({ l => pnum9((l ?? 0.0) * k) }), ",")};stroke-dashoffset:${pnum9((css_length(m.value(now, e, "stroke-dashoffset"), m.whole_for("stroke-dashoffset")) ?? 0.0) * k)}" }
+        for p in ["stroke-linecap", "stroke-linejoin", "stroke-miterlimit"] { let v: str = m.value(now, e, p); if v != "" { style = "${style};${p}:${v}" } }
+        drawn = "${drawn}<path id=\"s${out.len()}\" d=\"${outline_data(large)}\" style=\"${svgdom.xml_escape(style)}\"/>"
+        let (at, steps): (u64, Vec<u64>) = (e, [])
+        while svgdom.attr(m.d, at, "id") is .None {
+            let (up, n): (u64, u64) = (m.d.nodes[at].parent, 0)
+            for c in inner(m.d, up) { if c == at { break }; n += 1 }
+            steps.push(n)
+            at = up
+        }
+        steps.reverse()
+        let order: str = m.value(now, e, "paint-order")
+        let fill_at: u64 = (try std.text.find(order, "fill")).ok() ?? order.len()
+        out.push(FineStroke { id: svgdom.attr(m.d, at, "id") ?? "", steps, k, d: svgdom.attr(m.d, e, "d") ?? "", first: ((try std.text.find(order, "stroke")).ok() ?? order.len()) < fill_at })
+    }
+    .Ok(if out.len() == 0 { .None } else { .Some(("<svg xmlns=\"http://www.w3.org/2000/svg\">${drawn}</svg>", out)) })
+}
+
+/// What Inkscape makes of the first `n` strokes of `drawn`; empty where it made none.
+pub fn Inkscape.expanded(mut b: Inkscape, drawn: str, n: u64, deadline_ns: Option<u64>) -> Result<Vec<str>, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    let _said: Vec<str> = b.load_scratch(drawn)?
+    let (file, names): (str, Vec<str>) = (b.scratch_file("svg")?, [])
+    for i in 0..n { names.push("s${i}") }
+    let out: ShellOutput = b.run_line("select-clear; select-by-id:${std.text.join(names, ",")}; object-stroke-to-path; select-clear; ${RESET}export-filename:${file}; export-type:svg; export-overwrite; export-do", deadline_ns)?
+    host_errors(out)?
+    let d: svgdom.Dom = parse_checked(read_produced(file, out)?)?
+    .Ok(names.map({ i => match find_id(d, i) { .Some(e) => svgdom.attr(d, e, "d") ?? "", .None => "" } }))
+}
+
+priv fn inner(d: svgdom.Dom, e: u64) -> Vec<u64> { d.nodes[e].kids.filter({ c => d.nodes[c].kind == svgdom.ELEMENT }) }
+
+/// Path data `k` times smaller, with all its digits.
+priv fn shrunk(d: str, k: f64) -> Option<str> {
+    let (out, digits): (Vec<str>, f64) = ([], 100000.0)
+    while digits < k * 100000.0 { digits *= 10.0 }
+    for g in parse_path(d)? {
+        let cmd: Vec<u8> = [g.cmd]
+        out.push(std.text.from_utf8_lossy(cmd.view_of()))
+        for i in 0..g.args.len() {
+            // The turn and the flags of an arc have no size.
+            let v: f64 = if lower(g.cmd) == 'a' && i % 7 > 1 && i % 7 < 5 { g.args[i] } else { (g.args[i] / k * digits).round() / digits }
+            out.push(svgdom.fmt_num(if v == 0.0 { 0.0 } else { v }))
+        }
+    }
+    if out.len() == 0 { .None } else { .Some(std.text.join(out, " ")) }
+}
+
+/// `text`, in which the strokes are outlines, with the finer path data `fine`. What does not fit stays.
+pub fn with_fine(text: str, strokes: Vec<FineStroke>, fine: Vec<str>) -> Result<str, SumiError> needs { Tick } {
+    let (d, edits): (svgdom.Dom, Vec<svgdom.Edit>) = (parse_checked(text)?, [])
+    for i in 0..strokes.len() {
+        let (.Some(e), .Some(new)) = (find_id(d, strokes[i].id), shrunk(fine[i], strokes[i].k)) else { continue }
+        for s in strokes[i].steps { e = inner(d, e).get_cloned(s) ?? e }
+        // With a fill or arrowheads the shape is a group now.
+        let parts: Vec<u64> = if svgdom.local_name(d, e) == "path" { [e] } else { inner(d, e).filter({ c => svgdom.local_name(d, c) == "path" }) }
+        if parts.len() == 0 || parts.len() > 2 { continue }
+        let nth: u64 = if parts.len() == 2 && !strokes[i].first { 1 } else { 0 }
+        let at: u64 = parts[nth]
+        let was: str = svgdom.attr(d, at, "d") ?? ""
+        let (.Some(x), .Some(y)) = (outline_box(path_outlines(was) ?? [], svg.tf_identity()), outline_box(path_outlines(new) ?? [], svg.tf_identity())) else { continue }
+        if was == strokes[i].d || [0u64, 1, 2, 3].any({ n => (x[n] - y[n]).abs() > 0.5 }) { continue }
+        for s in svgdom.attr_spans(text, d, at) { if s.name == "d" { edits.push(svgdom.Edit { start: s.start, end: s.end, with: "d=\"${new}\"" }) } }
+    }
+    .Ok(svgdom.apply_edits(text, edits))
+}

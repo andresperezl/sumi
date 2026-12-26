@@ -294,6 +294,9 @@ priv fn Inkscape.geometry(mut b: Inkscape, params: std.json.Value, actions: str,
     let original: str = b.text.clone()
     let moved: Vec<svgdom.Moved> = []
     let start: str = if actions == "object-stroke-to-path" { paints_told(without_beaten(original, svgdom.id_set(ids))?, svgdom.id_set(ids))? } else { original.clone() }
+    let fine: Option<(str, Vec<FineStroke>)> = if actions == "object-stroke-to-path" { fine_strokes(start, svgdom.id_set(ids))? } else { .None }
+    let finer: Vec<str> = []
+    if fine is .Some(x) { finer = b.expanded(x.0, x.1.len(), deadline_ns)? }
     let folded: Option<(str, Vec<svgdom.Moved>)> = svgdom.presentation_to_style(start, ids, outlines) catch { svgdom.DomError.Bad { message } => return .Err(e_validation(message)), svgdom.DomError.Stopped { reason } => return .Err(e_stopped(reason)) }
     if folded is .Some(f) {
         b.commit_text(f.0, false)?
@@ -318,7 +321,7 @@ priv fn Inkscape.geometry(mut b: Inkscape, params: std.json.Value, actions: str,
         for m in moved { painted.push(m.id.clone()) }
         let tidy: Result<str, SumiError> = try { .Ok(svgdom.tidy_outlines(b.text, ids, painted)?) } catch { svgdom.DomError.Bad { message } => .Err(e_validation(message)), svgdom.DomError.Stopped { reason } => .Err(e_stopped(reason)) }
         match tidy {
-            .Ok(t) => { if b.commit_text(markers_back(std.text.replace(t, " sumi-was-", " "), original)?, false) is .Err(e) { result = .Err(e) } },
+            .Ok(t) => { if b.commit_text(markers_back(with_fine(std.text.replace(t, " sumi-was-", " "), if fine is .Some(x) { x.1.clone() } else { [] }, finer)?, original)?, false) is .Err(e) { result = .Err(e) } },
             .Err(e) => result = .Err(e),
         }
     }
