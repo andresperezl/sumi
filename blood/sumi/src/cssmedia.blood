@@ -13,23 +13,48 @@ pub fn media_applies(query: str, w: f64, h: f64) -> Option<bool> {
 
 /// `text` with each `@media` decided, for paper or a screen: Inkscape takes any plain name for true. None when nothing changes.
 pub fn for_medium(text: str, paper: bool) -> Result<Option<str>, SumiError> needs { Tick } {
-    if !text.contains("@media") { return .Ok(.None) }
+    let out: str = svgdom.apply_edits(text, media_edits(text, paper)?)
+    .Ok(if out == text { .None } else { .Some(out) })
+}
+
+/// `text` for a command, where what does not hold on a screen is a medium Inkscape skips, and `(there, as written)` for each.
+pub fn hidden_media(text: str) -> Result<(str, Vec<(str, str)>), SumiError> needs { Tick } {
+    let (edits, back): (Vec<svgdom.Edit>, Vec<(str, str)>) = ([], [])
+    for x in if text.contains("only sumi-") { [] } else { media_edits(text, false)? } {
+        if !x.with.contains("not all") { continue }
+        let with: str = std.text.replace(x.with, "not all", "only sumi-${back.len()}-off")
+        back.push((with.clone(), text[x.start..x.end].clone()))
+        edits.push(svgdom.Edit { start: x.start, end: x.end, with })
+    }
+    .Ok((svgdom.apply_edits(text, edits), back))
+}
+
+priv fn media_edits(text: str, paper: bool) -> Result<Vec<svgdom.Edit>, SumiError> needs { Tick } {
+    if !text.contains("media") { return .Ok([]) }
     let d: svgdom.Dom = parse_checked(text)?
     let m: svgdom.Meta = svgdom.dom_meta(d)
     let edits: Vec<svgdom.Edit> = []
     for e in svgdom.elements(d).filter({ e => svgdom.local_name(d, e) == "style" }) {
         let at: u64 = d.nodes[e].tag_end
+        for a in svgdom.attr_spans(text, d, e).filter({ a => a.name == "media" }) {
+            match media_on(a.value, m, paper) {
+                .Some(true) => edits.push(svgdom.Edit { start: a.start, end: a.end, with: "media=\"all\"" }),
+                .Some(false) => if at < d.nodes[e].elem_end && !text[at..text.len()].starts_with("@media not all{") { edits.push(svgdom.Edit { start: at, end: at, with: "@media not all{" }) },
+                .None => {},
+            }
+        }
         let parts: Vec<str> = std.text.split(text[at..d.nodes[e].elem_end].clone(), "@media")
         for k in 1..parts.len() {
             at += parts[k - 1].len() + 6
             let n: u64 = css_until(parts[k], 0, ['{'])
-            let q: str = ascii_lower(parts[k][0..n].clone())
-            if paper { q = std.text.replace(std.text.replace(q, "screen", "tv"), "print", "screen") }
-            if media_applies(q, m.width_px, m.height_px) is .Some(yes) { edits.push(svgdom.Edit { start: at, end: at + n, with: if yes { " all" } else { " not all" } }) }
+            if media_on(parts[k][0..n].clone(), m, paper) is .Some(yes) { edits.push(svgdom.Edit { start: at, end: at + n, with: if yes { " all" } else { " not all" } }) }
         }
     }
-    let out: str = svgdom.apply_edits(text, edits)
-    .Ok(if out == text { .None } else { .Some(out) })
+    .Ok(edits)
+}
+
+priv fn media_on(q: str, m: svgdom.Meta, paper: bool) -> Option<bool> {
+    media_applies(if paper { std.text.replace(std.text.replace(ascii_lower(q), "screen", "tv"), "print", "screen") } else { q }, m.width_px, m.height_px)
 }
 
 priv fn media_words(s: str) -> Vec<str> {
@@ -167,6 +192,7 @@ test "media queries are those of an ordinary light screen as large as the drawin
     for q in ["print", "(prefers-reduced-motion: reduce)", "(prefers-reduced-motion)", "(prefers-color-scheme: dark)", "screen and (max-width: 399px)", "not all",
         "(width < 400px)", "speech", "(monochrome)", "(max-height: 100px) and (min-width: 10px)"] { assert(t_media(q) == .Some(false)) }
     for q in ["(shape: round)", "screen and (shape: round)", "(min-width: 3vw)", "(width >= 1px) and"] { assert(t_media(q) is .None) }
+    match provide { Tick.Quiet } { for_medium("<svg><style media='screen'>a</style><style media='print'>b</style></svg>", true) } { .Ok(.Some(t)) => std.testing.assert_eq_str("media", t, "<svg><style media='screen'>@media not all{a</style><style media=\"all\">b</style></svg>"), _ => assert(false) }
     for c in [(false, "not all", "all", "all"), (true, "all", "not all", "not all")] {
         match provide { Tick.Quiet } { for_medium(t_sheet(" print", " NOT print", " only screen and (hover)"), c.0) } { .Ok(.Some(t)) => std.testing.assert_eq_str("${c.0}", t, t_sheet(" ${c.1}", " ${c.2}", " ${c.3}")), _ => assert(false) }
     }

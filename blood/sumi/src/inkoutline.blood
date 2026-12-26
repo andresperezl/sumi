@@ -69,7 +69,8 @@ pub fn Inkscape.outline(mut b: Inkscape, svg: str) -> Result<str, SumiError> nee
         try { svgdom.assign_ids(svg, lacking)? } catch { svgdom.DomError.Bad { message } => return .Err(e_validation(message)), svgdom.DomError.Stopped { reason } => return .Err(e_stopped(reason)) }
     }
     let d: svgdom.Dom = parse_checked(named)?
-    let sheet: Sheet = read_sheet(d)
+    let on_screen: str = for_medium(named, false)? ?? named
+    let sheet: Sheet = read_sheet(parse_checked(on_screen)?)
     if Tick.stopped() != 0 { return .Err(e_stopped(Tick.stopped())) }
     let texts: Vec<u64> = []
     for e in svgdom.elements(d) { if outline_text(svgdom.local_name(d, e)) { texts.push(e) } }
@@ -84,6 +85,7 @@ pub fn Inkscape.outline(mut b: Inkscape, svg: str) -> Result<str, SumiError> nee
     let scratch: str = svgdom.apply_edits(named, edits)
     b.loaded_gen = .None
     // The sizes and fonts must be known; a colour stays a variable in the file.
+    scratch = for_medium(scratch, false)? ?? scratch
     b.load_copy(filled_variables(scratch, false)?.0 ?? scratch.clone(), .Some(""))?
     let out: str = b.scratch_file("svg")?
     let ran: Result<ShellOutput, SumiError> = b.export_outlines(out)
@@ -98,6 +100,7 @@ pub fn Inkscape.outline(mut b: Inkscape, svg: str) -> Result<str, SumiError> nee
     let by_id: Map<str, u64> = Map.new()
     for e in svgdom.elements(traced) { if svgdom.attr(traced, e, "id") is .Some(i) { if !by_id.contains(i) { by_id.insert(i.clone(), e) } } }
     let looks: Variables = read_variables(named)?
+    looks.styles = read_variables(on_screen)?.styles
     let out_edits: Vec<svgdom.Edit> = []
     for t in texts {
         let .Some(id) = svgdom.attr(d, t, "id") else { continue }

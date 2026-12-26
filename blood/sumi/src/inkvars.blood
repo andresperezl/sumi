@@ -54,7 +54,7 @@ priv fn is_missed(it: CssItem) -> bool {
 /// Whether some style sheet in `text` has such rules; the text is not parsed for it.
 priv fn may_miss(text: str) -> bool {
     let l: Vec<str> = std.text.split(text, "style")
-    for k in 1..l.len() { if (l[k - 1].ends_with("<") || l[k - 1].ends_with(":")) && css_items(without_comments(l[k])).any({ it => is_missed(it) }) { return true } }
+    for k in 1..l.len() { if (l[k - 1].ends_with("<") || l[k - 1].ends_with(":")) && (std.text.split(l[k], ">")[0].contains("media") || css_items(without_comments(l[k])).any({ it => is_missed(it) })) { return true } }
     false
 }
 
@@ -352,7 +352,7 @@ priv fn Variables.drawn_with(mut vs: Variables, e: u64) -> Vec<u64> {
 /// Fails when the actions, on `ids` or anywhere, would come out wrong because Inkscape does not know a value.
 pub fn refuse_variables(text: str, ids: Option<Vec<str>>, acts: Vec<str>) -> Result<(), SumiError> needs { Tick } {
     if drawn_as_is(text) || all_pass(acts, "") { return .Ok(()) }
-    let vs: Variables = read_variables(text)?
+    let vs: Variables = read_variables(for_medium(text, false)? ?? text)?
     let all: Vec<u64> = svgdom.elements(vs.d)
     let (on, words): (Set<u64>, bool) = (Set.new(), false)
     match ids { .Some(l) => { for i in l { if find_id(vs.d, i) is .Some(e) { on.insert(e) } } }, .None => { for e in all { on.insert(e) } } }

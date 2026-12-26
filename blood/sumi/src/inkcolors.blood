@@ -252,6 +252,8 @@ pub struct Marks {
     pub known: Set<str> = Set.new()
     /// The command deletes elements.
     pub deletes: bool = false
+    /// From `hidden_media`.
+    pub media: Vec<(str, str)> = []
 }
 
 /// `(name, declaration)` for the variables and the values made of them in a `style`, colours aside.
@@ -388,7 +390,9 @@ priv fn near(a: str, b: str) -> bool {
 
 /// What Inkscape wrote, with each mark the value it stands for again. A colour that is neither the document's nor the
 /// command's may have been made of a mark, so then the command fails and the document stays as it was.
-pub fn unmarked(text: str, m: Marks) -> Result<str, SumiError> needs { Tick } {
+pub fn unmarked(text0: str, m: Marks) -> Result<str, SumiError> needs { Tick } {
+    let text: str = text0.clone()
+    for x in m.media { text = std.text.replace(text, x.0, x.1) }
     let marks: Vec<Mark> = m.list.clone()
     if marks.len() == 0 { return .Ok(text.clone()) }
     let colours: str = colours_back(text, marks)

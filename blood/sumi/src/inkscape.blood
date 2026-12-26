@@ -362,7 +362,7 @@ pub fn Inkscape.load_copy(mut b: Inkscape, text0: str, comes_back: Option<str>) 
     b.ensure_shell()?
     b.marks = Marks {}
     let text: str = match comes_back {
-        .Some(more) => { let m: (str, Marks) = marked_colors(text0, more)?; b.marks = m.1.clone(); m.0 },
+        .Some(more) => { let h: (str, Vec<(str, str)>) = hidden_media(text0)?; let m: (str, Marks) = marked_colors(h.0, more)?; b.marks = m.1.clone(); b.marks.media = h.1.clone(); m.0 },
         .None => drawn_colors(text0)? ?? text0.clone(),
     }
     b.loaded_values = comes_back is .None && text != text0
