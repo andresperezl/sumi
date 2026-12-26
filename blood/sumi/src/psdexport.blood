@@ -23,9 +23,21 @@ priv fn Motion.is(mut m: Motion, e: u64, prop: str, value: str) -> bool { m.valu
 /// Whether `e` is more than its contents, so that they cannot be layers of their own.
 priv fn Motion.wrapped(mut m: Motion, e: u64) -> bool { !(m.is(e, "clip-path", "none") && m.is(e, "mask", "none") && m.is(e, "filter", "none")) }
 
+/// The characters in `e`, with a space where a tspan begins another line. A text from a PDF can have one for each letter.
+priv fn spoken(d: svgdom.Dom, e: u64) -> str {
+    let (out, y): (str, str) = ("", "")
+    for k in d.nodes[e].kids {
+        if d.nodes[k].kind != svgdom.ELEMENT { out.push(d.nodes[k].data); continue }
+        let to: str = svgdom.attr(d, k, "y") ?? y
+        if to != y || svgdom.attr(d, k, "dy") is .Some(_) || own_line(d, .Some(k)) { out.push(" ") }
+        y = to
+        out.push(spoken(d, k))
+    }
+    out
+}
+
 priv fn words_in(d: svgdom.Dom, e: u64) -> str {
-    let out: str = ""
-    for k in d.nodes[e].kids { if d.nodes[k].kind == svgdom.ELEMENT { out.push(" ${words_in(d, k)}") } else { out.push(d.nodes[k].data) } }
+    let out: str = spoken(d, e)
     std.text.join(std.text.split(std.text.replace(out, "\n", " "), " ").filter({ w => w.trim() != "" }), " ")
 }
 
@@ -223,5 +235,15 @@ test "a layer has its opacity however it is written" {
         let .Ok(m) = r else { assert false; return }
         let got: f64 = m.psd_items(m.root)[0].look.opacity
         if got != want { std.r#test.fail_msg("${said}: ${got}") }
+    }
+}
+
+test "the name of a text layer has its words as they are read" {
+    for (body, want) in [("<tspan x='0' y='0'>H</tspan><tspan x='9' y='0'>i </tspan><tspan x='20' y='0'>you</tspan>", "Hi you"), ("R<tspan fill='red'>e</tspan>d", "Red"), ("<tspan x='0' y='9'>One</tspan><tspan x='0' y='20'>two</tspan>", "One two"),
+        ("One<tspan x='0' dy='1em'>two</tspan>", "One two"), ("<tspan role='line'>One</tspan><tspan role='line'>two</tspan>", "One two")] {
+        let r: Result<Motion, SumiError> = provide { Tick.Quiet } { read_motion("<svg xmlns='http://www.w3.org/2000/svg'><text>${body}</text><path/></svg>") }
+        let .Ok(m) = r else { assert false; return }
+        let got: str = m.psd_items(m.root)[0].look.name
+        if got != want { std.r#test.fail_msg("${body}: ${got}") }
     }
 }
