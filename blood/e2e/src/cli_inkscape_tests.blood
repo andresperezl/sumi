@@ -851,6 +851,25 @@ test "a_command_leaves_the_regions_of_filters" { provide { std.sys.Host } {
     }
 } }
 
+@tag("e2e")
+test "an_arrowhead_from_a_group_or_a_rule_is_refused_with_the_code" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let outline: str = "{\"ids\": [\"p\"]}"
+    for c in [("", "marker-end='url(#m)'"), (".k{marker-end:url('#m');opacity:1}", ""), ("g{marker:url(#m)}@media print{path{marker:none}}", "")] {
+        write_file(env.path("a.svg"), "<svg xmlns='http://www.w3.org/2000/svg' width='90' height='40'><style>${c.0}</style><marker id='m' markerWidth='4' markerHeight='4' refY='2'><path d='M0 0L4 2L0 4z'/></marker><g ${c.1}><path id='p' class='k' d='M9 9h40v9' fill='none' stroke='red' stroke-width='3'/><path d='M9 30h40' stroke='red'/></g></svg>")?
+        env.ok("s", "session.open", "{\"path\": ${q(env.path("a.svg"))}}")?
+        env.ok("s", "doc.export", "{\"path\": ${q(env.path("before.png"))}, \"overwrite\": true}")?
+        let r: Out = env.cmd("s", "inkscape.path.stroke_to_path", outline)?
+        let hint: str = str_at(r.json, "error/fix_hint")
+        check(!r.ok() && hint.contains("own"), "${c.0}: ${first_chars(r.stdout, 300)}")
+        env.script_ok("s", hint[(try hint.find("\n")).ok() ?? 0..hint.len()].clone(), "")?
+        env.ok("s", "inkscape.path.stroke_to_path", outline)?
+        env.ok("s", "doc.export", "{\"path\": ${q(env.path("after.png"))}, \"overwrite\": true}")?
+        check(read_bytes(env.path("after.png")) == read_bytes(env.path("before.png")), "${c.0}: looks as before")
+    }
+} }
+
 /// The picture, the boxes and a text's size in session `s`.
 fn looks_of(env: Env, s: str) -> (Vec<u8>, str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
     let png: str = env.path("${s}.png")

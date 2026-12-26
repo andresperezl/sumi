@@ -362,8 +362,43 @@ priv fn Variables.drawn_with(mut vs: Variables, e: u64) -> Vec<u64> {
     out
 }
 
+/// The arrowhead `p` that `e` has or is given, "none" if there is no such marker.
+priv fn Variables.marker(mut vs: Variables, e: u64, p: str) -> str {
+    for a in svgdom.ancestors(vs.d, e) {
+        let v: str = vs.styles.value(vs.d, a, p) ?? "inherit"
+        if v == "inherit" || v == "unset" { continue }
+        let parts: Vec<str> = std.text.split(vs.fill(a, v) ?? "none", "#")
+        let id: str = if parts.len() == 2 { std.text.split(std.text.replace(std.text.replace(parts[1], "\"", ")"), "'", ")"), ")")[0].clone() } else { "" }
+        return if find_id(vs.d, id) is .Some(_) { "url(#${id})" } else { "none" }
+    }
+    "none"
+}
+
+/// Inkscape draws an outline as new elements in the place of the old one, and never ends when these are given an arrowhead too.
+priv fn refuse_arrowheads(text: str, ids: Option<Vec<str>>) -> Result<(), SumiError> needs { Tick } {
+    let vs: Variables = read_variables(for_medium(text, false)? ?? text)?
+    let (own, endless, all): (Vec<str>, bool, Vec<u64>) = ([], false, svgdom.elements(vs.d))
+    for n in 0..all.len() {
+        heard_stop()?
+        let (e, up): (u64, Vec<u64>) = (all[n], svgdom.ancestors(vs.d, all[n]))
+        let tag: str = svgdom.local_name(vs.d, e)
+        if !in_list16(tag, DRAWN) || tag == "g" || tag == "a" || tag == "switch" || tag == "svg" || up.any({ a => svgdom.local_name(vs.d, a) == "marker" }) { continue }
+        let (has, given): (bool, bool) = ((svgdom.attr(vs.d, e, "style") ?? "").contains("marker:"), vs.of(e).any({ h => h.level == 1 && h.decl.prop.starts_with("marker") }))
+        for p in ["marker-start", "marker-mid", "marker-end"] {
+            let v: str = vs.marker(e, p)
+            if v != "none" { has = true; own.push("[${match svgdom.attr(vs.d, e, "id") { .Some(i) => "svg.byId(${jstr(i).encode()})", .None => "doc.querySelectorAll(\"*\")[${n}]" }}, \"${p}\", ${jstr(v).encode()}]") }
+            if vs.marker(vs.d.nodes[e].parent, p) != "none" { given = true }
+        }
+        if has && given && (ids is .None || up.any({ a => (ids ?? []).contains(svgdom.attr(vs.d, a, "id") ?? "") })) { endless = true }
+    }
+    if !endless { return .Ok(()) }
+    .Err(e_validation("Inkscape would never finish: an arrowhead from a group or a rule is given to the outlines it draws as well, again and again. Nothing was changed.")
+        .hint("Give each element its own in a script first, then run the command again:\n{ const own = [${std.text.join(own, ", ")}];\n  for (const el of doc.querySelectorAll(\"*\")) if (!el.closest(\"marker\")) for (const p of [\"marker\", \"marker-start\", \"marker-mid\", \"marker-end\"]) { if (el.style.getPropertyValue(p)) el.style.removeProperty(p); el.removeAttribute(p); }\n  for (const s of doc.querySelectorAll(\"style\")) s.textContent = s.textContent.replace(/(^|[{;\\s\\/])marker(-start|-mid|-end)?\\s*:[^;}]*/g, \"$1\");\n  for (const [el, p, v] of own) el.style.setProperty(p, v); }"))
+}
+
 /// Fails when the actions, on `ids` or anywhere, would come out wrong because Inkscape does not know a value.
 pub fn refuse_variables(text: str, ids: Option<Vec<str>>, acts: Vec<str>) -> Result<(), SumiError> needs { Tick } {
+    if acts.contains("object-stroke-to-path") && text.contains("marker") { refuse_arrowheads(text, ids)? }
     if values_as_is(text) || all_pass(acts, "") { return .Ok(()) }
     let vs: Variables = read_variables(for_medium(text, false)? ?? text)?
     let all: Vec<u64> = svgdom.elements(vs.d)

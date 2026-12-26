@@ -10,6 +10,8 @@
 - **`break_apart` keeps all attributes:** every piece takes `onclick`, `role`, `aria-label`, `data-…` and the others along.
 - **Commands keep more of the look.** They still deleted declarations after a comment or with a space before the colon from `style`, and
   `align` left only `url(#f)` of the attribute `filter="url(#f) blur(1px)"`. `FILTER:` in capitals is drawn.
+- **`stroke_to_path` no longer hangs when an arrowhead comes from a group or a rule.** It ran into its time limit; it is refused at once now, with
+  the code that gives each element its own arrowhead.
 
 ## 0.10.0
 
