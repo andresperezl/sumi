@@ -1,0 +1,265 @@
+namespace sumi
+
+// Which inks a page of a PDF asks for: opened for editing, its colours become RGB.
+
+pub struct PdfInks {
+    pub cmyk: bool = false
+    /// Names of spot colours, such as a Pantone.
+    pub spots: Vec<str> = []
+    /// Part of the page could not be read, so there may be more.
+    pub unread: bool = false
+}
+
+priv const INK_MAX_STREAM: u64 = 67108864
+priv const INK_MAX_ALL: u64 = 268435456
+priv const INK_MAX_DEPTH: u64 = 16
+
+priv struct InkScan {
+    inks: PdfInks = PdfInks {}
+    seen: Set<pdf.ObjId> = Set.new()
+    left: u64 = INK_MAX_ALL
+}
+
+/// What is painted counts, not what the file only declares. Annotations are left out.
+priv fn page_inks(data: [u8], mut doc: pdf.Doc, page: pdf.PageInfo) -> PdfInks {
+    let s = InkScan {}
+    if page_streams(data, mut doc, page, mut s) is .None { s.inks.unread = true }
+    s.inks
+}
+
+priv fn page_streams(data: [u8], mut doc: pdf.Doc, page: pdf.PageInfo, mut s: InkScan) -> Option<()> {
+    let id: pdf.ObjId = (try pdf.get_obj(data, mut doc, page.obj_num)).ok()?
+    let res: Option<pdf.ObjId> = match pdf_entry(data, mut doc, id, "Resources") { .Some(r) => .Some(r), .None => page.inh_resources }
+    let .Some(c) = pdf_entry(data, mut doc, id, "Contents") else { return .Some(()) }
+    let all = std.bytes.Bytes.new()
+    let parts: Vec<pdf.ObjId> = match pdf.arena_get(doc.arena, c) { .Array { .. } => pdf_items(doc, c), _ => [c] }
+    for part in parts {
+        // An operator and its operands may be in two of them.
+        match pdf_resolved(data, mut doc, part) {
+            .Some(one) => match stream_bytes(data, doc, one, mut s) { .Some(b) => { all.push_bytes(b.view_of()) }, .None => { s.inks.unread = true } },
+            .None => { s.inks.unread = true },
+        }
+        all.push_byte('\n')
+    }
+    s.content(data, mut doc, all.view_of(), res, 0)
+    .Some(())
+}
+
+priv fn pdf_items(doc: pdf.Doc, id: pdf.ObjId) -> Vec<pdf.ObjId> {
+    let out: Vec<pdf.ObjId> = []
+    if pdf.arena_get(doc.arena, id) is .Array { start, len } { for k in 0..len.to_u64() { out.push(doc.arena.items()[start.to_u64() + k]) } }
+    out
+}
+
+/// The dictionary of a stream, anything else as it is.
+priv fn dict_of(doc: pdf.Doc, id: pdf.ObjId) -> pdf.ObjId { match pdf.arena_get(doc.arena, id) { .Stream { dict, .. } => dict, _ => id } }
+
+priv fn name_of(data: [u8], doc: pdf.Doc, id: Option<pdf.ObjId>) -> str {
+    match pdf.arena_get(doc.arena, id ?? return "") { .Name(sp) => span_text(data, doc, sp), _ => "" }
+}
+
+priv fn stream_bytes(data: [u8], doc: pdf.Doc, id: pdf.ObjId, mut s: InkScan) -> Option<Vec<u8>> {
+    let .Stream { dict, data_start, data_len, .. } = pdf.arena_get(doc.arena, id) else { return .None }
+    let max: u64 = std.num.min(INK_MAX_STREAM, s.left)
+    let raw: [u8] = data[data_start..data_start + data_len]
+    let out: Vec<u8> = match (try pdf.decode_stream_with_dict(data, doc.arena, doc.objstm_pool.view_of(), dict, raw, max)).ok() {
+        .Some(v) => v,
+        // Some programs cut the checksum short.
+        .None => {
+            let plain: bool = name_of(data, doc, pdf.dict_get(data, doc.arena, doc.objstm_pool.view_of(), dict, "Filter")) == "FlateDecode"
+            if !plain || raw.len() < 2 || pdf.dict_get(data, doc.arena, doc.objstm_pool.view_of(), dict, "DecodeParms") is .Some(_) { return .None }
+            (try std.compress.deflate.inflate_consumed(raw[2..raw.len()], std.compress.deflate.Options { max_out: max }, 32768)).ok()?.bytes
+        },
+    }
+    s.left -= out.len()
+    .Some(out)
+}
+
+/// Follows a stream of drawing operators into what it paints with.
+priv fn InkScan.content(mut s: InkScan, data: [u8], mut doc: pdf.Doc, c: [u8], res: Option<pdf.ObjId>, depth: u64) {
+    let used: Set<str> = Set.new()
+    let (i, end): (u64, u64) = (0, c.len())
+    let (name, key): (str, str) = ("", "")
+    let inline: bool = false
+    while i < end {
+        let b: u8 = c[i]
+        let from: u64 = i
+        i += 1
+        if b == '%' { while i < end && c[i] != '\n' && c[i] != '\r' { i += 1 } }
+        else if b == '(' {
+            let open: u64 = 1
+            while i < end && open > 0 {
+                if c[i] == '\\' { i += 1 } else if c[i] == '(' { open += 1 } else if c[i] == ')' { open -= 1 }
+                i += 1
+            }
+        }
+        else if b == '<' && i < end && c[i] != '<' { while i < end && c[i] != '>' { i += 1 } }
+        else if b == '/' || is_regular(b) {
+            while i < end && is_regular(c[i]) { i += 1 }
+            let word: [u8] = c[if b == '/' { from + 1 } else { from }..i]
+            if b == '/' {
+                key = name
+                name = std.text.from_utf8_lossy(word)
+                if inline && (key == "CS" || key == "ColorSpace") {
+                    if name == "CMYK" { s.inks.cmyk = true } else { s.used(data, mut doc, mut used, res, "ColorSpace", name, depth) }
+                }
+                continue
+            }
+            if (b >= '0' && b <= '9') || b == '-' || b == '+' || b == '.' || word.len() > 3 { continue }
+            match std.text.from_utf8_lossy(word) {
+                "k" | "K" => { s.inks.cmyk = true },
+                "cs" | "CS" => s.used(data, mut doc, mut used, res, "ColorSpace", name, depth),
+                "scn" | "SCN" => if name != "" { s.used(data, mut doc, mut used, res, "Pattern", name, depth) },
+                "sh" => s.used(data, mut doc, mut used, res, "Shading", name, depth),
+                "Do" => s.used(data, mut doc, mut used, res, "XObject", name, depth),
+                "Tf" => s.used(data, mut doc, mut used, res, "Font", name, depth),
+                "BI" => { inline = true },
+                "ID" => { i = after_image(c, i); inline = false },
+                _ => {},
+            }
+            name = ""
+        }
+    }
+}
+
+priv fn is_regular(b: u8) -> bool { b > 32 && !(b == '(' || b == ')' || b == '<' || b == '>' || b == '[' || b == ']' || b == '{' || b == '}' || b == '/' || b == '%') }
+
+/// Past the `EI` of a picture within the operators, with text after it, as the picture's own bytes may spell one too.
+priv fn after_image(c: [u8], from: u64) -> u64 {
+    let i: u64 = from + 1
+    while i + 2 < c.len() {
+        if c[i] <= 32 && c[i + 1] == 'E' && c[i + 2] == 'I' && (i + 3 == c.len() || c[i + 3] <= 32) {
+            let text: bool = true
+            for k in i + 3..std.num.min(c.len(), i + 15) { if c[k] > 126 || (c[k] < 32 && c[k] != '\n' && c[k] != '\r' && c[k] != '\t') { text = false } }
+            if text { return i + 3 }
+        }
+        i += 1
+    }
+    c.len()
+}
+
+/// The resource `name` is painted with; `used` has those of this stream that were.
+priv fn InkScan.used(mut s: InkScan, data: [u8], mut doc: pdf.Doc, mut used: Set<str>, res: Option<pdf.ObjId>, kind: str, name: str, depth: u64) {
+    if !used.insert("${kind} ${name}") { return }
+    if kind == "ColorSpace" {
+        if name == "DeviceCMYK" { s.inks.cmyk = true }
+        if name.starts_with("Device") || name == "Pattern" || name == "G" || name == "RGB" { return }
+    }
+    if s.resource(data, mut doc, res, kind, name, depth) is .None { s.inks.unread = true }
+}
+
+/// None when something of it could not be read.
+priv fn InkScan.resource(mut s: InkScan, data: [u8], mut doc: pdf.Doc, res: Option<pdf.ObjId>, kind: str, name: str, depth: u64) -> Option<()> {
+    if depth > INK_MAX_DEPTH { return .None }
+    let own: pdf.ObjId = pdf_resolved(data, mut doc, res?)?
+    let group: pdf.ObjId = pdf_entry(data, mut doc, own, kind)?
+    let id: pdf.ObjId = pdf_entry(data, mut doc, group, name)?
+    if kind == "ColorSpace" { return s.space(data, mut doc, id, depth) }
+    if !s.seen.insert(id) { return .Some(()) }
+    let d: pdf.ObjId = dict_of(doc, id)
+    let sub: str = name_of(data, doc, pdf_entry(data, mut doc, d, "Subtype"))
+    let inner: Option<pdf.ObjId> = match pdf_entry(data, mut doc, d, "Resources") { .Some(r) => .Some(r), .None => res }
+    if kind == "Font" {
+        if sub != "Type3" { return .Some(()) }
+        let glyphs: pdf.ObjId = pdf_entry(data, mut doc, d, "CharProcs")?
+        let .Dict { start, len } = pdf.arena_get(doc.arena, glyphs) else { return .None }
+        for k in 0..len.to_u64() {
+            let g: pdf.ObjId = doc.arena.entries()[start.to_u64() + k].val
+            let at: pdf.ObjId = pdf_resolved(data, mut doc, g)?
+            let drawn: Vec<u8> = stream_bytes(data, doc, at, mut s)?
+            s.content(data, mut doc, drawn.view_of(), inner, depth + 1)
+        }
+        return .Some(())
+    }
+    if sub == "Form" || (kind == "Pattern" && pdf.arena_get(doc.arena, id) is .Stream { .. }) {
+        let drawn: Vec<u8> = stream_bytes(data, doc, id, mut s)?
+        s.content(data, mut doc, drawn.view_of(), inner, depth + 1)
+        return .Some(())
+    }
+    let holder: pdf.ObjId = if kind == "Pattern" { let sh: pdf.ObjId = pdf_entry(data, mut doc, d, "Shading")?; dict_of(doc, sh) } else { d }
+    match pdf_entry(data, mut doc, holder, "ColorSpace") {
+        .Some(c) => s.space(data, mut doc, c, depth),
+        // A stencil has none, a JPEG 2000 may keep it to itself.
+        .None => if pdf_entry(data, mut doc, holder, "ImageMask") is .Some(_) { .Some(()) } else { .None },
+    }
+}
+
+priv fn InkScan.space(mut s: InkScan, data: [u8], mut doc: pdf.Doc, id: pdf.ObjId, depth: u64) -> Option<()> {
+    if depth > INK_MAX_DEPTH { return .None }
+    if name_of(data, doc, .Some(id)) == "DeviceCMYK" { s.inks.cmyk = true }
+    let v: Vec<pdf.ObjId> = pdf_items(doc, id)
+    if v.len() < 2 { return .Some(()) }
+    let head: pdf.ObjId = pdf_resolved(data, mut doc, v[0])?
+    let of: pdf.ObjId = pdf_resolved(data, mut doc, v[1])?
+    match name_of(data, doc, .Some(head)) {
+        "ICCBased" => {
+            let n: pdf.ObjId = pdf_entry(data, mut doc, dict_of(doc, of), "N")?
+            if number_of(data, doc, n) == .Some(4.0) { s.inks.cmyk = true }
+        },
+        "Separation" => s.ink(name_of(data, doc, .Some(of))),
+        "DeviceN" => for n in pdf_items(doc, of) { let one: pdf.ObjId = pdf_resolved(data, mut doc, n)?; s.ink(name_of(data, doc, .Some(one))) },
+        "Indexed" | "I" | "Pattern" => return s.space(data, mut doc, of, depth + 1),
+        _ => {},
+    }
+    .Some(())
+}
+
+priv fn InkScan.ink(mut s: InkScan, name: str) {
+    match name {
+        "" | "None" => {},
+        "Cyan" | "Magenta" | "Yellow" | "Black" | "All" => { s.inks.cmyk = true },
+        _ => if !s.inks.spots.contains(name) { s.inks.spots.push(name.clone()) },
+    }
+}
+
+priv const INKS_NAMED: u64 = 8
+
+/// The warning that these colours are lost, or that nobody knows.
+pub fn inks_warning(k: PdfInks, name: str) -> Option<std.json.Value> {
+    let n: u64 = k.spots.len()
+    let end: str = "become RGB here, and stay so in what is exported. For print, keep ${name} or ask for its original."
+    if !k.cmyk && n == 0 {
+        if !k.unread { return .None }
+        return .Some(mwarning("print_colors_not_checked", [], "sumi could not read which colours this page uses: any CMYK or spot colours ${end}"))
+    }
+    let named: str = std.text.join(k.spots.slice(0, std.num.min(n, INKS_NAMED)), ", ")
+    let spots: str = "the spot colour${if n > 1 { "s" } else { "" }} ${named}${if n > INKS_NAMED { " and ${n - INKS_NAMED} more" } else { "" }}"
+    let what: str = if n == 0 { "CMYK colours" } else if k.cmyk { "CMYK colours and ${spots}" } else { spots }
+    let more: str = if k.unread { " Part of the page could not be read, so it may use others too." } else { "" }
+    .Some(jset(mwarning("print_colors_lost", [], "This page uses ${what}: they ${end}${more}"), "spots", jstrs(k.spots)))
+}
+
+priv fn test_stream(d: str, c: str) -> str { "<< ${d} /Length ${c.len()} >>\nstream\n${c}\nendstream" }
+
+test "the inks a page of a PDF paints with" {
+    let spaces: str = "/ColorSpace << /A [/Separation /PANTONE#20185#20C /DeviceCMYK 9 0 R] /B [/DeviceN [/Cyan /Gold /None] /DeviceCMYK 9 0 R] /C [/ICCBased 8 0 R] /D [/Indexed /DeviceCMYK 1 <00>] /E [/ICCBased 7 0 R] >>"
+    let gold: Vec<str> = ["PANTONE 185 C"]
+    let none: Vec<str> = []
+    for (content, cmyk, spots, unread) in [
+        ("0 0 0 rg 0 0 9 9 re f", false, none.clone(), false), ("0 0 0 1 k 0 0 9 9 re f", true, none.clone(), false), ("/DeviceCMYK CS", true, none.clone(), false),
+        ("/A cs 1 scn", false, gold.clone(), false), ("/B cs", true, ["Gold"], false), ("/C cs", true, none.clone(), false), ("/D cs", true, none.clone(), false), ("/E cs", false, none.clone(), false),
+        // Not operators: in a text, a comment and a picture.
+        ("BT (a \\) (0 0 0 1 k) k ) Tj <6B> Tj ET % 0 0 0 1 k\nBI /W 1 /H 1 /CS /RGB /BPC 8 ID \u{1} EI k \u{1} EI Q", false, none.clone(), false),
+        ("BI /W 1 /H 1 /CS /CMYK /BPC 8 ID abcd EI", true, none.clone(), false),
+        // Through a form that draws itself again, a pattern, a gradient and a picture.
+        ("/Form Do", false, gold.clone(), false), ("/Pattern cs /Tile scn", true, none.clone(), false), ("/Fade sh", true, none.clone(), false), ("/Pic Do", true, none.clone(), false),
+        // As zlib without its checksum: 0 0 0 1 K.
+        ("/Cut Do", true, none.clone(), false),
+        ("/Gone Do", false, none.clone(), true), ("/Odd Do 0 0 0 1 k", true, none.clone(), true),
+    ] {
+        let data: Vec<u8> = small_pdf(["/Contents 4 0 R /Resources << ${spaces} /XObject << /Form 5 0 R /Pic 10 0 R /Odd 11 0 R /Cut 12 0 R >> /Pattern << /Tile 6 0 R >> /Shading << /Fade << /ShadingType 2 /ColorSpace /DeviceCMYK >> >> >>"], "",
+            [test_stream("", content), test_stream("/Subtype /Form /Resources << ${spaces} /XObject << /Form 5 0 R >> >>", "/Form Do /A cs"), test_stream("/PatternType 1", "0 0 0 1 K"),
+                test_stream("/N 3", "x"), test_stream("/N 4", "x"), "<< >>", test_stream("/Subtype /Image /ColorSpace [/ICCBased 8 0 R]", "x"), test_stream("/Subtype /Form /Filter /Odd", "x"), test_stream("/Subtype /Form /Filter /FlateDecode", "x\u{1}3P0\u{0}BC\u{5}o\u{0}")])
+        let .Ok(p) = pdf_page("a.pdf", data.view_of(), 1, true) else { std.r#test.fail_msg(content); return }
+        if p.inks.cmyk != cmyk || p.inks.spots != spots || p.inks.unread != unread { std.r#test.fail_msg("${content}: ${p.inks.cmyk} ${p.inks.spots} ${p.inks.unread}") }
+    }
+}
+
+priv fn said(k: PdfInks) -> str { match inks_warning(k, "a.pdf") { .Some(w) => jget_str(w, "message") ?? "", .None => "" } }
+
+test "lost print colours are named" {
+    assert said(PdfInks {}) == ""
+    assert said(PdfInks { unread: true }).starts_with("sumi could not read which colours this page uses")
+    assert said(PdfInks { cmyk: true }).starts_with("This page uses CMYK colours: they become RGB")
+    assert said(PdfInks { cmyk: true, spots: ["Gold", "Dieline"], unread: true }).starts_with("This page uses CMYK colours and the spot colours Gold, Dieline: they")
+}

@@ -8,7 +8,8 @@
   `.ai` saved with its PDF part. Texts whose font is there stay texts (give missing ones as `fonts`), others become shapes that keep their
   words in `aria-label`; the bleed is kept. Inkscape often loses parts of a PDF, so sumi compares the page with it and warns
   (`import_differs`) with a picture and the call that opens it looking right, `import: "exact"`, with all texts as shapes. The PDF itself is
-  never written. Colours become RGB. Passwords, forms and PostScript `.ai` files are not supported.
+  never written. Colours become RGB; when the page uses CMYK or spot colours, a warning says so and names them (`print_colors_lost`).
+  Passwords, forms and PostScript `.ai` files are not supported.
 
 ## 0.9.0
 

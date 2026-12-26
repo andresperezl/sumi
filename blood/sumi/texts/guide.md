@@ -206,7 +206,8 @@ EOF
 - `session.open {path: "flyer.pdf", page: 2}` (or an `.ai` with its PDF part) opens one page for editing. Give missing fonts as `fonts` in that
   call: added later they change nothing, as texts without their font are shapes by then. Look at the picture a warning `import_differs` names;
   if what Inkscape lost matters, send the call it gives (`import: "exact"`: looks right, all texts are shapes). `import_not_checked`:
-  compare the page with the PDF yourself. The document has no path, so `session.save` needs one; colours are RGB from then on.
+  compare the page with the PDF yourself. The document has no path, so `session.save` needs one; colours are RGB
+  from then on: `print_colors_lost` names the CMYK and spot colours a printer would miss.
 - `doc` is the SVG as a W3C DOM; edit it like a web page. `svg.el(tag, attrs, parent)`, `svg.text`, `svg.path`,
   `svg.byId`, `svg.$`, `svg.$$`, `svg.layer(label)`, `svg.layers()`, `svg.style(el, {prop: value|null})`,
   `svg.bbox(elOrId)`, `svg.size()`, `svg.uid(prefix)`, `svg.toString()`. Elements made with `svg.el` get an id.

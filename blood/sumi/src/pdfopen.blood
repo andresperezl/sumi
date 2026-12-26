@@ -14,6 +14,7 @@ pub struct PdfPage {
     pub trim: Option<[f64; 4]> = .None
     /// How far the bleed reaches past the trim box, in points: left, top, right, bottom.
     pub bleed: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    pub inks: PdfInks = PdfInks { unread: true }
 }
 
 pub fn pdf_locked(name: str) -> SumiError { e_validation("${name} needs a password to open").hint("Ask for a copy without one.") }
@@ -48,7 +49,10 @@ priv fn read_page(data: [u8], page: u64) -> PdfPage fails { pdf.Error } {
     let doc: pdf.Doc = pdf.parse_doc(data)?
     let all: Vec<pdf.PageInfo> = pdf.collect_pages(data, mut doc)?
     let out = PdfPage { number: page, pages: .Some(all.len()) }
-    if page <= all.len() { let _b: Option<()> = page_boxes(data, mut doc, all[page - 1], mut out) }
+    if page <= all.len() {
+        let _b: Option<()> = page_boxes(data, mut doc, all[page - 1], mut out)
+        out.inks = page_inks(data, mut doc, all[page - 1])
+    }
     out
 }
 
@@ -114,6 +118,7 @@ pub fn Session.import_pdf(mut s: Session, path: str, p: std.json.Value) -> Resul
     let warnings: Vec<std.json.Value> = []
     if page.locked { warnings.push(mwarning("pdf_protected", [], "${name} forbids some uses, such as changing it, though it opens without a password: ask whoever made it")) }
     if page.damage is .Some(d) { warnings.push(mwarning("pdf_damaged", [], "${name} is damaged (${d}) and was repaired as well as possible: compare the page with the PDF")) }
+    if inks_warning(page.inks, name) is .Some(w) { warnings.push(w) }
     let about = std.json.object()
     about.push("file", jstr(path))
     about.push("page", ju(page.number))
@@ -275,12 +280,13 @@ priv fn differing(a: BlockMeans, b: BlockMeans) -> Option<f64> {
 }
 
 /// A PDF of one page object per entry of `pages`, each with these keys.
-priv fn small_pdf(pages: Vec<str>, trailer: str) -> Vec<u8> {
+priv fn small_pdf(pages: Vec<str>, trailer: str, more: Vec<str> = []) -> Vec<u8> {
     let out: str = "%PDF-1.4\n"
     let kids: Vec<str> = []
     for i in 0..pages.len() { kids.push("${i + 3} 0 R") }
     let objs: Vec<str> = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Count ${pages.len()} /MediaBox [0 0 300 200] /Kids [${std.text.join(kids, " ")}] >>"]
     for p in pages { objs.push("<< /Type /Page /Parent 2 0 R ${p} >>") }
+    for m in more { objs.push(m.clone()) }
     let table: str = "0000000000 65535 f \n"
     for i in 0..objs.len() {
         let at: str = "${out.len()}"
