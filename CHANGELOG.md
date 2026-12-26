@@ -8,6 +8,8 @@
   If the command works a scale into the width, the new number stays. Of a value sumi cannot work out, such as `calc()` with mixed units, the text
   stays, but the stroke is not scaled along, and `stroke_to_path` still takes 1 px.
 - **A line with a coloured word comes from a PDF as one text,** with the word as a run, no longer as a text for each colour.
+- **A heading with a gradient comes from a PDF of sumi or Inkscape as one text** with one gradient, no longer letter by letter. Letters that have
+  to stay apart, as in a heading that fades to clear, are named (`letters_apart`).
 
 ## 0.10.1
 

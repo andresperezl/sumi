@@ -101,7 +101,21 @@ priv fn pdf_parts(d: svgdom.Dom, e: u64) -> Option<Vec<PdfPart>> {
     .Some(out)
 }
 
-/// The text right after `e` that goes on in the line of `parts` in another colour, where Inkscape starts a new text, and its parts as `first` has them.
+/// Whether two gradients lie in the same place, the second one in a text that stands `x` and `y` further on.
+priv fn same_gradient(d: svgdom.Dom, one: str, other: str, x: f64, y: f64, near: f64) -> bool {
+    let (.Some(a), .Some(b)) = (find_id(d, one), find_id(d, other)) else { return false }
+    let (l, r): (Vec<u64>, Vec<u64>) = (svgdom.subtree_elements(d, a), svgdom.subtree_elements(d, b))
+    if l.len() != r.len() || !d.nodes[a].name.ends_with("Gradient") { return false }
+    for i in 0..l.len() {
+        if d.nodes[l[i]].name != d.nodes[r[i]].name || d.nodes[l[i]].anames != d.nodes[r[i]].anames { return false }
+        for k in 0..d.nodes[l[i]].anames.len() { if !" id gradientTransform ".contains(" ${d.nodes[l[i]].anames[k]} ") && d.nodes[l[i]].avals[k] != d.nodes[r[i]].avals[k] { return false } }
+    }
+    let (m, o): (svg.Transform, svg.Transform) = (func_transform(parse_transform(svgdom.attr(d, a, "gradientTransform") ?? "") ?? []), func_transform(parse_transform(svgdom.attr(d, b, "gradientTransform") ?? "") ?? []))
+    [m.a - o.a, m.b - o.b, m.c - o.c, m.d - o.d, m.e - o.e - x, m.f - o.f - y].all({ v => v.abs() < near })
+}
+
+/// The text right after `e` that goes on in the line of `parts` in another colour or with the same gradient, where Inkscape starts a new text, and
+/// its parts as `first` has them.
 priv fn next_colour(d: svgdom.Dom, first: u64, e: u64, parts: Vec<PdfPart>) -> Option<(u64, Vec<PdfPart>)> {
     let after: Vec<u64> = element_kids(d, d.nodes[e].parent).filter({ k => k > e })
     if after.len() == 0 || svgdom.local_name(d, after[0]) != "text" { return .None }
@@ -109,7 +123,12 @@ priv fn next_colour(d: svgdom.Dom, first: u64, e: u64, parts: Vec<PdfPart>) -> O
     for i in 0..more.len() { more[i].x += (o.e - m.e) / m.a; more[i].y += (o.f - m.f) / m.d }
     if more.len() == 0 || m.a != o.a || m.b != o.b || m.c != o.c || m.d != o.d || ["clip-path", "mask", "opacity", "filter", "style", "class"].any({ k => svgdom.attr(d, first, k) != svgdom.attr(d, n, k) }) { return .None }
     let (p, q): (PdfPart, PdfPart) = (parts[parts.len() - 1].clone(), more[0].clone())
-    if (q.y - p.y).abs() > 0.01 * p.size || q.x <= p.x || p.style.filter({ s => s.0 != "fill" }) != q.style.filter({ s => s.0 != "fill" }) || [p, q].any({ x => (decl_of(x.style, "fill") ?? "").contains("url") }) { return .None }
+    if p.style.filter({ s => s.0 != "fill" && s.0 != "font-weight" }) != q.style.filter({ s => s.0 != "fill" && s.0 != "font-weight" }) { return .None }
+    let (was, own): (str, str) = (decl_of(p.style, "fill") ?? "", decl_of(q.style, "fill") ?? "")
+    if was.starts_with("url(#") && own.starts_with("url(#") {
+        if more.any({ x => decl_of(x.style, "fill") != .Some(own.clone()) }) || !same_gradient(d, was[5..was.len() - 1].clone(), own[5..own.len() - 1].clone(), (o.e - m.e) / m.a, (o.f - m.f) / m.d, 0.001 * p.size) { return .None }
+        for i in 0..more.len() { for k in 0..more[i].style.len() { if more[i].style[k].0 == "fill" { more[i].style[k].1 = was.clone() } } }
+    } else if (q.y - p.y).abs() > 0.01 * p.size || q.x <= p.x || was.contains("url") || own.contains("url") { return .None }
     .Some((n, more))
 }
 
@@ -257,6 +276,12 @@ priv fn dx_list(dx: Vec<f64>) -> str {
 
 priv fn place_num(v: f64) -> str { svgdom.fmt_num((v * 10000.0).round() / 10000.0 + 0.0) }
 
+priv fn ids_used(svg: str) -> Set<str> {
+    let out: Set<str> = Set.new()
+    for x in std.text.split(svg, "#") { out.insert(std.text.split(std.text.split(x, ")")[0], "\"")[0].clone()) }
+    out
+}
+
 /// The SVG with its texts in blocks, and a warning for the gaps nobody can judge. A text that needs a width `w` lacks stays as it is.
 pub fn PdfWidths.tidied(mut w: PdfWidths, svg: str, d: svgdom.Dom) -> (str, Option<std.json.Value>) {
     let (edits, ids, places): (Vec<svgdom.Edit>, Vec<str>, Vec<str>) = ([], [], [])
@@ -283,9 +308,26 @@ pub fn PdfWidths.tidied(mut w: PdfWidths, svg: str, d: svgdom.Dom) -> (str, Opti
         last = upto
         edits.push(svgdom.Edit { start: d.nodes[e].at, end: d.nodes[upto].elem_end, with: made })
     }
+    // The gradients of the letters that took that of the first.
+    let (was, now): (Set<str>, Set<str>) = (ids_used(svg), ids_used(svgdom.apply_edits(svg, edits)))
+    for g in svgdom.elements(d) { if d.nodes[g].name.ends_with("Gradient") && svgdom.attr(d, g, "id") is .Some(id) && was.contains(id) && !now.contains(id) { edits.push(svgdom.Edit { start: d.nodes[g].at, end: d.nodes[g].elem_end, with: "" }) } }
     let n: u64 = places.len()
     let said: str = "It is unclear whether a space belongs in ${n} place${if n == 1 { "" } else { "s" }}: ${std.text.join(places.slice(0, std.num.min(n, 5)), ", ")}${if n > 5 { ", ..." } else { "" }}. The text is in separate parts there. If they belong together, set the words in the first with svg.text {replace} and remove the others."
     (svgdom.apply_edits(svg, edits), if n == 0 { .None } else { .Some(mwarning("text_gap_unclear", ids, said)) })
+}
+
+/// Names the letters that are texts of their own because each has its own gradient, as in a heading that fades to clear.
+pub fn letters_apart(svg: str, d: svgdom.Dom) -> Option<std.json.Value> {
+    let ids: Vec<str> = []
+    for t in svgdom.elements(d) {
+        if svgdom.local_name(d, t) != "text" || !svg[d.nodes[t].at..d.nodes[t].elem_end].contains("fill:url(") { continue }
+        let said: Vec<str> = []
+        text_descendants(d, t, mut said)
+        let n: u64 = 0
+        for _c in std.text.join(said, "").trim().chars() { n += 1 }
+        if n == 1 { ids.push(svgdom.attr(d, t, "id") ?? "") }
+    }
+    if ids.len() < 3 { .None } else { .Some(mwarning("letters_apart", ids, "${ids.len()} letters are texts of their own, as each has its own gradient or pattern. To change the words, remove them and set a new text with svg.text.")) }
 }
 
 /// A drawing whose texts are as wide as what was asked and two H, and one of the two H for each font.

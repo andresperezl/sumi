@@ -262,4 +262,12 @@ test "the_texts_of_a_pdf_come_as_words_and_blocks" { provide { std.sys.Host } {
     let got = env.script_ok("p", all, "")?
     let want: str = std.text.replace("[\"Big \",{\"text\":\"red\"}#,\" sale\\nSum\",{\"text\":\"mer\"}#],[\"Summer \",{\"text\":\"sale\"}#],[\"half\"],[\"x\"],[\"One\"],[\"two\"]]", "}#", ",\"fill\":\"#ff0000\"}")
     check(r.encode().contains("in 1 place: \\\"half\\\" | \\\"x\\\"") && je(got, "result", "[[\"Born: \",{\"text\":\"flexible office\",\"font-weight\":\"normal\"}],${want}"), "${got.encode()} ${r.encode()}")
+    // A flyer: a heading with a gradient over two lines, a price in another colour and weight, a bold word, and a word that fades to clear.
+    let tag: str = "<text font-family=\"DejaVu Sans\" x=\"20\" font-size"
+    write_file(svg, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"400\" height=\"300\"><linearGradient id=\"g\"><stop stop-color=\"#06c\"/><stop offset=\"1\" stop-color=\"red\"/></linearGradient><linearGradient id=\"f\"><stop stop-color=\"red\"/><stop offset=\"1\" stop-color=\"red\" stop-opacity=\"0\"/></linearGradient>${tag}=\"36\" fill=\"url(#g)\"><tspan x=\"20\" y=\"50\">Summer</tspan><tspan x=\"20\" y=\"95\">big sale</tspan></text>${tag}=\"20\" y=\"140\">Now <tspan font-weight=\"bold\" fill=\"red\">9.99</tspan></text>${tag}=\"14\" y=\"180\">Fresh <tspan font-weight=\"bold\">warm</tspan> bread</text>${tag}=\"30\" y=\"250\" fill=\"url(#f)\">Fade</text></svg>")?
+    env.ok("f", "session.open", "{\"path\": ${q(svg)}}")?
+    env.ok("f", "doc.export", "{\"path\": ${q(env.path("flyer.pdf"))}}")?
+    let r = env.ok("p", "session.open", "{\"path\": ${q(env.path("flyer.pdf"))}}")?
+    let got = env.script_ok("p", "return [...doc.querySelectorAll('text')].map(t => t.textContent).concat(doc.querySelectorAll('linearGradient').length)", "")?
+    check(r.encode().contains("4 letters are texts") && !r.encode().contains("import_differs") && je(got, "result", "[\"Summerbig sale\",\"Now 9.99\",\"Fresh warm bread\",\"F\",\"a\",\"d\",\"e\",9]"), "${got.encode()} ${r.encode()}")
 } }

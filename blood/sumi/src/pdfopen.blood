@@ -171,6 +171,7 @@ pub fn Session.import_pdf(mut s: Session, path: str, p: std.json.Value) -> Resul
             text = tidy
             texts = std.text.split(text, "<text").len() - 1
             if open is .Some(w) { warnings.push(w) }
+            if letters_apart(text, parse_checked(text)?) is .Some(w) { warnings.push(w) }
         }
         about.push("texts", ju(texts))
         about.push("texts_as_shapes", ju(shapes))

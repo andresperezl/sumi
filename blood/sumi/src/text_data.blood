@@ -215,6 +215,8 @@ EOF
   Texts come as words, one for each block of lines, and `svg.runs` reads them. Their letters keep the PDF's places until `svg.text` with
   `replace` sets them again. `text_gap_unclear`: where nobody can tell whether a space belongs, the text is in two parts, named in the
   warning. `texts_not_tidied`: they stayed as Inkscape imports them, often without spaces. Turned and right-to-left texts always do.
+  A gradient stays where the PDF has it: after new words, set its `x1`, `x2` and `gradientTransform` anew, or fill the text with one of your own.
+  `letters_apart`: letters with a gradient or pattern each, as in a heading that fades to clear, stay single texts.
 - `doc` is the SVG as a W3C DOM; edit it like a web page. `svg.el(tag, attrs, parent)`, `svg.text`, `svg.path`,
   `svg.byId`, `svg.$`, `svg.$$`, `svg.layer(label)`, `svg.layers()`, `svg.style(el, {prop: value|null})`,
   `svg.bbox(elOrId)`, `svg.size()`, `svg.uid(prefix)`, `svg.toString()`. Elements made with `svg.el` get an id.
