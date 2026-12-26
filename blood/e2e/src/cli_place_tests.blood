@@ -155,6 +155,13 @@ test "a_placed_animation_keeps_its_names_together" { provide { std.sys.Host } {
     check(b == "an_b" && t.contains("begin=\"an_go.begin;an_b.click\"") && t.contains("href=\"#an_b\""), t)
     // The poster's !important stops one of them, and the answer says so.
     check(warned(r).contains("place_animation"), r.encode())
+    // An <svg> that moves itself gets a group of its own, also where an @media stops it; only one that applies opens its edge.
+    for (css, own, cut) in [("svg{animation:s 1s}@media (prefers-reduced-motion:reduce){*{animation:none!important}}", true, true), ("@media print{svg{overflow:visible}}", false, true), ("@media screen{svg{overflow:visible}}", false, false)] {
+        env.ok("p", "inkscape.place", "{\"svg\": ${q("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 50 50'><style>@keyframes s{to{rotate:9deg}}${css}</style><path d='M9 9h90v9z'/></svg>")}, \"id\": \"m\"}")?
+        let m: str = env.script_ok("p", "return svg.byId('m').outerHTML", "")?.encode()
+        check(m.contains("id=\\\"m-root") == own && m.contains("clip-path") == cut, "${css}: ${m}")
+        env.ok("p", "snapshot.undo", "{}")?
+    }
 } }
 
 @tag("e2e")

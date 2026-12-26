@@ -595,8 +595,14 @@ priv fn Guest.restyle(mut g: Guest) {
 priv fn Guest.root_acts(mut g: Guest) -> bool {
     let acts: bool = false
     g.origin = g.styles.value(g.d, g.root, "transform-origin") is .Some(_)
-    for p in ["transform", "animation-name", "rotate", "scale", "translate", "clip-path"] { if (g.styles.value(g.d, g.root, p) ?? "none") != "none" { acts = true; if p != "clip-path" { g.turns = true } } }
-    g.edge_turns = (g.styles.value(g.d, g.root, "clip-path") ?? "none") == "none"
+    g.edge_turns = true
+    // Any value counts: a rule that says `none` may be in an `@media` that does not apply.
+    let hits: Vec<StyleHit> = g.styles.hits(g.d, g.root, true)
+    for p in ["transform", "animation-name", "rotate", "scale", "translate", "clip-path"] {
+        if (svgdom.attr(g.d, g.root, p) ?? "none") == "none" && !hits.any({ h => (h.decl.prop == p || p == "animation-name" && h.decl.prop == "animation") && h.decl.value != "none" }) { continue }
+        acts = true
+        if p == "clip-path" { g.edge_turns = false } else { g.turns = true }
+    }
     if g.styles.by_order() { acts = true }
     for e in svgdom.subtree_elements(g.d, g.root) {
         let n: str = svgdom.local_name(g.d, e)
@@ -957,7 +963,8 @@ pub fn Inkscape.place(mut b: Inkscape, p: std.json.Value, deadline_ns: Option<u6
     let renames: std.json.Value = g.choose_names(host)
     let theirs: Vec<(str, str)> = faces_of(d)
     for f in faces_of(g.d) { for t in theirs { if t.0 == f.0 && t.1 != f.1 { note(mut g.changes.fonts, f.0) } } }
-    let open: bool = g.styles.value(g.d, g.root, "overflow") == .Some("visible")
+    let seen: svgdom.Dom = match for_medium(plain, false)? { .Some(t) => parse_checked(t)?, .None => g.d.clone() }
+    let open: bool = read_styles(seen, svgdom.NONE).value(seen, root_of(seen), "overflow") == .Some("visible")
     // Rules are matched against the names the file came with.
     g.restyle()
     g.rename()
