@@ -51,16 +51,17 @@ test "a PDF is written anew in inks, or refused" {
     }
 }
 
-test "a spot ink takes the place of its colour, and a cutting line overprints" {
+test "a spot ink takes the place of its colour, and a cutting line is painted last" {
     let r: Result<InkProfile, SumiError> = default_profile()
     let .Ok(k) = r else { assert false; return }
     let with = Paints {}
     for (name, v) in [("a", 1u64), ("h", 2u64), ("b", 3u64)] { with.states.insert(name.clone(), v) }
     let inks: Vec<SpotInk> = [SpotInk { name: "CutContour", hex: "#ff00ff", cut: true }, SpotInk { name: "Gold 1", hex: "#ffcc00", cut: false }]
     for (c, on, want, found) in [
-        ("1 0 0 RG 0 0 m 9 9 l S", "page", "/spot0 CS 1 SCN /line gs 0 0 m 9 9 l S /plain gs", ""), ("0 1 0 rg 0 0 9 9 re f", "page", "/spot1 cs 1 scn 0 0 9 9 re f", ""), ("0 1 0 rg 0 0 9 9 re f", "group", "/spot1 cs 1 scn 0 0 9 9 re f", ""),
-        // Its own fill does not cover the line, what follows does.
-        ("0 1 0 rg 1 0 0 RG 0 0 9 9 re B", "page", "/spot1 cs 1 scn /spot0 CS 1 SCN /line gs 0 0 9 9 re B /plain gs", ""), ("1 0 0 RG 0 0 9 9 re S 0 0 9 9 re f", "page", "", "covered"), ("1 0 0 RG 0 0 9 9 re S /x Do", "page", "", "covered"),
+        ("1 0 0 RG 0 0 m 9 9 l S", "page", "q /spot0 CS 1 SCN Q /over gs\n /spot0 CS 1 SCN 0 0 m 9 9 l S", ""), ("0 1 0 rg 0 0 9 9 re f", "page", "q /spot1 cs 1 scn 0 0 9 9 re f Q /over gs\n", ""), ("0 1 0 rg 0 0 9 9 re f", "group", "/spot1 cs 1 scn 0 0 9 9 re f", ""),
+        // Its own fill stays where it was, and what follows covers neither; what sets the line up goes along.
+        ("0 1 0 rg 1 0 0 RG 0 0 9 9 re B", "page", "q /spot1 cs 1 scn /spot0 CS 1 SCN 0 0 9 9 re f Q /over gs\n /spot0 CS 1 SCN 0 0 9 9 re S", ""), ("1 0 0 RG 0 0 9 9 re S /x Do", "page", "q /spot0 CS 1 SCN /x Do Q /over gs\n /spot0 CS 1 SCN 0 0 9 9 re S", ""),
+        ("2 0 0 2 5 5 cm q 1 0 0 RG 3 w [ 4 1] 0 d 1 J 0 0 m 9 9 l b* Q q 8 w 0 0 m 5 5 l f Q", "page", "q 2 0 0 2 5 5 cm q /spot0 CS 1 SCN 3 w [ 4 1] 0 d 1 J 0 0 m 9 9 l f* Q q 8 w 0 0 m 5 5 l f Q Q /over gs\n2 0 0 2 5 5 cm q 3 w [ 4 1] 0 d 1 J /spot0 CS 1 SCN 0 0 m 9 9 l s Q", ""),
         ("q 1 0 0 RG Q 0 0 9 9 re S", "page", "", "missing"), ("1 0 0 RG 0 0 9 9 re W n", "page", "", "missing"),
         ("/h gs 1 0 0 RG 0 0 9 9 re S", "page", "", "see-through"), ("/b gs 1 0 0 RG 0 0 9 9 re S", "page", "", "see-through"), ("1 0 0 RG 0 0 9 9 re S", "group", "", "see-through"), ("0 1 0 rg 0 0 9 9 re f", "pattern", "", "see-through"),
     ] {

@@ -38,15 +38,14 @@ pub fn pdf_in_inks(data: [u8], move k: InkProfile, title: str, room: u64, spots:
     }
 }
 
-/// Fails unless every use of a spot ink is on the page, opaque, and no cutting line has anything drawn on it.
+/// Fails unless every use of a spot ink is on the page and opaque.
 priv fn Printer.spots_there(p: Printer) -> Result<(), SumiError> {
-    for why in ["", "see-through", "covered"] {
+    for why in ["", "see-through"] {
         let ids: Vec<str> = []
         for u in p.spots.uses { if (match p.found.get_cloned(u.hex) { .Some(w) => w != "" && w == why, .None => why == "" } || why == "" && u.times > 1 && p.drawn.get_cloned(u.hex) != .Some(u.times)) && !ids.contains(u.id) { ids.push(u.id.clone()) } }
         if ids.len() == 0 { continue }
         return .Err(match why {
             "" => spot_refused("these have a spot colour but are not all in the PDF as shapes: they, or copies of them, have no width, lie off the page, or became part of a picture", ids, "Draw them as plain shapes on the page, outside filters and masks, or in another colour."),
-            "covered" => spot_refused("something is drawn after these cutting lines and could cover them", ids, "Put the cutting lines on top of everything else."),
             _ => spot_refused("a spot colour would be lost, because these are see-through or in a group that is", ids, "Draw them opaque, outside such groups, or in another colour."),
         })
     }
@@ -154,7 +153,7 @@ priv fn Printer.object(mut p: Printer, data: [u8], mut doc: pdf.Doc, n: u32) -> 
     if pdf_entry(data, mut doc, d, "ExtGState") is .Some(states) {
         skip.push("ExtGState")
         extra.push_str("/ExtGState ")
-        emit_dict(mut extra, data, doc, states, [], "/over << /OP true /op true /OPM 1 >> /plain << /OP false /op false /BM /Normal >> /dark << /BM /Multiply >> ${if p.spots.inks.len() > 0 { "/line << /OP true /op false /OPM 1 >> " } else { "" }}", 1)?
+        emit_dict(mut extra, data, doc, states, [], "/over << /OP true /op true /OPM 1 >> /plain << /OP false /op false /BM /Normal >> /dark << /BM /Multiply >> ", 1)?
         if p.spots.inks.len() > 0 {
             if pdf_entry(data, mut doc, d, "ColorSpace") is .Some(_) { return .None }
             extra.push_str("/ColorSpace << ${p.spots.spaces(p.k)}>> ")
@@ -336,9 +335,12 @@ pub fn Printer.drawing(mut p: Printer, c: [u8], with: Paints, on: str = "page", 
     let (out, ops, done, free): (Vec<u8>, PdfOps, u64, u64) = ([], PdfOps {}, 0, 0)
     // Black fill, black line, how opaque, another blend mode, a pattern as the fill, which programs overprint differently.
     let (now, saved): ((bool, bool, u64, bool, bool), Vec<(bool, bool, u64, bool, bool)>) = ((false, false, 0, false, false), [])
-    // The spot use that fills, the one that draws lines, and the cutting lines so far.
-    let (spot, spots, cuts): ((str, str), Vec<(str, str)>, Vec<str>) = (("", ""), [], [])
+    // The spot use that fills and the one that draws lines.
+    let (spot, spots): ((str, str), Vec<(str, str)>) = (("", ""), [])
     let trail = Trail {}
+    // Cutting lines are left out and painted last, where nothing covers them, with all that sets them up. A `q` without one goes again.
+    let (lift, held, cutting, lifts): (Vec<u8>, Vec<(u64, bool)>, bool, bool) = ([], [], false, on == "page" && p.spots.inks.any({ k => k.cut }))
+    if lifts { push_text(mut out, "q ") }
     while ops.next(c)? {
         let (n, text): (Vec<f64>, bool) = (ops.nums.clone(), ops.word == "Tj" || ops.word == "TJ")
         let paint: bool = match ops.word { "Tj" | "TJ" | "f" | "f*" => now.0, "S" | "s" => now.1, "B" | "B*" | "b" | "b*" => now.0 && now.1, "Do" | "sh" => with.black.contains(ops.name_in(c)), _ => false }
@@ -347,14 +349,20 @@ pub fn Printer.drawing(mut p: Printer, c: [u8], with: Paints, on: str = "page", 
         if used.len() > 0 && p.spots.uses.len() > 0 {
             let cut: Vec<bool> = used.map({ h => p.spots.uses.any({ u => u.hex == h && p.spots.inks[u.ink].cut }) })
             for i in 0..used.len() { let h: str = used[i].clone(); if h != "" { p.drawn.insert(h.clone(), (p.drawn.get_cloned(h) ?? 0) + 1); p.found.insert(h.clone(), if on == "pattern" || on == "group" && cut[i] || now.2 == 2 || now.3 { "see-through" } else { p.found.get_cloned(h) ?? "" }) } }
-            if !cut.all({ x => x }) { for h in cuts { p.found.insert(h.clone(), "covered") } }
-            for i in 0..cut.len() { if cut[i] { cuts.push(used[i].clone()); if trail.out { p.beyond.insert(used[i].clone()) } } }
-            if cut.any({ x => x }) {
+            if lifts && cut.any({ x => x }) {
+                cutting = true
                 for x in c[done..free] { out.push(x) }
-                push_text(mut out, if cut[0] && ops.word != "S" && ops.word != "s" { " /over gs" } else { " /line gs" })
-                for x in c[free..ops.i] { out.push(x) }
-                push_text(mut out, " /plain gs")
                 done = ops.i
+                for i in 0..used.len() {
+                    let fills: bool = i == 0 && ops.word != "S" && ops.word != "s"
+                    if cut[i] {
+                        if trail.out { p.beyond.insert(used[i].clone()) }
+                        for u in p.spots.uses { if u.hex == used[i] { push_text(mut lift, if fills { " /spot${u.ink} cs 1 scn" } else { " /spot${u.ink} CS 1 SCN" }) } }
+                    }
+                    for x in c[free..ops.i - ops.word.len()] { if cut[i] { lift.push(x) } else { out.push(x) } }
+                    let word: str = if used.len() == 1 { ops.word.clone() } else if fills { if ops.word.ends_with("*") { "f*" } else { "f" } } else if ops.word.starts_with("b") { "s" } else { "S" }
+                    if cut[i] { push_text(mut lift, word) } else { push_text(mut out, word) }
+                }
             }
         }
         if page.len() == 4 && p.spots.uses.len() > 0 { trail.step(ops.word, n, page) }
@@ -365,6 +373,14 @@ pub fn Printer.drawing(mut p: Printer, c: [u8], with: Paints, on: str = "page", 
             for x in c[free..ops.i] { out.push(x) }
             push_text(mut out, " /plain gs")
             done = ops.i
+        }
+        if lifts {
+            match ops.word {
+                "q" => { held.push((lift.len(), cutting)); cutting = false; push_text(mut lift, " q") },
+                "Q" => { let was: (u64, bool) = (try held.pop()).ok()?; if cutting { push_text(mut lift, " Q") } else { lift.truncate(was.0); cutting = was.1 } },
+                "cm" | "w" | "J" | "j" | "M" | "d" | "i" | "n" | "BT" | "ET" | "Tc" | "Tw" | "Tz" | "TL" | "Tf" | "Tr" | "Ts" | "Td" | "TD" | "Tm" | "T*" => { for x in c[free..ops.i] { lift.push(x) } },
+                _ => {},
+            }
         }
         match ops.word {
             "q" => { saved.push(now); spots.push(spot.clone()) },
@@ -397,6 +413,11 @@ pub fn Printer.drawing(mut p: Printer, c: [u8], with: Paints, on: str = "page", 
         push_text(mut out, "${ink_text(p.k.inks(r, g, b))} ${if ops.word == "rg" || ops.word == "g" { "k" } else { "K" }}")
     }
     for x in c[done..c.len()] { out.push(x) }
+    if lifts {
+        if held.len() > 0 { return .None }
+        push_text(mut out, " Q /over gs\n")
+        for x in lift { out.push(x) }
+    }
     .Some(out)
 }
 

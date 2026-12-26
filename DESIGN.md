@@ -566,7 +566,8 @@ Transparency masks stay as they are. Anything cairo is not known to write is an 
   stay exact. JPEG losses can lift single pixels over `max_ink`: by 5 points or more for at most 0.3 % of them in three photos, by 19
   at worst.
 - **Spot inks** (`spots.blood`): in the copy Inkscape draws, each fill or stroke in a spot colour gets a colour of its own. The converter turns it
-  into a `/Separation` and must find every one opaque on the page, or the export fails with the ids. A cutting line has `/line gs` (`/OP`).
+  into a `/Separation` and must find every one opaque on the page, or the export fails with the ids. Cutting lines are left out
+  where they stand and painted again at the end of the page (`/over gs`), with the state operators Inkscape wrote for them.
 - **PDF/X-4:** links and the structure tree go. The title is the document's `<title>` or "Untitled".
 
 **Black from a CMYK PDF** (`pdfblack.blood`). Without a profile Inkscape shows black ink alone on a line from white to `#231f20`, which

@@ -1326,7 +1326,7 @@ test "a_spot_colour_prints_with_its_own_ink_or_is_refused" { provide { std.sys.H
     for (body, spots, ids, no) in [
         ("${area}<rect id='g' width='50' height='50' fill='#fc0'/>${line}", "${cut}, ${gold}", "[\"cut\"] [\"g\"]", ""), ("<style>.c{fill:none;stroke:magenta}</style>${area}<g class='c'><path id='p' d='M40 30h200v100z'/></g>", cut.clone(), "[\"p\"]", ""),
         ("<clipPath id='k'><path d='M0 0h30v30z'/></clipPath><rect id='g' width='50' height='50' fill='#fc0' clip-path='url(#k)'/>", gold.clone(), "[\"g\"]", ""),
-        (area.clone(), cut.clone(), "", "nothing visible"), ("${area}<g display='none'>${line}</g>", cut.clone(), "", "'CutContour': cut."), ("${line}${area}", cut.clone(), "", "could cover them: cut."),
+        (area.clone(), cut.clone(), "", "nothing visible"), ("${area}<g display='none'>${line}</g>", cut.clone(), "", "'CutContour': cut."), ("${line}${area}", cut.clone(), "[\"cut\"]", ""),
         ("${line}<linearGradient id='lg'><stop stop-color='#f0f'/></linearGradient><path d='M0 0h9v9z' fill='url(#lg)'/>", cut.clone(), "", "gradient: lg."),
         ("<filter id='f'><feGaussianBlur stdDeviation='2'/></filter><g filter='url(#f)'>${line}</g>", cut.clone(), "", "under a filter: cut."), ("<filter id='f'><feDropShadow flood-color='#f0f'/></filter><g filter='url(#f)'>${area}</g>${line}", cut.clone(), "", "in a filter: f."),
         ("<mask id='m'><path d='M0 0h300v200H0z' fill='#fff'/></mask><g mask='url(#m)'>${line}</g>", cut.clone(), "", "under a mask: cut."), ("<g opacity='.5'>${line}</g>", cut.clone(), "", "see-through: cut."), ("<g stroke-opacity='50%'>${line}</g>", cut.clone(), "", "see-through: cut."),
@@ -1362,7 +1362,7 @@ test "a_spot_colour_prints_with_its_own_ink_or_is_refused" { provide { std.sys.H
     let stickers: str = "<g id='s1'><path d='M0 0h50v50z' fill='#fc0'/><path id='c1' d='M0 0h60v60z' fill='none' stroke='#f0f'/></g><g id='s2'><path d='M100 0h50v50z' fill='#05a'/><path id='c2' d='M100 0h60v60z' fill='none' stroke='#f0f'/></g><g id='s3'><use href='#s1' x='200'/></g><path id='bare' d='M0 99h50v50z'/>"
     write_file(env.path("s.svg"), "<svg xmlns='http://www.w3.org/2000/svg' width='300' height='200'>${stickers}</svg>")?
     env.ok("s", "session.open", "{\"path\": ${q(env.path("s.svg"))}}")?
-    for (ids, got) in [("[\"s1\"]", "[\"c1\"]"), ("[\"s2\"]", "[\"c2\"]"), ("[\"s3\"]", "[\"c1\"]"), ("[\"c1\", \"c2\"]", "[\"c1\",\"c2\"]"), ("[\"s1\", \"s2\"]", "could cover them: c1."), ("[\"bare\"]", "nothing visible")] {
+    for (ids, got) in [("[\"s1\"]", "[\"c1\"]"), ("[\"s2\"]", "[\"c2\"]"), ("[\"s3\"]", "[\"c1\"]"), ("[\"c1\", \"c2\"]", "[\"c1\",\"c2\"]"), ("[\"s1\", \"s2\", \"s3\"]", "[\"c1\",\"c2\"]"), ("[\"bare\"]", "nothing visible")] {
         let r: Out = env.cmd("s", "doc.export", "{\"path\": ${q(env.path("i.pdf"))}, \"overwrite\": true, \"ids\": ${ids}, \"id_only\": true, \"cmyk\": {\"spots\": {${cut}}}}")?
         check(if !got.starts_with("[") { str_at(r.json, "error/message").contains(got) } else { je(r.json, "cmyk/spots/0/ids", got) && !has(r.json, "warnings") }, "${ids}: ${r.stdout}")
     }

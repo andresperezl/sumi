@@ -10,8 +10,8 @@
 - **Helpers for charts.** `svg.ticks` finds round axis values and writes their labels, `svg.slice` gives the path of a piece of a pie or ring, and
   `svg.spread` moves labels apart. `references/svg.md` has a recipe for bars, stacked bars and lines.
 - **Spot colours and cutting lines in a CMYK PDF:** `doc.export {cmyk: {spots: {"CutContour": {"color": "#ff00ff", "cut": true}}}}` prints
-  everything in exactly that colour with an ink of that name. A cutting line overprints. One that would get lost, as in a see-through group or
-  a gradient, is refused with its ids. No print shop has tried such a file yet.
+  everything in exactly that colour with an ink of that name. A cutting line overprints and is painted last, so nothing covers
+  it. One that would get lost, as in a see-through group or a gradient, is refused with its ids. No print shop has tried such a file yet.
 
 ### Fixed
 
