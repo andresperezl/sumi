@@ -1057,6 +1057,22 @@ test "a_flood_has_its_colour_and_opacity_wherever_they_stand" { provide { std.sy
 } }
 
 @tag("e2e")
+test "a_font_size_in_words_is_drawn_and_aligned_as_in_a_browser" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let (first, wrong): (str, str) = ("", "")
+    for own in ["font-size='24'", "font-size='x-large'", "style='font-size:x-large'", "class='k'"] {
+        write_file(env.path("w.svg"), "<svg xmlns='http://www.w3.org/2000/svg' width='200' height='80'><style>.k{font-size:x-large}</style><text id='t' x='9' y='50' font-family='DejaVu Sans' ${own}>Mano</text></svg>")?
+        env.ok("w", "session.open", "{\"path\": ${q(env.path("w.svg"))}}")?
+        env.ok("w", "inkscape.object.align", "{\"ids\": [\"t\"], \"h\": \"right\", \"relative_to\": \"page\"}")?
+        let kept: str = env.ok("w", "script.run", "{\"code\": \"return doc.documentElement.outerHTML\"}")?.encode()
+        let seen: str = preview(env, "w")?
+        if first == "" { first = seen } else if compare(first, seen)?.rmse != 0.0 || std.text.split(kept, "x-large").len() != std.text.split(own, "x-large").len() + 1 { wrong.push("${own} ${kept}\n") }
+    }
+    check(wrong == "", wrong)
+} }
+
+@tag("e2e")
 test "a_light_has_its_colour_wherever_it_stands" { provide { std.sys.Host } {
     let env: Env = Env.new()?
     defer env.cleanup()

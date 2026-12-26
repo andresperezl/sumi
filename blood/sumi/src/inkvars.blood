@@ -176,10 +176,14 @@ priv fn Variables.size_attr(vs: Variables, tag: str, p: str, v: str) -> Option<s
 /// The opacities Inkscape reads only as plain numbers: 50% is opaque to it.
 priv const OPACITIES: [str; 4] = ["opacity", "fill-opacity", "stroke-opacity", "stop-opacity"]
 
-/// Whether `p: v` is an opacity, a stroke width or dashes that Inkscape draws as if not set.
-priv fn odd_width(p: str, v: str) -> bool { OPACITIES.any({ o => o == p }) && (v.contains("%") || v.contains("(")) || (p == "stroke-width" || p.starts_with("stroke-dash")) && (v.contains("(") || ["rem", "vw", "vh", "vmin", "vmax"].any({ u => ascii_lower(v).contains(u) })) }
+/// The font sizes Inkscape takes for smaller ones, or does not know.
+priv const SIZE_WORDS: [(str, str); 8] = [("xx-small", "9px"), ("x-small", "10px"), ("small", "13px"), ("medium", "16px"), ("large", "18px"), ("x-large", "24px"), ("xx-large", "32px"), ("xxx-large", "48px")]
+priv fn size_word(v: str) -> Option<str> { for w in SIZE_WORDS { if w.0 == ascii_lower(v) { return .Some(w.1.clone()) } }; .None }
+
+/// Whether `p: v` is an opacity, a stroke width, dashes or a font size that Inkscape draws as if not set, or wrong.
+priv fn odd_width(p: str, v: str) -> bool { OPACITIES.any({ o => o == p }) && (v.contains("%") || v.contains("(")) || (p == "stroke-width" || p.starts_with("stroke-dash")) && (v.contains("(") || ["rem", "vw", "vh", "vmin", "vmax"].any({ u => ascii_lower(v).contains(u) })) || p == "font-size" && css_split(v, [' ', ':', '=', '"', '\'', '!']).any({ w => size_word(w) is .Some(_) }) }
 priv fn may_width(text: str) -> bool {
-    for p in ["opacity", "stroke-width", "stroke-dasharray", "stroke-dashoffset"] { for part in std.text.split(text, p)[1..] { if odd_width(p, part[0..css_until(part, std.num.min(2, part.len()), [';', '"', '\'', '}', '<'])].clone()) { return true } } }
+    for p in ["opacity", "stroke-width", "stroke-dasharray", "stroke-dashoffset", "font-size"] { for part in std.text.split(text, p)[1..] { if odd_width(p, part[0..css_until(part, std.num.min(2, part.len()), [';', '"', '\'', '}', '<'])].clone()) { return true } } }
     false
 }
 
@@ -190,8 +194,8 @@ priv fn Variables.in_px(mut vs: Variables, v: str) -> str {
     let (w, h): (f64, f64) = (m.width_px / 100.0, m.height_px / 100.0)
     for part in css_split(v, [' ', ',']) {
         let (n, unit): (f64, str) = css_quantity(part) ?? (0.0, "")
-        let by: f64 = match unit { "rem" => css_length(font, 16.0) ?? 16.0, "vw" => w, "vh" => h, "vmin" => std.num.min(w, h), "vmax" => std.num.max(w, h), _ => 0.0 }
-        if part != "" { out.push(if by > 0.0 { "${pnum9(n * by)}px" } else { part.clone() }) }
+        let by: f64 = match unit { "rem" => css_length(size_word(font) ?? font, 16.0) ?? 16.0, "vw" => w, "vh" => h, "vmin" => std.num.min(w, h), "vmax" => std.num.max(w, h), _ => 0.0 }
+        if part != "" { out.push(if by > 0.0 { "${pnum9(n * by)}px" } else { size_word(part) ?? part.clone() }) }
     }
     std.text.join(out, " ")
 }
@@ -248,12 +252,14 @@ pub fn Variables.uses(mut vs: Variables, e: u64) -> Vec<VarUse> {
     let n: svgdom.Node = vs.d.nodes[e].clone()
     for i in 0..n.anames.len() { if (css_start(n.anames[i]) is .Some(_) || not_drawn(n.anames[i])) && !has_name(said, n.anames[i]) { said.push((n.anames[i].clone(), n.avals[i].clone())) } }
     let tag: str = svgdom.local_name(vs.d, e)
+    // In Inkscape the shorthand `font` wins over any size.
+    let short: bool = hits.any({ h => h.level == 1 && vs.styles.rules[h.rule].font }) || declared_names(svgdom.attr(vs.d, e, "style") ?? "").contains("font")
     let whole: Option<str> = .None
     for s in said { if s.0 == "font-size" { for f in said { if f.0 == "font-family" && f.1 == s.1 { whole = .Some(s.1.clone()) } } } }
     let out: Vec<VarUse> = []
     for k in 0..said.len() {
         let s: (str, str) = said[k].clone()
-        if var_at(s.1) is .None && !missed.contains(s.0) && !(k < in_css && is_size(s.0) && takes(tag, s.0) && svgdom.attr(vs.d, e, s.0) != .Some(s.1.clone())) && !odd_width(s.0, s.1) { continue }
+        if var_at(s.1) is .None && !missed.contains(s.0) && !(k < in_css && is_size(s.0) && takes(tag, s.0) && svgdom.attr(vs.d, e, s.0) != .Some(s.1.clone())) && (!odd_width(s.0, s.1) || short && s.0 == "font-size") { continue }
         // The shorthand `font` cannot be taken apart before its variables are known.
         let p: str = if whole == .Some(s.1.clone()) { if s.0 != "font-size" { continue }; "font" } else { s.0.clone() }
         if p != "font" && !not_drawn(p) && css_start(p) is .None || p.starts_with("animation") || p.starts_with("transition") { continue }
