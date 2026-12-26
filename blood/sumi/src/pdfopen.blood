@@ -166,6 +166,12 @@ pub fn Session.import_pdf(mut s: Session, path: str, p: std.json.Value) -> Resul
     let text: str = with_letters(s.bk.ink.read_svg(svg)?, [])
     if !exact {
         let (texts, shapes): (u64, u64) = (std.text.split(text, "<text").len() - 1, std.text.split(text, "aria-label=").len() - 1)
+        if texts > 0 {
+            let (tidy, open): (str, Option<std.json.Value>) = s.tidy_texts(name, page, dir, text)?
+            text = tidy
+            texts = std.text.split(text, "<text").len() - 1
+            if open is .Some(w) { warnings.push(w) }
+        }
         about.push("texts", ju(texts))
         about.push("texts_as_shapes", ju(shapes))
         if (!done && signs.len() > 0) || ((unread || page.locked) && texts > 0) { warnings.push(mwarning("letters_lost", [], "Where a font of ${name} has one sign for several letters, such as \"fi\", its texts may have only the first: compare them with the PDF")) }
@@ -195,18 +201,49 @@ priv const CHECK_MAX_PIXELS: f64 = 8000000.0
 priv const IMPORT_MAX_PRINT: u64 = 16777216
 
 /// Imports the copy, and draws it again if a private character was in its texts.
-priv fn Session.import_copy(mut s: Session, name: str, page: PdfPage, dir: str, signs: Vec<(str, str)>) -> Result<(), SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
-    s.run_import(name, page, dir, "clip.pdf", EDITABLE, "svg,png")?
+priv fn Session.import_copy(mut s: Session, name: str, page: PdfPage, dir: str, signs: Vec<(str, str)>) -> Result<str, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
+    let said: str = s.run_import(name, page, dir, "clip.pdf", EDITABLE, "svg,png")?
     let was: str = s.bk.ink.read_svg("${dir}/${EDITABLE}.svg")?
-    if !signs.any(|c| was.contains(c.0)) { return .Ok(()) }
+    if !signs.any(|c| was.contains(c.0)) { return .Ok(said) }
     write_atomic("${dir}/${EDITABLE}.svg", std.bytes.of_str(with_letters(was, signs)))?
-    if was.contains("<text") { s.run_import(name, page, dir, "${EDITABLE}.svg", EDITABLE, "png") } else { .Ok(()) }
+    if was.contains("<text") { s.run_import(name, page, dir, "${EDITABLE}.svg", EDITABLE, "png") } else { .Ok(said) }
 }
 
-/// Writes `mode`.svg of `file`, or `mode`.png of the page as cut, or both: `types`.
-priv fn Session.run_import(mut s: Session, name: str, page: PdfPage, dir: str, file: str, mode: str, types: str) -> Result<(), SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
+/// Whether two drawings of one page look the same. Tidying moves a letter by hundredths of a pixel at most, which changes the colours by 14.
+priv fn same_picture(one: str, other: str) -> Result<bool, SumiError> needs { std.sys.Fs, Tick } {
+    let (a, b): (image.Image, image.Image) = (load_rgba(one)?, load_rgba(other)?)
+    if a.w != b.w || a.h != b.h { return .Ok(false) }
+    heard_stop()?
+    for i in 0..a.pixels.len() { if std.num.max(a.pixels[i], b.pixels[i]) - std.num.min(a.pixels[i], b.pixels[i]) > 40 { return .Ok(false) } }
+    .Ok(true)
+}
+
+/// The texts of the import as people edit them, or as they were with a warning if the page would look different. Only a gap that may be a space needs the fonts, which another Inkscape measures.
+priv fn Session.tidy_texts(mut s: Session, name: str, page: PdfPage, dir: str, text: str) -> Result<(str, Option<std.json.Value>), SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
+    let (d, w): (svgdom.Dom, PdfWidths) = (parse_checked(text)?, PdfWidths {})
+    let made: (str, Option<std.json.Value>) = w.tidied(text, d)
+    if w.asked.len() > 0 {
+        write_atomic("${dir}/widths.svg", std.bytes.of_str(w.question()))?
+        match s.run_import(name, page, dir, "widths.svg", "widths", "query") {
+            .Ok(said) => w.learn(said),
+            .Err(e) => if Tick.stopped() != STOP_NONE { return .Err(e) } else { w.asked.clear() },
+        }
+        made = w.tidied(text, d)
+    }
+    if made.0 == text { return .Ok(made) }
+    write_atomic("${dir}/tidy.svg", std.bytes.of_str(made.0))?
+    let why: str = match s.run_import(name, page, dir, "tidy.svg", "tidy", "png") {
+        .Ok(_) => if same_picture("${dir}/${EDITABLE}.png", "${dir}/tidy.png")? { return .Ok(made) } else { "with its texts in order the page looked different" },
+        .Err(e) => if Tick.stopped() != STOP_NONE { return .Err(e) } else { "the page with its texts in order could not be drawn: ${e.message}" },
+    }
+    .Ok((text.clone(), .Some(mwarning("texts_not_tidied", [], "The texts are as Inkscape imports them, often without spaces and with several paragraphs in one: ${why}"))))
+}
+
+/// Writes `mode`.svg of `file`, or `mode`.png of the page as cut, or both: `types`. With "query" it writes nothing and returns where everything in `file` is.
+priv fn Session.run_import(mut s: Session, name: str, page: PdfPage, dir: str, file: str, mode: str, types: str) -> Result<str, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
     let args: Vec<str> = ["--pages=${if types == "png" { 1 } else { page.number }}", "--export-type=${types}", "--export-filename=${dir}/${mode}"]
     let picture: bool = types.contains("png")
+    if types == "query" { args = ["--query-all"] }
     if mode == EXACT { args.push("--pdf-poppler") }
     if picture {
         let width: f64 = CHECK_WIDTH.to_f64()
@@ -237,11 +274,11 @@ priv fn Session.run_import(mut s: Session, name: str, page: PdfPage, dir: str, f
     if said.contains("Incorrect password") { return .Err(pdf_locked(name)) }
     if said.contains("No pages selected") { return .Err(pdf_no_page(name, page.number, page.pages)) }
     // Inkscape's exit code is 0 whatever happened.
-    if !is_file("${dir}/${mode}.svg") || (picture && !is_file("${dir}/${mode}.png")) {
+    if (types != "query" && !is_file("${dir}/${mode}.svg")) || (picture && !is_file("${dir}/${mode}.png")) {
         let known: str = match page.damage { .Some(d) => "The file is damaged (${d}). ", .None => "" }
         return .Err(e_host("Inkscape could not open ${name}").detail("host_message", jstr(last_chars(said.trim(), 400))).hint("${known}Ask for it again, or for the original."))
     }
-    .Ok(())
+    .Ok(said)
 }
 
 /// Imports the page through Poppler too and says where the editable import looks different, or that this could not be checked.

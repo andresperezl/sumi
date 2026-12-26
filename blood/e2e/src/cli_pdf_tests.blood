@@ -185,5 +185,41 @@ test "a_text_of_a_pdf_keeps_all_its_letters" { provide { std.sys.Host } {
     env.ok("m", "session.open", "{\"path\": ${q(svg)}}")?
     env.ok("m", "doc.export", "{\"path\": ${q(env.path("own.pdf"))}}")?
     env.ok("p", "session.open", "{\"path\": ${q(env.path("own.pdf"))}}")?
-    check(je(env.script_ok("p", "return doc.querySelector('text').textContent.replace(/\\s/g, '')", "")?, "result", "\"flexibleoffice\""), "not in ordinary letters")
+    check(je(env.script_ok("p", "return svg.runs(doc.querySelector('text'))", "")?, "result", "[\"flexible office\"]"), "not in ordinary letters, with the space")
+} }
+
+@tag("e2e")
+test "the_texts_of_a_pdf_come_as_words_and_blocks" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let all: str = "return [...doc.querySelectorAll('text')].map(t => svg.runs(t))"
+    // As LaTeX writes a line, with a column beside it, and with a gap of half a space and a heading with spaced letters below.
+    let lines: str = "BT /F 10 Tf 20 160 Td [(The)-333(sensor)-320(le)20(verages)-333(them)] TJ 0 -12 Td [(and)-333(more.)-2500(Right)] TJ 0 -40 Td [(with)-160(x)] TJ 0 -40 Td 0.6 Tc [(HEADING)-333(TWO)] TJ ET"
+    let file: str = hand_pdf(env, "tex.pdf", lines, "", "", ["<< /Type /Font /Subtype /TrueType /BaseFont /DejaVuSans >>"])?
+    let r = env.ok("p", "session.open", "{\"path\": ${q(file)}}")?
+    check(r.encode().contains("text_gap_unclear") && r.encode().contains("in 1 place:") && !r.encode().contains("texts_not_tidied"), r.encode())
+    let got = env.script_ok("p", all, "")?
+    check(je(got, "result", "[[\"The sensor leverages them\\nand more.\"],[\"Right\"],[\"with\"],[\"x\"],[\"HEADING TWO\"]]"), got.encode())
+    // The first part of a line deleted by hand: the lines stay apart.
+    let cut = env.script_ok("p", "const t = doc.querySelector('text'); t.lastElementChild.before(Object.assign(t.lastElementChild.cloneNode(true), {textContent: 'or'})); t.lastElementChild.removeAttribute('data-sumi'); t.children[1].remove(); return svg.runs(t)", "")?
+    check(je(cut, "result", "[\"The sensor leverages them\\nand more.\"]"), cut.encode())
+    // Lines moved by hand: above the one before, onto it, nearly onto it, and a later part ([y]) far above its line.
+    let ways: str = "[[0, 12, 24, 36], [0, 12, -12, 36], [0, 12, 12, 36], [0, 12, 12.01, 36], [0, 12, [-12], 36], [0, 12, 36]]"
+    let line: str = "svg.el('tspan', Object.assign({x: 0, y: +y}, Array.isArray(y) ? {} : {'data-sumi': 'line'}), t).textContent = 'abcd'[i]"
+    let made: str = "const t = svg.el('text', {'data-sumi': 'pdf', x: 0, y: 0, style: 'font-size:10px'}); ys.forEach((y, i) => { ${line}; });"
+    let moved = env.script_ok("p", "return ${ways}.map(ys => { ${made} try { return svg.runs(t)[0]; } catch (e) { return /one below the other/.test(e) ? 'no' : String(e); } finally { t.remove(); } })", "")?
+    check(je(moved, "result", "[\"a\\nb\\nc\\nd\",\"no\",\"no\",\"no\",\"no\",\"a\\nb\\n\\nc\"]"), moved.encode())
+    // Set again, a text has its spacing as a property and no offsets.
+    let set = env.script_ok("p", "const t = [...doc.querySelectorAll('text')].pop(); svg.text('NEW', {replace: t}); return [t.style.getPropertyValue('letter-spacing'), t.outerHTML.includes('dx='), svg.runs(t)]", "")?
+    check(je(set, "result", "[\"0.06em\",false,[\"NEW\"]]"), set.encode())
+    // A page that cannot be compared after it keeps the texts as they came.
+    let r = inkscape_without(env, "/tidy.svg")?.ok("k", "session.open", "{\"path\": ${q(file)}}")?
+    check(r.encode().contains("texts_not_tidied") && !r.encode().contains("text_gap_unclear") && je(r, "pdf/texts", "1"), r.encode())
+    let svg: str = env.path("mixed.svg")
+    write_file(svg, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"300\" height=\"60\"><text x=\"9\" y=\"40\" font-family=\"DejaVu Sans\" font-size=\"16\"><tspan font-weight=\"bold\">Born:</tspan> flexible office</text></svg>")?
+    env.ok("m", "session.open", "{\"path\": ${q(svg)}}")?
+    env.ok("m", "doc.export", "{\"path\": ${q(env.path("mixed.pdf"))}}")?
+    env.ok("p", "session.open", "{\"path\": ${q(env.path("mixed.pdf"))}}")?
+    let got = env.script_ok("p", all, "")?
+    check(je(got, "result", "[[\"Born: \",{\"text\":\"flexible office\",\"font-weight\":\"normal\"}]]"), got.encode())
 } }

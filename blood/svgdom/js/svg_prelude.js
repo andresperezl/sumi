@@ -351,12 +351,51 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
 
   // ---- reading text back
 
+  // The same of a text sumi made of a PDF's: its letters stand where the PDF has them, and each line's first part is marked. Null when it was
+  // changed since: then it is read as any other.
+  function readPdf(e, no) {
+    if (!e.childNodes.length || !e.childNodes.every(function (s) { return s.localName === "tspan" && given(s.getAttribute("y")) && !s.querySelector("*"); })) return null;
+    var lines = [], list = [], size = parseFloat(e.style.getPropertyValue("font-size")), step = 0;
+    e.childNodes.forEach(function (s) {
+      var own = {}, y = parseFloat(s.getAttribute("y")), line = lines[lines.length - 1], em = parseFloat(s.getAttribute("font-size")) || size;
+      // The first part of a line may be gone.
+      if (!line || s.getAttribute("data-sumi") === "line" || y - line.y > 0.5 * Math.max(em, size)) lines.push(line = { y: y, parts: [] });
+      if (line.y - y > 0.5 * Math.max(em, size)) moved();
+      RUN_KEYS.forEach(function (k) { if (given(s.getAttribute(k))) own[k] = s.getAttribute(k); });
+      if (given(s.getAttribute("data-spacing"))) own["letter-spacing"] = s.getAttribute("data-spacing");
+      if (Math.abs(line.y - y) > 0.02 * em) own["baseline-shift"] = +((line.y - y) / em).toFixed(3) + "em";
+      line.parts.push({ t: s.textContent, own: own });
+    });
+    // sumi writes lines at least half the font size apart.
+    function moved() { no("its lines no longer stand clearly one below the other"); }
+    function put(t, own) {
+      var was = list[list.length - 1], same = was && JSON.stringify(was.own) === JSON.stringify(own);
+      if (same) was.t += t; else list.push({ t: t, own: own });
+    }
+    lines.forEach(function (l, i) {
+      var down = i && l.y - lines[i - 1].y;
+      if (i && !(down >= 0.3 * size)) moved();
+      step = step ? Math.min(step, down) : down;
+    });
+    lines.forEach(function (l, i) {
+      if (i) put("\n".repeat(Math.round((l.y - lines[i - 1].y) / step)), list[list.length - 1].own);
+      l.parts.forEach(function (p) { put(p.t, p.own); });
+    });
+    return {
+      runs: list.map(function (r) { return keys(r.own).length ? Object.assign({ text: r.t }, r.own) : r.t; }),
+      no: no, broken: false, x: e.getAttribute("x"), ids: [], even: true, lead: null, keep: / {2}/.test(e.textContent),
+      gap: { n: step ? +(step / size).toFixed(3) : 1.25, unit: "em" },
+    };
+  }
+
   // The runs of a <text>, and how its lines are set; throws for what a list of runs cannot say.
   function readText(e, what) {
     function no(why) {
       throw new Error(what + ": " + why + "; edit its <tspan>s through the DOM");
     }
     if (e.localName !== "text") no("'" + e.id + "' is a <" + e.localName + ">, not a <text>");
+    var pdf = e.getAttribute("data-sumi") === "pdf" && readPdf(e, no);
+    if (pdf) return pdf;
     var decls = {}, x = e.getAttribute("x"), ids = [], lines = [{ parts: [] }], gaps = false, broken = false;
     e.attributes.forEach(function (a) { decls[a.name] = a.value; });
     parseStyle(decls.style || "").forEach(function (d) { decls[d[0]] = d[1]; });
@@ -465,6 +504,8 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
     var runs = runsOf(Array.isArray(content) ? content : [String(content)], "svg.text");
     e.attributes.forEach(function (a) { now[a.name] = a.value; });
     parseStyle(now.style || "").forEach(function (d) { st[d[0]] = d[1]; });
+    if (given(now["data-spacing"])) { st["letter-spacing"] = now["data-spacing"]; now.style = styleText(st); }
+    ["data-sumi", "data-spacing"].forEach(function (k) { delete now[k]; e.removeAttribute(k); });
     keys(more).forEach(function (k) {
       if (!given(more[k])) return;
       var v = k === "style" && typeof more[k] === "object" ? styleText(more[k]) : String(more[k]);

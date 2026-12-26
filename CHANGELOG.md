@@ -10,7 +10,9 @@
   (`import_differs`) with a picture and the call that opens it looking right, `import: "exact"`, with all texts as shapes. The PDF itself is
   never written. Gradients in PDFs made by sumi, which Inkscape alone would lose, are kept. Colours become RGB; when the page uses CMYK or
   spot colours, a warning says so and names them (`print_colors_lost`). Letters that Inkscape would drop where a font draws several as one
-  sign (`fexible` for `flexible`) are kept; where sumi cannot do that, `letters_lost` says so. Passwords, forms and PostScript `.ai` files
+  sign (`fexible` for `flexible`) are kept; where sumi cannot do that, `letters_lost` says so. Texts come as words with their
+  spaces, one text for each block of lines, and `svg.runs` and `svg.text {replace}` work on them; an unclear gap keeps its text in two parts
+  (`text_gap_unclear`). Passwords, forms and PostScript `.ai` files
   are not supported.
 
 ### Fixed

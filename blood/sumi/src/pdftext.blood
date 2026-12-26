@@ -1,0 +1,333 @@
+namespace sumi
+
+// Texts of an imported PDF as people edit them: words with their spaces, and one text for each block of lines. Inkscape places each letter,
+// and often no space is written, only a wider gap. The picture stays: letters keep their places until `svg.text` sets a text again.
+
+/// Letters in one style: a tspan of Inkscape's. `dx` is the offset before each, in units of the text.
+pub struct PdfPart {
+    pub x: f64
+    pub y: f64
+    pub size: f64
+    pub style: Vec<(str, str)>
+    pub chars: Vec<str> = []
+    pub dx: Vec<f64> = []
+    starts_line: bool = false
+}
+
+/// Lines one below the other from one left edge, evenly spaced.
+pub struct PdfBlock {
+    pub x: f64
+    pub y: f64
+    pub size: f64
+    /// From line to line, 0 while there is one.
+    pub step: f64 = 0.0
+    pub last: f64
+    pub parts: Vec<PdfPart>
+}
+
+/// How wide strings are as Inkscape draws them, each with its font and the offsets of its letters. The first pass over the texts asks, the second
+/// one knows.
+pub struct PdfWidths {
+    pub known: Map<str, f64> = Map.new()
+    pub asked: Vec<(str, str, str)> = []
+}
+
+priv const FONT_KEYS: str = " font-family font-weight font-style font-stretch font-variant font-size "
+
+pub fn PdfWidths.of(mut w: PdfWidths, p: PdfPart, said: str, dx: str) -> Option<f64> {
+    let font: str = ""
+    for (k, v) in p.style { if FONT_KEYS.contains(" ${k} ") { font.push("${k}:${v}${if k == "font-size" { "px" } else { "" }};") } }
+    if (try w.known.get("${font}|${said}|${dx}")) is .Ok(n) { return .Some(n) }
+    if !w.asked.contains((font.clone(), said.clone(), dx.clone())) { w.asked.push((font, said.clone(), dx.clone())) }
+    .None
+}
+
+/// A gap up to this share of a space is kerning, and from the second one on it is a space. In between nobody knows.
+priv const GAP_NONE: f64 = 0.4
+priv const GAP_SPACE: f64 = 0.7
+/// In em: a gap that needs no look at the font, and one between columns.
+priv const GAP_SMALL: f64 = 0.06
+priv const GAP_COLUMN: f64 = 1.5
+priv const GAP_OVERLAP: f64 = 0.15
+/// Names a text's letter spacing for `svg.runs`. The letters keep their offsets, as Inkscape rounds a real letter-spacing: lines would get shorter.
+priv const SPACING: str = "data-spacing"
+
+pub enum Gap { None, Space { em: f64 }, Doubt, Column }
+
+pub fn PdfWidths.space(mut w: PdfWidths, p: PdfPart) -> Option<f64> { .Some(w.of(p, " ", "")? / p.size) }
+
+pub fn PdfWidths.judge(mut w: PdfWidths, p: PdfPart, em: f64, spaced: bool) -> Gap {
+    if em.abs() > GAP_COLUMN { return .Column }
+    if spaced || em <= GAP_SMALL { return .None }
+    let .Some(space) = w.space(p) else { return .Doubt }
+    if em <= GAP_NONE * space { .None } else if em < GAP_SPACE * space { .Doubt } else { .Space { em: space } }
+}
+
+/// The parts of a text, or None for one that is left as it is: vertical, right to left, turned, going up or back, or not as Inkscape imports a line.
+priv fn pdf_parts(d: svgdom.Dom, e: u64) -> Option<Vec<PdfPart>> {
+    let turn: str = svgdom.attr(d, e, "transform") ?? ""
+    if turn.starts_with("rotate") { return .None }
+    if turn.starts_with("matrix(") {
+        let m: Vec<str> = std.text.split(turn[7..turn.len()].clone(), ",")
+        if m.len() != 6 || num_opt(m[1])?.abs() > 0.001 || num_opt(m[2])?.abs() > 0.001 { return .None }
+    }
+    let out: Vec<PdfPart> = []
+    for t in element_kids(d, e) {
+        if svgdom.local_name(d, t) != "tspan" || element_kids(d, t).len() > 0 || svgdom.attr(d, t, "dy") is .Some(_) || svgdom.attr(d, t, "rotate") is .Some(_) { return .None }
+        let said: Vec<str> = []
+        text_descendants(d, t, mut said)
+        let words: str = std.text.join(said, "")
+        if words == "" { continue }
+        if right_to_left(words) { return .None }
+        let p = PdfPart { x: num_opt(svgdom.attr(d, t, "x")?)?, y: num_opt(svgdom.attr(d, t, "y")?)?, size: 0.0, style: [] }
+        for one in std.text.split(svgdom.attr(d, t, "style") ?? "", ";") {
+            let at: u64 = one.find(":") ?? continue
+            let (k, v): (str, str) = (one[0..at].trim().clone(), one[at + 1..one.len()].trim().clone())
+            if k.starts_with("-") { continue }
+            if k == "writing-mode" && v != "lr-tb" { return .None }
+            if k == "font-size" { v = std.text.replace(v, "px", ""); p.size = num_opt(v)? }
+            p.style.push((k, v))
+        }
+        if p.size <= 0.0 { return .None }
+        let given: Vec<str> = std.text.split_whitespace(svgdom.attr(d, t, "dx") ?? "")
+        for c in words.chars() {
+            p.dx.push(if p.chars.len() < given.len() { num_opt(given[p.chars.len()])? } else { 0.0 })
+            // Letters that go back over the ones before, as in the numbers of a map: their width says nothing.
+            if p.dx[p.dx.len() - 1] < 0.0 - GAP_COLUMN * p.size { return .None }
+            p.chars.push(std.text.from_scalar(c))
+        }
+        out.push(p)
+    }
+    .Some(out)
+}
+
+/// The letter spacing that most of the part has, in em, 0 when its letters have none in common.
+pub fn PdfPart.spacing(p: PdfPart) -> f64 {
+    let gaps: Vec<f64> = []
+    for k in 1..p.chars.len() { if p.chars[k] != " " && p.chars[k - 1] != " " { gaps.push(p.dx[k] / p.size) } }
+    if gaps.len() < 4 { return 0.0 }
+    gaps.sort_by({ a, b => if a < b { std.Ordering.Less } else if a > b { std.Ordering.Greater } else { std.Ordering.Equal } })
+    let m: f64 = gaps[gaps.len() / 2]
+    let near: u64 = 0
+    for g in gaps { if (g - m).abs() < 0.02 { near += 1 } }
+    if m.abs() > 0.01 && near * 5 >= gaps.len() * 4 { (m * 1000.0).round() / 1000.0 } else { 0.0 }
+}
+
+/// Where the letter `k` of the part stands, or where the part ends.
+pub fn PdfWidths.place(mut w: PdfWidths, p: PdfPart, k: u64) -> Option<f64> {
+    .Some(p.x + w.of(p, std.text.join(p.chars.slice(0, k), ""), dx_list(p.dx.slice(0, k)))? + if k < p.dx.len() { p.dx[k] } else { 0.0 })
+}
+
+/// Adds a piece of a line: to the block whose next line it is, or as a block of its own. Returns the block's index.
+priv fn place_piece(mut out: Vec<PdfBlock>, piece: PdfPart) -> u64 {
+    for n in 0..out.len() {
+        let i: u64 = out.len() - 1 - n
+        let b: PdfBlock = out[i].clone()
+        let (dy, near): (f64, bool) = (piece.y - b.last, (b.x - piece.x).abs() < 0.05 * piece.size && (b.size / piece.size - 1.0).abs() < 0.02)
+        // An empty line in between is two steps.
+        let steps: f64 = if b.step == 0.0 { 1.0 } else { (dy / b.step).round() }
+        let even: bool = if b.step == 0.0 { dy > 0.5 * b.size && dy < 2.2 * b.size } else { steps >= 1.0 && steps <= 2.0 && (dy / b.step - steps).abs() < 0.03 }
+        if !near || !even { continue }
+        if b.step == 0.0 { out[i].step = dy }
+        out[i].last = piece.y
+        out[i].parts.push(piece.clone())
+        return i
+    }
+    out.push(PdfBlock { x: piece.x, y: piece.y, size: piece.size, last: piece.y, parts: [piece.clone()] })
+    out.len() - 1
+}
+
+/// The blocks of a text's parts; `open` gets the words around each gap that nobody can judge.
+pub fn PdfWidths.blocks(mut w: PdfWidths, parts: Vec<PdfPart>, mut open: Vec<str>) -> Vec<PdfBlock> {
+    let out: Vec<PdfBlock> = []
+    let (at, line, tall): (u64, f64, f64) = (0, 0.0, 0.0)
+    for i in 0..parts.len() {
+        let p: PdfPart = parts[i].clone()
+        let em: f64 = p.spacing()
+        if em != 0.0 { p.style.push((SPACING, "${svgdom.fmt_num(em)}em")) }
+        let piece = PdfPart { x: p.x + p.dx[0], y: p.y, size: p.size, style: p.style.clone() }
+        // Whether the piece goes on in the line of the one before it.
+        let goes_on: bool = false
+        // How far the signs that were left out reach.
+        let left: f64 = 0.0
+        for k in 0..p.chars.len() {
+            let c: str = p.chars[k].clone()
+            // Where a line may break, as in web addresses: a space that the next letter takes back whole, or a sign of no width. Before a row of
+            // dots Word takes back most of one, but not all.
+            if k > 0 && k + 1 < p.chars.len() {
+                let back: f64 = p.dx[k + 1] - em * p.size
+                if (c == " " && back < -0.1 * p.size) || c == "\u{200B}" || c == "\u{AD}" {
+                    let wide: f64 = w.of(p, c, "") ?? 0.0
+                    if c != " " || (p.dx[k] + wide + back).abs() < 0.02 * p.size { left += p.dx[k] + wide; continue }
+                }
+            }
+            let gap: Gap = .None
+            if k > 0 { gap = w.judge(p, (p.dx[k] + left) / p.size - em, c == " " || (p.chars[k - 1] == " " && left == 0.0)) } else if i > 0 && (p.y - line).abs() < 0.5 * std.num.max(tall, p.size) {
+                let q: PdfPart = parts[i - 1].clone()
+                let spaced: bool = c == " " || q.chars[q.chars.len() - 1] == " "
+                gap = match w.place(q, q.chars.len()) { 
+                    // Parts that overlap: the font here is not as wide as the PDF's, so the gap says nothing.
+                    .Some(end) => if !spaced && (piece.x - end) / q.size < 0.0 - GAP_OVERLAP { .Doubt } else { w.judge(q, (piece.x - end) / q.size, spaced) },
+                    .None => { let _asked: Option<f64> = w.space(q); .Doubt },
+                }
+                goes_on = true
+            } else { line = p.y; tall = p.size }
+            if gap is .Doubt || gap is .Column {
+                if gap is .Doubt {
+                    let before: Vec<str> = if k > 0 { p.chars.slice(0, k) } else { parts[i - 1].chars.clone() }
+                    open.push("\"${last_chars(std.text.join(before, ""), 16)}\" | \"${std.text.join(p.chars.slice(k, std.num.min(k + 16, p.chars.len())), "")}\"")
+                }
+                if k > 0 {
+                    at = add_piece(mut out, at, piece, goes_on)
+                    piece = PdfPart { x: w.place(p, k) ?? 0.0, y: p.y, size: p.size, style: p.style.clone() }
+                }
+                goes_on = false
+            }
+            let dx: f64 = if piece.chars.len() == 0 { 0.0 } else { p.dx[k] + left }
+            left = 0.0
+            if gap is .Space { em: space } {
+                if k == 0 {
+                    let n: u64 = out[at].parts.len() - 1
+                    out[at].parts[n].chars.push(" ")
+                    out[at].parts[n].dx.push(0.0)
+                } else {
+                    piece.chars.push(" ")
+                    piece.dx.push(0.0)
+                    dx -= space * p.size
+                }
+            }
+            piece.chars.push(c)
+            piece.dx.push(dx)
+        }
+        at = add_piece(mut out, at, piece, goes_on)
+    }
+    out
+}
+
+priv fn add_piece(mut out: Vec<PdfBlock>, at: u64, piece: PdfPart, goes_on: bool) -> u64 {
+    if goes_on { out[at].parts.push(piece.clone()); return at }
+    let first: PdfPart = piece.clone()
+    first.starts_line = true
+    place_piece(mut out, first)
+}
+
+priv fn decl_of(style: Vec<(str, str)>, key: str) -> Option<str> { for (k, v) in style { if k == key { return .Some(v.clone()) } }; .None }
+
+/// A block as a text with the style of its first part; the others have what differs as attributes, as `svg.runs` gives it.
+pub fn PdfBlock.write(b: PdfBlock, d: svgdom.Dom, e: u64, id: str) -> str {
+    let base: Vec<(str, str)> = b.parts[0].style.clone()
+    let tag: str = d.nodes[e].name.clone()
+    let out: str = "<${tag} id=\"${id}\" x=\"${place_num(b.x)}\" y=\"${place_num(b.y)}\" data-sumi=\"pdf\""
+    for i in 0..d.nodes[e].anames.len() {
+        let k: str = d.nodes[e].anames[i].clone()
+        if !" id x y style ".contains(" ${k} ") { out.push(" ${k}=\"${svgdom.xml_escape(d.nodes[e].avals[i])}\"") }
+    }
+    let decls: Vec<str> = []
+    for (k, v) in base { if k == SPACING { out.push(" ${k}=\"${v}\"") } else { decls.push("${k}:${v}${if k == "font-size" { "px" } else { "" }}") } }
+    out.push(" style=\"${svgdom.xml_escape(std.text.join(decls, ";"))}\">")
+    for p in b.parts {
+        out.push("<${std.text.replace(tag, "text", "tspan")} x=\"${place_num(p.x)}\" y=\"${place_num(p.y)}\"")
+        if p.starts_line { out.push(" data-sumi=\"line\"") }
+        out.push(dx_list(p.dx))
+        for (k, v) in p.style { if (decl_of(base, k) ?? "") != v { out.push(" ${k}=\"${svgdom.xml_escape(v)}\"") } }
+        for (k, _v) in base { if (k.starts_with("font-") || k == SPACING) && decl_of(p.style, k) is .None { out.push(" ${k}=\"normal\"") } }
+        out.push(">${svgdom.xml_escape(std.text.join(p.chars, ""))}</${std.text.replace(tag, "text", "tspan")}>")
+    }
+    "${out}</${tag}>"
+}
+
+/// The offsets as an attribute, "" when there are none.
+priv fn dx_list(dx: Vec<f64>) -> str {
+    let out: Vec<str> = []
+    for v in dx { out.push(place_num(v)) }
+    if out.any({ v => v != "0" }) { " dx=\"${std.text.join(out, " ")}\"" } else { "" }
+}
+
+priv fn place_num(v: f64) -> str { svgdom.fmt_num((v * 10000.0).round() / 10000.0 + 0.0) }
+
+/// The SVG with its texts in blocks, and a warning for the gaps nobody can judge. A text that needs a width `w` lacks stays as it is.
+pub fn PdfWidths.tidied(mut w: PdfWidths, svg: str, d: svgdom.Dom) -> (str, Option<std.json.Value>) {
+    let (edits, ids, places): (Vec<svgdom.Edit>, Vec<str>, Vec<str>) = ([], [], [])
+    let taken: Map<str, bool> = Map.new()
+    for e in svgdom.elements(d) { if svgdom.attr(d, e, "id") is .Some(id) { taken.insert(id.clone(), true) } }
+    for e in svgdom.elements(d) {
+        if svgdom.local_name(d, e) != "text" { continue }
+        let .Some(parts) = pdf_parts(d, e) else { continue }
+        let (open, asked): (Vec<str>, u64) = ([], w.asked.len())
+        let blocks: Vec<PdfBlock> = w.blocks(parts, mut open)
+        if blocks.len() == 0 || w.asked.len() > asked { continue }
+        let (id, own_id): (str, bool) = ((svgdom.attr(d, e, "id") ?? "text").clone(), svgdom.attr(d, e, "id") is .Some(_))
+        let (made, n): (str, u64) = ("", 1)
+        for i in 0..blocks.len() {
+            let own: str = id.clone()
+            while (i > 0 || !own_id) && taken.contains(own) { n += 1; own = "${id}-${n}" }
+            taken.insert(own.clone(), true)
+            made.push(blocks[i].write(d, e, own))
+            if open.len() > 0 { ids.push(own) }
+        }
+        for o in open { places.push(o.clone()) }
+        let (start, end): (u64, u64) = svgdom.elem_range(d, e)
+        edits.push(svgdom.Edit { start, end, with: made })
+    }
+    let n: u64 = places.len()
+    let said: str = "It is unclear whether a space belongs in ${n} place${if n == 1 { "" } else { "s" }}: ${std.text.join(places.slice(0, std.num.min(n, 5)), ", ")}${if n > 5 { ", ..." } else { "" }}. The text is in separate parts there. If they belong together, set the words in the first with svg.text {replace} and remove the others."
+    (svgdom.apply_edits(svg, edits), if n == 0 { .None } else { .Some(mwarning("text_gap_unclear", ids, said)) })
+}
+
+/// A drawing whose texts are as wide as what was asked and two H, and one of the two H for each font.
+pub fn PdfWidths.question(w: PdfWidths) -> str {
+    let out: str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\">"
+    for i in 0..w.asked.len() {
+        let (font, said, dx): (str, str, str) = w.asked[i].clone()
+        for (id, words) in [("a${i}", "H</tspan><tspan${dx}>${svgdom.xml_escape(said)}</tspan><tspan>H"), ("h${i}", "HH")] {
+            out.push("<text id=\"${id}\" y=\"90\" xml:space=\"preserve\" style=\"${svgdom.xml_escape(font)}\"><tspan>${words}</tspan></text>")
+        }
+    }
+    "${out}</svg>"
+}
+
+pub fn PdfWidths.learn(mut w: PdfWidths, answer: str) {
+    let wide: Map<str, f64> = Map.new()
+    for b in parse_query_all(std.text.lines(answer)) { wide.insert(b.id.clone(), b.b[2]) }
+    for i in 0..w.asked.len() {
+        let (font, said, dx): (str, str, str) = w.asked[i].clone()
+        if (try wide.get("a${i}")) is .Ok(a) && (try wide.get("h${i}")) is .Ok(h) && h > 0.0 { w.known.insert("${font}|${said}|${dx}", a - h) }
+    }
+    w.asked.clear()
+}
+
+test "a text whose letters go up, back or around stays as it came" {
+    let style: str = "style=\"font-size:10px;font-family:Sans\""
+    for (part, turn) in [("dx=\"0 0 -90\"", ""), ("dy=\"0 1\"", ""), ("rotate=\"9\"", ""), ("", "transform=\"matrix(0,-1,1,0,5,5)\""), ("", "")] {
+        let svg: str = "<svg xmlns=\"http://www.w3.org/2000/svg\"><text id=\"t\" ${turn}><tspan ${style} x=\"0\" y=\"0\" ${part}>73°74°</tspan></text></svg>"
+        let d: svgdom.Dom = svgdom.dom_parse(svg)?
+        let w = PdfWidths {}
+        assert (w.tidied(svg, d).0 == svg) == (part != "" || turn != "")
+    }
+}
+
+test "a gap is a space, none or unclear by the space of its font" {
+    let w = PdfWidths {}
+    let p = PdfPart { x: 0.0, y: 0.0, size: 10.0, style: [("font-family", "Sans")] }
+    w.known.insert("font-family:Sans;| |", 3.0)
+    assert w.judge(p, 0.12, false) is .None && w.judge(p, 0.15, false) is .Doubt && w.judge(p, 0.21, false) is .Space { .. }
+    // A space that is taken back whole goes, one that is nearly taken back stays; the letter after it keeps its place.
+    let backs: Vec<(f64, str, f64)> = [(-2.95, "ps", 0.05), (-2.4, "p s", -2.4)]
+    for (back, said, dx) in backs {
+        let (q, open): (PdfPart, Vec<str>) = (p.clone(), [])
+        q.chars = ["p", " ", "s"]
+        q.dx = [0.0, 0.0, back]
+        let got: PdfPart = w.blocks([q], mut open)[0].parts[0]
+        assert std.text.join(got.chars, "") == said && (got.dx[got.dx.len() - 1] - dx).abs() < 0.001
+    }
+    assert w.judge(p, 2.0, false) is .Column && w.judge(p, 0.3, true) is .None
+}
+
+test "the texts a text becomes get ids that are free" {
+    let line: str = "style=\"font-size:10px;font-family:Sans\" y=\"0\">a</tspan>"
+    let two: str = "<tspan x=\"0\" ${line}<tspan x=\"0\" ${std.text.replace(line, "y=\"0\"", "y=\"90\"")}</text>"
+    let svg: str = "<svg xmlns=\"http://www.w3.org/2000/svg\"><g id=\"t-2\"/><g id=\"text\"/><text id=\"t\">${two}<text>${two}</svg>"
+    let w = PdfWidths {}
+    let made: str = w.tidied(svg, svgdom.dom_parse(svg)?).0
+    for id in ["t", "t-3", "text-2", "text-3"] { assert std.text.split(made, " id=\"${id}\" ").len() == 2 }
+}
