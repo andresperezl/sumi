@@ -36,6 +36,12 @@ test "colours: a marked copy comes back as it was written" {
     assert(marked(plain, "").0 == plain)
 }
 
+test "colours: a style Inkscape leaves alone comes back as it was written, line breaks too" {
+    let t: str = "<svg><a style=\"stroke-width: .3rem ;\n fill : red;\"/><g style=\"--b : 1 ; opacity : 50%\"><b style=\"stroke-width : 1vw ; fill : var(--b)\"/></g></svg>"
+    let m: (str, Marks) = provide { Tick.Quiet } { marked_colors(t, "") }?
+    for made in [std.text.replace(m.0, "\n", " "), std.text.replace(m.0, "fill : red", "fill:#f00")] { std.testing.assert_eq_str("", provide { Tick.Quiet } { unmarked(made, m.1) }?, if made.contains("#f00") { "<svg><a style=\"stroke-width: .3rem;fill:#f00\"/>${t[t.find("<g")?..t.len()]}" } else { t }) }
+}
+
 test "colours: a mark is no colour the document or the command has" {
     let first: str = marked("<svg><a fill=\"transparent\"/></svg>", "").0
     let hex: str = first[first.find("#")?..first.find("#")? + 7].clone()

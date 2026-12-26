@@ -251,6 +251,8 @@ pub struct Mark {
     pub widths: Vec<(str, str, str)> = []
     /// From `paint_around`.
     pub around: str = ""
+    /// The element's `style` as written.
+    pub said: str = ""
 }
 
 pub struct Marks {
@@ -424,7 +426,8 @@ pub fn marked_colors(text: str, more: str) -> Result<(str, Marks), SumiError> ne
     for w in css_split(more, [' ', ':', ',']) { if read_colour(w) is .Some(c) { taken.insert(c.0) } }
     for w in wanted {
         let own: Vec<str> = if w.1 { css.get_cloned(w.3) ?? [] } else { [] }
-        let key: str = "${w.1} ${w.0}${if own.len() > 0 || w.1 && looks.contains(w.3) { " ${w.3}" } else { "" }}"
+        let said: str = match style_of(text, d, w.3) { .Some(s) if w.1 => text[s.0..s.1].clone(), _ => "" }
+        let key: str = "${w.1} ${w.0} ${said}${if own.len() > 0 || w.1 && looks.contains(w.3) { " ${w.3}" } else { "" }}"
         let hex: Option<str> = of.get_cloned(key)
         if hex is .None {
             loop {
@@ -432,7 +435,7 @@ pub fn marked_colors(text: str, more: str) -> Result<(str, Marks), SumiError> ne
                 tries += 1
                 if tries > 0xffffff { return .Err(e_validation("the document uses every colour there is")) }
                 let h: str = "#${hex16(next)[10..16]}"
-                if !taken.contains(h) && !(h[1..2] == h[2..3] && h[3..4] == h[4..5] && h[5..6] == h[6..7]) { of.insert(key.clone(), h.clone()); hex = .Some(h.clone()); marks.push(Mark { hex: h, value: std.text.replace(w.0, "\"", "&quot;"), decls: w.1, e: w.3, id: svgdom.attr(d, w.3, "id") ?? "", attrs: if w.1 { look_attrs(d, w.3, more) } else { [] }, css: own, widths: if w.1 { widths.get_cloned(w.3) ?? [] } else { [] }, around: around.get_cloned(w.3) ?? "" }); break }
+                if !taken.contains(h) && !(h[1..2] == h[2..3] && h[3..4] == h[4..5] && h[5..6] == h[6..7]) { of.insert(key.clone(), h.clone()); hex = .Some(h.clone()); marks.push(Mark { hex: h, value: std.text.replace(w.0, "\"", "&quot;"), decls: w.1, e: w.3, id: svgdom.attr(d, w.3, "id") ?? "", attrs: if w.1 { look_attrs(d, w.3, more) } else { [] }, css: own, widths: if w.1 { widths.get_cloned(w.3) ?? [] } else { [] }, around: around.get_cloned(w.3) ?? "", said: said.clone() }); break }
             }
         }
         let px: str = ""
@@ -444,6 +447,8 @@ pub fn marked_colors(text: str, more: str) -> Result<(str, Marks), SumiError> ne
     }
     .Ok((svgdom.apply_edits(text, edits), Marks { list: marks, known: taken, deletes: more.contains("delete") }))
 }
+
+priv fn one_line(s: str) -> str { std.text.replace(std.text.replace(std.text.replace(s, "\r\n", " "), "\n", " "), "\t", " ") }
 
 /// Apart by rounding only.
 priv fn near(a: str, b: str) -> bool {
@@ -496,7 +501,7 @@ pub fn unmarked(text0: str, m: Marks) -> Result<str, SumiError> needs { Tick } {
                 let after: str = style[at + 19..style.len()].clone()
                 if before.ends_with(";") { before = before[0..at - 1].clone() } else if after.starts_with(";") { after = after[1..after.len()].clone() }
                 let names: Set<str> = declared_names("${before};${after}")
-                let left: str = "${before}${after}"
+                let (left, asked): (str, u64) = ("${before}${after}", own.len())
                 for v in variable_decls(value) {
                     if names.contains(v.0) || svgdom.attr(d, e, v.0) is .Some(_) || same_variable(outer, v) || best_hit(hits, v.0, true) is .Some(_) { continue }
                     left = if left.len() == 0 { v.1.clone() } else { "${v.1};${left}" }
@@ -514,6 +519,9 @@ pub fn unmarked(text0: str, m: Marks) -> Result<str, SumiError> needs { Tick } {
                     // The attribute or class of a group that was dissolved is gone: the number stays.
                     let sizes: Vec<(str, str, str)> = source.widths.map({ w => if w.2 == "" && w.1 != "" && svgdom.attr(d, e, w.0) is .None && !hits.any({ h => h.level == 1 && h.decl.prop == w.0 }) { (w.0.clone(), w.1.clone(), "${w.0}:${w.1}") } else { w.clone() } })
                     if looks.len() + sizes.len() > 0 { left = widths_back(with_looks(left, looks), sizes) }
+                    let given: str = "${source.said}${std.text.join(source.widths.map({ w => if w.1 == "" { "" } else { ";${w.0}:${w.1}" } }), "")}"
+                    // Inkscape left it alone, and there is nothing to add from a group that is gone.
+                    if own.len() == asked && one_line("${before}${after}") == one_line(given) && !sizes.any({ w => w.1 != "" && w.2 == "${w.0}:${w.1}" }) { left = source.said.clone() }
                     for a in source.attrs {
                         let (start, end): (u64, u64) = match span_of(colours, d, e, a.0) { .Some(s) => (s.start, s.end), .None => (span.1 + 1, span.1 + 1) }
                         if start == end || a.0 == "filter" { edits.push(svgdom.Edit { start, end, with: "${if start == end { " " } else { "" }}${a.0}=\"${svgdom.xml_escape(a.1)}\"" }) }
