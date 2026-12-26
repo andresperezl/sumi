@@ -120,6 +120,8 @@ priv fn Sheet.add(mut s: Sheet, css: str) {
         let block: str = css[open + 1..end].clone()
         rest = std.num.min(end + 1, v.len())
         if prelude.starts_with("@") {
+            // The first is how `for_medium` writes what does not hold; a frame counts only while it plays.
+            if prelude == "@media not all" || ascii_lower(prelude).contains("keyframes") { continue }
             for part in std.text.split(std.text.replace(block, "}", "{"), "{") { if sheet_declared(part, "opacity") is .Some(_) { s.unsure = true } }
             if rest >= v.len() { return }
             continue
@@ -200,5 +202,8 @@ test "the cascade decides" {
     for css in ["@media print{.a{opacity:.5}}", "text::first-line{opacity:.5}"] {
         let d2: svgdom.Dom = try { svgdom.dom_parse("<svg><style>${css}</style></svg>")? } catch { _ => { assert(false); return } }
         assert(read_sheet(d2).unsure)
+    }
+    for (css, body, told) in [("@media print{.a{opacity:.5}}", "<text/>", true), ("@media print{.a{opacity:.5}}", "<path/>", false), ("@media not all{.a{opacity:.5}}@keyframes f{from{opacity:0}}", "<text/>", false), ("@-webkit-keyframes f{from{opacity:0}}@media all{.a{opacity:.5}}", "<text/>", true)] {
+        match provide { Tick.Quiet } { vector_fix("<svg><style>${css}</style>${body}</svg>", false, [], .None) } { .Ok(f) => std.testing.assert_eq_str(css, "${f.warnings.len() > 0}", "${told}"), _ => assert(false) }
     }
 }

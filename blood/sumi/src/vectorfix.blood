@@ -291,7 +291,7 @@ pub fn vector_fix(svg: str, paged: bool, ids: Vec<str>, frame: Option<VectorFram
     let tspans: Vec<str> = []
     let doubled: Vec<str> = []
     let ignored: bool = false
-    let unfixed: bool = sheet.unsure
+    let unfixed: bool = sheet.unsure && svgdom.elements(d).any({ e => vf_local(d, e) == "text" })
     let lost: Vec<str> = []
     if frame is .Some(f) {
         if (try std.text.rfind(svg, "</")).ok() is .Some(end) {

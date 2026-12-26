@@ -9,6 +9,7 @@
   `style` already gave the shape one.
 - **A placed SVG whose `<svg>` is animated stays in its place when an `@media` such as `prefers-reduced-motion` stops the animation.** It jumped to the
   corner of the page while it ran. And `overflow: visible` in an `@media` that does not apply no longer keeps what sticks out.
+- **`pdf_opacity` no longer warns of drawings without text, of `@keyframes`, or of an `@media` that does not apply.**
 
 ## 0.13.0
 

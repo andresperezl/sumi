@@ -697,7 +697,7 @@ sumi --session ref-set session.close
 - **Corrected on export** (the document is untouched): `opacity` on `<text>` and on groups with filtered or
   masked content, which Inkscape would apply twice, and filtered content under a `<use x y>`, which it would drop.
 - **Reported as warnings:** `ignored_opacity` for `opacity` on a `tspan`, which no renderer applies (use `fill-opacity`);
-  `pdf_opacity` when a `<style>` rule that depends on position (`g > text`, `:first-child`, `@media`) sets it on text.
+  `pdf_opacity` when a `<style>` rule that depends on position (`g > text`, `:first-child`) or is in an `@media` that applies sets it on text.
 
 ```sh
 sumi --session ref-print session.new --backend inkscape --width 96 --height 61 --units mm --background "#f4efe6"
