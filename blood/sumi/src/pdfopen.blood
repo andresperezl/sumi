@@ -1,0 +1,131 @@
+namespace sumi
+
+// What sumi reads from a PDF before Inkscape opens it.
+
+/// A page of a PDF that is to be opened.
+@derive(Show)
+pub struct PdfPage {
+    pub number: u64
+    /// None when only Inkscape can tell: the file is locked or damaged.
+    pub pages: Option<u64>
+    pub locked: bool = false
+    /// What is wrong with a file that Inkscape may still repair.
+    pub damage: Option<str> = .None
+    /// How far the bleed reaches past the trim box, in points: left, top, right, bottom.
+    pub bleed: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+}
+
+pub fn pdf_locked(name: str) -> SumiError { e_validation("${name} needs a password to open").hint("Ask for a copy without one.") }
+
+pub fn pdf_no_page(name: str, page: u64, pages: Option<u64>) -> SumiError {
+    let has: str = match pages { .Some(1) => ": it has 1 page", .Some(n) => ": it has ${n} pages", .None => "" }
+    let e: SumiError = e_validation("${name} has no page ${page}${has}")
+    match pages { .Some(n) if n > 1 => e.hint("Pass a page from 1 to ${n}."), _ => e.hint("Pass page: 1.") }
+}
+
+/// Refuses what cannot be opened. With `strict` also a damaged file, which Inkscape would repair as well as it can.
+pub fn pdf_page(name: str, data: [u8], page: u64, strict: bool) -> Result<PdfPage, SumiError> {
+    let start: str = std.text.from_utf8_lossy(data[0..std.num.min(data.len(), 1024)])
+    if start.starts_with("%!PS") {
+        return .Err(e_unsupported("${name} is PostScript without a PDF inside").hint("Save it from Illustrator with \"Create PDF Compatible File\", or as PDF or SVG."))
+    }
+    if !start.contains("%PDF-") { return .Err(e_validation("${name} is not a PDF").hint("An .ai file needs its PDF part: save it with \"Create PDF Compatible File\".")) }
+    if page == 0 { return .Err(e_validation("page counts from 1")) }
+    let found: Result<PdfPage, pdf.Error> = try { read_page(data, page)? }
+    match found {
+        .Ok(p) => match p.pages { .Some(n) if page > n => .Err(pdf_no_page(name, page, p.pages)), _ => .Ok(p) },
+        .Err(pdf.Error.Unsupported { what }) if what.contains("encrypted") => .Ok(PdfPage { number: page, pages: .None, locked: true }),
+        .Err(e) => {
+            let what: str = pdf.format_pdf_error(e)
+            if strict { return .Err(e_validation("${name} is damaged: ${what}").hint("Ask for the file again, or open it without strict.")) }
+            .Ok(PdfPage { number: page, pages: .None, damage: .Some(what) })
+        },
+    }
+}
+
+priv fn read_page(data: [u8], page: u64) -> PdfPage fails { pdf.Error } {
+    let doc: pdf.Doc = pdf.parse_doc(data)?
+    let all: Vec<pdf.PageInfo> = pdf.collect_pages(data, mut doc)?
+    let out = PdfPage { number: page, pages: .Some(all.len()) }
+    if page <= all.len() { out.bleed = page_bleed(data, mut doc, all[page - 1]) ?? out.bleed }
+    out
+}
+
+/// None without a trim box of its own, and on a turned page, whose sides are others.
+priv fn page_bleed(data: [u8], mut doc: pdf.Doc, page: pdf.PageInfo) -> Option<[f64; 4]> {
+    if (page.inh_rotate ?? 0) != 0 { return .None }
+    let id: pdf.ObjId = (try pdf.get_obj(data, mut doc, page.obj_num)).ok()?
+    let media: [f64; 4] = pdf_rect(data, mut doc, page.inh_mediabox?)?
+    let at: pdf.ObjId = pdf_entry(data, mut doc, id, "TrimBox")?
+    let trim: [f64; 4] = pdf_rect(data, mut doc, at)?
+    at = pdf_entry(data, mut doc, id, "BleedBox")?
+    let bleed: [f64; 4] = pdf_box_inside(pdf_rect(data, mut doc, at)?, media.to_vec())
+    let out: [f64; 4] = [trim[0] - bleed[0], bleed[3] - trim[3], bleed[2] - trim[2], trim[1] - bleed[1]]
+    for v in out { if v < -BOX_TOLERANCE { return .None } }
+    .Some([std.num.max(out[0], 0.0), std.num.max(out[1], 0.0), std.num.max(out[2], 0.0), std.num.max(out[3], 0.0)])
+}
+
+/// The corners in order, whichever two the file names.
+priv fn pdf_rect(data: [u8], mut doc: pdf.Doc, id: pdf.ObjId) -> Option<[f64; 4]> {
+    let at: pdf.ObjId = pdf_resolved(data, mut doc, id)?
+    let .Array { start, len } = pdf.arena_get(doc.arena, at) else { return .None }
+    if len != 4 { return .None }
+    let v: Vec<f64> = []
+    for k in 0..4u64 {
+        let one: pdf.ObjId = doc.arena.items()[start.to_u64() + k]
+        let n: pdf.ObjId = pdf_resolved(data, mut doc, one)?
+        v.push(number_of(data, doc, n)?)
+    }
+    .Some([std.num.min(v[0], v[2]), std.num.min(v[1], v[3]), std.num.max(v[0], v[2]), std.num.max(v[1], v[3])])
+}
+
+/// A PDF of one page object per entry of `pages`, each with these keys.
+priv fn small_pdf(pages: Vec<str>, trailer: str) -> Vec<u8> {
+    let out: str = "%PDF-1.4\n"
+    let kids: Vec<str> = []
+    for i in 0..pages.len() { kids.push("${i + 3} 0 R") }
+    let objs: Vec<str> = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Count ${pages.len()} /MediaBox [0 0 300 200] /Kids [${std.text.join(kids, " ")}] >>"]
+    for p in pages { objs.push("<< /Type /Page /Parent 2 0 R ${p} >>") }
+    let table: str = "0000000000 65535 f \n"
+    for i in 0..objs.len() {
+        let at: str = "${out.len()}"
+        while at.len() < 10 { at = "0${at}" }
+        table.push("${at} 00000 n \n")
+        out.push("${i + 1} 0 obj\n${objs[i]}\nendobj\n")
+    }
+    let at: u64 = out.len()
+    out.push("xref\n0 ${objs.len() + 1}\n${table}trailer\n<< /Size ${objs.len() + 1} /Root 1 0 R ${trailer} >>\nstartxref\n${at}\n%%EOF\n")
+    std.bytes.of_str(out)
+}
+
+test "the page of a PDF and its bleed" {
+    let boxes: str = "/TrimBox [10 10 290 190] /BleedBox [2 4 298 230]"
+    let data: Vec<u8> = small_pdf(["", boxes, "${boxes} /Rotate 90", "/TrimBox [290 190 10 10] /BleedBox [20 20 280 180]"], "")
+    let bleeds: Vec<[f64; 4]> = [[0.0, 0.0, 0.0, 0.0], [8.0, 10.0, 8.0, 6.0], [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]]
+    for i in 0..bleeds.len() {
+        let .Ok(p) = pdf_page("a.pdf", data.view_of(), i + 1, true) else { std.r#test.fail_msg("page ${i + 1}"); return }
+        assert p.pages == .Some(4) && !p.locked && p.damage is .None
+        assert p.bleed == bleeds[i]
+    }
+}
+
+test "a PDF that cannot be opened is refused with what to do" {
+    let one: Vec<u8> = small_pdf([""], "")
+    let cut: Vec<u8> = one.slice(0, one.len() - 60)
+    for (data, page, strict, says) in [
+        (one.clone(), 2u64, false, "a.pdf has no page 2: it has 1 page"), (small_pdf(["", ""], ""), 7u64, false, "a.pdf has no page 7: it has 2 pages"),
+        (one.clone(), 0u64, false, "page counts from 1"), (std.bytes.of_str("<html>not a PDF</html>"), 1u64, false, "a.pdf is not a PDF"),
+        (std.bytes.of_str("%!PS-Adobe-3.0 EPSF-3.0\n%%EOF"), 1u64, false, "a.pdf is PostScript without a PDF inside"), ([], 1u64, false, "a.pdf is not a PDF"),
+        (cut.clone(), 1u64, true, "a.pdf is damaged: missing or invalid startxref/EOF marker"),
+    ] {
+        match pdf_page("a.pdf", data.view_of(), page, strict) {
+            .Ok(_) => std.r#test.fail_msg(says),
+            .Err(e) => assert e.message == says,
+        }
+    }
+    let .Ok(c) = pdf_page("a.pdf", cut.view_of(), 1, false) else { std.r#test.fail_msg("cut"); return }
+    assert c.pages is .None && c.damage is .Some(_) && !c.locked
+    let locked: Vec<u8> = small_pdf([""], "/Encrypt << >>")
+    let .Ok(l) = pdf_page("a.pdf", locked.view_of(), 1, true) else { std.r#test.fail_msg("locked"); return }
+    assert l.pages is .None && l.locked
+}
