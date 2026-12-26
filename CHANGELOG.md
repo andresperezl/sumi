@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.12.0
+
+Close your 0.11.0 sessions before updating: 0.12.0 does not carry them on, and the installer refuses to switch while one runs or is parked.
 
 ### Added
 
