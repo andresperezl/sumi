@@ -263,7 +263,10 @@ EOF
   preview and export.
 - PDF: filters and masks are rasterised at `dpi` (default 300; less, with a warning, if memory is short), so prefer `clip-path` or gradient `stop-opacity` to masks. `bleed` and `trim` set the
   print boxes and switch the print warnings on, so give a printer's PDF `bleed` (or `bleed: 0`); `inkscape:page` elements become the pages of one PDF. Previews and PNG show the document's own area unless
-  `page: N` (from 1, as in the PDF; `doc.inspect` lists `pages`) picks one, which also gives a one-page PDF or SVG. Output is RGB: no CMYK or PDF/X.
+  `page: N` (from 1, as in the PDF; `doc.inspect` lists `pages`) picks one, which also gives a one-page PDF or SVG.
+  `cmyk: {}` writes the PDF in printing inks instead of RGB, for a printer that wants CMYK (`profile` and `max_ink` as in
+  `render.preview`, which shows it first). Black text and areas get black ink alone, pictures four inks, so a grey photo may
+  print with a slight colour cast. It is not PDF/X, and mesh gradients are refused.
 - For a small SVG to ship, `doc.export {clean: true}` drops editor data, unused ids and definitions, and extra digits.
 
 ```sh
@@ -323,7 +326,7 @@ sumi --session guide-g snapshot.list
 - `cmyk: {}` shows the picture in print colours on coated paper, `cmyk: {profile: "/work/printer.icc", max_ink: 280}` for the profile the
   printer names. `print_color_shift` in `warnings` names colours that ink cannot reach.
   Black text and areas look dark grey because they are printed with black ink alone. Blend modes are not shown as they print:
-  they are mixed as on screen (`cmyk_blending`), so check a proof of the PDF.
+  they are mixed as on screen (`cmyk_blending`), so check a proof of the PDF. Half-transparent colours print a little differently too.
 - `reference: PATH` compares against an image and adds `rmse`, `psnr`, `changed_pct`, a diff PNG and a side-by-side
   PNG. Over MCP `attach: "small"` sends at most 768 px, `"full"` the size you asked for (up to 2000 px) and the comparison,
   `"none"` nothing; to read small text ask for a `region`. `image.stats` and `image.compare` work on any PNG/JPEG.

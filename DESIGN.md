@@ -550,7 +550,11 @@ script.run does the same after commit and lists every preview in `previews`.
 
 **Print colours** (`cmyk`, `printview.blood`, `icc.blood`). The finished PNG goes through the printer profile and back. In an Inkscape document
 text and areas print greys with black ink alone, pictures and filtered parts with four inks; a second drawing without the latter tells which
-pixels are which. Where both are the same, as in a photo's black on a black area, the pixel counts as drawn. A GIMP image is all picture.
+pixels are which. It leaves out coloured gradients as well, which have four inks throughout. Where both are the same, as in a photo's black on a black area, the pixel counts as drawn. A GIMP image is all picture.
+`doc.export {cmyk}` (`pdfcmyk.blood`) takes its inks from the same functions: it reads the PDF cairo wrote, replaces the colours in its
+operators, gradients (8 steps between two stops) and pictures, and writes a new file, as an update would keep the RGB pictures. Transparency
+masks stay as they are. Anything cairo is not known to write is an error, so RGB never stays behind unnoticed. Half-transparent colours mix
+in ink there and in RGB in the preview: at most 8 (CIE94) apart in seven strong colours.
 
 **Motion** (`time`, `times`, `frames`; Inkscape only). Inkscape knows no CSS animation, so sumi works out each moment
 (`animation.blood`: rules through `placecss.blood`, `@media` in `cssmedia.blood`, easing and mixing in `motion.blood`) and has Inkscape draw a
@@ -785,7 +789,7 @@ the buffer and piece sizes (host lines 256 MiB, Inkscape history pieces 128 KiB)
 - Containing the host processes (bubblewrap/landlock/seccomp): they run with the user's rights (§6.6).
 - Multiple open documents per session (use more sessions).
 - Redo.
-- SMIL animation, CMYK and PDF/X, color management settings.
+- SMIL animation, spot colours and PDF/X, color management settings.
 - Script-Fu, Python-Fu or Inkscape Python extensions exposed to agents.
 - GPU, remote/farm execution. This build is for Linux.
 - Concurrent requests within one session (they queue).

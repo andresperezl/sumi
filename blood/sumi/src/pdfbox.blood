@@ -347,6 +347,11 @@ priv fn pdf_end_update(mut out: Vec<u8>, main: [u8], doc: pdf.Doc, mut offsets: 
     let at: u64 = std.bytes.rfind(main, sx)?
     let tail: str = (try std.bytes.to_str(main[at + 9..main.len()])).ok()?
     let previous: u64 = (try std.num.parse_u64(std.text.split_whitespace(tail)[0])).ok()?
+    pdf_end(mut out, doc, mut offsets, " /Prev ${previous}")
+}
+
+/// Ends a PDF with the table of its objects; offset 0 is for one that is not used.
+priv fn pdf_end(mut out: Vec<u8>, doc: pdf.Doc, mut offsets: Vec<(u64, u64)>, previous: str) -> Option<()> {
     let size: u64 = doc.declared_size
     let root: u32 = doc.root_ref?.0
     out.push(10)
@@ -357,8 +362,8 @@ priv fn pdf_end_update(mut out: Vec<u8>, main: [u8], doc: pdf.Doc, mut offsets: 
     let entries: Vec<u8> = []
     for e in offsets {
         index.push_str("${e.0} 1 ")
-        entries.push(1)
         let a: u64 = e.1
+        entries.push(if a > 0 { 1 } else { 0 })
         entries.push(((a >> 24) & 255).to_u8())
         entries.push(((a >> 16) & 255).to_u8())
         entries.push(((a >> 8) & 255).to_u8())
@@ -367,7 +372,7 @@ priv fn pdf_end_update(mut out: Vec<u8>, main: [u8], doc: pdf.Doc, mut offsets: 
         entries.push(0)
     }
     let info_ref: str = match doc.info_ref { .Some(i) => " /Info ${i.0} 0 R", .None => "" }
-    push_text(mut out, "${size} 0 obj\n<< /Type /XRef /Size ${size + 1} /Index [ ${index.finish()}] /W [1 4 2] /Root ${root} 0 R${info_ref} /Prev ${previous} /Length ${entries.len()} >>\nstream\n")
+    push_text(mut out, "${size} 0 obj\n<< /Type /XRef /Size ${size + 1} /Index [ ${index.finish()}] /W [1 4 2] /Root ${root} 0 R${info_ref}${previous} /Length ${entries.len()} >>\nstream\n")
     for b in entries { out.push(b) }
     push_text(mut out, "\nendstream\nendobj\nstartxref\n${xref_at}\n%%EOF\n")
     .Some(())

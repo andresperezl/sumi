@@ -15,7 +15,7 @@ test "greys print as black ink in drawings and as four inks in pictures" {
 test "colours ink cannot reach are named with their elements, used ones only" {
     let r: Result<InkProfile, SumiError> = default_profile()
     let .Ok(k) = r else { assert false; return }
-    let w: Result<Vec<std.json.Value>, SumiError> = provide { Tick.Quiet } { k.color_notes(PRINT_DOC) }
+    let w: Result<Vec<std.json.Value>, SumiError> = provide { Tick.Quiet } { k.color_notes(PRINT_DOC, true) }
     assert (match w { .Ok(l) => l[1].encode(), _ => "none" }).starts_with("{\"code\":\"print_color_shift\",\"ids\":[\"a\",\"used\"],\"message\":\"Not printable in CMYK as they are: #00ff00 comes out as about #67b338, #00ffff comes out as about #a6d8db. ")
     assert (match w { .Ok(l) => l[0].encode(), _ => "none" }).starts_with("{\"code\":\"cmyk_blending\",\"ids\":[\"b\"]")
     let bare: Result<Option<str>, SumiError> = provide { Tick.Quiet } { without_pictures(PRINT_DOC) }

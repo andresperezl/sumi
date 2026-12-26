@@ -643,7 +643,7 @@ pub fn Inkscape.preview(mut b: Inkscape, mut _g: GuardState, path: str, max_size
     if cut is .Some(a) { for w in b.print_warnings(a, m, page, .None)? { warnings.push(w.clone()) } }
     b.ensure_synced()?
     if !apart { for w in b.image_warnings_for([])? { warnings.push(w.clone()) }; for w in color_warnings(b.text)? { warnings.push(w.clone()) } }
-    if inks is .Some(k) { for w in k.color_notes(drawn_values(b.text)?.0 ?? b.text)? { warnings.push(w.clone()) } }
+    if inks is .Some(k) { for w in k.color_notes(drawn_values(b.text)?.0 ?? b.text, true)? { warnings.push(w.clone()) } }
     let out: str = b.scratch_file("png")?
     let e = Exp { ty: "png", out: out.clone(), area: .Some(area), width: if wide { .Some(size) } else { .None }, height: if wide { .None } else { .Some(size) }, bg, compression: 1 }
     if ask is .Some(a) {
@@ -788,6 +788,7 @@ priv fn Inkscape.export_doc(mut b: Inkscape, path: str, fmt: str, o: std.json.Va
         return .Err(e_validation("Inkscape cannot export '${fmt}' (png, pdf, svg, plain-svg, eps, ps)"))
     }
     let text: str = b.text.clone()
+    let inks: Option<InkProfile> = cmyk_wanted(o)?
     let ids: Vec<str> = str_list(o, "ids")
     let text_to_path: bool = jflag(o, "text_to_path", false)
     let svg_like: bool = fmt == "svg" || fmt == "plain-svg"
@@ -820,6 +821,7 @@ priv fn Inkscape.export_doc(mut b: Inkscape, path: str, fmt: str, o: std.json.Va
     if svg_like { b.ensure_editable("")? } else if copy is .None { b.ensure_synced()? }
     for w in b.image_warnings_for(ids)? { warnings.push(w.clone()) }
     if !svg_like { for w in color_warnings(text)? { warnings.push(w.clone()) } }
+    if inks is .Some(k) { for w in k.color_notes(drawn_values(text)?.0 ?? text, false)? { warnings.push(w.clone()) } }
     let ext: str = if svg_like { "svg" } else { fmt.clone() }
     // Asks Inkscape about the document itself, so before anything else is loaded.
     let area: Option<[f64; 4]> = if svg_like { .None } else if copy is .Some(c) { .Some(ids_area(c.boxes, ids)?) } else { .Some(b.export_area(o, m, ids)?) }
@@ -881,7 +883,7 @@ priv fn Inkscape.export_doc(mut b: Inkscape, path: str, fmt: str, o: std.json.Va
         b.load_scratch(t)?
     }
     let out: str = b.scratch_file(ext)?
-    let result: Result<std.json.Value, SumiError> = b.export_inner(path, fmt, o, m, area, paged, max_dpi, out)
+    let result: Result<std.json.Value, SumiError> = b.export_inner(path, fmt, o, m, area, paged, max_dpi, inks, out)
     if text_to_path { b.loaded_gen = .None }
     if result is .Ok(_) { b.pictured = copy }
     remove_quiet(out)
@@ -982,7 +984,7 @@ priv fn png_fits(area: Option<[f64; 4]>, width: Option<u64>, height: Option<u64>
         .hint("Export smaller, export pdf or svg, or export parts (ids of frame rects) and join them."))
 }
 
-priv fn Inkscape.export_inner(mut b: Inkscape, path: str, fmt: str, o: std.json.Value, m: svgdom.Meta, area: Option<[f64; 4]>, paged: bool, max_dpi: Option<f64>, out: str) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+priv fn Inkscape.export_inner(mut b: Inkscape, path: str, fmt: str, o: std.json.Value, m: svgdom.Meta, area: Option<[f64; 4]>, paged: bool, max_dpi: Option<f64>, inks: Option<InkProfile>, out: str) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
     let svg_like: bool = fmt == "svg" || fmt == "plain-svg"
     let vector: bool = fmt == "pdf" || fmt == "eps" || fmt == "ps"
     let ids: Vec<str> = str_list(o, "ids")
@@ -1016,9 +1018,15 @@ priv fn Inkscape.export_inner(mut b: Inkscape, path: str, fmt: str, o: std.json.
     let (w, h): (Option<u64>, Option<u64>) = if fmt == "png" { match png_size(out) { .Some((x, y)) => (.Some(x), .Some(y)), .None => (.None, .None) } } else { (.None, .None) }
     let sizes: Vec<[f64; 2]> = if paged { pdf_page_sizes(m, b.text)? } else { [] }
     if boxes is .Some(_) || date is .Some(_) || sizes.len() > 0 { pdf_apply(out, boxes, date, sizes)? }
+    if inks is .Some(k) {
+        let rgb: Vec<u8> = std.sys.Fs.read(out) catch { std.sys.IoError { kind, path: at } => return .Err(io_error(kind, at)) }
+        let made: Vec<u8> = pdf_in_inks(rgb.view_of(), k.clone(), b.policy.tightest().headroom())?
+        std.sys.Fs.write(out, made) catch { std.sys.IoError { kind, path: at } => return .Err(io_error(kind, at)) }
+    }
     if fmt == "eps" || fmt == "ps" { strip_creation_date(out)? }
     let bytes: u64 = place_file(out, path)?
     let r: std.json.Value = export_result(path, bytes, w, h, [])
+    if inks is .Some(k) { r = jset(r, "cmyk", k.facts(!jhas(jat(o, "cmyk"), "profile"))) }
     .Ok(match shape { .Some(x) => jset(r, "fitted", x), .None => r })
 }
 

@@ -211,6 +211,9 @@ pub fn InkProfile.inks(p: InkProfile, r: f64, g: f64, b: f64) -> [f64; 4] {
     p.picture_inks(r, g, b)
 }
 
+/// Inks for a place in a gradient. One with any colour in it has four throughout, or its black end would be paler than what follows.
+pub fn InkProfile.gradient_inks(p: InkProfile, grey: bool, r: f64, g: f64, b: f64) -> [f64; 4] { if grey { p.inks(r, g, b) } else { p.picture_inks(r, g, b) } }
+
 priv fn InkProfile.black_ink(p: InkProfile, v: f64) -> f64 {
     let (paper, full): (f64, f64) = (p.k_light[0], p.k_light[255])
     let want: f64 = full + (paper - full) * (116.0 * lab_f(color.Transfer.Srgb.decode(v)) - 16.0) / 100.0

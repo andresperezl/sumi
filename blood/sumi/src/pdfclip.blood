@@ -163,13 +163,29 @@ pub fn with_letters(svg: str, signs: Vec<(str, str)>) -> str {
     all
 }
 
-/// Where in the operators `c` a gradient has no clip, and one as large as `box` and a little more. None when `c` has anything unknown.
-priv fn missing_clips(c: [u8], box: [f64; 4]) -> Option<Vec<(u64, str)>> {
-    let out: Vec<(u64, str)> = []
-    let (m, clip): ([f64; 6], bool) = ([1.0, 0.0, 0.0, 1.0, 0.0, 0.0], false)
-    let saved: Vec<([f64; 6], bool)> = []
-    let nums: Vec<f64> = []
-    let (i, name): (u64, Option<u64>) = (0, .None)
+/// Reads drawing operators one after the other.
+pub struct PdfOps {
+    word: str = ""
+    /// What stands before it: numbers, where these begin, and where the last name does.
+    nums: Vec<f64> = []
+    first: u64 = 0
+    name: Option<u64> = .None
+    /// Past the operator.
+    i: u64 = 0
+}
+
+pub fn PdfOps.name_in(o: PdfOps, c: [u8]) -> str {
+    let .Some(from) = o.name else { return "" }
+    let to: u64 = from + 1
+    while to < c.len() && is_regular(c[to]) { to += 1 }
+    std.text.from_utf8_lossy(c[from + 1..to])
+}
+
+/// Goes to the next operator; false after the last. None for anything unknown.
+pub fn PdfOps.next(mut o: PdfOps, c: [u8]) -> Option<bool> {
+    o.nums.clear()
+    o.name = .None
+    let i: u64 = o.i
     while i < c.len() {
         let (b, from): (u8, u64) = (c[i], i)
         i += 1
@@ -190,11 +206,30 @@ priv fn missing_clips(c: [u8], box: [f64; 4]) -> Option<Vec<(u64, str)>> {
         }
         if b != '/' && !is_regular(b) { return .None }
         while i < c.len() && is_regular(c[i]) { i += 1 }
-        if b == '/' { name = .Some(from); continue }
+        if b == '/' { o.name = .Some(from); continue }
         let word: str = (try std.bytes.to_str(c[from..i])).ok()?.clone()
-        if (b >= '0' && b <= '9') || b == '-' || b == '+' || b == '.' { nums.push((try std.num.parse_f64(word)).ok()?); continue }
+        if (b >= '0' && b <= '9') || b == '-' || b == '+' || b == '.' {
+            if o.nums.len() == 0 { o.first = from }
+            o.nums.push((try std.num.parse_f64(word)).ok()?)
+            continue
+        }
         if !CLIP_OPS.contains(" ${word} ") { return .None }
-        match word {
+        o.word = word
+        o.i = i
+        return .Some(true)
+    }
+    .Some(false)
+}
+
+/// Where in the operators `c` a gradient has no clip, and one as large as `box` and a little more. None when `c` has anything unknown.
+priv fn missing_clips(c: [u8], box: [f64; 4]) -> Option<Vec<(u64, str)>> {
+    let out: Vec<(u64, str)> = []
+    let (m, clip): ([f64; 6], bool) = ([1.0, 0.0, 0.0, 1.0, 0.0, 0.0], false)
+    let saved: Vec<([f64; 6], bool)> = []
+    let ops = PdfOps {}
+    while ops.next(c)? {
+        let nums: Vec<f64> = ops.nums.clone()
+        match ops.word {
             "q" => saved.push((m, clip)),
             "Q" => { let was: ([f64; 6], bool) = (try saved.pop()).ok()?; m = was.0; clip = was.1 },
             "W" | "W*" => { clip = true },
@@ -211,13 +246,11 @@ priv fn missing_clips(c: [u8], box: [f64; 4]) -> Option<Vec<(u64, str)>> {
                     let (dx, dy): (f64, f64) = (x - m[4], y - m[5])
                     path.push("${pdf_num((m[3] * dx - m[2] * dy) / det)} ${pdf_num((m[0] * dy - m[1] * dx) / det)} ${if k == 0 { "m" } else { "l" }} ")
                 }
-                out.push((name?, "${path}h W n "))
+                out.push((ops.name?, "${path}h W n "))
                 clip = true
             },
             _ => {},
         }
-        nums.clear()
-        name = .None
     }
     if saved.len() > 0 { return .None }
     .Some(out)

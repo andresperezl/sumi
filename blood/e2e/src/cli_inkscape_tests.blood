@@ -1041,3 +1041,42 @@ test "a_preview_in_print_colours_keeps_greys_and_warns_of_drawn_colours_only" { 
     let _c: i64 = m.close()
     check(bad.encode().contains("${env.path("foto.png")} cannot be used as a printer profile"), bad.encode())
 } }
+
+@tag("e2e")
+test "a_pdf_in_inks_has_what_the_preview_showed" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    // Black, fading to clear.
+    let fade: Vec<u8> = []
+    for i in 0..1600u64 { for c in [0u8, 0u8, 0u8, (255 - i % 40 * 6).to_u8()] { fade.push(c) } }
+    sumi.save_png(image.Image { w: 40, h: 40, pixels: fade }, env.path("fade.png"))?
+    sumi.save_png(image.Image { w: 1, h: 1, pixels: [0, 0, 0, 255] }, env.path("black.png"))?
+    let img: str = "<image href=\"black.png\" width=\"40\" height=\"40\"/>"
+    let box: str = "<rect width=\"40\" height=\"40\""
+    // What it is, and whether its left edge is black ink alone (31), all four (7), or neither.
+    let cells: Vec<(str, u8)> = [
+        ("${box}/>", 31u8), (img.clone(), 7u8), ("${box} fill=\"url(#tile)\"/>", 7u8), ("${box} fill=\"url(#plain)\"/>", 31u8), ("<use href=\"#shared\"/>", 7u8),
+        ("<g mask=\"url(#hole)\">${img}</g>", 7u8), ("<g mask=\"url(#hole)\">${box}/></g>", 7u8), ("${box} filter=\"url(#blur)\"/>", 7u8), ("<image href=\"fade.png\" width=\"40\" height=\"40\"/>", 0u8),
+        ("<g opacity=\".5\">${box}/></g>", 0u8), ("<g opacity=\".5\">${img}</g>", 0u8), ("${box} fill=\"url(#blue)\"/>", 7u8), ("${box} fill=\"url(#grey)\"/>", 31u8), ("${box} fill=\"#000001\"/>", 7u8),
+    ]
+    let doc: str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"${cells.len() * 50}\" height=\"50\"><defs><g id=\"shared\">${img}</g><pattern id=\"tile\" width=\"20\" height=\"20\" patternUnits=\"userSpaceOnUse\">${img}</pattern><pattern id=\"plain\" width=\"20\" height=\"20\" patternUnits=\"userSpaceOnUse\">${box}/></pattern><mask id=\"hole\">${box} fill=\"#fff\"/><circle cx=\"30\" cy=\"20\" r=\"8\"/></mask><filter id=\"blur\"><feGaussianBlur stdDeviation=\"1\"/></filter><linearGradient id=\"blue\"><stop offset=\".5\"/><stop offset=\"1\" stop-color=\"#06f\"/></linearGradient><linearGradient id=\"grey\"><stop offset=\".5\"/><stop offset=\"1\" stop-color=\"#aaa\"/></linearGradient></defs><rect width=\"100%\" height=\"100%\" fill=\"#fff\"/>"
+    for i in 0..cells.len() { doc.push("<g transform=\"translate(${i * 50} 5)\">${cells[i].0}</g>") }
+    write_file(env.path("a.svg"), "${doc}</svg>")?
+    env.ok("a", "session.open", "{\"path\":${q(env.path("a.svg"))}}")?
+    let shown = env.ok("a", "render.preview", "{\"max_size\":${cells.len() * 50},\"cmyk\":{}}")?
+    let r = env.ok("a", "doc.export", "{\"path\":${q(env.path("a.pdf"))},\"bleed\":2,\"cmyk\":{}}")?
+    check(at_path(r, "cmyk/max_ink").as_u64() == .Some(300), r.encode())
+    env.ok("b", "session.open", "{\"path\":${q(env.path("a.pdf"))}}")?
+    let back = env.ok("b", "render.preview", "{\"max_size\":${cells.len() * 50}}")?
+    let (a, b): (image.Image, image.Image) = (load_rgba(str_at(shown, "path"))?, load_rgba(str_at(back, "path"))?)
+    for i in 0..cells.len() {
+        let at: u64 = (25 * a.w.to_u64() + i * 50 + 8) * 4
+        let (x, y): (u8, u8) = (a.pixels[at], b.pixels[at])
+        // Inkscape turns inks back in a simpler way, which is a little off.
+        check(abs_diff(x, y) <= 12 && (cells[i].1 == 0 || abs_diff(x, cells[i].1) < 4), "${cells[i].0}: ${x} in the preview, ${y} in the PDF")
+    }
+    write_file(env.path("m.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\"><defs><meshgradient id=\"m\" x=\"0\" y=\"0\" gradientUnits=\"userSpaceOnUse\"><meshrow><meshpatch><stop path=\"c 33,0 66,0 100,0\" stop-color=\"#f00\"/><stop path=\"c 0,33 0,66 0,100\" stop-color=\"#0f0\"/><stop path=\"c -33,0 -66,0 -100,0\" stop-color=\"#00f\"/><stop path=\"c 0,-33 0,-66 0,-100\" stop-color=\"#ff0\"/></meshpatch></meshrow></meshgradient></defs><rect width=\"100\" height=\"100\" fill=\"url(#m)\"/></svg>")?
+    env.ok("m", "session.open", "{\"path\":${q(env.path("m.svg"))}}")?
+    let e = env.cmd("m", "doc.export", "{\"path\":${q(env.path("m.pdf"))},\"cmyk\":{}}")?
+    check(e.stdout.contains("a mesh gradient cannot become CMYK yet") && !is_file(env.path("m.pdf")), e.stdout)
+} }

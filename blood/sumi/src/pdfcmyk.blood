@@ -1,0 +1,272 @@
+namespace sumi
+
+// doc.export {cmyk}: the PDF Inkscape wrote, with its colours as inks. Only colour numbers and pictures change; text, fonts and shapes
+// stay. Which inks is decided in icc.blood, for the preview too. Whatever is not understood is refused, so that no RGB stays behind.
+
+/// Inks do not mix in a straight line between two colours, so a gradient gets steps in between.
+priv const GRADIENT_STEPS: u64 = 8
+
+pub struct Printer {
+    k: InkProfile
+    /// Memory that may be used.
+    room: u64
+    /// Pictures that hold only the transparency of others, and streams that draw a page, by object number.
+    masks: Set<u32> = Set.new()
+    pages: Set<u32> = Set.new()
+    /// Why it gave up, where that is known.
+    said: Option<SumiError> = .None
+}
+
+/// Written anew as a whole: an update would keep the RGB pictures in the file.
+pub fn pdf_in_inks(data: [u8], move k: InkProfile, room: u64) -> Result<Vec<u8>, SumiError> needs { Tick } {
+    let p = Printer { k: move k, room }
+    match p.file(data) {
+        .Some(out) => .Ok(out),
+        .None => .Err(p.said ?? e_host("cannot convert to CMYK: the PDF Inkscape wrote has an unexpected structure")),
+    }
+}
+
+priv fn ref_of(data: [u8], doc: pdf.Doc, dict: pdf.ObjId, key: str) -> Option<u32> {
+    match pdf.arena_get(doc.arena, pdf.dict_get(data, doc.arena, doc.objstm_pool.view_of(), dict, key)?) { .Ref { num, .. } => .Some(num), _ => .None }
+}
+
+priv fn name_at(data: [u8], mut doc: pdf.Doc, dict: pdf.ObjId, key: str) -> str { let v: Option<pdf.ObjId> = pdf_entry(data, mut doc, dict, key); name_of(data, doc, v) }
+
+priv fn numbers_at(data: [u8], mut doc: pdf.Doc, dict: pdf.ObjId, key: str) -> Option<Vec<f64>> {
+    let v: pdf.ObjId = pdf_entry(data, mut doc, dict, key)?
+    if number_of(data, doc, v) is .Some(n) { return .Some([n]) }
+    let out: Vec<f64> = []
+    for i in pdf_items(doc, v) { out.push(number_of(data, doc, i)?) }
+    .Some(out)
+}
+
+priv fn Printer.file(mut p: Printer, data: [u8]) -> Option<Vec<u8>> needs { Tick } {
+    let doc: pdf.Doc = (try pdf.parse_doc(data)).ok()?
+    if doc.declared_size >= 1000000 { return .None }
+    for n in 1..doc.declared_size {
+        let at: pdf.ObjId = (try pdf.get_obj(data, mut doc, n.to_u32())).ok()?
+        let d: pdf.ObjId = dict_of(doc, at)
+        if !(pdf.arena_get(doc.arena, d) is .Dict { .. }) { continue }
+        if ref_of(data, doc, d, "SMask") is .Some(m) { p.masks.insert(m) }
+        if name_at(data, mut doc, d, "Type") == "Page" { p.pages.insert(ref_of(data, doc, d, "Contents")?) }
+        if name_at(data, mut doc, d, "S") == "Luminosity" {
+            let drawn: pdf.ObjId = pdf_entry(data, mut doc, d, "G")?
+            let group: pdf.ObjId = pdf_entry(data, mut doc, dict_of(doc, drawn), "Group")?
+            if name_at(data, mut doc, group, "CS") != "DeviceGray" { return .None }
+        }
+        if pdf_entry(data, mut doc, d, "CharProcs") is .Some(glyphs) {
+            let .Dict { start, len } = pdf.arena_get(doc.arena, glyphs) else { return .None }
+            for k in 0..len.to_u64() {
+                let s = InkScan {}
+                let g: pdf.ObjId = doc.arena.entries()[start.to_u64() + k].val
+                let glyph: pdf.ObjId = pdf_resolved(data, mut doc, g)?
+                let drawn: Vec<u8> = stream_bytes(data, doc, glyph, mut s)?
+                // `d1`: a glyph without colours of its own.
+                if !std.text.from_utf8_lossy(drawn[0..std.num.min(drawn.len(), 120)]).contains(" d1") { return .None }
+            }
+        }
+    }
+    let out: Vec<u8> = []
+    push_text(mut out, "%PDF-1.6\n%µµµµ\n")
+    let offsets: Vec<(u64, u64)> = [(0, 0)]
+    for n in 1..doc.declared_size {
+        if heard_stop() is .Err(e) { p.said = .Some(e); return .None }
+        let o: Option<std.bytes.Bytes> = p.object(data, mut doc, n.to_u32())?
+        offsets.push((n, if o is .Some(_) { out.len() } else { 0 }))
+        if o is .Some(b) {
+            push_text(mut out, "${n} 0 obj\n")
+            for x in b.view_of() { out.push(x) }
+            push_text(mut out, "\nendobj\n")
+        }
+    }
+    pdf_end(mut out, doc, mut offsets, "")?
+    .Some(out)
+}
+
+/// Object `n` as it goes into the new file; an empty Some for what only the old one needs.
+priv fn Printer.object(mut p: Printer, data: [u8], mut doc: pdf.Doc, n: u32) -> Option<Option<std.bytes.Bytes>> needs { Tick } {
+    let at: pdf.ObjId = (try pdf.get_obj(data, mut doc, n)).ok()?
+    let d: pdf.ObjId = dict_of(doc, at)
+    let o = std.bytes.Bytes.new()
+    if !(pdf.arena_get(doc.arena, d) is .Dict { .. }) { emit_value(mut o, data, doc, at, 0)?; return .Some(.Some(o)) }
+    let (kind, sub): (str, str) = (name_at(data, mut doc, d, "Type"), name_at(data, mut doc, d, "Subtype"))
+    if kind == "XRef" || kind == "ObjStm" { return .Some(.None) }
+    if pdf_entry(data, mut doc, d, "ShadingType") is .Some(_) { p.shading(mut o, data, mut doc, d)?; return .Some(.Some(o)) }
+    let (skip, extra): (Vec<str>, std.bytes.Bytes) = ([], std.bytes.Bytes.new())
+    let space: str = ""
+    if pdf_entry(data, mut doc, d, "Group") is .Some(g) {
+        space = name_at(data, mut doc, g, "CS")
+        if space == "DeviceRGB" {
+            skip.push("Group")
+            extra.push_str("/Group ")
+            emit_dict(mut extra, data, doc, g, ["CS"], "/CS /DeviceCMYK ", 1)?
+        }
+    }
+    let tile: Option<Vec<f64>> = numbers_at(data, mut doc, d, "PatternType")
+    if tile == .Some([2.0]) {
+        let s: pdf.ObjId = pdf_entry(data, mut doc, d, "Shading")?
+        // A mesh is a stream of its own, which is refused where it lies.
+        if pdf.arena_get(doc.arena, s) is .Dict { .. } { skip.push("Shading"); extra.push_str("/Shading "); p.shading(mut extra, data, mut doc, s)? }
+    }
+    let body: Option<Vec<u8>> = .None
+    if pdf.arena_get(doc.arena, at) is .Stream { data_start, data_len, .. } {
+        let raw: [u8] = data[data_start..data_start + data_len]
+        let changed: Option<Vec<u8>> = .None
+        if sub == "Image" {
+            if !p.masks.contains(n) && pdf_entry(data, mut doc, d, "ImageMask") is .None {
+                changed = .Some(p.picture(data, mut doc, d, raw)?)
+                for key in ["ColorSpace", "BitsPerComponent", "Decode"] { skip.push(key.clone()) }
+                extra.push_str("/ColorSpace /DeviceCMYK /BitsPerComponent 8 ")
+            }
+        } else if p.pages.contains(n) || tile is .Some(_) || (sub == "Form" && space != "DeviceGray") {
+            let s = InkScan {}
+            let drawn: Vec<u8> = stream_bytes(data, doc, at, mut s)?
+            changed = .Some(p.drawing(drawn.view_of())?)
+        }
+        body = .Some(match changed {
+            .Some(c) => {
+                skip.push("Filter")
+                skip.push("DecodeParms")
+                extra.push_str("/Filter /FlateDecode ")
+                std.compress.deflate.deflate_zlib(c)
+            },
+            .None => raw.to_vec(),
+        })
+        skip.push("Length")
+        extra.push_str("/Length ${(body ?? []).len()} ")
+    }
+    emit_dict(mut o, data, doc, d, skip, std.text.from_utf8_lossy(extra.view_of()), 0)?
+    if std.text.from_utf8_lossy(o.view_of()).contains("/DeviceRGB") { return .None }
+    if body is .Some(b) { o.push_str("\nstream\n"); o.push_bytes(b.view_of()); o.push_str("\nendstream") }
+    .Some(.Some(o))
+}
+
+priv fn ink_text(ink: [f64; 4]) -> str { "${pdf_num(ink[0])} ${pdf_num(ink[1])} ${pdf_num(ink[2])} ${pdf_num(ink[3])}" }
+
+/// The operators `c` with inks for their colours.
+pub fn Printer.drawing(p: Printer, c: [u8]) -> Option<Vec<u8>> {
+    let (out, ops, done): (Vec<u8>, PdfOps, u64) = ([], PdfOps {}, 0)
+    while ops.next(c)? {
+        let n: Vec<f64> = ops.nums.clone()
+        let (r, g, b): (f64, f64, f64) = match ops.word {
+            "rg" | "RG" => { if n.len() != 3 { return .None }; (n[0], n[1], n[2]) },
+            "g" | "G" => { if n.len() != 1 { return .None }; (n[0], n[0], n[0]) },
+            "cs" | "CS" => { if ops.name_in(c) != "Pattern" { return .None }; continue },
+            "scn" | "SCN" => { if n.len() > 0 { return .None }; continue },
+            "sc" | "SC" => return .None,
+            _ => continue,
+        }
+        for x in c[done..ops.first] { out.push(x) }
+        push_text(mut out, "${ink_text(p.k.inks(r, g, b))} ${if ops.word == "rg" || ops.word == "g" { "k" } else { "K" }}")
+        done = ops.i
+    }
+    for x in c[done..c.len()] { out.push(x) }
+    .Some(out)
+}
+
+/// The pixels of a picture as four inks each.
+priv fn Printer.picture(mut p: Printer, data: [u8], mut doc: pdf.Doc, d: pdf.ObjId, raw: [u8]) -> Option<Vec<u8>> needs { Tick } {
+    let (w, h): (u64, u64) = (numbers_at(data, mut doc, d, "Width")?[0].to_u64(), numbers_at(data, mut doc, d, "Height")?[0].to_u64())
+    if w == 0 || h == 0 || w > image.MAX_RASTER_PIXELS / h { return .None }
+    // The pixels as they were, the inks, and both packed.
+    if w * h * 12 > p.room {
+        p.said = .Some(e_resource("a picture of ${w}x${h} pixels needs about ${human_size(w * h * 12)} of memory to become CMYK").hint("Lower dpi, or link a smaller picture."))
+        return .None
+    }
+    let (step, bits, src): (u64, u64, Vec<u8>) = (4, 8, [])
+    if name_at(data, mut doc, d, "Filter") == "DCTDecode" {
+        let img: image.Image = (try image.decode(raw, image_caps())).ok()?
+        if img.w.to_u64() != w || img.h.to_u64() != h { return .None }
+        src = img.pixels
+    } else {
+        step = match name_at(data, mut doc, d, "ColorSpace") { "DeviceRGB" => 3, "DeviceGray" => 1, _ => return .None }
+        bits = numbers_at(data, mut doc, d, "BitsPerComponent")?[0].to_u64()
+        if (bits != 8 && (bits != 1 || step != 1)) || pdf_entry(data, mut doc, d, "Decode") is .Some(_) { return .None }
+        src = (try pdf.decode_stream_with_dict(data, doc.arena, doc.objstm_pool.view_of(), d, raw, (w * step * bits + 7) / 8 * h)).ok()?
+    }
+    let row: u64 = (w * step * bits + 7) / 8
+    if src.len() < row * h { return .None }
+    // The last colour seen in each place, and its inks.
+    let (seen, inks): (Vec<u32>, Vec<[u8; 4]>) = (Vec.filled(65536, 0xffff_ffffu32), Vec.filled(65536, [0, 0, 0, 0]))
+    let out: Vec<u8> = Vec.with_capacity(w * h * 4)
+    for y in 0..h {
+        if y % 64 == 0 { if heard_stop() is .Err(e) { p.said = .Some(e); return .None } }
+        for x in 0..w {
+            let at: u64 = y * row + x * step
+            let first: u8 = if bits == 8 { src[at] } else if (src[y * row + x / 8].to_u64() >> (7 - x % 8)) & 1 == 1 { 255 } else { 0 }
+            let (g, b): (u8, u8) = if step == 1 { (first, first) } else { (src[at + 1], src[at + 2]) }
+            let key: u32 = first.to_u32() << 16 | g.to_u32() << 8 | b.to_u32()
+            let slot: u64 = (key.wrapping_mul(2654435761u32) >> 16).to_u64()
+            if seen[slot] != key {
+                let ink: [f64; 4] = p.k.picture_inks(first.to_f64() / 255.0, g.to_f64() / 255.0, b.to_f64() / 255.0)
+                seen[slot] = key
+                // Down, not to the nearest: the limit holds.
+                for c in 0..4 { inks[slot][c] = (ink[c] * 255.0 + 0.0001).to_u8() }
+            }
+            for c in 0..4 { out.push(inks[slot][c]) }
+        }
+    }
+    .Some(out)
+}
+
+priv fn Printer.shading(mut p: Printer, mut out: std.bytes.Bytes, data: [u8], mut doc: pdf.Doc, d: pdf.ObjId) -> Option<()> {
+    let kind: f64 = numbers_at(data, mut doc, d, "ShadingType")?[0]
+    if kind > 3.0 {
+        p.said = .Some(e_validation("a mesh gradient cannot become CMYK yet").hint("Use linear or radial gradients, or export without cmyk."))
+        return .None
+    }
+    let space: str = name_at(data, mut doc, d, "ColorSpace")
+    // How see-through a gradient is, not a colour.
+    if space == "DeviceGray" { return emit_dict(mut out, data, doc, d, [], "", 1) }
+    if space != "DeviceRGB" || kind < 2.0 { return .None }
+    let f: pdf.ObjId = pdf_entry(data, mut doc, d, "Function")?
+    let ends: Vec<[f64; 3]> = []
+    gradient_ends(data, mut doc, f, mut ends, 0)?
+    let made = std.bytes.Bytes.new()
+    p.function(mut made, data, mut doc, f, ends.all({ e => e[0] == e[1] && e[1] == e[2] }))?
+    emit_dict(mut out, data, doc, d, ["ColorSpace", "Function"], "/ColorSpace /DeviceCMYK /Function ${std.text.from_utf8_lossy(made.view_of())}", 1)
+}
+
+/// The colours a gradient runs between.
+priv fn gradient_ends(data: [u8], mut doc: pdf.Doc, f: pdf.ObjId, mut out: Vec<[f64; 3]>, depth: u64) -> Option<()> {
+    let kind: f64 = numbers_at(data, mut doc, f, "FunctionType")?[0]
+    if kind == 3.0 && depth < 8 {
+        let parts: pdf.ObjId = pdf_entry(data, mut doc, f, "Functions")?
+        for g in pdf_items(doc, parts) { let one: pdf.ObjId = pdf_resolved(data, mut doc, g)?; gradient_ends(data, mut doc, one, mut out, depth + 1)? }
+        return .Some(())
+    }
+    if kind != 2.0 || numbers_at(data, mut doc, f, "N") != .Some([1.0]) || numbers_at(data, mut doc, f, "Domain") != .Some([0.0, 1.0]) { return .None }
+    for key in ["C0", "C1"] {
+        let c: Vec<f64> = numbers_at(data, mut doc, f, key)?
+        if c.len() != 3 { return .None }
+        out.push([c[0], c[1], c[2]])
+    }
+    .Some(())
+}
+
+/// The function of a gradient in inks, whose parts `gradient_ends` has seen.
+priv fn Printer.function(p: Printer, mut out: std.bytes.Bytes, data: [u8], mut doc: pdf.Doc, f: pdf.ObjId, grey: bool) -> Option<()> {
+    if pdf_entry(data, mut doc, f, "Functions") is .Some(parts) {
+        let made = std.bytes.Bytes.new()
+        for g in pdf_items(doc, parts) { let one: pdf.ObjId = pdf_resolved(data, mut doc, g)?; p.function(mut made, data, mut doc, one, grey)?; made.push_byte(' ') }
+        return emit_dict(mut out, data, doc, f, ["Functions"], "/Functions [ ${std.text.from_utf8_lossy(made.view_of())}]", 1)
+    }
+    let ends: Vec<[f64; 3]> = []
+    gradient_ends(data, mut doc, f, mut ends, 0)?
+    let (a, b): ([f64; 3], [f64; 3]) = (ends[0], ends[1])
+    let steps: u64 = if a == b { 1 } else { GRADIENT_STEPS }
+    let (parts, bounds, encode): (str, str, str) = ("", "", "")
+    let before: str = ""
+    for i in 0..steps + 1 {
+        let t: f64 = i.to_f64() / steps.to_f64()
+        let ink: str = ink_text(p.k.gradient_inks(grey, a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t))
+        if i > 0 {
+            parts.push("<< /FunctionType 2 /Domain [ 0 1 ] /N 1 /C0 [ ${before} ] /C1 [ ${ink} ] >> ")
+            encode.push("0 1 ")
+            if i < steps { bounds.push("${pdf_num(t)} ") }
+        }
+        before = ink
+    }
+    out.push_str(if steps == 1 { parts } else { "<< /FunctionType 3 /Domain [ 0 1 ] /Bounds [ ${bounds}] /Encode [ ${encode}] /Functions [ ${parts}] >>" })
+    .Some(())
+}
