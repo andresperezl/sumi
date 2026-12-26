@@ -547,10 +547,8 @@ test "an_animated_export_touches_no_snapshot" { provide { std.sys.Host, std.os.L
         let gimps: str = "for p in $$(pgrep '^gimp'); do tr '\\0' '\\n' < /proc/$$p/environ 2>/dev/null | grep -qx SUMI_DAEMON_PID=${daemon} && echo $$p; done; true"
         let seen: bool = how == "finishes"
         if !seen {
-            let until: u64 = now_ms() + 90_000
-            while !seen && now_ms() < until { sleep_ms(50); seen = gimps_of(env, s) > 0 }
-            sleep_ms(1500)
-            seen = seen && gimps_of(env, s) > 0
+            let writing: Result<bool, Stop> = try wait_writing(env, s)
+            seen = match writing { .Ok(w) => w, .Err(_) => false }
             let _k: Result<str, Stop> = try sh(if how == "sumi" { "kill -9 ${daemon}" } else if how == "gimp" { "{ ${gimps}; } | xargs -r kill -9" } else { "true" })
             if how == "cancelled" { let _c: Result<Out, Stop> = try env.cmd(s, "session.cancel", "{}") }
         }

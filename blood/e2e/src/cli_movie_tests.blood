@@ -78,6 +78,17 @@ test "an_animated_export_is_refused_rather_than_wrong" { provide { std.sys.Host 
     check(str_at(items_at(odd, "warnings")[0], "code") == "loop_jump", odd.encode())
 } }
 
+/// Waits until the session's GIMP writes an animated WebP, which its exporter does in a process of its own.
+fn wait_writing(env: Env, s: str) -> bool needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Stop } {
+    let me: u64 = pid_of_daemon(env, s)
+    let until: u64 = now_ms() + 90_000
+    while now_ms() < until {
+        if sh("for p in $$(pgrep '^file-webp'); do tr '\\0' '\\n' < /proc/$$p/environ 2>/dev/null | grep -qx SUMI_DAEMON_PID=${me} && tr '\\0' '\\n' < /proc/$$p/cmdline | grep -qx -e -run && echo $$p; done; true")? != "" { return true }
+        sleep_ms(50)
+    }
+    false
+}
+
 @tag("e2e")
 test "a_cancel_while_gimp_writes_an_animation_leaves_nothing" { provide { std.sys.Host, std.os.Libc } {
     let env: Env = Env.new()?
@@ -89,10 +100,7 @@ test "a_cancel_while_gimp_writes_an_animation_leaves_nothing" { provide { std.sy
     let h: Hub = Hub.new()
     let (a, b): (u64, u64) = (h.open(env, "c")?, h.open(env, "c")?)
     let sent: (str, u64) = h.send(a, "doc.export", "{\"path\": ${q("${dir}/c.webp")}, \"animate\": true, \"width\": 2400, \"fps\": 50}")?
-    let until: u64 = now_ms() + 90000
-    while gimps_of(env, "c") == 0 && now_ms() < until { h.pump(50) }
-    check(gimps_of(env, "c") > 0, "no GIMP came")
-    h.pump(1500)
+    check(wait_writing(env, "c")?, "no GIMP came to write")
     let t0: u64 = now_ms()
     let c = h.call(b, "session.cancel", cancel_params(sent.0), 5000)?.1
     let f: Frame = h.answer(a, sent.0, 60000)
@@ -111,12 +119,11 @@ test "a_gimp_that_dies_writing_an_animation_costs_nothing_else" { provide { std.
     motion_open(env, "k", SPINNER)?
     let before: str = motion_state(env, "k")?
     let run: Running = env.start("k", "doc.export", "{\"path\": ${q(env.path("k.webp"))}, \"animate\": true, \"width\": 2400, \"fps\": 50}")?
-    let until: u64 = now_ms() + 90000
-    while gimps_of(env, "k") == 0 && now_ms() < until { sleep_ms(50) }
-    sleep_ms(1500)
+    let writing: Result<bool, Stop> = try wait_writing(env, "k")
     let me: u64 = pid_of_daemon(env, "k")
     let _k: Result<str, Stop> = try sh("for p in $$(pgrep '^gimp'); do tr '\\0' '\\n' < /proc/$$p/environ 2>/dev/null | grep -qx SUMI_DAEMON_PID=${me} && kill -9 $$p; done; true")
     let o: Out = run.finish()
+    check(writing?, "no GIMP came to write: ${first_chars(o.stdout, 700)}")
     check(o.err_code()? == "HOST_ERROR" && o.err()?.encode().contains("document is as it was"), o.err()?.encode())
     check(!exists(env.path("k.webp")) && gimps_of(env, "k") == 0, "something is left")
     check(motion_state(env, "k")? == before, "the document changed")
