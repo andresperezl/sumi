@@ -906,7 +906,7 @@ test "a_command_leaves_the_regions_of_filters" { provide { std.sys.Host } {
         check(saved.contains("\"k,,fill:#cc0000${held}") && saved.contains("stroke:none${held}"), "${rule}: ${saved}")
     }
     // An inherited `currentColor` or variable stays as written, unless the variable is another one here.
-    for (on, g, has) in [("fill='none' stroke='currentColor'", "", "currentColor"), ("style='fill:none;stroke:currentColor'", "color='red'", "currentColor"), ("fill='currentColor' stroke='red'", "", "currentColor|#ff0000"), ("style='--c:#0a0;fill:none;stroke:var(--c)'", "", "var(--c)"), ("style='--c:#0a0;fill:none;stroke:var(--c)'", "style='--c:red'", "#00aa00")] {
+    for (on, g, has) in [("fill='none' stroke='currentColor'", "", "currentColor"), ("fill='none' stroke='currentcolor'", "", "currentcolor"), ("style='fill:none;stroke:currentColor'", "color='red'", "currentColor"), ("fill='currentColor' stroke='red'", "", "currentColor|#ff0000"), ("style='--c:#0a0;fill:none;stroke:var(--c)'", "", "var(--c)"), ("style='--c:#0a0;fill:none;stroke:var(--c)'", "style='--c:red'", "#00aa00")] {
         write_file(env.path("i.svg"), "<svg xmlns='http://www.w3.org/2000/svg' width='90' height='90' ${on}><g ${g}><path id='a' d='M9 9h9v9'/></g></svg>")?
         env.ok("s", "session.open", "{\"path\": ${q(env.path("i.svg"))}}")?
         let saved: str = env.script_ok("s", "inkscape.path.stroke_to_path({ids: ['a']}); return doc.querySelectorAll('path').map(p => p.getAttribute('fill') || p.style.fill).join('|')", "")?.encode()

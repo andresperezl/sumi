@@ -9,6 +9,7 @@
   `style` already gave the shape one.
 - **`stroke_to_path` keeps a `currentColor` or `var()` that the shape inherits,** as in icons with `stroke="currentColor"` on the `<svg>`. The
   outline was black for good, without a warning.
+- **`currentcolor` is drawn in any upper and lower case,** as CSS allows. Only `currentColor` was; anything else was missing without a warning.
 - **A placed SVG whose `<svg>` is animated stays in its place when an `@media` such as `prefers-reduced-motion` stops the animation.** It jumped to the
   corner of the page while it ran. And `overflow: visible` in an `@media` that does not apply no longer keeps what sticks out.
 - **`pdf_opacity` no longer warns of drawings without text, of `@keyframes`, or of an `@media` that does not apply.**
