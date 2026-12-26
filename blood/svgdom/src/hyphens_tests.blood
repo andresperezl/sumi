@@ -1,0 +1,48 @@
+namespace svgdom
+
+priv fn split_all(lang: str, text: str) -> str {
+    match hyphens(lang) { .Some(h) => std.text.replace(h.split(text), "\u{ad}", "|"), .None => "none" }
+}
+
+/// As Wiktionary splits them, without the breaks that leave one letter before or fewer than three after.
+test "words are split as their language has it" {
+    for (lang, words) in [
+        ("da", "men|ne|ske re|ge|ring"),
+        ("de", "Ver|an|stal|tung Bro|schüre Schiff|fahrt Zu|cker Stra|ßen|bahn VER|PA|CKUNG"),
+        ("en-gb", "pho|to|graphy uni|ver|sity"),
+        ("en-us", "cel|e|bra|tion ad|ver|tise|ment"),
+        ("es", "de|sa|rro|llo in|for|ma|ción"),
+        ("fr", "an|ti|cons|ti|tu|tion|nel|le|ment"),
+        ("it", "in|for|ma|zione cioc|co|lato"),
+        ("nl", "ver|pak|king ont|wik|ke|ling"),
+        ("pl", "przed|się|bior|stwo cze|ko|lada"),
+        ("pt", "in|for|ma|ção em|ba|la|gem"),
+    ] {
+        let got: str = split_all(lang, std.text.replace(words, "|", ""))
+        assert got == words
+    }
+    assert(split_all("DE", "Verpackung") == "Ver|pa|ckung" && split_all("no", "Verpackung") == "none" && split_all("en", "") == "none")
+}
+
+test "listed exceptions win over the patterns" {
+    assert split_all("en-us", "table reformation present") == "ta|ble ref|or|ma|tion present"
+}
+
+test "a Dutch word is not split before a trema, which would go away there" {
+    assert split_all("nl", "zeeën reünie coördinatie beïnvloeden") == "zeeën reü|nie coör|di|na|tie beïn|vloe|den"
+}
+
+test "elision belongs to the word in French and Italian only" {
+    assert split_all("fr", "l'industrie l’avion") == "l'in|dus|trie l’avion"
+    assert split_all("it", "dell'acqua") == "del|l'ac|qua"
+    assert split_all("en-us", "the company's 'table'") == "the com|pany's 'ta|ble'"
+}
+
+test "addresses, numbers and words with marks of their own stay whole" {
+    for t in ["www.verpackung-beispiel.de/verpackung", "verpackung@beispiel.de", "https://verpackung", "/verpackung/etikett", "C:\\Verpackung",
+        "Verpackung.pdf", "Verpackung2", "8Verpackung", "Verpackung₂verpackung", "Verpackungs\u{ad}material", "Verpa\u{200c}ckung", "verpackung_etikett", "Verpacku\u{308}ngen", "1234567890", "", " "] {
+        let got: str = split_all("de", t)
+        assert got == std.text.replace(t, "\u{ad}", "|")
+    }
+    assert split_all("de", "(Verpackung). Verpackung/Etikett, „Verpackung“\nVerpackung") == "(Ver|pa|ckung). Ver|pa|ckung/Eti|kett, „Ver|pa|ckung“\nVer|pa|ckung"
+}

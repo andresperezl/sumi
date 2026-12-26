@@ -1,0 +1,167 @@
+namespace svgdom
+
+// Where words may be split, after Liang: every pattern found in ".word." gives each place between two letters a
+// number, the highest one counts, and an odd one is a break. hyphen_data.blood holds the patterns sorted, "." as "_"
+// and "'" as "~", each with its numbers behind its letters and without what it shares with the one before.
+
+/// Letters kept before and after a break; the patterns of some languages would leave two after it.
+priv const HYPHEN_BEFORE: u64 = 2
+priv const HYPHEN_AFTER: u64 = 3
+
+pub struct Hyphens {
+    pub lang: str
+    priv rows: Vec<u8>
+    /// Where each row starts, and the end of the last one.
+    priv at: Vec<u64>
+}
+
+pub fn hyphen_langs() -> Vec<str> {
+    let out: Vec<str> = []
+    for h in HYPHENS { out.push(h.0.clone()) }
+    out
+}
+
+/// The patterns of `lang`, unpacked; .None for a language there are none for.
+pub fn hyphens(lang: str) -> Option<Hyphens> {
+    let want: str = std.text.lower(lang)
+    let i: u64 = 0
+    while HYPHENS[i].0 != want {
+        i += 1
+        if i == HYPHENS.len() { return .None }
+    }
+    let packed: Vec<u8> = std.enc.base64_decode_vec(HYPHENS[i].2, std.enc.Base64.Standard) catch { _ => return .None }
+    let raw: Vec<u8> = std.compress.deflate.inflate_zlib(packed, std.compress.deflate.Options { max_out: HYPHENS[i].1 }) catch { _ => return .None }
+    let h = Hyphens { lang: want, rows: [], at: [0] }
+    let last: u64 = 0
+    let shared: bool = true
+    for b in raw {
+        if shared {
+            for k in 0..b.to_u64() - 65 { h.rows.push(h.rows[last + k]) }
+            shared = false
+        } else if b == 10 {
+            last = h.at[h.at.len() - 1]
+            h.at.push(h.rows.len())
+            shared = true
+        } else {
+            h.rows.push(b)
+        }
+    }
+    h.at.push(h.rows.len())
+    .Some(h)
+}
+
+priv struct Letter { low: str, at: u64 }
+
+/// `text` with a soft hyphen at every place a word may be split. Left alone: addresses, and words with a digit, a
+/// combining mark or a soft hyphen or joiner of their own.
+pub fn Hyphens.split(h: Hyphens, text: str) -> str {
+    let out = std.text.Builder.new()
+    let word: Vec<Letter> = []
+    let from: u64 = 0
+    let i: u64 = 0
+    let address: bool = is_address(text, 0)
+    let whole: bool = true
+    while i < text.len() {
+        let d: std.text.Decoded = std.text.decode_char(text, i)
+        let letter: bool = std.text.is_alphabetic(d.c) || h.inner_apostrophe(text, i, d.c)
+        if letter || keeps_whole(d.c) {
+            if !letter || (d.c >= 0x300 && d.c < 0x370) { whole = false }
+            word.push(Letter { low: if d.c == 0x2019 { "'" } else { std.text.from_scalar(std.text.lower_char(d.c)) }, at: i })
+        } else {
+            if whole && !address { h.breaks(word, text, mut out, mut from) }
+            word.clear()
+            whole = true
+            if std.text.is_whitespace(d.c) { address = is_address(text, i + d.len) }
+        }
+        i += d.len
+    }
+    if whole && !address { h.breaks(word, text, mut out, mut from) }
+    out.push_str(text[from..text.len()])
+    out.finish()
+}
+
+/// Elision belongs to the word where the patterns know the apostrophe.
+priv fn Hyphens.inner_apostrophe(h: Hyphens, text: str, i: u64, c: u32) -> bool {
+    if (c != 0x27 && c != 0x2019) || (h.lang != "fr" && h.lang != "it") || i == 0 { return false }
+    let after: u64 = i + std.text.decode_char(text, i).len
+    after < text.len() && std.text.is_alphabetic(std.text.decode_char(text, after).c) && std.text.is_alphabetic(std.text.Char(last_cp(text[0..i])))
+}
+
+/// Digits (raised and lowered ones too), `_`, combining marks, soft hyphen, zero-width joiners and word joiner.
+priv fn keeps_whole(c: u32) -> bool {
+    (c >= 0x30 && c < 0x3a) || c == 0x5f || c == 0xad || (c >= 0x300 && c < 0x370) || c == 0x200c || c == 0x200d || c == 0x2060
+        || c == 0xb2 || c == 0xb3 || c == 0xb9 || (c >= 0x2070 && c < 0x20a0)
+}
+
+/// Whether what stands from `i` to the next space is a web or mail address, a file name or a path.
+priv fn is_address(text: str, i: u64) -> bool {
+    let slashes: u64 = 0
+    let before: bool = false
+    let dot: bool = false
+    let k: u64 = i
+    while k < text.len() {
+        let d: std.text.Decoded = std.text.decode_char(text, k)
+        if std.text.is_whitespace(d.c) { break }
+        let solid: bool = std.text.is_alphabetic(d.c) || (d.c >= 0x30 && d.c < 0x3a)
+        if d.c == 0x40 || d.c == 0x5c || (dot && solid) { return true }
+        if d.c == 0x2f { slashes += if k == i { 2 } else { 1 } }
+        dot = d.c == 0x2e && before
+        before = solid
+        k += d.len
+    }
+    slashes > 1
+}
+
+/// Writes `text` up to the end of its last break in `word` to `out`, and moves `from` there.
+priv fn Hyphens.breaks(h: Hyphens, word: Vec<Letter>, text: str, mut out: std.text.Builder, mut from: u64) {
+    let n: u64 = word.len()
+    if n < HYPHEN_BEFORE + HYPHEN_AFTER { return }
+    let keys: Vec<Vec<u8>> = [[0x5f]]
+    for l in word { keys.push(if l.low == "'" { [0x7e] } else { std.bytes.of_str(l.low) }) }
+    keys.push([0x5f])
+    let best: Vec<u8> = std.Vec.filled(n + 3, 0x30)
+    for start in 0..keys.len() { h.weigh(keys, start, mut best) }
+    let kept: u64 = 0
+    for k in 1..n + 1 - HYPHEN_AFTER {
+        kept = if word[k - 1].low == "'" { 0 } else { kept + 1 }
+        if kept < HYPHEN_BEFORE || best[k + 1] % 2 == 0 { continue }
+        // A Dutch trema goes away behind a break: zeeën, zee-en.
+        if h.lang == "nl" && "\u{e4}\u{eb}\u{ef}\u{f6}\u{fc}".contains(word[k].low) { continue }
+        out.push_str(text[from..word[k].at])
+        out.push_str("\u{ad}")
+        from = word[k].at
+    }
+}
+
+/// Raises `best` by every pattern that begins at `start`: the rows that share the letters so far are a range.
+priv fn Hyphens.weigh(h: Hyphens, keys: Vec<Vec<u8>>, start: u64, mut best: Vec<u8>) {
+    let lo: u64 = 0
+    let hi: u64 = h.at.len() - 1
+    let depth: u64 = 0
+    for k in start..keys.len() {
+        for b in keys[k] {
+            lo = h.first(lo, hi, depth, b)
+            hi = h.first(lo, hi, depth, b + 1)
+            depth += 1
+        }
+        if lo == hi { return }
+        // A row ends in its numbers, and they sort before letters.
+        for p in h.at[lo] + depth..h.at[lo + 1] {
+            let v: u8 = h.rows[p]
+            if v < 0x30 || v > 0x39 { break }
+            let to: u64 = start + p - h.at[lo] - depth
+            if v > best[to] { best[to] = v }
+        }
+    }
+}
+
+/// The first row of `lo..hi` whose byte at `depth` is `b` or more.
+priv fn Hyphens.first(h: Hyphens, lo: u64, hi: u64, depth: u64, b: u8) -> u64 {
+    let (a, z): (u64, u64) = (lo, hi)
+    while a < z {
+        let mid: u64 = (a + z) / 2
+        let p: u64 = h.at[mid] + depth
+        if p < h.at[mid + 1] && h.rows[p] >= b { z = mid } else { a = mid + 1 }
+    }
+    a
+}

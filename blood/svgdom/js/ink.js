@@ -7,9 +7,10 @@
   const Parser = globalThis.__DOMParser;
   const prelude = globalThis.__svgdomPrelude;
   const TEXTS = globalThis.__svgdomTexts;
-  const gen = globalThis.__svgdom_gen, warn = globalThis.__svgdom_warn, breaks = globalThis.__svgdom_breaks;
+  const gen = globalThis.__svgdom_gen, warn = globalThis.__svgdom_warn, breaks = globalThis.__svgdom_breaks,
+    hyphenate = globalThis.__svgdom_hyphenate;
   for (const k of ['__T', '__W', '__svgdomMain', '__svgdomEndRun', '__DOMParser', '__svgdomPrelude', '__svgdomTexts', '__compile',
-    '__svgdomStyle', '__svgdom_gen', '__svgdom_warn', '__svgdom_breaks']) {
+    '__svgdomStyle', '__svgdom_gen', '__svgdom_warn', '__svgdom_breaks', '__svgdom_hyphenate']) {
     try { delete globalThis[k]; } catch (e) { /* kept hidden */ }
   }
 
@@ -48,7 +49,8 @@
     };
     const values = (inkscape) => ({
       doc: MAIN,
-      svg: prelude(inkscape, { warn: (w) => warn(JSON.stringify(w)), lineBreaks: (s) => breaks(s), codes: () => codes ??= api.codes() }),
+      svg: prelude(inkscape, { warn: (w) => warn(JSON.stringify(w)), lineBreaks: (s) => breaks(s),
+        hyphenate: (s, lang) => api.host(hyphenate(s, lang)), codes: () => codes ??= api.codes() }),
       inkscape,
       DOMParser: Parser,
     });

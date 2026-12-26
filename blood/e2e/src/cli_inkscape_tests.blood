@@ -303,6 +303,16 @@ test "a_text_read_as_runs_and_set_again_is_the_same" { provide { std.sys.Host } 
     check(je(f.json, "result", "[3,true]"), f.stdout)
 } }
 
+/// The text gets a hyphen only where a line ends at one, and reads back as it was given.
+@tag("e2e")
+test "words_are_split_only_where_a_line_ends" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    new_ink(env, "split")?
+    let o = env.script("split", "const F = {'font-family': 'DejaVu Sans', 'font-size': 16, x: 9, y: 20, hyphenate: 'de'}, T = 'Die Veranstaltungsbroschüre für Verpackungs\\u00admaterial', L = ['Die Ver', {text: 'anstaltungs', fill: 'red'}, 'broschüre für Verpackungs\\u00admaterial'];\nconst lines = e => [...e.children].map(l => l.textContent.trim().replace(/\\u00ad/g, '|').replace('\\u2010', '-'));\nconst e = svg.text(T, {...F, width: 110}), was = e.outerHTML, wide = svg.text(T, {...F, width: 900}).textContent === T, back = svg.runs(e)[0] === T, all = lines(e);\nsvg.text(svg.runs(e), {replace: e, width: 110, hyphenate: 'de'});\nconst same = e.outerHTML === was && !was.includes('hyphenate'), r = svg.text(L, {...F, width: 110});\nconst no = [() => svg.wrap('a', 9, {hyphenate: 'no'}), () => svg.text('a', {hyphenate: 'de'})].map(f => { try { return f(); } catch (x) { return x.message; } });\nreturn [all, same, back, wide, JSON.stringify(lines(r)) === JSON.stringify(all) && JSON.stringify(svg.runs(r)) === JSON.stringify(L), svg.wrap('Verpackung', 60, F).length, svg.fit(T, 300, F) === svg.fit(T, 300, {...F, hyphenate: null}), svg.hyphenate('Broschu\\u0308re', 'de') === 'Bro\\u00adschüre', no];", "")?
+    check(je(o.json, "result", "[[\"Die Veran||-\",\"staltungsbro||-\",\"schüre für\",\"Verpackungs|-\",\"material\"],true,true,true,true,2,true,true,[\"hyphenate: no patterns for 'no'; there are da, de, en-gb, en-us, es, fr, it, nl, pl, pt\",\"svg.text: hyphenate needs width; without it no line is broken\"]]"), o.stdout)
+} }
+
 /// `width` is in the text's own units; measuring gives the box in its parent.
 @tag("e2e")
 test "a_transform_on_a_text_does_not_change_its_lines" { provide { std.sys.Host } {

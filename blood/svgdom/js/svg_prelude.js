@@ -206,7 +206,7 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
   function paragraphs(runs, keep) {
     var out = [{ s: "", of: [] }];
     runs.forEach(function (run, r) {
-      run.text.split(SOFT + HYPHEN).join(SOFT).split("").forEach(function (c) {
+      undrawn(run.text).split("").forEach(function (c) {
         var p = out[out.length - 1];
         if (c === "\n") return out.push({ s: "", of: [] });
         if (!keep && /[ \t\r\f\v]/.test(c)) {
@@ -274,9 +274,10 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
   // With `width` (user units) or `line_height` (multiples of the font size) the text is set as
   // one tspan per line; so is a list of runs, each run in a tspan of its own.
   function text(content, attrs, parent) {
+    if (attrs && given(attrs.hyphenate) && !given(attrs.width)) throw new Error("svg.text: hyphenate needs width; without it no line is broken");
     if (attrs && given(attrs.replace)) return relay(content, attrs, parent);
     var runs = Array.isArray(content) ? runsOf(content, "svg.text") : null;
-    var own = without(attrs, ["width", "line_height"]);
+    var own = without(attrs, ["width", "line_height", "hyphenate"]);
     var width = attrs && attrs.width, lh = attrs && attrs.line_height;
     var p = given(parent) ? resolve(parent, "parent must be an element or an id") : null;
     var e = el("text", own, p);
@@ -288,7 +289,7 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
     var lines;
     try {
       lines = given(width)
-        ? wrapLines(content, width, own, p, runs)
+        ? wrapLines(content, width, own, p, runs, attrs.hyphenate)
         : runs ? unwrapped(runs, keep)
         : String(content).split("\n").map(function (l) {
             return { text: keep ? l : collapse(l), end: "\n" };
@@ -477,7 +478,7 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
         else if (gap.unit !== l.dy.unit || Math.abs(gap.n - g) > 0.003 * Math.abs(gap.n)) even = false;
       }
       l.parts.forEach(function (p) { put(p.t, p.own); });
-      before = s;
+      before = raw.slice(-2) === SOFT + HYPHEN ? SOFT : s;
     });
     var lead = lines[0].dy;
     return {
@@ -492,7 +493,7 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
   // Set `content` in the <text> attrs.replace: all else on it and in it stays, other attrs are set on it.
   function relay(content, attrs, parent) {
     var e = resolve(attrs.replace), old = readText(e, "svg.text: replace"), now = {}, st = {};
-    var more = without(attrs, ["replace", "width", "line_height"]), wide = given(attrs.width);
+    var more = without(attrs, ["replace", "width", "line_height", "hyphenate"]), wide = given(attrs.width);
     if (given(more.id) || given(parent)) old.no("it keeps its id and parent, so give neither");
     if (!old.even && !given(attrs.line_height)) old.no("its lines are unevenly spaced: give line_height");
     if (old.keep && wide) old.no("it has several spaces in a row, which width would merge");
@@ -515,7 +516,7 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
       if (k === "style" || given(st[k])) now.style = styleText(st);
     });
     var seen = without(now, keys(now).filter(function (k) { return !/^(class|style|direction|unicode-bidi|(xml:)?lang|(font|text|letter|word|stroke)\b.*)$/.test(k); }));
-    var lines = wide ? wrapLines(content, attrs.width, seen, e.parentNode, runs) : unwrapped(runs, old.keep);
+    var lines = wide ? wrapLines(content, attrs.width, seen, e.parentNode, runs, attrs.hyphenate) : unwrapped(runs, old.keep);
     if (!given(now.x) && old.x) now.x = old.x;
     e.childNodes.forEach(function (c) { if (c.nodeType !== 1 || c.localName === "tspan") c.remove(); });
     setAttrs(e, keys(now).filter(function (k) { return e.getAttribute(k) !== now[k]; }).map(function (k) { return [k, now[k]]; }));
@@ -538,7 +539,7 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
   }
   function measureAttrs(attrs) {
     var out = {};
-    var a = without(attrs, ["id", "x", "y", "width", "line_height"]);
+    var a = without(attrs, ["id", "x", "y", "width", "line_height", "hyphenate"]);
     var ks = keys(a);
     for (var j = 0; j < ks.length; j++) {
       var k = ks[j];
@@ -609,7 +610,11 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
     return Array.isArray(what) ? out : out[0];
   }
 
+  // Drawn at a line end after a soft hyphen of the text; after two, neither is of the text.
   var SOFT = "\u00ad", HYPHEN = "\u2010";
+  function undrawn(s) {
+    return s.split(SOFT + SOFT + HYPHEN).join("").split(SOFT + HYPHEN).join(SOFT);
+  }
   // Line-break models missing for these scripts.
   var UNBROKEN = /[\u1950-\u19df\u1a20-\u1aaf\uaa80-\uaadf]|\ud805[\udf00-\udf4f]/;
   function collapse(s) {
@@ -618,13 +623,21 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
   function pieces(s) {
     return natives.lineBreaks(s);
   }
-  // Break opportunities of one paragraph; `glue` is what joins a unit to the one before.
-  function units(paragraph) {
-    var out = [], glue = " ";
-    pieces(collapse(paragraph)).forEach(function (piece) {
-      var t = piece.replace(/ +$/, "");
-      if (t) out.push({ t: t, glue: glue });
-      glue = t === piece ? "" : " ";
+  // The patterns know composed letters only.
+  function hyphenate(s, lang) {
+    return natives.hyphenate(String(s).normalize("NFC"), String(lang));
+  }
+  // Break opportunities of one paragraph; `glue` is what joins a unit to the one before, `soft` a break
+  // that only `lang` allows.
+  function units(s, lang) {
+    var out = [], glue = " ", at = 0;
+    pieces(given(lang) ? natives.hyphenate(s, String(lang)) : s).forEach(function (piece) {
+      var t = piece.replace(/ +$/, ""), n = piece.length;
+      var soft = t.charAt(t.length - 1) === SOFT && s.charAt(at + n - 1) !== SOFT;
+      if (soft) { t = t.slice(0, -1); n--; }
+      if (t) out.push({ t: t, glue: glue, soft: soft, from: at, to: at + t.length });
+      glue = t.length === n ? "" : " ";
+      at += n;
     });
     return out;
   }
@@ -632,23 +645,19 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
     var s = u[from].t;
     for (var i = from + 1; i < to; i++) s += u[i].glue + u[i].t;
     // A soft hyphen is drawn only where the line ends at it.
+    if (to < u.length && u[to - 1].soft) s += SOFT + SOFT;
     if (to < u.length && s.charAt(s.length - 1) === SOFT) s += HYPHEN;
     return s;
   }
   // The same for a paragraph of runs, where `t` and joined lines are slices.
-  function runUnits(p) {
-    var out = [], glue = " ", at = 0;
-    pieces(p.s).forEach(function (piece) {
-      var t = piece.replace(/ +$/, "");
-      if (t) out.push({ t: slice(p, at, at + t.length), glue: glue, from: at, to: at + t.length, p: p });
-      glue = t === piece ? "" : " ";
-      at += piece.length;
+  function runUnits(p, lang) {
+    return units(p.s, lang).map(function (w) {
+      return Object.assign(w, { t: slice(p, w.from, w.to), p: p });
     });
-    return out;
   }
   function runJoin(u, from, to) {
     var end = u[to - 1].to, p = u[from].p;
-    return slice(p, u[from].from, end, to < u.length && p.s[end - 1] === SOFT ? HYPHEN : "");
+    return slice(p, u[from].from, end, to >= u.length ? "" : u[to - 1].soft ? SOFT + SOFT + HYPHEN : p.s[end - 1] === SOFT ? HYPHEN : "");
   }
   function measureRuns(list, runs, attrs, path) {
     var shared = measureAttrs(attrs);
@@ -672,7 +681,7 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
   // Greedy wrapping. Line ends are first estimated from the unit widths, then every line and
   // "line plus one more" is measured for real until both agree; a unit wider than `width` gets
   // a line of its own.
-  function wrapLines(content, width, attrs, parent, runs) {
+  function wrapLines(content, width, attrs, parent, runs, lang) {
     if (!(Number(width) > 0)) throw new Error("svg.wrap: width must be a positive number");
     width = Number(width);
     attrs = unturned(attrs);
@@ -682,12 +691,17 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
       return runs ? measureRuns(list, runs, attrs, path) : measureStrings(list, attrs, path);
     }
     // Text read back from an earlier wrap has the drawn hyphens in it.
-    content = (runs ? runs.map(function (r) { return r.text; }).join("") : String(content)).split(SOFT + HYPHEN).join(SOFT);
+    content = undrawn(runs ? runs.map(function (r) { return r.text; }).join("") : String(content));
+    if (given(lang)) {
+      content = content.normalize("NFC");
+      runs = runs && runs.map(function (r) { return Object.assign({}, r, { text: r.text.normalize("NFC") }); });
+    }
     if (UNBROKEN.test(content)) {
       warn({ code: "wrap_unsupported_script", ids: [], message: "svg.wrap has no word-break model for " +
         "this script (Tai Le, New Tai Lue, Tai Tham, Tai Viet, Ahom): check the lines, or break them with \\n" });
     }
-    var paras = runs ? paragraphs(runs).map(runUnits) : content.split("\n").map(units);
+    var paras = runs ? paragraphs(runs).map(function (p) { return runUnits(p, lang); })
+      : content.split("\n").map(function (p) { return units(collapse(p), lang); });
     var words = [];
     paras.forEach(function (u) {
       u.forEach(function (w) {
@@ -772,7 +786,7 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
   }
   function wrap(content, width, attrs, parent) {
     var runs = Array.isArray(content) ? runsOf(content, "svg.wrap") : null;
-    return wrapLines(content, width, attrs, parent, runs).map(function (l) {
+    return wrapLines(content, width, attrs, parent, runs, attrs && attrs.hyphenate).map(function (l) {
       return !runs ? l.text : !l.text ? [""] : JSON.parse(l.text).map(function (p) {
         return runs[p[0]].attrs.length ? Object.assign({ text: p[1] }, runs[p[0]].own) : p[1];
       });
@@ -909,6 +923,7 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
     path: path,
     measure: measure,
     wrap: wrap,
+    hyphenate: hyphenate,
     fit: fit,
     uid: uid,
     place: place,

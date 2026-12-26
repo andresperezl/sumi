@@ -229,6 +229,7 @@ of the same name, undo does not take it away, and `session.close` removes it, so
 | `svg.measure(text, attrs, parent)` | `{x, y, width, height}` relative to the anchor: `y` is negative above the baseline. One string gives one box, an array of strings gives an array |
 | `svg.measure(element \| "#id")` | the box of text (or any element) already in the document, where it is: `y` is the top of the ink, not the baseline |
 | `svg.wrap(text, width, attrs, parent)` | array of lines no wider than `width` (greedy; `\n` starts a paragraph) |
+| `svg.hyphenate(text, language)` | the text with a soft hyphen (U+00AD) wherever a word may be split; for GIMP, or to see the breaks |
 | `svg.fit(text, width, attrs, parent)` | largest `font-size` at which every line of `text` fits `width` |
 | `svg.text(text, {..., width, line_height}, parent)` | the wrapped text as one `<tspan>` per line, measured for that `parent`; `line_height` is in multiples of the font size (default 1.25) |
 | `svg.text([run, run, ...], {...}, parent)` | one text with mixed styles, wrapped or not: see *Mixed styles* |
@@ -255,9 +256,16 @@ of the same name, undo does not take it away, and `session.close` removes it, so
   `svg.wrap(...).length` is at most the lines the cell holds.
 - **Lines** break as Unicode (UAX #14) says, strict for Japanese: after spaces and hyphens, between CJK characters but not
   after an opening bracket or before small kana, at U+200B, and at soft hyphens (a hyphen is drawn only there). Thai, Lao,
-  Khmer and Burmese break only at spaces and U+200B, Korean only at spaces. Wrap does not hyphenate.
+  Khmer and Burmese break only at spaces and U+200B, Korean only at spaces.
   Ideographs that belong together, such as the numeral 二十, may be split like any other two; put U+2060 (word joiner)
   between them.
+- **Hyphenation** splits words only when asked: `svg.text(body, {x: 10, y: 20, width: 150, hyphenate: "de"})`, the same in `svg.wrap`.
+  Languages: `da`, `de`, `en-gb`, `en-us`, `es`, `fr`, `it`, `nl`, `pl`, `pt`. Give `hyphenate` again with `replace`. `svg.fit` breaks no
+  lines, so it changes nothing there. At least two letters stay before a break and three after it; web and mail addresses, file names and words
+  with a digit stay whole. To choose the breaks of a word yourself, write soft hyphens in it (`"Druck\u00aderzeugnis"`): only those are used.
+- **Hyphens and the words.** `svg.runs` gives the text without the hyphens it drew at line ends. They are part of the drawing, though:
+  `textContent` holds them, and in a browser or a PDF a split word may be read aloud, copied or found only with its hyphen. For a
+  screen reader, give the text an `"aria-label"` with the plain words.
 - **Mixed styles.** Give a list: a string has the text's own style, an object is `{text, ...attributes}` (`fill`, `font-*`,
   `letter-spacing`, `text-decoration`, `class`, `style`, ...). Strings are literal, so `<` and `&` need no escaping; `"\n"` starts
   a line. `svg.text(["Fresh ", {text: "bread", "font-weight": 800, fill: "#d8572a"}, " daily"], {x: 40, y: 90, "font-size": 52})`.

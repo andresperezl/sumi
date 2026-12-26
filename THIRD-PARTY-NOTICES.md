@@ -68,6 +68,90 @@ SHA-256 `b35713ef7eff09349d4c3249e5f377736d06d8a2671c54712971a3546bf17c57`). It 
 CC0 1.0, <https://creativecommons.org/publicdomain/zero/1.0/>; the file says "This profile is free of known copyright
 restrictions." `blood/sumi/gen_profile.py` writes it, unchanged but packed. A PDF exported for print carries it.
 
+## Hyphenation patterns
+
+`blood/svgdom/src/hyphen_data.blood` holds the patterns `svg.hyphenate` splits words by, from hyph-utf8
+(<https://github.com/hyphenation/tex-hyphen>, commit `5684c0f5`, `hyph-utf8/tex/generic/hyph-utf8/patterns/tex/`).
+`blood/svgdom/gen_hyphens.py` writes it: the patterns and listed exceptions of these files, sorted and packed.
+Danish, Italian and Polish are used under the MIT licence their files offer.
+
+| Language | File | Copyright | Licence | SHA-256 |
+|---|---|---|---|---|
+| Danish | `hyph-da.tex` | Copyright (C) 1994 Frank Jensen | MIT | `23e0a50f0c20d632be06f973e700323463961eac737bb14f6c3787675a4f5575` |
+| German | `hyph-de-1996.tex` | Copyright (c) 2013-2024 Stephan Hennig, Werner Lemberg, Günter Milde, Sander van Geloven, Georg Pfeiffer, Gisbert W. Selke, Tobias Wendorf, Keno Wehr | MIT | `374ad1ce3263f8a2791ec070ef9b516c532dae64456f3fb656e617e8ae53a9d3` |
+| British English | `hyph-en-gb.tex` | Copyright (C) 1992, 1996, 2005, 2016 Dominik Wujastyk, Graham Toal | MIT | `e95bb4ab350f620c41c231c4785d7bdb4f91949d3e631b30e08b3ead3c340a52` |
+| American English | `hyph-en-us.tex` | Copyright (C) 1990, 2004, 2005 Gerard D.C. Kuiken | its own, below | `f4ffcd96c5cbc886bdad23f95dcae8edc3cd3620eae62f7946eceda97c4e68f8` |
+| Spanish | `hyph-es.tex` | Copyright (C) 1993, 1997 Javier Bezos, 2001-2019 Javier Bezos, CervanTeX | MIT | `6a2e5f39a991a23d1cd8a23dbd0f6fe96a9f07561a6695f4f3320f47030e236c` |
+| French | `hyph-fr.tex` | Copyright (C) 1994-2002 Daniel Flipo, Bernard Gaulle, 2016 Arthur Reutenauer | MIT | `526cad6fe8f52fcd3caa3fcaf667cb1740cfc14bca198680e00dc343a84594de` |
+| Italian | `hyph-it.tex` | Copyright (C) 2008-2011 Claudio Beccari | MIT | `6ce56ed6ed2ca7c0688838e366e6595e0429f984f4fc6e96ec045cebb1e76a47` |
+| Dutch | `hyph-nl.tex` | Copyright (C) 1996 Piet Tutelaers | MIT | `d21499bfbee53e4d50e867ef92a41fd28b65725d7c91c980e4f8f02889bf6b2a` |
+| Polish | `hyph-pl.tex` | Copyright (C) 1987-1995 Hanna Kołodziejska, Bogusław Jackowski, Marek Ryćko | MIT | `83ddbbd21bc06a44bc4f4a4c49c38782e809cff5f026b764c044daa29e818843` |
+| Portuguese | `hyph-pt.tex` | Copyright (C) 1987, 1994, 1996, 2015 Pedro J. de Rezende, 1996, 2015 J. Joao Dias Almeida, 2024 Leonardo Araujo and Aline Benevides | BSD, 3 clauses | `c110a39e501db372d1d755e1c64464321a2efa7d8e9617f66001000389b941f2` |
+
+American English:
+
+```text
+Copying and distribution of this file, with or without modification,
+are permitted in any medium without royalty provided the copyright
+notice and this notice are preserved.
+```
+
+MIT:
+
+```text
+Permission is hereby granted, free of charge, to any person
+obtaining a copy of this software and associated documentation
+files (the "Software"), to deal in the Software without
+restriction, including without limitation the rights to use,
+copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
+OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
+HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+OTHER DEALINGS IN THE SOFTWARE.
+```
+
+Portuguese:
+
+```text
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+* Redistributions of source code must retain the above copyright
+  notice, this list of conditions and the following disclaimer.
+* Redistributions in binary form must reproduce the above copyright
+  notice, this list of conditions and the following disclaimer in the
+  documentation and/or other materials provided with the
+  distribution.
+* Neither the name of the University of Campinas, of the University
+  of Minho nor the names of its contributors may be used to endorse
+  or promote products derived from this software without specific
+  prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL PEDRO J. DE
+REZENDE OR J.JOAO DIAS ALMEIDA BE LIABLE FOR ANY DIRECT, INDIRECT,
+INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
+BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS
+OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED
+AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY
+WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.
+```
+
 ## Unicode line-breaking data
 
 `blood/svgdom/src/lb_data.blood`, the tables sumi breaks lines by (UAX #14), is generated by

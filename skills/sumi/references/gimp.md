@@ -115,6 +115,8 @@ EOF
   `gimp.image.convert`, refuse it and name the font. Open the file with `fonts` then.
   Scaling (also of the whole image), transforming, filtering or painting on a text layer makes it pixels: `gimp.text.set` then refuses, and
   the error gives the call that makes it text again, without those changes.
+- A `box` breaks lines at spaces and at soft hyphens (U+00AD), where it draws the hyphen. To split words by the rules of a language, run
+  `return svg.hyphenate(text, "de")` in a script of an Inkscape session and pass the result as `text`.
 - GIMP cuts off text that its `box` does not hold. `gimp.text.new`, `gimp.text.set`, previews and exports then warn `text_overflow`, with
   `ids: [layer]` and the `box` that shows all of it at the same width: pass that to `gimp.text.set`, or lower `size`. A word wider than the
   box is split between letters.

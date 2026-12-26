@@ -19,7 +19,7 @@ priv const CODES_NAME: str = "<sumi-codes>"
 priv const SCOPE_NAMES: str = "require, sumi, params, console, fs, queueMicrotask, performance"
 priv const HOST_FNS: [str; 9] = ["__sumi_call", "__sumi_part", "__sumi_part_bytes", "__sumi_log", "__sumi_fs", "__sumi_resolve", "__sumi_done", "__sumi_failed", "__sumi_now"]
 /// What an Inkscape document adds: the tree's calls and the svg helpers' natives.
-priv const SVGDOM_FNS: [str; 3] = ["__svgdom_gen", "__svgdom_warn", "__svgdom_breaks"]
+priv const SVGDOM_FNS: [str; 4] = ["__svgdom_gen", "__svgdom_warn", "__svgdom_breaks", "__svgdom_hyphenate"]
 priv const SVGDOM_SCOPE: str = "doc, svg, inkscape, DOMParser"
 
 pub struct ScriptRun {
@@ -48,6 +48,8 @@ pub struct ScriptRun {
     pub pending: str = ""
     pub pending_bytes: Vec<u8> = []
     pub ps_outcome: Option<ps.Outcome> = .None
+    /// The hyphenation patterns the run has used.
+    pub hyphens: Vec<svgdom.Hyphens> = []
     /// The heap limit of the run.
     pub heap: u64 = 0
     /// Set while an extension's operation runs.
@@ -258,6 +260,17 @@ pub fn ScriptRun.host(mut r: ScriptRun, name: str, args: Vec<ps.Value>, held: u6
             let items: Vec<ps.Value> = []
             for p in svgdom.line_pieces(arg_text(args, 0) ?? "") { items.push(ps.str(p)) }
             ps.Return.Value { value: ps.Value.Array { items } }
+        },
+        "__svgdom_hyphenate" => {
+            let lang: str = std.text.lower(arg_text(args, 1) ?? "")
+            if !r.hyphens.any({ h => h.lang == lang }) {
+                match svgdom.hyphens(lang) {
+                    .Some(h) => r.hyphens.push(h),
+                    .None => return host_err(e_validation("hyphenate: no patterns for '${lang}'; there are ${std.text.join(svgdom.hyphen_langs(), ", ")}")),
+                }
+            }
+            for h in r.hyphens { if h.lang == lang { return ok_str(h.split(arg_text(args, 0) ?? "")) } }
+            ok_undef()
         },
         "__sumi_now" => {
             let ns: u64 = std.sys.Clock.now() - r.started_ns
