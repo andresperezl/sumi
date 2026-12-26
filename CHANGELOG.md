@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.9.0
+
+Close your 0.8.1 sessions before updating: 0.9.0 does not carry them on, and the installer refuses to switch while one runs or
+is parked. Then replace the copy of the skill your agent uses.
+
+Some scripts and drawings give a different result than before: see the first three entries under Changed and
+the last one under Fixed.
 
 ### Added
 

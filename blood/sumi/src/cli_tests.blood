@@ -43,7 +43,7 @@ test "paths are made absolute with dots resolved" {
 
 test "commands are found by name, tool name, words and near misses" {
     let reg: Registry = registry_load()
-    assert version_number() == "0.8.1"
+    assert version_number() == "0.9.0"
     assert reg.get_by_mcp_name("script_run") is .Some(_)
     assert mcp_tool_name(reg.get("gimp.layer.new") ?? jnull()) == "gimp_layer_new"
     assert nearest_names(reg, "gimp.layer.nwe").contains("gimp.layer.new")
