@@ -838,7 +838,7 @@ priv fn Inkscape.export_doc(mut b: Inkscape, path: str, fmt: str, o: std.json.Va
         let (drawn, said): (Option<str>, Vec<std.json.Value>) = drawn_values(text)?
         let motion: Motion = read_motion(text)?
         let from: str = if motion.declared(motion.root).any({ x => css_transform_prop(x.prop) }) { drawn ?? text } else { text }
-        let icon: str = crop_document(from, b.meta()?, ids_area(b.query_px(.None)?, ids)?, ids, if svg_like || fmt == "png" { "visible" } else { "auto" })?
+        let icon: str = crop_document(from, b.meta()?, ids_area(b.query_px(.None)?, ids)?, ids)?
         return .Ok(with_warnings(b.export_alone(icon, path, fmt, jset(o, "ids", jlist([])))?, if svg_like { said } else { [] }))
     }
     let purpose: u8 = if text_to_path { PURPOSE_OUTLINE } else if fmt == "png" { PURPOSE_RENDER } else if !svg_like { PURPOSE_VECTOR } else { PURPOSE_NONE }
@@ -876,6 +876,7 @@ priv fn Inkscape.export_doc(mut b: Inkscape, path: str, fmt: str, o: std.json.Va
     let max_dpi: Option<f64> = .None
     if vector {
         // Its boxes are of the drawn copy.
+        if lost_shapes(source)? is .Some(w) { warnings.push(w) }
         source = drawn_values(source)?.0 ?? source
         let own: bool = text_to_path
         if source.contains(UNSEEN) { source = std.text.replace(source, UNSEEN, "display:none!important"); own = true }

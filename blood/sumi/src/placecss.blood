@@ -472,7 +472,8 @@ priv fn loosened(s: str) -> str {
 
 pub fn Styles.add(mut st: Styles, items: Vec<CssItem>, placed: bool) {
     for it in items {
-        if it.kind == CSS_GROUP { st.add(it.kids, placed); continue }
+        // So `for_medium` writes what does not hold.
+        if it.kind == CSS_GROUP { if it.head != "@media not all" { st.add(it.kids, placed) }; continue }
         if it.kind != CSS_RULE { continue }
         if css_nested(it.body) { st.unread.push(("${it.head} { nested rules }", read_selector(loosened(it.head)), placed)) }
         let decls: Vec<CssDecl> = []

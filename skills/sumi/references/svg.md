@@ -307,6 +307,7 @@ commands that turn text into paths (`to_path`, `stroke_to_path`, booleans):
 - `invisible_glyphs`: colour-bitmap emoji (e.g. Noto Color Emoji, including `❤️` and `7️⃣` sequences) are missing from
   previews, PNG and converted paths, though a live-text PDF draws them, opaque even with `fill-opacity: 0` (`opacity: 0` does
   hide them). Use an outline emoji font or place an `<image>`.
+- `marker_shapes`: in PDF, EPS and PS only the first shape of these markers is drawn, as rules reach both `<g>` and `<a>`; put their shapes into one `<g>`.
 - `filter_not_drawn`: filter functions of CSS (`blur()`), except `drop-shadow()` with nothing beside it; use a `<filter>`. Not reported: letters directly in
   a `<text>` with a filter get it twice, so a shadow can be too dark. Put the filter on a `<g>` around the text.
 - `text_overflow`: flowed text (`shape-inside`, `flowRoot`) that does not fit is not drawn, and converting it to paths

@@ -276,8 +276,7 @@ pub fn page_document(svg: str, m: svgdom.Meta, n: u64, boxes: Map<str, [f64; 4]>
 }
 
 /// `svg` with only the elements `only`, what they lie in and what is not drawn itself, as large as `area` in CSS px.
-/// `overflow`: `visible`, but `auto` where Inkscape makes a PDF or EPS of it, as it cuts off what is visible.
-pub fn crop_document(svg: str, m: svgdom.Meta, area: [f64; 4], only: Vec<str>, overflow: str) -> Result<str, SumiError> needs { Tick } {
+pub fn crop_document(svg: str, m: svgdom.Meta, area: [f64; 4], only: Vec<str>) -> Result<str, SumiError> needs { Tick } {
     let d: svgdom.Dom = parse_checked(svg)?
     let (way, chosen, used): (Set<u64>, Set<u64>, Set<u64>) = (Set.new(), Set.new(), Set.new())
     let refs: Vec<str> = []
@@ -306,7 +305,7 @@ pub fn crop_document(svg: str, m: svgdom.Meta, area: [f64; 4], only: Vec<str>, o
         let v: [f64; 4] = m.view_box
         edits.push(svgdom.Edit { start: d.nodes[root].at, end: d.nodes[root].at, with: "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"${w}\" height=\"${h}\" viewBox=\"0 0 ${size}\">" })
         edits.push(svgdom.Edit { start: d.nodes[root].elem_end, end: d.nodes[root].elem_end, with: "</svg>" })
-        set = [("x", page_num(v[0] - x)), ("y", page_num(v[1] - y)), ("width", page_num(v[2])), ("height", page_num(v[3])), ("viewBox", "${page_num(v[0])} ${page_num(v[1])} ${page_num(v[2])} ${page_num(v[3])}"), ("overflow", overflow.clone())]
+        set = [("x", page_num(v[0] - x)), ("y", page_num(v[1] - y)), ("width", page_num(v[2])), ("height", page_num(v[3])), ("viewBox", "${page_num(v[0])} ${page_num(v[1])} ${page_num(v[2])} ${page_num(v[3])}"), ("overflow", "visible")]
     }
     let at: u64 = d.nodes[root].at + 1 + d.nodes[root].name.len()
     for kv in set {

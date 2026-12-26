@@ -108,3 +108,26 @@ test "a_failed_script_takes_its_icons_back" { provide { std.sys.Host } {
     let r = env.cmd("i", "script.run", "{\"code\": ${q("sumi.doc.export({path: '${env.path("k-{size}.png")}', sizes: [16, 32], overwrite: true}); throw new Error('no')")}}")?
     check(r.err_code()? == "SCRIPT_ERROR" && read_file(env.path("k-32.png")) == "mine" && !exists(env.path("k-16.png")), r.err()?.encode())
 } }
+
+@tag("e2e")
+test "a_marker_is_whole_in_every_format_and_cut_like_a_nested_svg_unless_visible" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    for (own, open, rule) in [("", false, "g{fill:none;opacity:.3}g path{fill:#00f}"), ("overflow='hidden'", false, "clipPath path{transform:scale(.1)}clipPath{display:none}@media (prefers-color-scheme:dark){marker>path{fill:#00f}}"), ("style='overflow:visible'", true, "marker g{display:none}")] {
+        // No rule may reach what is added for the cut. Red lies inside, blue sticks out; a PDF had only the first shape of the marker.
+        motion_open(env, "i", "<svg xmlns='http://www.w3.org/2000/svg' width='200' height='100'><style>marker>.g{fill:#0a0}${rule}</style><marker id='m' markerWidth='20' markerHeight='20' refY='10' markerUnits='userSpaceOnUse' ${own}><path d='M0 0h10v20h-10z' fill='#f00'/><path class='g' d='M10 0h10v20h-10z'/><path d='M20 0h20v20h-20z' fill='#00f'/></marker><path d='M10 50h30' stroke='#000' marker-end='url(#m)'/><svg x='50%' y='40' width='20' height='20' ${own}><path d='M0 0h20v20h-20z' fill='#f00'/><path d='M20 0h20v20h-20z' fill='#00f'/></svg></svg>")?
+        for f in ["png", "pdf", "eps", "ps"] {
+            env.ok("i", "doc.export", "{\"path\": ${q(env.path("cut.${f}"))}, \"overwrite\": true}")?
+            if f == "eps" || f == "ps" {
+                let code: str = read_file(env.path("cut.${f}"))
+                check(code.contains("1 0 0 rg") && code.contains("0 0.666667 0 rg"), "${f} ${own}: a shape of the marker is missing")
+                continue
+            }
+            if f == "pdf" { sh("pdftocairo -png -singlefile -r 96 '${env.path("cut.pdf")}' '${env.path("cut")}'")? }
+            for (x, colour, inside) in [(45u64, "#FF0000FF", true), (55, "#00AA00FF", true), (110, "#FF0000FF", true), (70, "#0000FFFF", false), (130, "#0000FFFF", false)] {
+                let got: str = pixel(env.path("cut.png"), x, 50)?
+                check((got == colour) == (open || inside), "${f} ${own} at ${x}: ${got}")
+            }
+        }
+    }
+} }

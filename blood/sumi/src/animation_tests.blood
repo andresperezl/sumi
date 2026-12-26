@@ -107,3 +107,10 @@ test "transforms from CSS are attributes in the drawn copy, as a browser reads t
     let still: str = t_still("a{transform:scale(3)}@keyframes k{to{transform:scale(5)}}a{animation:k 1s both}", "<a/>", 1.0)
     assert(still.contains("matrix(5 0 0 5 0 0)") && drawn_colors(still) is .Ok(.None))
 } }
+
+test "what is added for a cut has a name that no rule reaches" { provide { Tick.Quiet } {
+    for (css, tag) in [("", "g"), ("g{fill:none}", "a"), ("svg g path{fill:none}", "a"), ("a,.g,#g path,*{fill:none}", "g"), ("a:hover path,G,g[x]{fill:none}", "g"), ("g,a{fill:none}", ""), ("svg :not(.k) path{fill:none}", ""), ("*{clip-path:none}", ""), ("path{mask:url(#k)}", ""), ("@media not all{g,a{fill:none}}", "g")] {
+        let t: str = t_svg(css, "<marker id=\"m\"><path/><path/></marker>")
+        assert(match cut_to_viewports(t) { .Ok(.Some(s)) => tag != "" && s.contains("<${tag} style=") && lost_shapes(t) is .Ok(.None), .Ok(.None) => tag == "" && lost_shapes(t) is .Ok(.Some(_)), .Err(_) => false })
+    }
+} }

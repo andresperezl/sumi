@@ -1,0 +1,109 @@
+namespace sumi
+
+// Inkscape cuts neither a marker nor a nested <svg> to its size in pictures, and in a PDF an <svg> by the opposite of its `overflow`.
+
+/// What rules must not change in what is added.
+priv const FIXED: str = "display:inline!important;opacity:1!important;filter:none!important;mask:none!important;mix-blend-mode:normal!important;transform:none!important;translate:none!important;rotate:none!important;scale:none!important;animation:none!important;clip-path:"
+
+/// Whether `text` may have a marker or an <svg> in the <svg>.
+pub fn may_cut(text: str) -> bool { text.contains("marker>") || std.text.split(text, "svg>").len() > 2 }
+
+/// `text` with clips that cut as a browser does; None when there is nothing to cut.
+pub fn cut_to_viewports(text: str) -> Result<Option<str>, SumiError> needs { Tick } {
+    if !may_cut(text) { return .Ok(.None) }
+    let d: svgdom.Dom = parse_checked(text)?
+    let (st, root, box, edits): (Styles, u64, [f64; 4], Vec<svgdom.Edit>) = (read_styles(d, svgdom.NONE), root_of(d), svgdom.dom_meta(d).view_box, [])
+    // Inkscape draws an `<a>` without a link as a group.
+    let .Some(tag_free) = free_tag(st) else { return .Ok(.None) }
+    let fixed: str = if st.rules.len() + st.unread.len() > 0 { FIXED } else { "clip-path:" }
+    let grouped: Set<u64> = Set.new()
+    for e in svgdom.elements(d) {
+        heard_stop()?
+        // The group ends the match of rules such as `marker > path`, so what is in it has them in its `style`.
+        let rules: str = if grouped.len() > 0 && svgdom.ancestors(d, e).any({ a => grouped.contains(a) }) { rules_of(st, d, e) } else { "" }
+        let tag: str = svgdom.local_name(d, e)
+        if e == root || tag != "svg" && tag != "marker" {
+            if rules != "" { edits.push(style_around(text, d, e, rules, "")) }
+            continue
+        }
+        let said: str = st.value(d, e, "overflow") ?? "hidden"
+        let open: bool = said == "visible" || said == "auto"
+        let area: Option<[f64; 4]> = if open { .None } else { shown_area(d, e, if tag == "svg" { box_size(d, e, (box[2], box[3])) } else { marker_size(d, e) }) }
+        // Of a size it cannot tell sumi leaves the cut to Inkscape.
+        let more: str = if tag == "svg" && (open || area is .Some(_)) { "overflow:hidden!important" } else { "" }
+        if rules != "" || more != "" { edits.push(style_around(text, d, e, rules, more)) }
+        let kids: Vec<u64> = d.nodes[e].kids.filter({ k => d.nodes[k].kind == svgdom.ELEMENT })
+        // In a PDF only the first shape of a marker is drawn.
+        if kids.len() == 0 || area is .None && (tag == "svg" || kids.len() == 1) { continue }
+        grouped.insert(e)
+        let (first, last): (u64, u64) = (kids[0], kids[kids.len() - 1])
+        let ns: str = d.nodes[e].name[0..d.nodes[e].name.len() - tag.len()].clone()
+        // Within: the box of an <svg> with a clip of its own is told at the wrong place.
+        let group: str = if area is .Some(a) {
+            "<${ns}clipPath id=\"sumi-cut-${e}\" style=\"${fixed}none!important\"><${ns}path style=\"${fixed}none!important\" d=\"M${pnum(a[0])} ${pnum(a[1])}h${pnum(a[2])}v${pnum(a[3])}h${pnum(0.0 - a[2])}z\"/></${ns}clipPath><${ns}${tag_free} style=\"${fixed}url(#sumi-cut-${e})!important\">"
+        } else { "<${ns}${tag_free} style=\"${fixed}none!important\">" }
+        edits.push(svgdom.Edit { start: d.nodes[first].at, end: d.nodes[first].at, with: group })
+        edits.push(svgdom.Edit { start: d.nodes[last].elem_end, end: d.nodes[last].elem_end, with: "</${ns}${tag_free}>" })
+    }
+    .Ok(if edits.len() > 0 { .Some(svgdom.apply_edits(text, edits)) } else { .None })
+}
+
+/// Whether rules reach an added `<tag>`, or what is in it by its name. A lone `*` at the end says the same of all beside it.
+pub fn reached(st: Styles, tag: str) -> bool {
+    let sels: Vec<svgdom.Selector> = st.rules.map({ r => r.sel.clone() })
+    for u in st.unread { if u.1 is .Some(l) { for s in l { sels.push(s.clone()) } } }
+    sels.any({ s =>
+        let n: u64 = s.parts.len()
+        let same: bool = n > 0 && svgdom.Selector { parts: [s.parts[n - 1].clone()] }.specificity() == (0, 0, 0) && (n == 1 || s.combs[n - 1] < 2)
+        s.parts[0..if same { n - 1 } else { n }].any({ c => may_name(c, tag) })
+    })
+}
+
+/// Whether `c` may match an added `<tag>`, which has no class.
+priv fn may_name(c: svgdom.Compound, tag: str) -> bool {
+    (c.tag ?? tag) == tag && c.id is .None && c.classes.len() == 0 && !c.root && c.attrs.all({ a => ["id", "style", "filter", "clip-path", "d"].any({ n => n == a.name }) })
+}
+
+/// The name for a group that no rule reaches. Inkscape prefers a `clip-path` or `mask` of a rule to that in `style`.
+priv fn free_tag(st: Styles) -> Option<str> {
+    if st.rules.any({ r => r.sel.parts.len() > 0 && may_name(r.sel.parts[r.sel.parts.len() - 1], "path") && r.decls.any({ x => x.prop == "clip-path" || x.prop == "mask" }) }) { return .None }
+    if !reached(st, "g") { .Some("g") } else if !reached(st, "a") { .Some("a") } else { .None }
+}
+
+/// A warning for the shapes a PDF of `text` leaves out, as nothing can be put around them.
+pub fn lost_shapes(text: str) -> Result<Option<std.json.Value>, SumiError> needs { Tick } {
+    if !text.contains("marker>") { return .Ok(.None) }
+    let d: svgdom.Dom = parse_checked(text)?
+    if free_tag(read_styles(d, svgdom.NONE)) is .Some(_) { return .Ok(.None) }
+    let ids: Vec<str> = svgdom.elements(d).filter({ e => svgdom.local_name(d, e) == "marker" && d.nodes[e].kids.filter({ k => in_list16(svgdom.local_name(d, k), DRAWN) }).len() > 1 }).map({ e => svgdom.attr(d, e, "id") ?? "" })
+    .Ok(if ids.len() > 0 { .Some(mwarning("marker_shapes", ids, "only the first shape of these markers is drawn in PDF, EPS and PS, as rules of the document name both g and a, or everything; put the shapes of each into one <g>")) } else { .None })
+}
+
+/// What rules say about `e`, the strongest last; nothing when none has a `>`, as they all still match.
+priv fn rules_of(st: Styles, d: svgdom.Dom, e: u64) -> str {
+    let hits: Vec<StyleHit> = st.hits(d, e, true).filter({ h => h.level == 1 })
+    if !hits.any({ h => st.rules[h.rule].sel.combs.contains(1) }) { return "" }
+    hits.sort_by({ a, b => if a.beats(b) { std.Ordering.Greater } else if b.beats(a) { std.Ordering.Less } else { std.Ordering.Equal } })
+    std.text.join(hits.map({ h => "${h.decl.prop}:${h.decl.value}${if h.decl.important { "!important" } else { "" }}" }), ";")
+}
+
+/// The `style` of `e` between `before` and `after`.
+priv fn style_around(text: str, d: svgdom.Dom, e: u64, before: str, after: str) -> svgdom.Edit {
+    let style: str = "style=\"${svgdom.xml_escape("${before};${svgdom.attr(d, e, "style") ?? ""};${after}")}\""
+    if style_span(text, d, e) is .Some(s) { return svgdom.Edit { start: s.start, end: s.end, with: style } }
+    let k: u64 = d.nodes[e].at + attr_insert_at(text, d.nodes[e].at)
+    svgdom.Edit { start: k, end: k, with: " ${style}" }
+}
+
+priv fn marker_size(d: svgdom.Dom, e: u64) -> Option<(f64, f64)> { .Some((own_length(d, e, "markerWidth", 3.0)? ?? 3.0, own_length(d, e, "markerHeight", 3.0)? ?? 3.0)) }
+
+/// What an element of `size` shows, in the units of its content.
+priv fn shown_area(d: svgdom.Dom, e: u64, size: Option<(f64, f64)>) -> Option<[f64; 4]> {
+    let (w, h): (f64, f64) = size?
+    let .Some((vw, vh)) = view_size(d, e) else { return .Some([0.0, 0.0, w, h]) }
+    let (v, aspect): (Vec<str>, str) = (std.text.split_whitespace(std.text.replace(svgdom.attr(d, e, "viewBox")?, ",", " ")), svgdom.attr(d, e, "preserveAspectRatio") ?? "")
+    let (sx, sy): (f64, f64) = fitted_scale(w / vw, h / vh, aspect)
+    let ax: f64 = if aspect.contains("xMin") { 0.0 } else if aspect.contains("xMax") { 1.0 } else { 0.5 }
+    let ay: f64 = if aspect.contains("YMin") { 0.0 } else if aspect.contains("YMax") { 1.0 } else { 0.5 }
+    .Some([css_length(v[0], 0.0)? - (w / sx - vw) * ax, css_length(v[1], 0.0)? - (h / sy - vh) * ay, w / sx, h / sy])
+}

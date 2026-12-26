@@ -10,6 +10,10 @@
   something drawn, or a text with only some words hidden. What only an animation shows is missing without a `time`, as with `opacity: 0`. Still
   drawn: patterns, markers and symbols hidden only by a group around them, and what nested CSS rules hide. Not drawn, unlike in a browser: a filter
   that paints by itself, such as `<feFlood>`, on something hidden.
+- **A marker made of several shapes is drawn whole in PDF, EPS and PS.** Only its first shape was there, without a warning. It
+  still is, now with the warning `marker_shapes`, where rules of the document reach both `<g>` and `<a>`, such as `:not(.k) path`.
+- **Markers and nested `<svg>` are cut off at their size, as in browsers, unless `overflow` is `visible` or `auto`.** Pictures showed all of them; a PDF cut a
+  nested `<svg>` with `visible` and not one with `hidden`. `stroke_to_path` does not cut: what a marker hid of its arrowhead shows afterwards.
 
 ## 0.12.0
 

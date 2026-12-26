@@ -904,7 +904,7 @@ priv fn without_hidden(text: str, mut out: Vec<std.json.Value>) -> Result<str, S
 }
 
 /// Whether a copy that comes back also shows the document as it is drawn.
-pub fn drawn_as_is(text: str) -> bool { values_as_is(text) && !may_hide(text) && !may_filter(text) && !loses_space(text) }
+pub fn drawn_as_is(text: str) -> bool { values_as_is(text) && !may_hide(text) && !may_filter(text) && !loses_space(text) && !may_cut(text) }
 pub fn values_as_is(text: str) -> bool { var_at(text) is .None && !may_turn(text) && !may_size(text) && !may_width(text) && !may_miss(text) }
 
 /// `text` as it is drawn: with the values of its variables and its transforms from CSS (None if it has none), and warnings
@@ -913,6 +913,7 @@ pub fn drawn_values(text: str) -> Result<(Option<str>, Vec<std.json.Value>), Sum
     let (filled, out): (Option<str>, Vec<std.json.Value>) = filled_variables(text, true)?
     if spaced_texts(filled ?? text.clone())? is .Some(s) { filled = .Some(s) }
     if may_hide(filled ?? text) { filled = .Some(without_hidden(filled ?? text.clone(), mut out)?) }
+    if cut_to_viewports(filled ?? text.clone())? is .Some(s) { filled = .Some(s) }
     let shadows: (Option<str>, Vec<std.json.Value>) = drawn_filters(filled ?? text)?
     // It may have put letters into a `<tspan>`, where Inkscape drops the spaces at the edges.
     if shadows.0 is .Some(s) { filled = .Some(spaced_texts(s)? ?? s.clone()) }
