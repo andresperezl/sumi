@@ -109,11 +109,12 @@ test "a page from a CMYK PDF is named when its inks come out as others" {
         ("cmyk", "<image/>", true, true), ("profile", "<text>x</text>", true, true), ("", "<path fill='#e82229'/><image/>", false, false),
         ("unread", "<path fill='#231f20'/>", true, true), ("unread", "<path fill='#000'/>", false, false), ("cmyk unread", "<path fill='#231f20'/>", true, true),
     ] {
-        let svg: str = "<svg xmlns='http://www.w3.org/2000/svg'><g ${if mark == "" { "" } else { "${INKS_MARK}='${mark}'" }}>${body}</g></svg>"
+        // What lies beside a placed page has never been in a PDF.
+        let svg: str = "<svg xmlns='http://www.w3.org/2000/svg'><path fill='#d00'/><path fill='#777'/><image/><g ${if mark == "" { "" } else { "${INKS_MARK}='${mark}'" }}>${body}</g></svg>"
         for (k, want) in [(a.clone(), here), (b.clone(), there)] {
             let r: Result<Vec<std.json.Value>, SumiError> = provide { Tick.Quiet } { k.color_notes(svg, false) }
             let said: str = match r { .Ok(l) => jlist(l).encode(), .Err(e) => e.message }
-            if said.contains("print_colors_new") != want || said.contains("four inks") != (want && (mark == "profile" || mark.contains("unread"))) || said.contains("from a CMYK PDF") != (want && mark != "unread") { std.r#test.fail_msg("${k.name}, ${mark}, ${body}: ${said}") }
+            if said.contains("print_colors_new") != want || said.contains("four inks") != (want && (mark == "profile" || mark.contains("unread"))) || said.contains("A page from a CMYK PDF was placed here.") != (want && mark != "unread") { std.r#test.fail_msg("${k.name}, ${mark}, ${body}: ${said}") }
         }
     }
 }

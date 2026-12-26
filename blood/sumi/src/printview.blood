@@ -238,9 +238,11 @@ pub fn InkProfile.color_notes(k: InkProfile, text: str, shown: bool) -> Result<V
     let users: Map<str, Vec<str>> = Map.new()
     let (out, mixed, blends, links): (Vec<std.json.Value>, Vec<str>, bool, Vec<str>) = ([], [], false, [])
     let (from, picture): (str, bool) = ("", false)
+    // What came from a PDF, and its colours.
+    let (inside, came): (Set<u64>, Set<str>) = (Set.new(), Set.new())
     for e in svgdom.elements(d) {
-        if svgdom.attr(d, e, INKS_MARK) is .Some(m) && !from.contains(m) { from.push("${m} ") }
-        if svgdom.local_name(d, e) == "image" { picture = true }
+        if svgdom.attr(d, e, INKS_MARK) is .Some(m) { inside.insert(e); if !from.contains(m) { from.push("${m} ") } } else if inside.contains(d.nodes[e].parent) { inside.insert(e) }
+        if inside.contains(e) && svgdom.local_name(d, e) == "image" { picture = true }
         if (st.value(d, e, "mix-blend-mode") ?? "normal") != "normal" {
             blends = true
             if svgdom.attr(d, e, "id") is .Some(id) && mixed.len() < 8 { mixed.push(id) }
@@ -250,6 +252,7 @@ pub fn InkProfile.color_notes(k: InkProfile, text: str, shown: bool) -> Result<V
             let .Some(said) = st.value(d, e, prop) else { continue }
             let .Some((hex, alpha)) = read_colour(said) else { continue }
             if alpha == 0.0 { continue }
+            if inside.contains(e) { came.insert(hex.clone()) }
             let owner: u64 = if prop == "stop-color" { d.nodes[e].parent } else { e }
             let id: str = svgdom.attr(d, owner, "id") ?? ""
             // Drawing programs leave gradients behind that nothing uses.
@@ -266,7 +269,7 @@ pub fn InkProfile.color_notes(k: InkProfile, text: str, shown: bool) -> Result<V
         heard_stop()?
         let .Some(v) = color.parse_hex(hex) else { continue }
         let (r, g, b): (f64, f64, f64) = ((v >> 24).to_f64() / 255.0, (v >> 16 & 255).to_f64() / 255.0, (v >> 8 & 255).to_f64() / 255.0)
-        if r != g || g != b || (opened.black_ink(r) - k.black_ink(r)).abs() > 0.005 { new = true }
+        if came.contains(hex) && (r != g || g != b || (opened.black_ink(r) - k.black_ink(r)).abs() > 0.005) { new = true }
         let ink: [f64; 4] = k.inks(r, g, b)
         let off: f64 = lab_distance(k.wanted(r, g, b), k.lab(ink))
         if r == g && g == b || off < FAR_OFF { continue }
@@ -277,8 +280,9 @@ pub fn InkProfile.color_notes(k: InkProfile, text: str, shown: bool) -> Result<V
     if links.len() > 0 && !shown { out.push(mwarning("links_dropped", links.filter({ i => i != "" }), "PDF/X-4 allows no links on the page, so ${links.len()} ${if links.len() == 1 { "was" } else { "were" }} left out. What they were on is still there.")) }
     if from != "" && new && !shown {
         let black: str = if from.contains("profile") { " That PDF has its own colour profile, so its black may print in four inks." } else if from.contains("unread") { " Part of it could not be checked: black there may print in four inks." } else { "" }
-        let known: str = if from.contains("cmyk") || from.contains("profile") { "This page was opened from a CMYK PDF. Its colours were converted to RGB and back, so the ink values differ from the original's.${black}" }
-            else { "sumi could not check the colours of the PDF this page was opened from. If it used CMYK, black may print in four inks and other ink values may differ." }
+        let opens: bool = svgdom.elements(d).any({ e => svgdom.attr(d, e, INKS_MARK) is .Some(_) && d.nodes[e].parent == 0 })
+        let known: str = if from.contains("cmyk") || from.contains("profile") { "${if opens { "This page was opened from a CMYK PDF." } else { "A page from a CMYK PDF was placed here." }} Its colours were converted to RGB and back, so the ink values differ from the original's.${black}" }
+            else { "sumi could not check the colours of the PDF ${if opens { "this page was opened from" } else { "placed here" }}. If it used CMYK, black may print in four inks and other ink values may differ." }
         out.push(mwarning("print_colors_new", [], "${known} For exact values, use the original file."))
     }
     if large_black(text)? is .Some(w) { out.push(w) }
