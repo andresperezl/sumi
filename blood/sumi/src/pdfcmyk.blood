@@ -15,9 +15,9 @@ pub struct Printer {
     day: str = "20260101120000Z"
     /// Memory that may be used.
     room: u64
-    /// Pictures that hold only the transparency of others, and streams that draw a page, by object number.
+    /// Pictures that hold only the transparency of others, and streams that draw a page with what they draw with, by object number.
     masks: Set<u32> = Set.new()
-    pages: Set<u32> = Set.new()
+    pages: Map<u32, Option<u32>> = Map.new()
     /// Why it gave up, where that is known.
     said: Option<SumiError> = .None
 }
@@ -57,7 +57,7 @@ priv fn Printer.file(mut p: Printer, data: [u8]) -> Option<Vec<u8>> needs { Tick
             return .None
         }
         if ref_of(data, doc, d, "SMask") is .Some(m) { p.masks.insert(m) }
-        if name_at(data, mut doc, d, "Type") == "Page" { p.pages.insert(ref_of(data, doc, d, "Contents")?) }
+        if name_at(data, mut doc, d, "Type") == "Page" { p.pages.insert(ref_of(data, doc, d, "Contents")?, ref_of(data, doc, d, "Resources")) }
         if name_at(data, mut doc, d, "S") == "Luminosity" {
             let drawn: pdf.ObjId = pdf_entry(data, mut doc, d, "G")?
             let group: pdf.ObjId = pdf_entry(data, mut doc, dict_of(doc, drawn), "Group")?
@@ -127,6 +127,11 @@ priv fn Printer.object(mut p: Printer, data: [u8], mut doc: pdf.Doc, n: u32) -> 
         for key in ["Annots", "StructParents"] { skip.push(key.clone()) }
         if pdf_entry(data, mut doc, d, "TrimBox") is .None { extra.push_str("/TrimBox "); let whole: pdf.ObjId = pdf_entry(data, mut doc, d, "MediaBox")?; emit_value(mut extra, data, doc, whole, 1)? }
     }
+    if pdf_entry(data, mut doc, d, "ExtGState") is .Some(states) {
+        skip.push("ExtGState")
+        extra.push_str("/ExtGState ")
+        emit_dict(mut extra, data, doc, states, [], "/over << /OP true /op true /OPM 1 >> /plain << /OP false /op false >> ", 1)?
+    }
     if kind == "Catalog" {
         for key in ["StructTreeRoot", "MarkInfo", "Metadata", "OutputIntents"] { skip.push(key.clone()) }
         let (at, name): (u64, str) = (doc.declared_size, p.k.name.clone())
@@ -160,7 +165,9 @@ priv fn Printer.object(mut p: Printer, data: [u8], mut doc: pdf.Doc, n: u32) -> 
         } else if p.pages.contains(n) || tile is .Some(_) || (sub == "Form" && space != "DeviceGray") {
             let s = InkScan {}
             let drawn: Vec<u8> = stream_bytes(data, doc, at, mut s)?
-            changed = .Some(p.drawing(drawn.view_of())?)
+            // In a group nothing lies below to print over.
+            let own: Option<u32> = if p.pages.get_cloned(n) is .Some(r) { r } else if tile is .None && space == "" { ref_of(data, doc, d, "Resources") } else { .None }
+            changed = .Some(p.drawing(drawn.view_of(), solid_states(data, mut doc, own) ?? [])?)
         }
         body = .Some(match changed {
             .Some(c) => {
@@ -205,11 +212,42 @@ priv fn Printer.about(p: Printer, id: str) -> str {
 
 priv fn ink_text(ink: [f64; 4]) -> str { "${pdf_num(ink[0])} ${pdf_num(ink[1])} ${pdf_num(ink[2])} ${pdf_num(ink[3])}" }
 
-/// The operators `c` with inks for their colours.
-pub fn Printer.drawing(p: Printer, c: [u8]) -> Option<Vec<u8>> {
-    let (out, ops, done): (Vec<u8>, PdfOps, u64) = ([], PdfOps {}, 0)
+/// The states among the resources `n` that paint with full opacity.
+priv fn solid_states(data: [u8], mut doc: pdf.Doc, n: Option<u32>) -> Option<Vec<str>> {
+    let r: pdf.ObjId = (try pdf.get_obj(data, mut doc, n?)).ok()?
+    let states: pdf.ObjId = pdf_entry(data, mut doc, r, "ExtGState")?
+    let .Dict { start, len } = pdf.arena_get(doc.arena, states) else { return .None }
+    let out: Vec<str> = []
+    for k in 0..len.to_u64() {
+        let name: str = span_text(data, doc, doc.arena.entries()[start.to_u64() + k].key)
+        let s: pdf.ObjId = pdf_entry(data, mut doc, states, name)?
+        if numbers_at(data, mut doc, s, "ca") == .Some([1.0]) && pdf_entry(data, mut doc, s, "SMask") is .None { out.push(name) }
+    }
+    .Some(out)
+}
+
+/// The operators `c` with inks for their colours. In the states `solid`, black text overprints.
+pub fn Printer.drawing(p: Printer, c: [u8], solid: Vec<str>) -> Option<Vec<u8>> {
+    let (out, ops, done, past): (Vec<u8>, PdfOps, u64, u64) = ([], PdfOps {}, 0, 0)
+    // Black paint and full opacity; and whether overprint is on.
+    let (now, saved, on): ((bool, bool), Vec<(bool, bool)>, bool) = ((false, false), [], false)
     while ops.next(c)? {
-        let n: Vec<f64> = ops.nums.clone()
+        let (n, before): (Vec<f64>, u64) = (ops.nums.clone(), past)
+        past = ops.i
+        match ops.word {
+            "q" => saved.push(now),
+            "Q" => { now = (try saved.pop()).ok()? },
+            "gs" => { now.1 = solid.contains(ops.name_in(c)) },
+            "rg" | "cs" | "g" => { now.0 = n.len() == 3 && prints_over(n[0], n[1], n[2]) },
+            "Tj" | "TJ" | "ET" if on != (ops.word != "ET" && now.0 && now.1) => {
+                on = !on
+                let at: u64 = if ops.word == "ET" { ops.i } else { before }
+                for x in c[done..at] { out.push(x) }
+                push_text(mut out, if on { " /over gs" } else { " /plain gs" })
+                done = at
+            },
+            _ => {},
+        }
         let (r, g, b): (f64, f64, f64) = match ops.word {
             "rg" | "RG" => { if n.len() != 3 { return .None }; (n[0], n[1], n[2]) },
             "g" | "G" => { if n.len() != 1 { return .None }; (n[0], n[0], n[0]) },

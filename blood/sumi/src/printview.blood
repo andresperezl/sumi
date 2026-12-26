@@ -6,15 +6,34 @@ namespace sumi
 /// Further than this from the colour asked for (CIE94), a colour is told of: neon colours are, ordinary ones not.
 priv const FAR_OFF: f64 = 10.0
 
+/// How much of the pixel `on` is black that was drawn on `below`; .None when it is something else.
+priv fn black_over(on: [u8], below: [u8]) -> Option<f64> {
+    let c: u64 = if below[0] >= below[1] && below[0] >= below[2] { 0 } else if below[1] >= below[2] { 1 } else { 2 }
+    if below[c] == 0 || on[c] >= below[c] { return .None }
+    let left: f64 = on[c].to_f64() / below[c].to_f64()
+    for i in 0..3 { if (below[i].to_f64() * left - on[i].to_f64()).abs() > 2.0 { return .None } }
+    .Some(1.0 - left)
+}
+
 /// `img` as it looks in print. Where `plain`, the same without pictures, has another pixel, a picture is seen; .None: all is one.
-pub fn InkProfile.print_colors(k: InkProfile, mut img: image.Image, plain: Option<image.Image>) -> Result<(), SumiError> needs { Tick } {
+/// `below` and `plain` are without the text that overprints, if there is any.
+pub fn InkProfile.print_colors(k: InkProfile, mut img: image.Image, plain: Option<image.Image>, below: Option<image.Image>) -> Result<(), SumiError> needs { Tick } {
     // The last colour seen in each place, and what became of it.
     let (seen, became): (Vec<u32>, Vec<[u8; 3]>) = (Vec.with_capacity(65536), Vec.with_capacity(65536))
     for _ in 0..65536 { seen.push(0xffff_ffffu32); became.push([0, 0, 0]) }
     for i in 0..img.pixels.len() / 4 {
         if i % 65536 == 0 { heard_stop()? }
         let at: u64 = i * 4
-        let drawn: bool = match plain { .Some(o) => o.pixels[at..at + 4] == img.pixels[at..at + 4], .None => false }
+        let under: [u8] = match below { .Some(u) => u.pixels[at..at + 4], .None => img.pixels[at..at + 4] }
+        let drawn: bool = match plain { .Some(o) => o.pixels[at..at + 4] == under, .None => false }
+        if black_over(img.pixels[at..at + 4], under) is .Some(much) {
+            let (x, y, z): (f64, f64, f64) = (under[0].to_f64() / 255.0, under[1].to_f64() / 255.0, under[2].to_f64() / 255.0)
+            let ink: [f64; 4] = if drawn { k.inks(x, y, z) } else { k.picture_inks(x, y, z) }
+            let part: f64 = under[3].to_f64() / std.num.max(img.pixels[at + 3], 1u8).to_f64()
+            let s: [u8; 3] = k.on_screen([ink[0] * part, ink[1] * part, ink[2] * part, 1.0 - (1.0 - ink[3] * part) * (1.0 - much)])
+            for c in 0..3 { img.pixels[at + c] = s[c] }
+            continue
+        }
         let (r, g, b): (u8, u8, u8) = (img.pixels[at], img.pixels[at + 1], img.pixels[at + 2])
         let key: u32 = r.to_u32() << 16 | g.to_u32() << 8 | b.to_u32() | (if drawn { 1u32 << 24 } else { 0u32 })
         let slot: u64 = (key.wrapping_mul(2654435761u32) >> 16).to_u64()
@@ -31,7 +50,7 @@ pub fn InkProfile.print_colors(k: InkProfile, mut img: image.Image, plain: Optio
 /// A finished PNG that is all picture.
 pub fn print_file(k: InkProfile, path: str) -> Result<(), SumiError> needs { std.sys.Fs, Tick } {
     let img: image.Image = load_rgba(path)?
-    k.print_colors(mut img, .None)?
+    k.print_colors(mut img, .None, .None)?
     save_png_in_round(move img, path)
 }
 
@@ -58,19 +77,40 @@ priv fn has_colour(value: Option<str>) -> bool {
     hex[1..3] != hex[3..5] || hex[3..5] != hex[5..7]
 }
 
+/// `text` without the fill of the text that overprints. None when there is none.
+pub fn without_overprint(text: str) -> Result<Option<str>, SumiError> needs { Tick } {
+    let mo: Motion = read_motion(text)?
+    let (now, pixels, edits): (Now, Vec<u64>, Vec<svgdom.Edit>) = (mo.at_rest(), raster_targets(text, mo.d, read_sheet(mo.d)), [])
+    for e in svgdom.elements(mo.d) {
+        let up: Vec<u64> = svgdom.ancestors(mo.d, e)
+        let own: bool = mo.d.nodes[e].kids.any({ c => mo.d.nodes[c].kind == svgdom.TEXT && !mo.d.nodes[c].data.trim().is_empty() })
+        if !own || !up.any({ a => svgdom.local_name(mo.d, a) == "text" }) || !mo.solid(now, e) || mo.value(now, e, "fill") == "none" { continue }
+        if up.any({ a => pixels.contains(a) || mo.value(now, a, "filter") != "none" || mo.value(now, a, "mix-blend-mode") != "normal" || svgdom.local_name(mo.d, a) == "pattern" }) { continue }
+        let .Some((hex, alpha)) = read_colour(mo.value(now, e, "fill")) else { continue }
+        let v: u32 = color.parse_hex(hex) ?? 0xffff_ffff
+        if alpha < 1.0 || !prints_over((v >> 24).to_f64(), (v >> 16 & 255).to_f64(), (v >> 8 & 255).to_f64()) { continue }
+        match plain_span(text, mo.d, e, "style") {
+            .Some(s) => { let (_, to): (u64, u64) = span_value(text, s); edits.push(svgdom.Edit { start: to, end: to, with: ";fill:none" }) },
+            .None => { let to: u64 = mo.d.nodes[e].at + 1 + mo.d.nodes[e].name.len(); edits.push(svgdom.Edit { start: to, end: to, with: " style=\"fill:none\"" }) },
+        }
+    }
+    .Ok(if edits.len() == 0 { .None } else { .Some(svgdom.apply_edits(text, edits)) })
+}
+
+priv fn Inkscape.drawn_as(mut b: Inkscape, text: str, e: Exp) -> Result<image.Image, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    b.load_scratch(text)?
+    b.loaded_gen = .None
+    b.run_export(e, .None)?
+    load_rgba(e.out)
+}
+
 /// The picture `e` that was just drawn of `text`, in print colours.
 pub fn Inkscape.in_print(mut b: Inkscape, k: InkProfile, text: str, e: Exp) -> Result<image.Image, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
     let img: image.Image = load_rgba(e.out)?
-    let plain: image.Image = match without_pictures(text)? {
-        .Some(t) => {
-            b.load_scratch(t)?
-            b.loaded_gen = .None
-            b.run_export(e, .None)?
-            load_rgba(e.out)?
-        },
-        .None => img.clone(),
-    }
-    k.print_colors(mut img, .Some(plain))?
+    let bare: Option<str> = without_overprint(text)?
+    let below: Option<image.Image> = match bare { .Some(t) => .Some(b.drawn_as(t, e)?), .None => .None }
+    let plain: image.Image = match without_pictures(bare ?? text)? { .Some(t) => b.drawn_as(t, e)?, .None => (below ?? img).clone() }
+    k.print_colors(mut img, .Some(plain), below)?
     .Ok(img)
 }
 

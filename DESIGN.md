@@ -556,7 +556,8 @@ operators, gradients (8 steps between two stops) and pictures, and writes a new 
 masks stay as they are. What was a JPEG becomes a CMYK JPEG (`jpegcmyk.blood`: quality 90, inverted, with Adobe's marker and `/Decode`), other pictures
 stay exact. Its losses can lift single pixels over `max_ink`: by 5 points or more for at most 0.3 % of them in three photos, by 19 at worst. The file is PDF/X-4: links and the structure tree go, the title is the
 document's `<title>` or "Untitled". Anything cairo is not known to write is an error, so RGB never stays behind unnoticed. Half-transparent colours mix
-in ink there and in RGB in the preview: at most 8 (CIE94) apart in seven strong colours.
+in ink there and in RGB in the preview: at most 8 (CIE94) apart in seven strong colours, but see-through black on a colour is up to 23 lighter
+in the PDF. Opaque black text overprints (`prints_over`, `/over gs`); the preview draws the document once more without it to know the inks below.
 
 **Motion** (`time`, `times`, `frames`; Inkscape only). Inkscape knows no CSS animation, so sumi works out each moment
 (`animation.blood`: rules through `placecss.blood`, `@media` in `cssmedia.blood`, easing and mixing in `motion.blood`) and has Inkscape draw a

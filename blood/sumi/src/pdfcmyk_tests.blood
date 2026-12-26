@@ -7,10 +7,13 @@ test "the operators of a page get inks for their colours, and only these change"
     for (c, want) in [
         ("q 0 0 0 rg 0.5 0.5 0.5 RG (0 0 0 rg) Tj 1 g Q", "q 0 0 0 1 k 0 0 0 0.5496 K (0 0 0 rg) Tj 0 0 0 0 k Q"),
         ("0 0 1 rg /Pattern cs /p1 scn f", "0.9313 0.8465 0 0 k /Pattern cs /p1 scn f"), ("0 0 9 9 re f", "0 0 9 9 re f"),
+        // Black text overprints: no white, no areas, nothing see-through, and only to the end of the text.
+        ("/a gs 0 0 0 rg BT (x)Tj ET f", "/a gs 0 0 0 1 k BT /over gs (x)Tj ET /plain gs f"), ("/h gs 0 0 0 rg BT (x)Tj ET", "/h gs 0 0 0 1 k BT (x)Tj ET"),
+        ("/a gs 0 0 0 rg BT (x)Tj 1 1 1 rg (y)Tj ET", "/a gs 0 0 0 1 k BT /over gs (x)Tj 0 0 0 0 k /plain gs (y)Tj ET"),
         // Colours in another form than cairo's.
         ("0 0 rg", ""), ("/CS0 cs", ""), ("1 0 0 sc", ""), ("1 0 0 scn", ""), ("BI /W 1 ID x EI", ""),
     ] {
-        let got: str = match p.drawing(c) { .Some(b) => std.text.from_utf8_lossy(b.view_of()), .None => "" }
+        let got: str = match p.drawing(c, ["a"]) { .Some(b) => std.text.from_utf8_lossy(b.view_of()), .None => "" }
         if got != want { std.r#test.fail_msg("${c}: ${got}") }
     }
 }
