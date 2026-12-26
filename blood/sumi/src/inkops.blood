@@ -1092,6 +1092,7 @@ priv fn Inkscape.export_inner(mut b: Inkscape, path: str, fmt: str, o: std.json.
     let (w, h): (Option<u64>, Option<u64>) = if fmt == "png" { match png_size(out) { .Some((x, y)) => (.Some(x), .Some(y)), .None => (.None, .None) } } else { (.None, .None) }
     let sizes: Vec<[f64; 2]> = if paged { pdf_page_sizes(m, b.text)? } else { [] }
     if boxes is .Some(_) || date is .Some(_) || sizes.len() > 0 { pdf_apply(out, boxes, date, sizes)? }
+    let letters: Option<std.json.Value> = if fmt == "pdf" { b.lost_letters(out)? } else { .None }
     let beyond: Vec<str> = []
     if inks is .Some(k) {
         let rgb: Vec<u8> = std.sys.Fs.read(out) catch { std.sys.IoError { kind, path: at } => return .Err(io_error(kind, at)) }
@@ -1113,6 +1114,7 @@ priv fn Inkscape.export_inner(mut b: Inkscape, path: str, fmt: str, o: std.json.
     if inks is .Some(k) { r = jset(r, "cmyk", jset(k.facts(!jhas(jat(o, "cmyk"), "profile")), "standard", jstr("PDF/X-4"))) }
     if spots.inks.len() > 0 { r = jset(r, "cmyk", jset(jat(r, "cmyk"), "spots", spots.facts())) }
     if beyond.len() > 0 { r = with_warnings(r, [mwarning("cut_line_off_page", beyond, "These cutting lines run past the edge of the page, so they are not complete in the PDF.")]) }
+    if letters is .Some(w) { r = with_warnings(r, [w]) }
     .Ok(match shape { .Some(x) => jset(r, "fitted", x), .None => r })
 }
 

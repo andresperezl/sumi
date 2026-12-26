@@ -1,0 +1,33 @@
+namespace sumi
+
+// Where characters share a glyph, cairo may name a private one for the letter: with Adwaita Sans U+E050 for every "l".
+
+/// True when a PDF's table of letters (ToUnicode) names a private character that is not in `said`.
+priv fn names_private(map: str, said: str) -> bool {
+    std.text.split(map, "<").any({ part =>
+        let c: u32 = if (part.find(">") ?? 0) == 4 { hex_u32(part[0..4].clone()) ?? 0 } else { 0 }
+        c >= 0xE000 && c < 0xF900 && !said.contains(std.text.from_scalar(c))
+    })
+}
+
+/// The warning for a PDF of this drawing whose text looks right but loses letters when it is searched or copied.
+pub fn Inkscape.lost_letters(b: Inkscape, path: str) -> Result<Option<std.json.Value>, SumiError> needs { std.sys.Fs, Tick } {
+    let data: Vec<u8> = std.sys.Fs.read(path) catch { std.sys.IoError { kind, path: at } => return .Err(io_error(kind, at)) }
+    let main: [u8] = data.view_of()
+    let .Ok(doc) = try pdf.parse_doc(main) else { return .Ok(.None) }
+    let d: svgdom.Dom = parse_checked(with_values(b.text)?)?
+    let said: str = std.text.join(d.nodes.filter({ n => n.kind == svgdom.TEXT || n.kind == svgdom.CDATA }).map({ n => n.data.clone() }), "")
+    let (lost, s): (bool, InkScan) = (false, InkScan {})
+    for n in 1..doc.declared_size {
+        if lost { break }
+        let .Ok(at) = try pdf.get_obj(main, mut doc, n.to_u32()) else { continue }
+        if !(pdf.arena_get(doc.arena, at) is .Dict { .. }) { continue }
+        let .Some(num) = ref_of(main, doc, at, "ToUnicode") else { continue }
+        let .Ok(table) = try pdf.get_obj(main, mut doc, num) else { continue }
+        if stream_bytes(main, doc, table, mut s) is .Some(map) { lost = names_private(std.text.from_utf8_lossy(map.view_of()), said) }
+    }
+    if !lost { return .Ok(.None) }
+    let fonts: Vec<str> = b.live_fonts(d)
+    let of: str = if fonts.len() == 0 { "" } else { " The text is set in ${std.text.join(fonts, ", ")}." }
+    .Ok(.Some(mwarning("pdf_letters", [], "The PDF looks right, but some letters are lost when its text is searched, copied or read aloud.${of} Use another font, or text_to_path if nobody has to search it.")))
+}

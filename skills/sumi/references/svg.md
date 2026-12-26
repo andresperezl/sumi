@@ -798,7 +798,9 @@ sumi --session ref-lang session.close
   - Arabic comes out in joined letter forms with pieces missing; right-to-left and Indic text in general, and text on a path,
     come out in pieces;
   - a CJK glyph that a font shares with a Kangxi radical extracts as the radical: with Noto Sans CJK, 日 二 一 食 人 become
-    ⽇ ⼆ ⼀ ⾷ ⼈ (they look the same, but search for 日本 finds nothing).
+    ⽇ ⼆ ⼀ ⾷ ⼈ (they look the same, but search for 日本 finds nothing);
+  - some fonts lose whole letters, such as every `l` of Adwaita Sans: `pdf_letters` in `warnings` says so. Use another font;
+  - "fi", "fl" and "ffi" may come out as one character: `font-variant-ligatures: none` on the text keeps the letters apart.
 
   Do not promise a searchable or accessible PDF with such text; leave out `letter-spacing` where it must be found.
 - **Date.** Every PDF is dated 2026-01-01 12:00 UTC, so that rebuilds are byte-identical; pass `date: "2026-03-14"` (or a

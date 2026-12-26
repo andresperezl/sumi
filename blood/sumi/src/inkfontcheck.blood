@@ -611,6 +611,20 @@ pub fn Inkscape.missing_fonts(mut b: Inkscape, d: svgdom.Dom) -> Vec<FontMiss> n
     out
 }
 
+/// The first family of each live text of `d`, in quotes.
+pub fn Inkscape.live_fonts(_b: Inkscape, d: svgdom.Dom) -> Vec<str> {
+    let (sheets, out): (Vec<str>, Vec<str>) = ([], [])
+    for e in svgdom.elements(d) { if svgdom.local_name(d, e) == "style" { sheets.push(own_chars(d, e)) } }
+    let rules: Vec<Rule> = css_rules(strip_comments(std.text.join(sheets, "\n")))
+    for e in svgdom.elements(d) {
+        if own_chars(d, e).trim() == "" || !(is_text_el(d, e) || svgdom.ancestors(d, e).any({ a => is_text_el(d, a) })) { continue }
+        let .Some(found) = inherited_value(d, e, rules, "font-family") else { continue }
+        let names: Vec<str> = stack_names(found.1)
+        if names.len() > 0 && !out.contains("'${names[0]}'") { out.push("'${names[0]}'") }
+    }
+    out
+}
+
 /// Families `d` names in its attributes and styles, as written, without the generic ones.
 pub fn named_families(d: svgdom.Dom) -> Vec<str> {
     let stacks: Vec<str> = []

@@ -265,3 +265,21 @@ test "a_cut_font_list_says_so" { provide { std.sys.Host } {
     check(u64_at(all, "total") > 1 && !has(all, "note"), "nothing was left out: ${u64_at(all, "total")}")
     check(str_at(r, "note").contains("Only the first 1 of ${u64_at(all, "total")} families") && !has(r, "fonts/1"), r.encode())
 } }
+
+/// The table of characters of Sumi Block with U+E061 and U+E062 on the glyphs of `a` and `b`, listed so that cairo finds them first.
+const SHARED_CMAP: str = "AAAAAQADAAEAAAAMAAQANAAAAAgABAABAAIAIABi4GL//wAAACAAYeBh////4QAAH6EAAQAAAAYAAAAAAAIAAw=="
+
+@tag("e2e")
+test "a_pdf_says_when_its_text_loses_letters" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let bytes: Vec<u8> = swapped(b64_decode(BLOCK_TTF), [0, 0, 1, 148, 0, 0, 0, 60], [0, 0, 3, 104, 0, 0, 0, 64])
+    for x in b64_decode(SHARED_CMAP) { bytes.push(x) }
+    let font: str = save_bytes(env.path("shared.ttf"), bytes)?
+    for (s, family, said, more, lost) in [("a", "Sumi Block", "ab", "", true), ("b", "Sumi Block", "ab", ", \"cmyk\": {}", true), ("c", "Sumi Block", "ab", ", \"text_to_path\": true", false), ("d", "Sumi Block", "\u{E061}", "", false), ("e", "DejaVu Sans", "all", "", false)] {
+        env.ok(s, "session.new", "{\"backend\": \"inkscape\", \"width\": 200, \"height\": 100, \"fonts\": [${q(font)}]}")?
+        env.script_ok(s, "svg.text('${said}', {x: 5, y: 80, 'font-size': 40, 'font-family': '${family}'})", "")?
+        let r = env.ok(s, "doc.export", "{\"path\": ${q(env.path("${s}.pdf"))}${more}}")?
+        check(r.encode().contains("pdf_letters") == lost && r.encode().contains("set in 'Sumi Block'") == lost, "${s}: ${r.encode()}")
+    }
+} }

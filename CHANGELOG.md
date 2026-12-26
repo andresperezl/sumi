@@ -17,6 +17,8 @@
 - **`inkscape.font.list` says in a `note` when it left out families,** how many there are and how to get them. By default it lists 40.
 - **Colours in a GIF.** In an animation with soft edges or fades, large areas came out a little off, such as `#083954` for `#0b3954`.
   They keep their exact colour now, also with a small `colors`.
+- **Text in a PDF.** With some fonts, such as Adwaita Sans, letters are lost when the text is searched or copied, though the page looks right.
+  `doc.export` warns of it now (`pdf_letters`) and names the fonts.
 
 ## 0.15.0
 
