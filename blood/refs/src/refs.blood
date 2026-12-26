@@ -965,17 +965,18 @@ priv fn is_file_as_written(base: Option<str>, raw: str) -> bool needs { std.sys.
     }
 }
 
+priv fn under(base: Option<str>, p: str) -> str { match base { .Some(b) => if p.starts_with("/") { p.clone() } else { "${b}/${p}" }, .None => p.clone() } }
+
 /// The file an `<image href>` names, as the scan reads it.
 pub fn image_path(base: Option<str>, href: str) -> Option<str> needs { std.sys.Fs } {
-    let join = |p: str| -> str { match base { .Some(b) => if p.starts_with("/") { p.clone() } else { "${b}/${p}" }, .None => p.clone() } }
-    if scheme_len(href) is .None && is_file_as_written(base, href) { return .Some(join(href)) }
+    if scheme_len(href) is .None && is_file_as_written(base, href) { return .Some(under(base, href)) }
     let u: str = if href.starts_with("file://") { let p: str = href[7..href.len()].clone(); if p.starts_with("localhost") { p[9..p.len()].clone() } else { p } } else { href.clone() }
     let v = std.bytes.of_str(u)
     let end: u64 = 0
     while end < v.len() && v[end] != '?' && v[end] != '#' { end += 1 }
     let .Some(b) = percent_decode(lossy(v.view_of()[0..end])) else { return .None }
     let d: Result<str, std.Malformed> = try std.text.from_utf8(b)
-    match d { .Ok(p) => .Some(join(p)), .Err(_) => .None }
+    match d { .Ok(p) => .Some(under(base, p)), .Err(_) => .None }
 }
 
 /// Everything but unreserved characters and `/` escaped, so that Inkscape decodes it to exactly `s`.
