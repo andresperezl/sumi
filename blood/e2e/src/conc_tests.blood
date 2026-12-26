@@ -728,7 +728,7 @@ test "conc_a_heavy_trace_under_sumi_memory_is_stopped_by_the_memory_guard" { pro
     check(str_at(e, "details/reason") == "memory", "reason memory")
     check(at_path(e, "details/memory/session_limit_bytes").as_u64() is .Some(_), "details.memory.session_limit_bytes")
     check(bool_at(e, "details/recovered") && at_path(e, "details/lost_rounds").as_u64() == .Some(0), "recovered, nothing lost")
-    check(hint.starts_with("This step alone took ") && hint.contains(": do it on a smaller area or layer, with a smaller radius, or in parts.") && hint.contains("Or raise SUMI_MEMORY.") == by_limit && hint.contains(" The document is back as it was after round 0, the last checkpoint: no finished round was lost."), "the guard's hint: ${hint}")
+    check(hint.starts_with("This step alone took ") && hint.contains(": do it on a smaller area or layer, with a smaller radius, or in parts.") && hint.contains("Or raise SUMI_MEMORY.") == by_limit && hint.contains(" Nothing was lost: the document is as it was before this step"), "the guard's hint: ${hint}")
     check(restored(root), "files restored")
     let after: std.json.Value = h.call(qk, "doc.inspect", "{}", 120000)?.1
     check(same_doc(before, after), "the document is as before")

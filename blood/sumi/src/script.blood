@@ -1121,6 +1121,7 @@ pub fn Session.script_round(mut s: Session, params: std.json.Value) -> Result<st
         let dirty_after: bool = !cx.saved_clean
         let d: bool = if mutated { dirty_after } else { s.dirty }
         s.commit_round(pre, mutated, d)
+        s.hold()
         for step in ["preview", "export", "snapshot"] {
             let .Some(p) = jget(post_params, step) else { continue }
             let r: Result<std.json.Value, SumiError> = match step {

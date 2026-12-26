@@ -398,6 +398,38 @@ test "a_cancel_that_stops_the_host_says_what_that_cost" { provide { std.sys.Host
     }
 } }
 
+/// The document and its history are in sumi: an Inkscape that dies, or that a cancel has to stop, takes nothing along.
+@tag("e2e")
+test "an_inkscape_that_is_stopped_costs_no_history" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let s: str = "keeps"
+    new_session(env, s, "inkscape")?
+    let _n = env.ok(s, "snapshot.save", "{\"name\": \"one\"}")?
+    let _k = env.script_ok(s, "${layer("inkscape", "second")} return 1", "")?
+    let half: str = round_params("${layer("inkscape", "half")} inkscape.object.to_path({ids: [svg.el('rect', {width: 9, height: 9}).id]}); return 1", env.path("."))
+    for (cmd, params) in [("script.run", half), ("doc.export", "{\"path\": ${q(env.path("é.png"))}}")] {
+        for cancel in [true, false] {
+            let _q = env.ok(s, "inkscape.query", "{\"selector\": \"g\"}")?
+            let before: str = "${env.ok(s, "doc.inspect", "{}")?.encode()} ${env.ok(s, "snapshot.list", "{}")?.encode()}"
+            let host: u64 = u64_at(env.ok(s, "session.info", "{}")?, "host/pid")
+            let h: Hub = Hub.new()
+            let a: u64 = h.open(env, s)?
+            let b: u64 = h.open(env, s)?
+            signal_process(host, "STOP")?
+            let sent: (str, u64) = h.send(a, cmd, params)?
+            sleep_ms(1000)
+            if cancel { let _c = h.call(b, "session.cancel", cancel_params(sent.0), 5000)? } else { kill9(host)? }
+            let e: std.json.Value = at(h.answer(a, sent.0, 60000).v, "error")
+            h.close_all()
+            check(if cancel { str_at(e, "code") == "CANCELLED" && str_at(e, "message").contains("as it was before it") } else { str_at(e, "code") == "HOST_CRASHED" && str_at(e, "fix_hint").starts_with("Nothing was lost") }, "${cmd}, cancel ${cancel}: ${e.encode()}")
+            check("${env.ok(s, "doc.inspect", "{}")?.encode()} ${env.ok(s, "snapshot.list", "{}")?.encode()}" == before, "${cmd}, cancel ${cancel}: document and history are as before")
+        }
+    }
+    let _u = env.ok(s, "snapshot.undo", "{}")?
+    check(!env.ok(s, "doc.inspect", "{}")?.encode().contains("second"), "undo still takes the last round back")
+} }
+
 /// A close meets a command after its commit, with GIMP not answering any more: what is done is not denied.
 @tag("e2e", "trap")
 test "a_close_does_not_deny_what_has_committed" { provide { std.sys.Host, std.os.Libc } {

@@ -16,6 +16,8 @@
 ### Fixed
 
 - **Text made into paths keeps its words in `aria-label` without the hyphens drawn at line ends.** They were read aloud inside the word.
+- **Cancelling a command while Inkscape works, or an Inkscape that dies, no longer costs the undo history.** After a script stopped this way, what it had
+  changed until then also stayed in the document, although the answer said that nothing did. Now the document is as it was before.
 
 ## 0.14.0
 

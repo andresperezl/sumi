@@ -201,7 +201,8 @@ pub fn name_target(e: SumiError, part: str, target: str) -> SumiError {
 /// Asks the host itself: a killed process counts as running until its last thread has ended.
 priv fn Session.host_is_gone(mut s: Session) -> bool needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
     if !s.has_backend { return false }
-    if !s.bk.is_alive() { return true }
+    // Without Inkscape the document is still here.
+    if !s.bk.is_alive() { return !s.bk.ink_kind }
     match s.bk.doc_info(mut s.guard) { .Err(e) => e.code == "HOST_CRASHED", .Ok(_) => false }
 }
 
@@ -238,6 +239,7 @@ pub fn Session.handle(mut s: Session, req: Request) -> Result<std.json.Value, Su
     s.running = match spec { .Some(sp) => [spec_name(sp)], .None => [] }
     if !quiet { guard_begin_work(mut s.guard) }
     let r0: Result<std.json.Value, SumiError> = s.attempt(req)
+    s.held = .None
     // A round that did not commit on its own (whatever changes the document or the session does, before it cannot be
     // put back) commits here; when a cancel came first, what it wrote is put back below and it answers CANCELLED.
     let r: Result<std.json.Value, SumiError> = if !quiet && r0 is .Ok(_) && !s.commits() { .Err(stopped_error()) } else { r0 }
@@ -349,6 +351,7 @@ priv fn Session.dispatch_top(mut s: Session, req: Request) -> Result<std.json.Va
     }
     let cx: Cx = Cx {}
     let params: std.json.Value = s.prepare(spec, req.params, cx)?
+    s.hold()
     if name == "script.run" { return s.script_round(params) }
     if name == "ext.run" { return s.ext_round(params) }
     if name == "snapshot.restore" {

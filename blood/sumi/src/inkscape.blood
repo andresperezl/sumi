@@ -473,6 +473,16 @@ pub fn Inkscape.allow_reference_dir(mut b: Inkscape, dir: str) {
 
 pub fn Inkscape.doc_info(b: Inkscape, mut _g: GuardState) -> Result<std.json.Value, SumiError> needs { Tick } { b.info() }
 
+/// Inkscape is dead or stuck: `text` is the document again and of the snapshots only `ids` stay. False, with nothing
+/// changed, when one of those is not here. The next command that needs Inkscape starts it.
+pub fn Inkscape.put_back(mut b: Inkscape, text: str, path: Option<str>, ids: Vec<u64>) -> bool needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, CSys } {
+    for id in ids { if b.snapshots.get_view(id) is .None { return false } }
+    for k in b.snapshots.keys() { if !ids.contains(k) { let _r: Option<str> = b.snapshots.remove(k) } }
+    b.drop_shell()
+    b.set_doc(text, path)
+    true
+}
+
 /// Bytes written.
 pub fn Inkscape.save(mut b: Inkscape, mut _g: GuardState, path: str) -> Result<u64, SumiError> needs { std.sys.Fs } {
     if !b.has_doc { return .Err(e_state("no document is open")) }

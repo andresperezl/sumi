@@ -196,8 +196,7 @@ mirror, rotated copies, dashes, interpolation, a transform by two points, a grid
   `inkscape.object.to_path`. A clip-path or mask goes on a group around the object.
 - `taper_stroke` and `powerstroke` draw the stroke's outline: set `fill` to the stroke's colour and `stroke` to `none`.
 - If a copy of the object shares its effect, `set` gives the object you name its own and leaves the other as it is.
-- Values that keep Inkscape busy for more than 20 s end the round with `HOST_CRASHED`, which names the effect. The document
-  comes back, but not the undo history.
+- Values that keep Inkscape busy for more than 20 s end the round with `HOST_CRASHED`, which names the effect. Nothing is lost.
 - Unlike the other geometry commands these leave the rest of the file as you wrote it.
 
 ```sh

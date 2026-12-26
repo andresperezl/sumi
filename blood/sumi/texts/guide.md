@@ -307,7 +307,7 @@ EOF
 - Its file is on disk before `snapshot.save` answers, so it survives parking and a crash of GIMP, Inkscape or sumi, and replacing one gives
   up the old one only once the new one is kept. On a full disk `snapshot.save` fails, says so, and the old one stays. Snapshots of large
   documents take room on disk (`disk_bytes` in `snapshot.list`): delete those you are done with.
-- Undo history lives in memory only: parking, crashes, `session.open` and `session.new` clear it. Named snapshots
+- Undo history lives in memory only: parking, a crash of GIMP or sumi (not of Inkscape), `session.open` and `session.new` clear it. Named snapshots
   end with their document: `session.save` is what survives everything. A power cut can cost one saved in the last 10 s.
 - A snapshot saved in a script that then fails stays, unless its name was taken: then the old one is back, as is one the script deleted.
 - A snapshot that did not come back whole after parking or a crash is said once and marked in `snapshot.list`: `problem` is `damaged` (its file is

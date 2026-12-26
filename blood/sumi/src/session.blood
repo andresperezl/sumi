@@ -150,6 +150,8 @@ pub struct Session {
     pub written: Option<Manifest> = .None
     pub dirty: bool = false
     pub undo: Vec<UndoStep> = []
+    /// `rev`, text and path of an SVG document before what runs now, which Inkscape may die of.
+    pub held: Option<(u64, str, Option<str>)> = .None
     pub undo_dropped: u64 = 0
     pub origin: Option<Origin> = .None
     /// Sorted by name.
@@ -834,6 +836,21 @@ pub fn Session.restore_and_drop(mut s: Session, pre: Pre) -> Result<(), SumiErro
 
 // ---- crash recovery
 
+pub fn Session.hold(mut s: Session) {
+    s.held = if s.has_doc && s.has_backend && s.bk.ink_kind { .Some((s.rev, s.bk.ink.text.clone(), s.doc_path.clone())) } else { .None }
+}
+
+/// An SVG document and its history are in sumi, not in Inkscape: put back what was held. False when that is not all there.
+priv fn Session.put_back_held(mut s: Session) -> bool needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, CSys, Tick } {
+    let .Some(h) = std.mem.replace(mut s.held, .None) else { return false }
+    if !s.has_doc || !s.has_backend || !s.bk.ink_kind || h.0 != s.rev { return false }
+    s.put_back_snapshots()
+    let ids: Vec<u64> = []
+    for u in s.undo { ids.push(u.id) }
+    for n in s.named { ids.push(n.id) }
+    s.bk.ink.put_back(h.1, h.2, ids)
+}
+
 /// The host died during a request: restart it from the last checkpoint and describe the outcome.
 pub fn Session.handle_crash(mut s: Session, e0: SumiError) -> SumiError needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
     if jhas(e0.details, "recovered_round") { return e0.clone() }
@@ -842,6 +859,12 @@ pub fn Session.handle_crash(mut s: Session, e0: SumiError) -> SumiError needs { 
         s.guard.cache_cap = s.guard.cache / 2
         s.explain_memory(e0)
     } else { s.explain_disk(e0) }
+    if s.put_back_held() {
+        s.log("Inkscape crashed; document and history kept")
+        let state: str = "Nothing was lost: the document is as it was before this step, and its undo history and named snapshots are still there."
+        return e.detail("recovered", jbool(true)).detail("recovered_round", ju(s.round)).detail("lost_rounds", ju(0)).detail("lost_snapshots", ju(0)).detail("undo_kept", jbool(true))
+            .hint(if by_memory || jeq(e.details, "reason", "disk") { "${e.fix_hint ?? ""} ${state}" } else { state })
+    }
     let had_doc: bool = s.has_doc
     let kept_snaps: Vec<KeptSnapshot> = s.kept_snapshots()
     s.undo = []

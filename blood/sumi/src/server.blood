@@ -972,7 +972,7 @@ priv fn run_job(mut s: Session, hub: std.sync.Shared<std.sync.Mutex<Hub>>, wake:
             .Err(e) if closing => .Err(e_closed_round(job.req.cmd, e.code == "HOST_CRASHED").with_details(e.details).detail("was", jstr(e.code))),
             .Err(e) => {
                 let how: str = if e.code == "HOST_CRASHED" && jget_bool(e.details, "executed") is .None { "its host was stopped" } else if why == STOP_SHUTDOWN { "sumi was told to shut down" } else { "session.cancel or a close" }
-                let c: SumiError = match untold { .Some(n) => e_cancelled_losing(how, n, true), .None => if jhas(e.details, "recovered_round") { e_cancelled_losing(how, e, false) } else { e_cancelled(how) } }
+                let c: SumiError = match untold { .Some(n) => e_cancelled_losing(how, n, true), .None => if jhas(e.details, "recovered_round") && !jhas(e.details, "undo_kept") { e_cancelled_losing(how, e, false) } else { e_cancelled(how) } }
                 .Err(c.with_details(e.details).detail("was", jstr(e.code)))
             },
             ok => ok,

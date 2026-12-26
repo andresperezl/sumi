@@ -234,7 +234,7 @@ it again (`references/mcp.md`, "After a disconnect").
 | `HOST_CRASHED … did not run, because you need to know first` | Rounds were lost earlier: look at the document, redo `details.lost_rounds`, then send the command again |
 | `the disk is nearly full` | Free space or write to another disk; `session.save` still works. `SUMI_DISK_RESERVE` changes the limit (a sixteenth of the disk, at most 1 GiB) |
 | Blend modes inside a layer group do nothing | The group is isolated by default (GIMP): `gimp.layer.set {layer: group, mode: "pass_through"}`; see the `mode_in_isolated_group` warning |
-| Undo history disappeared | `session.open`/`new`, parking and crashes clear it; use `session.save` for what matters |
+| Undo history disappeared | `session.open`/`new`, parking and crashes (not of Inkscape) clear it; use `session.save` for what matters |
 | PDF text extracts wrong: `D AY O N E`, ⽇ for 日, broken Arabic | Inkscape writes the text layer from glyphs: leave out `letter-spacing` where text must be searchable; see "Text" under PDF in `references/svg.md` |
 | Right-to-left text with `text-anchor: end` lands off the page | SVG anchors follow the text direction: keep the default anchor and put `x` on the right margin |
 | `doc.export` says ALREADY_EXISTS | Pick a new path or pass `--overwrite` |
