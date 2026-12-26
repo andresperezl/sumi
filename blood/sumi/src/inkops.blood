@@ -339,12 +339,13 @@ priv fn Inkscape.geometry(mut b: Inkscape, params: std.json.Value, actions: str,
 
 /// The hyphens drawn at line ends, out of the words Inkscape keeps in `aria-label`.
 priv fn labels_without_line_ends(text: str) -> str {
-    if !text.contains("\u{ad}\u{2010}") { return text.clone() }
+    if !text.contains("\u{ad}\u{2010}") && !text.contains("\u{ad}\u{ad}\u{ad}-") { return text.clone() }
     let out: Vec<str> = []
     for part in std.text.split(text, "aria-label=\"") {
         let end: u64 = if out.len() == 0 { 0 } else { std.text.find(part, "\"") catch { _ => 0 } }
-        let label: str = std.text.replace(part[0..end].clone(), "\u{ad}\u{ad}\u{2010}", "")
-        out.push("${std.text.replace(label, "\u{ad}\u{2010}", "\u{ad}")}${part[end..part.len()].clone()}")
+        let label: str = part[0..end].clone()
+        for h in ["\u{ad}\u{ad}-", "\u{2010}"] { label = std.text.replace(std.text.replace(label, "\u{ad}\u{ad}${h}", ""), "\u{ad}${h}", "\u{ad}") }
+        out.push("${label}${part[end..part.len()].clone()}")
     }
     std.text.join(out, "aria-label=\"")
 }

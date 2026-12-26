@@ -1165,7 +1165,7 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
         else if (gap.unit !== l.dy.unit || Math.abs(gap.n - g) > 0.003 * Math.abs(gap.n)) even = false;
       }
       l.parts.forEach(function (p) { put(p.t, p.own); });
-      before = raw.slice(-2) === SOFT + HYPHEN ? SOFT : s;
+      before = raw.slice(-2) === SOFT + HYPHEN || raw.slice(-4) === SOFT + MINUS ? SOFT : s;
     });
     var lead = lines[0].dy;
     return {
@@ -1256,6 +1256,7 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
     if (!items.length) return [];
     var r = INK.text.measure({ items: items });
     (r.warnings || []).forEach(warn);
+    r.items.minus = r.minus || [];
     return r.items;
   }
   function warn(w) {
@@ -1297,10 +1298,11 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
     return Array.isArray(what) ? out : out[0];
   }
 
-  // Drawn at a line end after a soft hyphen of the text; after two, neither is of the text.
-  var SOFT = "\u00ad", HYPHEN = "\u2010";
+  // Drawn at a line end after a soft hyphen of the text; after two, neither is of the text. Two more stand before the "-" of
+  // a font without U+2010, so that no "-" of the text is taken for a drawn one.
+  var SOFT = "\u00ad", HYPHEN = "\u2010", MINUS = SOFT + SOFT + "-";
   function undrawn(s) {
-    return s.split(SOFT + SOFT + HYPHEN).join("").split(SOFT + HYPHEN).join(SOFT);
+    return [MINUS, HYPHEN].reduce(function (t, h) { return t.split(SOFT + SOFT + h).join("").split(SOFT + h).join(SOFT); }, s);
   }
   // Line-break models missing for these scripts.
   var UNBROKEN = /[\u1950-\u19df\u1a20-\u1aaf\uaa80-\uaadf]|\ud805[\udf00-\udf4f]/;
@@ -1333,7 +1335,7 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
     for (var i = from + 1; i < to; i++) s += u[i].glue + u[i].t;
     // A soft hyphen is drawn only where the line ends at it.
     if (to < u.length && u[to - 1].soft) s += SOFT + SOFT;
-    if (to < u.length && s.charAt(s.length - 1) === SOFT) s += HYPHEN;
+    if (to < u.length && s.charAt(s.length - 1) === SOFT) s += u[to - 1].hyphen;
     return s;
   }
   // The same for a paragraph of runs, where `t` and joined lines are slices.
@@ -1343,8 +1345,8 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
     });
   }
   function runJoin(u, from, to) {
-    var end = u[to - 1].to, p = u[from].p;
-    return slice(p, u[from].from, end, to >= u.length ? "" : u[to - 1].soft ? SOFT + SOFT + HYPHEN : p.s[end - 1] === SOFT ? HYPHEN : "");
+    var last = u[to - 1], p = u[from].p;
+    return slice(p, u[from].from, last.to, to >= u.length ? "" : last.soft ? SOFT + SOFT + last.hyphen : p.s[last.to - 1] === SOFT ? last.hyphen : "");
   }
   function measureRuns(list, runs, attrs, path) {
     var shared = measureAttrs(attrs);
@@ -1392,7 +1394,7 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
     var words = [];
     paras.forEach(function (u) {
       u.forEach(function (w) {
-        words.push(w.t);
+        words.push(!w.soft ? w.t : runs ? slice(w.p, w.from, w.to, SOFT) : w.t + SOFT);
       });
     });
     var sizes = sizesOf(words.concat(runs ? ['[[0,"n n"]]', '[[0,"nn"]]'] : ["n n", "nn"]));
@@ -1412,7 +1414,8 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
     }
     var at = 0;
     var state = paras.map(function (u) {
-      var w = u.map(function () {
+      var w = u.map(function (word) {
+        word.hyphen = sizes.minus.indexOf(at) >= 0 ? MINUS : HYPHEN;
         return sizes[at++].width;
       });
       return { u: u, w: w, ends: estimate(u, w, 0), done: 0 };

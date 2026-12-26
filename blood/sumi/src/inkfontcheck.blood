@@ -446,18 +446,45 @@ priv fn note_where(mut m: FontMiss, id: Option<str>, d: svgdom.Dom, text: u64, c
     if id is .Some(i) { if m.ids.len() < MAX_FONT_IDS && !m.ids.contains(i) { m.ids.push(i.clone()) } }
 }
 
+priv fn face_wanted(d: svgdom.Dom, e: u64, rules: Vec<Rule>) -> (u64, str) {
+    let style: str = match inherited_value(d, e, rules, "font-style") {
+        .Some(x) if x.1 == "italic" => "italic",
+        .Some(x) if x.1 == "oblique" => "oblique",
+        _ => "normal",
+    }
+    (weight_of(match inherited_value(d, e, rules, "font-weight") { .Some(x) => .Some(x.1), .None => .None }), style)
+}
+
+/// The ids in `svg` at whose end a hyphen has to be "-": the first font that has one of the two lacks U+2010.
+pub fn Inkscape.minus_ends(mut b: Inkscape, svg: str) -> Result<Map<str, bool>, SumiError> needs { std.sys.Process, Tick, std.sys.Clock, std.sys.ProcSys } {
+    let out: Map<str, bool> = Map.new()
+    let faces: Vec<Face> = match b.installed_fonts() { .Ok(f) => f, .Err(_) => return .Ok(out) }
+    let d: svgdom.Dom = parse_checked(with_values(svg)?)?
+    let css: Vec<str> = []
+    for e in svgdom.elements(d) { if svgdom.local_name(d, e) == "style" { css.push(own_chars(d, e)) } }
+    let rules: Vec<Rule> = css_rules(strip_comments(std.text.join(css, "\n")))
+    for top in svgdom.elements(d) {
+        let .Some(id) = svgdom.attr(d, top, "id") else { continue }
+        let kids: Vec<u64> = d.nodes[top].kids.clone()
+        let e: u64 = if kids.len() > 0 && d.nodes[kids[kids.len() - 1]].kind == svgdom.ELEMENT { kids[kids.len() - 1] } else { top }
+        let stack: Vec<str> = match inherited_value(d, e, rules, "font-family") { .Some(x) => stack_names(x.1), .None => ["sans-serif"] }
+        let (weight, style): (u64, str) = face_wanted(d, e, rules)
+        for f in b.font_order(stack, weight, style) ?? [] {
+            let .Some(k) = pick_face(faces, f, weight, style) else { continue }
+            if faces[k].has(0x2010) { break }
+            if faces[k].has(0x2d) { out.insert(id.clone(), true); break }
+        }
+    }
+    .Ok(out)
+}
+
 /// Characters of the element's own text that its family does not have and a font outside the
 /// stack draws. When the author listed a generic family to fall back on, they asked for it and
 /// nothing is said.
 priv fn Inkscape.glyph_fallback(mut b: Inkscape, faces: Vec<Face>, installed: Map<str, bool>, rules: Vec<Rule>, d: svgdom.Dom, from: u64, text: u64, e: u64, stack: Vec<str>, mut out: Vec<FontMiss>) needs { std.sys.Process, Tick, std.sys.Clock, std.sys.ProcSys } {
     for f in stack { if is_generic(f) { return } }
     if has_ancestor_named(d, e, "defs") { return }
-    let weight: u64 = weight_of(match inherited_value(d, e, rules, "font-weight") { .Some(x) => .Some(x.1), .None => .None })
-    let style: str = match inherited_value(d, e, rules, "font-style") {
-        .Some(x) if x.1 == "italic" => "italic",
-        .Some(x) if x.1 == "oblique" => "oblique",
-        _ => "normal",
-    }
+    let (weight, style): (u64, str) = face_wanted(d, e, rules)
     let named: Vec<str> = []
     for f in stack { if installed.contains(ascii_lower(f)) { named.push(f.clone()) } }
     if named.len() == 0 { return }

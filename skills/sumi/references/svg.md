@@ -263,6 +263,7 @@ of the same name, undo does not take it away, and `session.close` removes it, so
   Languages: `da`, `de`, `en-gb`, `en-us`, `es`, `fr`, `it`, `nl`, `pl`, `pt`. Give `hyphenate` again with `replace`. `svg.fit` breaks no
   lines and refuses it. At least two letters stay before a break and three after it; web and mail addresses, file names and words
   with a digit stay whole. To choose the breaks of a word yourself, write soft hyphens in it (`"Druck\u00aderzeugnis"`): only those are used.
+- **The drawn hyphen** is U+2010 or, where the font has none, its ordinary "-". Hyphens you wrote yourself always stay in the text.
 - **Hyphens and the words.** `svg.runs` gives the text without the hyphens it drew at line ends. They are part of the drawing, though:
   `textContent` holds them, and in a browser or a PDF a split word may be read aloud, copied or found only with its hyphen. For a
   screen reader, give the text an `"aria-label"` with the plain words.

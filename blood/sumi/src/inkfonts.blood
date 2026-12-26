@@ -183,7 +183,7 @@ pub fn Inkscape.installed_fonts(mut b: Inkscape) -> Result<Vec<Face>, SumiError>
 pub fn font_ignorable(c: u32) -> bool {
     c == 32 || (c >= 9 && c <= 13) || c == 0x85 || c == 0xa0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200a) || c == 0x2028 || c == 0x2029
         || c == 0x202f || c == 0x205f || c == 0x3000 || c < 32 || (c >= 0x7f && c <= 0x9f)
-        || (c >= 0x200b && c <= 0x200f) || (c >= 0xfe00 && c <= 0xfe0f) || (c >= 0xe0000 && c <= 0xe007f)
+        || c == 0xad || (c >= 0x200b && c <= 0x200f) || (c >= 0xfe00 && c <= 0xfe0f) || (c >= 0xe0000 && c <= 0xe007f)
 }
 
 priv fn covers(f: Face, t: str) -> bool {

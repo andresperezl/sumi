@@ -381,6 +381,7 @@ priv struct EmojiAsk {
 priv struct GBoxes {
     lines: Vec<Option<[f64; 4]>>
     elements: Vec<Option<[f64; 4]>>
+    minus: Map<str, bool>
 }
 
 priv fn text_descendants(d: svgdom.Dom, e: u64, mut out: Vec<str>) {
@@ -485,6 +486,7 @@ pub fn Inkscape.text_measure(mut b: Inkscape, params: std.json.Value, deadline_n
     for g in groups {
         let (scratch, ids): (str, Vec<str>) = g.scratch(text, d)?
         for w in b.missing_font_warnings(scratch, false)? { warnings.push(w.clone()) }
+        let minus: Map<str, bool> = if g.lines.any({ l => l.content.ends_with("\u{ad}") }) { b.minus_ends(scratch)? } else { Map.new() }
         b.load_scratch(scratch)?
         b.loaded_gen = .None
         let found: Map<str, [f64; 4]> = Map.new()
@@ -493,10 +495,11 @@ pub fn Inkscape.text_measure(mut b: Inkscape, params: std.json.Value, deadline_n
         for i in 0..g.lines.len() { lines.push(user_box(m, found, "${MEASURE_PREFIX}${i}")) }
         let els: Vec<Option<[f64; 4]>> = []
         for id in ids { els.push(user_box(m, found, id)) }
-        boxes.push(GBoxes { lines, elements: els })
+        boxes.push(GBoxes { lines, elements: els, minus })
     }
 
     let measured: Vec<std.json.Value> = []
+    let minus: Vec<std.json.Value> = []
     for index in 0..asks.len() {
         let ask: Ask = asks[index].clone()
         let g: MGroup = groups[ask.group].clone()
@@ -566,6 +569,7 @@ pub fn Inkscape.text_measure(mut b: Inkscape, params: std.json.Value, deadline_n
         o.push("y", jf(round6(f[1])))
         o.push("width", jf(round6(f[2])))
         o.push("height", jf(round6(f[3])))
+        if !ask.element && g.lines[ask.index].content.ends_with("\u{ad}") && gb.minus.contains("${MEASURE_PREFIX}${ask.index}") { minus.push(ju(index)) }
         measured.push(o.finish())
     }
     if without_parent {
@@ -575,6 +579,7 @@ pub fn Inkscape.text_measure(mut b: Inkscape, params: std.json.Value, deadline_n
     for w in warnings { if kept.len() == 0 || !jsame(kept[kept.len() - 1], w) { kept.push(w.clone()) } }
     let out = std.json.object()
     out.push("items", jlist(measured))
+    if minus.len() > 0 { out.push("minus", jlist(minus)) }
     if kept.len() > 0 { out.push("warnings", jlist(kept)) }
     .Ok(out.finish())
 }

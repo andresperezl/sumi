@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **`hyphenate` and soft hyphens use the font's own hyphen.** Where a font has no U+2010, such as Open Sans, the line now ends in its ordinary "-"
+  instead of a hyphen from another font, and there is no `glyph_fallback` warning. Nor does the invisible soft hyphen itself cause one.
+
 ## 0.15.0
 
 Close your 0.14.0 sessions before updating: 0.15.0 does not carry them on, and the installer refuses to switch while one runs or is parked.

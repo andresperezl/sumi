@@ -317,6 +317,20 @@ test "words_are_split_only_where_a_line_ends" { provide { std.sys.Host } {
     check(je(p.json, "result", "true"), p.stdout)
 } }
 
+/// Noto Sans Math has "-" but no U+2010, Noto Sans Symbols neither.
+@tag("e2e")
+test "a_font_without_u2010_draws_its_own_hyphen" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    new_ink(env, "own")?
+    let code: str = "const F = {'font-family': 'Noto Sans Math', 'font-size': 16, x: 9, y: 20, width: 110}, show = e => [...e.children].map(l => l.textContent.replace(/\\u00ad/g, '|').replace('\\u2010', '+'));\nconst T = 'E-Mail Nord- und Verpackungs\\u00admaterial Druck\\u00ad-Ding Verpackungsmaterial', e = svg.text(T, {...F, hyphenate: 'de', id: 'out'}), was = e.outerHTML, read = svg.runs(e);\nsvg.text(read, {replace: e, width: 110, hyphenate: 'de'});\nconst R = ['Verpackungs\\u00ad', {text: 'material Verpackungs\\u00ad', 'font-family': 'DejaVu Sans', 'font-weight': 'bold'}, 'material'], m = svg.text(R, F);\nconst old = svg.text('', F); old.innerHTML = was.replace(/^<text[^>]*>|<\\/text>$/g, '').replace(/\\u00ad\\u00ad-/g, '\\u2010');\nconst again = svg.runs(old)[0]; old.remove();\nreturn [show(e), read[0] === T, e.outerHTML === was, show(m), JSON.stringify(svg.runs(m)) === JSON.stringify(R), again === T];"
+    let o = env.script("own", code, "")?
+    check(je(o.json, "result", "[[\"E-Mail Nord- \",\"und \",\"Verpackungs|||-\",\"material \",\"Druck|-Ding \",\"Verpackungs||||-\",\"material\"],true,true,[\"Verpackungs|||-\",\"material \",\"Verpackungs|+\",\"material\"],true,true]") && !o.stdout.contains("glyph_fallback"), o.stdout)
+    env.ok("own", "inkscape.object.to_path", "{\"ids\": [\"out\"]}")?
+    let p = env.script("own", "svg.text('Verpackungs\\u00admaterial', {'font-family': 'Noto Sans Symbols', 'font-size': 16, x: 9, y: 200, width: 110}); return svg.byId('out').getAttribute('aria-label');", "")?
+    check(je(p.json, "result", "\"E-Mail Nord- und Verpackungs\u{ad}material Druck\u{ad}-Ding Verpackungsmaterial\"") && p.stdout.contains("U+2010"), p.stdout)
+} }
+
 /// `width` is in the text's own units; measuring gives the box in its parent.
 @tag("e2e")
 test "a_transform_on_a_text_does_not_change_its_lines" { provide { std.sys.Host } {
