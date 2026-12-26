@@ -23,6 +23,8 @@
   document, also far from what the command changed, so that a browser cut off `<feDropShadow>` and outlines in the saved file.
   A region in the drawing's own coordinates (`filterUnits="userSpaceOnUse"`) goes along with a moved shape; where only some of what has the
   filter moved, or it was copied or resized, a `filter_region` warning names the filter.
+- **Path operations keep `filter`, markers and more.** `union`, `difference` and the others, and `break_apart`, dropped the attributes `filter`,
+  `marker-start`, `marker-mid`, `marker-end`, `vector-effect`, `shape-rendering`, `visibility`, `display` and `clip-rule` of the shape.
 - **Sizes set in CSS are drawn.** `rx`, `ry`, `x`, `y`, `width`, `height`, `cx`, `cy`, `r` and `d` in `style` or a rule (`rect {rx: 10px}`)
   were ignored without a warning in pictures, PDF, `svg.bbox` and an SVG opened in GIMP, so corners came out square.
   Lengths, percentages and simple `calc()` are worked out; for `max()`, `vw` or `rem` the attribute stays and `css_size` says so.

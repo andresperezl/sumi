@@ -52,14 +52,14 @@ test "assigned ids are unique and spliced into the text" {
 
 test "presentation attributes move into style and back" {
     let t: str = "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect id=\"a\" fill=\"#c33\" stroke=\"red\" x=\"1\"/><g id=\"g\" opacity=\"0.5\"><circle fill=\"blue\" style=\"fill:green\"/></g><rect id=\"z\" fill=\"#000\"/></svg>"
-    let r: Option<(str, Vec<Moved>)> = presentation_to_style(t, ["a", "g"]) catch { _ => .None }
+    let r: Option<(str, Vec<Moved>)> = presentation_to_style(t, ["a", "g"], true) catch { _ => .None }
     let .Some(got) = r else { assert(false); return }
     let out: str = got.0.clone()
     assert(out.contains("<rect id=\"a\" style=\"fill:#c33;stroke:red\"  x=\"1\"/>"))
     assert(out.contains("<g id=\"g\" style=\"opacity:0.5\">"))
     assert(out.contains("<circle  style=\"fill:green\"/>"))
     assert(out.contains("<rect id=\"z\" fill=\"#000\"/>"))
-    let again: Option<(str, Vec<Moved>)> = presentation_to_style(out, ["a"]) catch { _ => .None }
+    let again: Option<(str, Vec<Moved>)> = presentation_to_style(out, ["a"], true) catch { _ => .None }
     assert(again is .None)
     let back: str = style_to_presentation(out, got.1) catch { _ => "" }
     assert(back.contains("<rect id=\"a\" fill=\"#c33\" stroke=\"red\"  x=\"1\"/>"))

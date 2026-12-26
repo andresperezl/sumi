@@ -185,9 +185,16 @@ pub fn assign_ids(text: str, targets: Vec<u64>) -> str fails { DomError } {
 /// Paint properties Inkscape's path operations keep only when they are in `style`.
 pub const PRESENTATION: [str; 14] = ["fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity", "stroke-linecap",
     "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset", "opacity", "paint-order", "color"]
+/// More of them, which a move keeps as attributes, but not in `style` when Inkscape cannot read the value: `filter="drop-shadow(…)"`.
+priv const PATHS_ONLY: [str; 9] = ["filter", "marker-start", "marker-mid", "marker-end", "vector-effect", "shape-rendering", "visibility", "display", "clip-rule"]
 
 priv fn presentation(name: str) -> bool {
     for p in PRESENTATION { if p == name { return true } }
+    paths_only(name)
+}
+
+priv fn paths_only(name: str) -> bool {
+    for p in PATHS_ONLY { if p == name { return true } }
     false
 }
 
@@ -219,7 +226,7 @@ priv fn trim_semis(s: str) -> str {
 /// Move presentation attributes (`fill="#c33"`) of the elements with `ids` and their descendants into
 /// `style`, which already takes precedence in CSS, so rendering is unchanged. Inkscape's boolean and
 /// to-path operations drop presentation attributes but keep `style`. None when nothing needed moving.
-pub fn presentation_to_style(text: str, ids: Vec<str>) -> Option<(str, Vec<Moved>)> fails { DomError } {
+pub fn presentation_to_style(text: str, ids: Vec<str>, paths: bool) -> Option<(str, Vec<Moved>)> fails { DomError } {
     let d: Dom = dom_parse(text)?
     let wanted: Set<str> = id_set(ids)
     let moved_by_id: Vec<Moved> = []
@@ -230,7 +237,7 @@ pub fn presentation_to_style(text: str, ids: Vec<str>) -> Option<(str, Vec<Moved
         let moved: Vec<AttrSpan> = []
         let style_at: Option<u64> = .None
         for i in 0..spans.len() {
-            if presentation(spans[i].name) { moved.push(spans[i].clone()) }
+            if presentation(spans[i].name) && (paths || !paths_only(spans[i].name)) { moved.push(spans[i].clone()) }
             if spans[i].name == "style" && style_at is .None { style_at = .Some(i) }
         }
         if moved.len() == 0 { continue }

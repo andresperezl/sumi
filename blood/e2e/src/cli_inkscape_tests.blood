@@ -813,6 +813,15 @@ test "a_command_leaves_the_regions_of_filters" { provide { std.sys.Host } {
         let saved: str = std.text.replace(std.text.join(std.text.split_whitespace(read_file(env.path("out.svg"))), " "), " >", ">")
         for f in filters { check(saved.contains(f), "${c}: ${f} in ${saved}") }
     }
+    // Inkscape's path operations drop attributes that are not in `style`, and a move those in it that it cannot read.
+    for (act, shadow) in [("path.boolean({op: 'union', ids: ['a', 'b']})", "url(#f)"), ("path.boolean({op: 'difference', ids: ['a', 'b']})", "url(#f)"), ("path.break_apart({ids: ['a']})", "url(#f)"), ("object.align({ids: ['a'], h: 'right', relative_to: 'page'})", "drop-shadow(4px 4px red)")] {
+        write_file(env.path("b.svg"), "<svg xmlns='http://www.w3.org/2000/svg' width='90' height='90'><filter id='f'><feDropShadow/></filter><marker id='k'/><path id='a' d='M9 9h30v30z' filter='${shadow}' marker-end='url(#k)'/><rect id='b' x='20' y='12' width='9' height='9'/></svg>")?
+        env.ok("s", "session.open", "{\"path\": ${q(env.path("b.svg"))}}")?
+        env.script_ok("s", "inkscape.${act}", "")?
+        env.ok("s", "session.save", "{\"path\": ${q(env.path("out.svg"))}, \"overwrite\": true}")?
+        let saved: str = read_file(env.path("out.svg"))
+        check(saved.contains(" filter=\"${shadow}\"") && saved.contains(" marker-end=\"url(#k)\""), "${act}: ${saved}")
+    }
     // A region in the drawing's own coordinates goes along when all that has the filter moved alike; otherwise it stays, with a warning.
     for (act, place, told) in [("'select-by-id:r','transform-translate:100,50'", "x=\"100\" y=\"50\"", false), ("'select-by-id:t','transform-translate:100,50'", "x=\"0\" y=\"0\"", true), ("'select-by-id:r','duplicate','transform-translate:100,50'", "x=\"0\" y=\"0\"", true), ("'select-by-id:g','transform-translate:100,50'", "x=\"0\" y=\"0\"", false)] {
         let on: str = if act.contains(":r") { "<rect id='r' x='9' y='9' width='30' height='20' filter='url(#f)'/>" } else { "<g id='g' filter='url(#f)'><path d='M9 9h9v9z'/><text id='t' x='9' y='29' font-family='DejaVu Sans'>Ab</text></g>" }

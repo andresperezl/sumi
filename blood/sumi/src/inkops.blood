@@ -293,7 +293,7 @@ priv fn Inkscape.geometry(mut b: Inkscape, params: std.json.Value, actions: str,
     // them into style for the operation and put them back afterwards.
     let original: str = b.text.clone()
     let moved: Vec<svgdom.Moved> = []
-    let folded: Option<(str, Vec<svgdom.Moved>)> = svgdom.presentation_to_style(original, ids) catch { svgdom.DomError.Bad { message } => return .Err(e_validation(message)), svgdom.DomError.Stopped { reason } => return .Err(e_stopped(reason)) }
+    let folded: Option<(str, Vec<svgdom.Moved>)> = svgdom.presentation_to_style(original, ids, outlines) catch { svgdom.DomError.Bad { message } => return .Err(e_validation(message)), svgdom.DomError.Stopped { reason } => return .Err(e_stopped(reason)) }
     if folded is .Some(f) {
         b.commit_text(f.0, false)?
         moved = f.1.clone()
