@@ -193,6 +193,22 @@ test "a_pdf_with_empty_page_boxes_opens_whole" { provide { std.sys.Host } {
 } }
 
 @tag("e2e")
+test "a_pdf_with_a_user_unit_has_its_real_size" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    env.ok("d", "session.new", "{\"backend\": \"inkscape\", \"width\": 900, \"height\": 900}")?
+    for (more, size, box, bleed) in [("/TrimBox [10 10 290 190] /BleedBox [2 4 298 196]", "789.33 512.00", "\"width\":746.666667,\"height\":480}", "789.33333"), ("/Rotate 90", "533.33 800.00", "\"width\":533.3333", "")] {
+        let file: str = hand_pdf(env, "unit.pdf", "0 1 0 rg 0 0 300 200 re f", "", "/UserUnit 2 ${more}")?
+        for how in ["editable", "exact"] {
+            let r = env.ok("p", "session.open", "{\"path\": ${q(file)}, \"import\": ${q(how)}}")?
+            let put = env.ok("d", "inkscape.place", "{\"path\": ${q(file)}, \"import\": ${q(how)}, \"x\": 60, \"y\": 60, \"bleed\": true}")?.encode()
+            let seen = str_at(env.script_ok("p", "const s = doc.documentElement, n = k => parseFloat(s.getAttribute(k)) * (/pt$/.test(s.getAttribute(k)) ? 4 / 3 : 1); return [n('width'), n('height')].map(v => v.toFixed(2)).join(' ')", "")?, "result")
+            check(seen == size && !has(r, "warnings") && put.contains(box) && put.contains(bleed) && corner(env, "p")? == [0, 255, 0], "${more} ${how}: ${r.encode()} ${put}")
+        }
+    }
+} }
+
+@tag("e2e")
 test "a_text_of_a_pdf_keeps_all_its_letters" { provide { std.sys.Host } {
     let env: Env = Env.new()?
     defer env.cleanup()

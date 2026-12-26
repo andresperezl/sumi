@@ -19,6 +19,7 @@
 - **PNG files over 32 MB from Inkscape can be read.** `image.stats`, `image.compare` and a JPG export called them "malformed".
 - **`<feDiffuseLighting>` and `<feSpecularLighting>` are drawn with their `lighting-color` from `style` or a rule.** The light was white.
 - **A command keeps the `style` of what it does not touch as it was written.** Its spaces went, and declarations could change places.
+- **A PDF page with a `/UserUnit` opens and is placed at its real size,** with its bleed. It came out too small.
 - **`font-size: large` and the like are drawn and measured as in a browser,** not a quarter smaller. In the shorthand `font` they still are.
 
 ## 0.11.0

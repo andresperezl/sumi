@@ -14,6 +14,8 @@ pub struct PdfPage {
     pub trim: Option<[f64; 4]> = .None
     /// How far the bleed reaches past the trim box, in points: left, top, right, bottom.
     pub bleed: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    /// How large a unit of the page is, in points (`/UserUnit`). The boxes here do not count it in.
+    pub unit: f64 = 1.0
     pub inks: PdfInks = PdfInks { unread: true }
     /// The file without the page boxes that hold nothing, which Inkscape would open as an empty page.
     pub mended: Option<Vec<u8>> = .None
@@ -62,6 +64,7 @@ priv fn read_page(data: [u8], page: u64) -> PdfPage fails { pdf.Error } {
 /// None for a turned page, whose sides are others.
 priv fn page_boxes(data: [u8], mut doc: pdf.Doc, page: pdf.PageInfo, mut out: PdfPage) -> Option<()> {
     let id: pdf.ObjId = (try pdf.get_obj(data, mut doc, page.obj_num)).ok()?
+    if pdf_entry(data, mut doc, id, "UserUnit") is .Some(u) { if number_of(data, doc, u) is .Some(n) { if n > 0.0 { out.unit = n } } }
     let media: [f64; 4] = pdf_rect(data, mut doc, page.inh_mediabox?)?
     if media[2] <= media[0] || media[3] <= media[1] { out.trim = .Some([0.0, 0.0, 0.0, 0.0]); return .None }
     let (crop, trim): ([f64; 4], [f64; 4]) = (media, media)
@@ -186,7 +189,7 @@ pub fn Session.import_pdf(mut s: Session, path: str, p: std.json.Value, placing:
     // What is placed is named after its file, and its page is the trimmed one.
     let framed: str = "${dir}/${if placing { strip_suffix(name, ".${extension(name)}") ?? name } else { "page" }}.svg"
     let bleed: Vec<f64> = []
-    for b in page.bleed { bleed.push(b / POINTS_PER_PX) }
+    for b in page.bleed { bleed.push(b * page.unit / POINTS_PER_PX) }
     if placing { page.bleed = [0.0, 0.0, 0.0, 0.0] }
     let whole: str = on_page(text, page, exact)?
     let at: u64 = whole.find("<svg") ?? whole.len()
@@ -229,10 +232,14 @@ priv fn Session.place_page(mut s: Session, spec: std.json.Value, p: std.json.Val
 
 /// The page with its bleed. Inkscape's own import starts at the trim box and counts in px, Poppler's at the page as shown, in points.
 priv fn on_page(text: str, page: PdfPage, exact: bool) -> Result<str, SumiError> needs { Tick } {
-    let .Some(t) = page.trim else { return .Ok(text.clone()) }
+    let .Some(t) = page.trim else {
+        if page.unit == 1.0 { return .Ok(text.clone()) }
+        let m: svgdom.Meta = svgdom.dom_meta(parse_checked(text)?)
+        return reframed(text, m.view_box, m.width_px * page.unit, m.height_px * page.unit)
+    }
     let b: [f64; 4] = page.bleed
-    let px: f64 = 1.0 / POINTS_PER_PX
-    let k: f64 = if exact { 1.0 } else { px }
+    let px: f64 = page.unit / POINTS_PER_PX
+    let k: f64 = if exact { 1.0 } else { 1.0 / POINTS_PER_PX }
     let (x, y): (f64, f64) = if exact { (t[0], t[1]) } else { (0.0, 0.0) }
     let (w, h): (f64, f64) = (t[2] + b[0] + b[2], t[3] + b[1] + b[3])
     reframed(text, [(x - b[0]) * k, (y - b[1]) * k, w * k, h * k], w * px, h * px)
