@@ -8,6 +8,10 @@
   British and American English, Spanish, French, Italian, Dutch, Polish and Portuguese. `svg.hyphenate(text, "de")` gives the text with soft
   hyphens, for a text box in GIMP. Addresses stay whole, and so do words with a digit or soft hyphens of their own.
 
+### Fixed
+
+- **Text made into paths keeps its words in `aria-label` without the hyphens drawn at line ends.** They were read aloud inside the word.
+
 ## 0.14.0
 
 Close your 0.13.0 sessions before updating: 0.14.0 does not carry them on, and the installer refuses to switch while one runs or is parked.

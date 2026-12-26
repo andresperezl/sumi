@@ -322,6 +322,10 @@ priv fn Inkscape.geometry(mut b: Inkscape, params: std.json.Value, actions: str,
             .Err(e) => result = .Err(e),
         }
     }
+    if result is .Ok(_) && actions == "object-to-path" {
+        let t: str = labels_without_line_ends(b.text)
+        if t != b.text { if b.commit_text(t, false) is .Err(e) { result = .Err(e) } }
+    }
     // Inkscape's copy may have been edited; resync before the next use.
     if result is .Err(_) { b.loaded_gen = .None }
     match result {
@@ -331,6 +335,18 @@ priv fn Inkscape.geometry(mut b: Inkscape, params: std.json.Value, actions: str,
         },
         .Err(e) => .Err(e),
     }
+}
+
+/// The hyphens drawn at line ends, out of the words Inkscape keeps in `aria-label`.
+priv fn labels_without_line_ends(text: str) -> str {
+    if !text.contains("\u{ad}\u{2010}") { return text.clone() }
+    let out: Vec<str> = []
+    for part in std.text.split(text, "aria-label=\"") {
+        let end: u64 = if out.len() == 0 { 0 } else { std.text.find(part, "\"") catch { _ => 0 } }
+        let label: str = std.text.replace(part[0..end].clone(), "\u{ad}\u{ad}\u{2010}", "")
+        out.push("${std.text.replace(label, "\u{ad}\u{2010}", "\u{ad}")}${part[end..part.len()].clone()}")
+    }
+    std.text.join(out, "aria-label=\"")
 }
 
 /// `text` with the attributes of `ids` that a rule beats under another name: in `style` they would win. What Inkscape does not convert keeps them.
