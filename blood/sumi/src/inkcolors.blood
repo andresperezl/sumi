@@ -302,7 +302,8 @@ priv fn look_attrs(d: svgdom.Dom, e: u64, more: str) -> Vec<(str, str)> {
     for i in 0..n.anames.len() {
         let a: str = n.anames[i].clone()
         let placed: bool = is_size(a) || ["id", "style", "transform", "points", "pathLength"].any({ x => x == a }) || ["xmlns", "inkscape:", "sodipodi:"].any({ x => a.starts_with(x) })
-        if more.contains("path-break-apart") && !placed || a == "filter" && !more.contains(a) && look_decls("filter:${n.avals[i]}").len() > 0 { out.push((a, n.avals[i].clone())) }
+        let told: bool = more.contains("object-stroke-to-path") && ["data-", "aria-", "on", "role", "tabindex", "lang"].any({ x => a.starts_with(x) })
+        if told || more.contains("path-break-apart") && !placed || a == "filter" && !more.contains(a) && look_decls("filter:${n.avals[i]}").len() > 0 { out.push((a, n.avals[i].clone())) }
     }
     out
 }
@@ -505,6 +506,9 @@ pub fn unmarked(text0: str, m: Marks) -> Result<str, SumiError> needs { Tick } {
                 let (whole, up, mark): (u64, u64, str) = (e, d.nodes[e].parent, lower_at(style, at, 19))
                 let .Some(source) = of_mark.get_cloned(mark) else { continue }
                 while up != 0 { if (svgdom.attr(d, up, "style") ?? "").contains(mark) || source.id != "" && svgdom.attr(d, up, "id") == .Some(source.id.clone()) { whole = up }; up = d.nodes[up].parent }
+                // The group around the outlines of a shape without an id has the mark more than once.
+                let around: svgdom.Node = d.nodes[d.nodes[e].parent].clone()
+                if whole == e && style.contains("enable-background:accumulate") && std.text.split(colours[around.at..around.elem_end].clone(), mark).len() > 2 { whole = d.nodes[e].parent }
                 let looks: Vec<(str, str)> = look_decls(value)
                 if whole == e {
                     // The attribute or class of a group that was dissolved is gone: the number stays.
@@ -514,9 +518,11 @@ pub fn unmarked(text0: str, m: Marks) -> Result<str, SumiError> needs { Tick } {
                         let (start, end): (u64, u64) = match span_of(colours, d, e, a.0) { .Some(s) => (s.start, s.end), .None => (span.1 + 1, span.1 + 1) }
                         if start == end || a.0 == "filter" { edits.push(svgdom.Edit { start, end, with: "${if start == end { " " } else { "" }}${a.0}=\"${svgdom.xml_escape(a.1)}\"" }) }
                     }
-                } else if looks.len() > 0 && !done.contains(whole) && !(svgdom.attr(d, whole, "style") ?? "").contains("solid-color:") {
+                } else if looks.len() + source.attrs.len() > 0 && !done.contains(whole) && !(svgdom.attr(d, whole, "style") ?? "").contains("solid-color:") {
                     done.insert(whole)
-                    edits.push(match style_of(colours, d, whole) { .Some(s) => svgdom.Edit { start: s.0, end: s.1, with: with_looks(colours[s.0..s.1].clone(), looks) }, .None => style_edit(colours, d, whole, with_looks("", looks)) })
+                    let at: u64 = d.nodes[whole].at + 1 + d.nodes[whole].name.len()
+                    for a in source.attrs { if svgdom.attr(d, whole, a.0) is .None { edits.push(svgdom.Edit { start: at, end: at, with: " ${a.0}=\"${svgdom.xml_escape(a.1)}\"" }) } }
+                    if looks.len() > 0 { edits.push(match style_of(colours, d, whole) { .Some(s) => svgdom.Edit { start: s.0, end: s.1, with: with_looks(colours[s.0..s.1].clone(), looks) }, .None => style_edit(colours, d, whole, with_looks("", looks)) }) }
                 }
                 // Only the outlines Inkscape made have this in `style`.
                 if source.around != "" && style.contains("enable-background:accumulate") { for x in css_split(source.around, [';']) { if !names.contains(decl_name(x)) { left = "${left};${x}" } } }
