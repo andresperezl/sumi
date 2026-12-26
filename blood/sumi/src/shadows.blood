@@ -1,6 +1,6 @@
 namespace sumi
 
-// `<feDropShadow>`, which Inkscape does not know: the drawn copy has the steps it stands for.
+// `<feDropShadow>` and `drop-shadow()`, which Inkscape does not know: the drawn copy has the steps they stand for.
 
 priv const FILTER_FNS: [str; 10] = ["drop-shadow(", "blur(", "brightness(", "contrast(", "grayscale(", "hue-rotate(", "invert(", "opacity(", "saturate(", "sepia("]
 
@@ -21,6 +21,29 @@ priv fn shadow_steps(from: str, each: str, last: str, by: (str, str, str), paint
 priv fn Motion.shadow_paint(mut m: Motion, e: u64, said: str, opacity: f64) -> (str, f64) {
     let c: str = if ascii_lower(said) == "currentcolor" { m.value(Now {}, e, "color") } else { said.clone() }
     match read_colour(c) { .Some(x) => (x.0.clone(), x.1 * opacity), .None => (if c == "" { "#000000" } else { c }, opacity) }
+}
+
+/// The steps of a `filter` that is only `drop-shadow()`, and how far they reach; .None for others and what a browser ignores.
+priv fn Motion.shadows_of(mut m: Motion, e: u64, said: str) -> Option<(str, f64)> {
+    let (steps, reach, rest): (str, f64, str) = ("", 0.0, said.clone())
+    while rest != "" {
+        if !ascii_lower(rest).starts_with("drop-shadow(") { return .None }
+        let end: u64 = css_until(rest, 12, [')', ','])
+        let (l, c, at): (Vec<f64>, str, u64) = ([], "", 0)
+        for a in fn_args(rest[12..end]) {
+            let .Some(q) = css_quantity(a) else { if c != "" { return .None }; c = a.clone(); at = l.len(); continue }
+            if q.1 == "%" || q.1 == "" && q.0 != 0.0 { return .None }
+            l.push(css_length(a, 0.0)?)
+        }
+        if at != 0 && at != l.len() { return .None }
+        if l.len() == 2 { l.push(0.0) }
+        let paint: (str, f64) = m.shadow_paint(e, if c == "" { "currentcolor" } else { c }, 1.0)
+        if l.len() != 3 || l[2] < 0.0 || !paint.0.starts_with("#") { return .None }
+        steps = "${steps}${shadow_steps("", " color-interpolation-filters=\"sRGB\"", "", (pnum9(l[0]), pnum9(l[1]), pnum9(l[2])), paint, "s${steps.len()}")}"
+        reach += l[2] * 3.0 + std.num.max(l[0].abs(), l[1].abs())
+        rest = std.text.trim(rest[std.num.min(end + 1, rest.len())..rest.len()]).clone()
+    }
+    .Some((steps, reach))
 }
 
 /// Whether a group around the text `e` changes nothing else: its filter comes before these properties, and rules may count or name groups.
@@ -47,6 +70,8 @@ pub fn drawn_filters(text: str) -> Result<(Option<str>, Vec<std.json.Value>), Su
     let (edits, warnings, on_text): (Vec<svgdom.Edit>, Vec<std.json.Value>, Vec<str>) = ([], [], [])
     // With a large sheet, all rules for each element would take seconds.
     let rules: Vec<StyleRule> = m.styles.rules.filter({ r => r.decls.any({ x => ascii_lower(x.prop).ends_with("filter") }) })
+    // The steps go to the end, which these rules would notice.
+    let (made, last): (str, bool) = ("", ![":last-", ":nth-last", ":only-"].any({ w => text.contains(w) }))
     let (functions, ids): (Vec<str>, Vec<Vec<str>>) = ([], [])
     for e in svgdom.elements(m.d) {
         heard_stop()?
@@ -54,6 +79,14 @@ pub fn drawn_filters(text: str) -> Result<(Option<str>, Vec<std.json.Value>), Su
         if !own && !rules.any({ r => svgdom.selector_matches(r.sel, m.d, e) }) { continue }
         let said: str = std.text.trim(m.value(Now {}, e, "filter")).clone()
         if may_filter("filter ${said}") {
+            if last && svgdom.local_name(m.d, e) != "tspan" { if m.shadows_of(e, said) is .Some(s) {
+                // Inkscape finds the area itself, but none for a line without width or height.
+                let around: str = match m.fill_box(Now {}, e, svg.tf_identity()) { .Some(.Some(b)) if b[2] - b[0] < 0.001 || b[3] - b[1] < 0.001 => { let r: f64 = s.1 + (css_length(m.value(Now {}, e, "stroke-width"), 0.0) ?? 1.0); " filterUnits=\"userSpaceOnUse\" x=\"${pnum9(b[0] - r)}\" y=\"${pnum9(b[1] - r)}\" width=\"${pnum9(b[2] - b[0] + 2.0 * r)}\" height=\"${pnum9(b[3] - b[1] + 2.0 * r)}\"" }, _ => "" }
+                let url: str = "url(#sumi-shadow-${e})"
+                made = "${made}<filter id=\"sumi-shadow-${e}\"${around}>${s.0}</filter>"
+                if svgdom.local_name(m.d, e) == "text" && m.may_wrap(text, e) { wrap_text(text, m.d, e, url, mut edits) } else { edits.push(style_edit(text, m.d, e, "filter:${url}!important")) }
+                continue
+            } }
             let k: u64 = 0
             while k < functions.len() && functions[k] != said { k += 1 }
             if k == functions.len() { functions.push(said.clone()); ids.push([]) }
@@ -64,8 +97,10 @@ pub fn drawn_filters(text: str) -> Result<(Option<str>, Vec<std.json.Value>), Su
         note(mut on_text, url)
         if url.starts_with("url(#") && url.ends_with(")") && find_id(m.d, url[5..url.len() - 1]) is .Some(f) && m.d.nodes[f].kids.any({ k => svgdom.local_name(m.d, k) == "feDropShadow" }) && m.may_wrap(text, e) { wrap_text(text, m.d, e, url, mut edits) }
     }
+    let close: Option<u64> = (try std.text.rfind(text[0..m.d.nodes[m.root].elem_end], "</")).ok()
+    if made != "" && close is .Some(end) { edits.push(svgdom.Edit { start: end, end, with: "<defs xmlns=\"http://www.w3.org/2000/svg\">${made}</defs>" }) }
     for k in 0..functions.len() {
-        warnings.push(mwarning("filter_not_drawn", ids[k], "'filter: ${functions[k]}' is not drawn: Inkscape does not know the filter functions of CSS. Use filter=\"url(#f)\" and a <filter>, for a shadow <filter id=\"f\" x=\"-50%\" y=\"-50%\" width=\"200%\" height=\"200%\"><feDropShadow dx=\"4\" dy=\"4\" stdDeviation=\"3\" flood-color=\"#000\"/></filter>."))
+        warnings.push(mwarning("filter_not_drawn", ids[k], "'filter: ${functions[k]}' is not drawn: Inkscape knows none of the filter functions of CSS, and sumi draws only drop-shadow() with lengths such as 4px, and not beside others. Use filter=\"url(#f)\" and a <filter>, for a shadow <filter id=\"f\" x=\"-50%\" y=\"-50%\" width=\"200%\" height=\"200%\"><feDropShadow dx=\"4\" dy=\"4\" stdDeviation=\"3\" flood-color=\"#000\"/></filter>."))
     }
     for e in svgdom.elements(m.d) {
         if svgdom.local_name(m.d, e) != "feDropShadow" { continue }

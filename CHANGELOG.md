@@ -17,8 +17,8 @@
 
 ### Fixed
 
-- **`<feDropShadow>` is drawn.** An element with it vanished from pictures and PDF without a warning. The document keeps the element. Filter
-  functions of CSS (`drop-shadow()`, `blur()`) are still not drawn, but `filter_not_drawn` now names them and gives a filter to use.
+- **`<feDropShadow>` and `drop-shadow()` are drawn.** An element with it vanished from pictures and PDF without a warning. The document keeps the element. Filter
+  functions such as `blur()`, also beside `drop-shadow()`, are still not drawn, but `filter_not_drawn` now names them and gives a filter to use.
 - **Geometry commands leave the region of filters alone.** Inkscape wrote its own `x`, `y`, `width` and `height` into every `<filter>` of the
   document, also far from what the command changed, so that a browser cut off `<feDropShadow>` and outlines in the saved file.
   A region in the drawing's own coordinates (`filterUnits="userSpaceOnUse"`) goes along with a moved shape; where only some of what has the
