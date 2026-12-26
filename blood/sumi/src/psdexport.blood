@@ -1,0 +1,204 @@
+namespace sumi
+
+// doc.export to PSD from an Inkscape session: what becomes a layer, and each of them drawn by itself.
+
+/// More loose shapes than this at the top share layers.
+priv const PSD_SHAPES: u64 = 100
+priv const PSD_LAYERS: u64 = 500
+
+pub struct PsdItem {
+    look: PsdLook
+    /// What it shows, all in one parent; for a group the group itself.
+    es: Vec<u64>
+    group: bool = false
+    kids: Vec<PsdItem> = []
+}
+
+priv fn drawn_kids(d: svgdom.Dom, e: u64) -> Vec<u64> {
+    d.nodes[e].kids.filter({ k => d.nodes[k].kind == svgdom.ELEMENT && in_list16(svgdom.local_name(d, k), DRAWN) })
+}
+
+priv fn Motion.is(mut m: Motion, e: u64, prop: str, value: str) -> bool { m.value(m.at_rest(), e, prop) == value }
+
+/// Whether `e` is more than its contents, so that they cannot be layers of their own.
+priv fn Motion.wrapped(mut m: Motion, e: u64) -> bool { !(m.is(e, "clip-path", "none") && m.is(e, "mask", "none") && m.is(e, "filter", "none")) }
+
+priv fn words_in(d: svgdom.Dom, e: u64) -> str {
+    let out: str = ""
+    for k in d.nodes[e].kids { if d.nodes[k].kind == svgdom.ELEMENT { out.push(" ${words_in(d, k)}") } else { out.push(d.nodes[k].data) } }
+    std.text.join(std.text.split(std.text.replace(out, "\n", " "), " ").filter({ w => w.trim() != "" }), " ")
+}
+
+priv fn Motion.look_of(mut m: Motion, e: u64) -> PsdLook {
+    let tag: str = svgdom.local_name(m.d, e)
+    let words: str = if tag == "text" { first_chars(words_in(m.d, e), 100) } else { "" }
+    let name: str = svgdom.attr_ns(m.d, e, svgdom.INKSCAPE_NS, "label") ?? (if words != "" { words } else { svgdom.attr(m.d, e, "id") ?? tag })
+    PsdLook { name, opacity: opacity_number(m.value(m.at_rest(), e, "opacity")) ?? 1.0, mode: psd_mode(m.value(m.at_rest(), e, "mix-blend-mode")) ?? "norm", shown: !m.is(e, "display", "none") }
+}
+
+/// The layers of `parent`, from the bottom up: Inkscape's layers with the shapes between them, or where there are none, groups and shapes.
+priv fn Motion.psd_items(mut m: Motion, parent: u64) -> Vec<PsdItem> {
+    let (out, loose, kids): (Vec<PsdItem>, Vec<u64>, Vec<u64>) = ([], [], drawn_kids(m.d, parent))
+    let layered: bool = kids.any({ k => is_layer(m.d, k) })
+    let few: bool = kids.len() <= PSD_SHAPES
+    for i in 0..kids.len() {
+        let k: u64 = kids[i]
+        let own: bool = is_layer(m.d, k) || (!layered && (few || svgdom.local_name(m.d, k) == "g"))
+        if !own { loose.push(k) }
+        if loose.len() > 0 && (own || i + 1 == kids.len()) {
+            let look: PsdLook = if loose.len() == 1 { m.look_of(loose[0]) } else { PsdLook { name: "${loose.len()} shapes" } }
+            out.push(PsdItem { look, es: std.mem.take(mut loose) })
+        }
+        if !own { continue }
+        let item: PsdItem = PsdItem { look: m.look_of(k), es: [k] }
+        // A group around everything is no layer.
+        if (drawn_kids(m.d, k).any({ x => is_layer(m.d, x) }) || (!layered && kids.len() == 1 && svgdom.local_name(m.d, k) == "g")) && !m.wrapped(k) {
+            item.group = true
+            item.kids = m.psd_items(k)
+            if item.look.mode == "norm" && item.look.opacity == 1.0 && !m.is(k, "isolation", "isolate") { item.look.mode = "pass" }
+        }
+        out.push(move item)
+    }
+    out
+}
+
+/// `text` with nothing but `es`, without what the layer says itself.
+priv fn only_these(text: str, d: svgdom.Dom, es: Vec<u64>) -> str {
+    let edits: Vec<svgdom.Edit> = []
+    let plain: str = "opacity:1!important;mix-blend-mode:normal!important;display:inline!important"
+    let up: Vec<u64> = svgdom.ancestors(d, d.nodes[es[0]].parent)
+    for a in up {
+        for k in drawn_kids(d, a) {
+            if es.contains(k) || up.contains(k) { continue }
+            // Hidden itself, an original would hide its copies (<use>) with it.
+            if referenced(text, svgdom.attr(d, k, "id") ?? "") {
+                let (from, to): (u64, u64) = svgdom.elem_range(d, k)
+                let g: str = "${if tag_as_written(text, d, k).contains(":") { "${std.text.split(tag_as_written(text, d, k), ":")[0]}:" } else { "" }}g"
+                edits.push(svgdom.Edit { start: from, end: from, with: "<${g} style=\"display:none!important\">" })
+                edits.push(svgdom.Edit { start: to, end: to, with: "</${g}>" })
+            } else { edits.push(style_edit(text, d, k, "display:none!important")) }
+        }
+        if d.nodes[a].parent != svgdom.NONE && d.nodes[d.nodes[a].parent].kind == svgdom.ELEMENT { edits.push(style_edit(text, d, a, plain)) }
+    }
+    if es.len() == 1 { edits.push(style_edit(text, d, es[0], plain)) }
+    svgdom.apply_edits(text, edits)
+}
+
+/// A script still busy some seconds past its deadline costs the whole session.
+priv fn psd_goes_on() -> Result<(), SumiError> needs { std.sys.Clock, Tick } {
+    heard_stop()?
+    if Tick.deadline_ns() > 0 && std.sys.Clock.now() >= Tick.deadline_ns() { .Err(Tick.timeout_answer()) } else { .Ok(()) }
+}
+
+priv fn Inkscape.draw_items(mut b: Inkscape, mut f: PsdFile, d: svgdom.Dom, items: Vec<PsdItem>, png: str, o: std.json.Value) -> Result<(), SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    for it in items {
+        psd_goes_on()?
+        if f.layers + f.groups >= PSD_LAYERS { return .Err(e_resource("the PSD would have more than ${PSD_LAYERS} layers").hint("Put what belongs together into layers (svg.layer) or groups.")) }
+        if it.group {
+            f.group(.None)?
+            b.draw_items(mut f, d, it.kids, png, o)?
+            f.group(.Some(it.look.clone()))?
+            continue
+        }
+        b.export_alone(only_these(b.text, d, it.es), png, "png", o)?
+        psd_goes_on()?
+        f.layer(load_rgba(png)?, it.look)?
+    }
+    .Ok(())
+}
+
+/// The elements in `e` that blend with what is below its layer, which a layer of pixels cannot.
+priv fn Motion.reaching(mut m: Motion, e: u64, own: bool, depth: u64, mut out: Vec<u64>) {
+    let look: PsdLook = m.look_of(e)
+    if !own && look.mode != "norm" { out.push(e); return }
+    if look.opacity < 1.0 || look.mode != "norm" || m.wrapped(e) || m.is(e, "isolation", "isolate") || depth > 20 { return }
+    for k in drawn_kids(m.d, e) { m.reaching(k, false, depth + 1, mut out) }
+    if svgdom.local_name(m.d, e) == "use" && href_of(m.text, m.d, e) is .Some(h) {
+        if h.starts_with("#") && find_id(m.d, h[1..h.len()].clone()) is .Some(to) {
+            let there: Vec<u64> = []
+            m.reaching(to, false, depth + 1, mut there)
+            if there.len() > 0 { out.push(e) }
+        }
+    }
+}
+
+/// What the layers lose: elements merged into pixels, those that blend with other layers, and those that may reach past the `page`.
+/// `boxes` has that of the whole drawing under "", for elements without an id.
+priv fn Motion.lost_in(mut m: Motion, items: Vec<PsdItem>, boxes: Map<str, [f64; 4]>, page: [f64; 4], mut merged: Vec<u64>, mut blended: Vec<u64>, mut near: Vec<(u64, [f64; 4])>) {
+    for it in items {
+        if it.group { m.lost_in(it.kids, boxes, page, mut merged, mut blended, mut near); continue }
+        for e in it.es {
+            if m.text.contains("mix-blend-mode") { m.reaching(e, it.es.len() == 1, 0, mut blended) }
+            for x in svgdom.subtree_elements(m.d, e) { if in_list16(svgdom.local_name(m.d, x), DRAWN) && m.wrapped(x) { merged.push(x) } }
+            if it.es.len() == 1 && !it.look.shown { continue }
+            let .Some(b) = boxes.get_cloned(svgdom.attr(m.d, e, "id") ?? "") else { continue }
+            if b[0] < page[0] - 1.0 || b[1] < page[1] - 1.0 || b[0] + b[2] > page[2] + 1.0 || b[1] + b[3] > page[3] + 1.0 { near.push((e, b)) }
+        }
+    }
+}
+
+/// What the PSD does not have as the document has it.
+priv fn Motion.psd_warnings(mut m: Motion, move merged: Vec<u64>, move blended: Vec<u64>, move cut: Vec<u64>) -> Vec<std.json.Value> {
+    let (texts, odd): (Vec<u64>, Vec<u64>) = ([], [])
+    for e in svgdom.elements(m.d) {
+        if svgdom.local_name(m.d, e) == "text" { texts.push(e) }
+        if m.text.contains("mix-blend-mode") && psd_mode(m.value(m.at_rest(), e, "mix-blend-mode")) is .None { odd.push(e) }
+    }
+    let out: Vec<std.json.Value> = []
+    for (code, es, says) in [("psd_pixels", texts, "Texts are pixels in a PSD from sumi: their words cannot be edited there. Send the SVG or a PDF along for that."),
+        ("psd_merged", merged, "Clips, masks and filters are part of the layer's pixels in the PSD, and a layer that has one is one layer together with its sublayers."),
+        ("psd_blend", blended, "These blend with what is below their layer in the document, but only within the layer in the PSD, so the picture looks different there. Give each a layer of its own (svg.layer) with the mix-blend-mode on the layer."),
+        ("psd_mode", odd, "PSD has no such mix-blend-mode: normal there, as in sumi's own pictures."),
+        ("psd_cut", cut, "Layers end at the edge of the page in the PSD: what these have beyond it is not in the file.")] {
+        if es.len() == 0 { continue }
+        let ids: Vec<str> = []
+        for e in es { if svgdom.attr(m.d, e, "id") is .Some(id) { ids.push(id) } }
+        out.push(mwarning(code, ids, "${says}${if ids.len() < es.len() { " ${es.len() - ids.len()} of ${es.len()} have no id." } else { "" }}"))
+    }
+    out
+}
+
+/// Whether any pixel of `e` lies outside the page: its box may only be the room of a filter or something unpainted.
+priv fn Inkscape.seen_outside(mut b: Inkscape, d: svgdom.Dom, e: u64, box: [f64; 4], page: [f64; 4], png: str) -> Result<bool, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    psd_goes_on()?
+    let all: [f64; 4] = [std.num.min(box[0], page[0]), std.num.min(box[1], page[1]), std.num.max(box[0] + box[2], page[2]), std.num.max(box[1] + box[3], page[3])]
+    b.loaded_gen = .None
+    b.load_scratch(only_these(b.text, d, [e]))?
+    let k: f64 = 800.0 / std.num.max(all[2] - all[0], all[3] - all[1])
+    b.run_export(Exp { ty: "png", out: png.clone(), area: .Some(all), dpi: .Some(96.0 * k) }, .None)?
+    let img: image.Image = load_rgba(png)?
+    for i in 0..img.pixels.len() / 4 {
+        let (x, y): (f64, f64) = ((i % img.w.to_u64()).to_f64() / k + all[0], (i / img.w.to_u64()).to_f64() / k + all[1])
+        if img.pixels[i * 4 + 3] != 0u8 && (x + 1.0 / k < page[0] || y + 1.0 / k < page[1] || x > page[2] || y > page[3]) { return .Ok(true) }
+    }
+    .Ok(false)
+}
+
+pub fn Inkscape.export_psd(mut b: Inkscape, path: str, o: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    let m: Motion = read_motion(b.text)?
+    let items: Vec<PsdItem> = m.psd_items(m.root)
+    let (all, png, data): (str, str, str) = (b.scratch_file("whole.png")?, b.scratch_file("layer.png")?, b.scratch_file("layers.bin")?)
+    defer remove_quiet(all)
+    defer remove_quiet(png)
+    defer remove_quiet(data)
+    let (page, boxes): ([f64; 4], Map<str, [f64; 4]>) = (b.export_area(o, m.meta, [])?, Map.new())
+    let listed: Vec<PxBox> = b.query_px(.None)?
+    if listed.len() > 0 { boxes = box_map(listed); boxes.insert("", listed[0].b) }
+    let r: std.json.Value = b.export_alone(b.text.clone(), all, "png", o)?
+    let (w, h): (u64, u64) = (jget_u64(r, "width") ?? 0, jget_u64(r, "height") ?? 0)
+    if std.num.max(w, h) > PSD_SIDE || w * h > image.MAX_RASTER_PIXELS { return .Err(e_resource("${w}x${h} pixels: a PSD from sumi can have ${PSD_SIDE} on a side and ${image.MAX_RASTER_PIXELS} in all").hint("Give a smaller width or dpi.")) }
+    b.policy.require(w * h * 9, "a PSD of ${w}x${h} pixels")?
+    let f: PsdFile = psd_begin(data)?
+    b.draw_items(mut f, m.d, items, png, o)?
+    psd_goes_on()?
+    let whole: image.Image = image.flatten_rgba(load_rgba(all)?, 0xffffff) catch { e => return .Err(image_error(path, e)) }
+    f.finish(path, whole, 96.0 * w.to_f64() / m.meta.width_px)?
+    let warnings: Vec<std.json.Value> = jitems(jat(r, "warnings"))
+    let (merged, blended, near, cut): (Vec<u64>, Vec<u64>, Vec<(u64, [f64; 4])>, Vec<u64>) = ([], [], [], [])
+    m.lost_in(items, boxes, page, mut merged, mut blended, mut near)
+    for (e, box) in near { if b.seen_outside(m.d, e, box, page, png)? { cut.push(e) } }
+    b.loaded_gen = .None
+    for w in m.psd_warnings(move merged, move blended, move cut) { warnings.push(w.clone()) }
+    if warnings.len() > 0 { r = jset(r, "warnings", jlist(warnings)) }
+    .Ok(jset(jset(jset(jset(r, "path", jstr(path)), "bytes", ju(file_len(path))), "layers", ju(f.layers)), "groups", ju(f.groups)))
+}

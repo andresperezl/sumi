@@ -345,8 +345,11 @@ sumi --session guide-g snapshot.list
   PNG. Over MCP `attach: "small"` sends at most 768 px, `"full"` the size you asked for (up to 2000 px) and the comparison,
   `"none"` nothing; to read small text ask for a `region`. `image.stats` and `image.compare` work on any PNG/JPEG.
 - `doc.export {path, format?}` writes a derived file at full size (GIMP: PNG, JPEG, WebP, TIFF, BMP, GIF, ICO; Inkscape: PNG, JPEG,
-  WebP, ICO, PDF, SVG, plain SVG, EPS, PS), never changing the session's document; it refuses to overwrite unless `overwrite: true`.
+  WebP, ICO, PDF, SVG, plain SVG, EPS, PS, PSD), never changing the session's document; it refuses to overwrite unless `overwrite: true`.
   WebP from Inkscape keeps every pixel; `lossless: false` is for photos and gradients.
+  PSD from Inkscape: layers and sublayers become layers and groups with name, opacity, blend mode and visibility, all of them pixels, texts too.
+  Without layers, each group and shape at the top is one. Read `warnings`: they name what a PSD cannot hold. Tried with GIMP (draws some blend
+  modes its own way), Krita (shows groups at 100 % opacity), ImageMagick and psd-tools. At most 67 million pixels, about 8192 x 8192.
   Icons: `path: "icon-{size}.png"` with `sizes: [16, 32, 180, 512]`, or `path: "favicon.ico"`; `margin: 0.1` leaves room at the edges.
   `width` with `height` fits a drawing of another shape and centres it, never stretches it (`fitted` in `warnings`).
   The same document exports to the same bytes (no timestamps; PDFs carry the fixed date 2026-01-01 unless `date` sets

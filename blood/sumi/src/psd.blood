@@ -1,0 +1,233 @@
+namespace sumi
+
+// The file format: a PSD of 8 bit RGB with layers and groups, written while the layers come in.
+
+pub const PSD_SIDE: u64 = 30000
+
+/// The CSS blend modes PSD has, and its names for them.
+priv const PSD_MODES: [(str, str); 16] = [("normal", "norm"), ("multiply", "mul "), ("screen", "scrn"), ("overlay", "over"), ("darken", "dark"),
+    ("lighten", "lite"), ("color-dodge", "div "), ("color-burn", "idiv"), ("hard-light", "hLit"), ("soft-light", "sLit"), ("difference", "diff"),
+    ("exclusion", "smud"), ("hue", "hue "), ("saturation", "sat "), ("color", "colr"), ("luminosity", "lum ")]
+
+/// A colour profile made for this: sRGB, 480 bytes.
+priv const SRGB_ICC: str = "AAAB4AAAAAAEIAAAbW50clJHQiBYWVogB+oAAQABAAAAAAAAYWNzcAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPbWAAEAAAAA0y0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKZGVzYwAAAPwAAAAkY3BydAAAASAAAAAkd3RwdAAAAUQAAAAUY2hhZAAAAVgAAAAsclhZWgAAAYQAAAAUZ1hZWgAAAZgAAAAUYlhZWgAAAawAAAAUclRSQwAAAcAAAAAgZ1RSQwAAAcAAAAAgYlRSQwAAAcAAAAAgbWx1YwAAAAAAAAABAAAADGVuVVMAAAAIAAAAHABzAFIARwBCbWx1YwAAAAAAAAABAAAADGVuVVMAAAAGAAAAHABDAEMAMAAAWFlaIAAAAAAAAPbWAAEAAAAA0y1zZjMyAAAAAAABDEIAAAXe///zJQAAB5MAAP2Q///7of///aIAAAPcAADAblhZWiAAAAAAAABvoAAAOPUAAAOQWFlaIAAAAAAAAGKXAAC3hwAAGNlYWVogAAAAAAAAJJ8AAA+EAAC2w3BhcmEAAAAAAAMAAAACZmYAAPKnAAANWQAAE9AAAApb"
+
+pub fn psd_mode(css: str) -> Option<str> { for m in PSD_MODES { if m.0 == css { return .Some(m.1.clone()) } }; .None }
+
+/// How a layer or group lies on what is below it.
+pub struct PsdLook {
+    pub name: str
+    pub opacity: f64 = 1.0
+    pub mode: str = "norm"
+    pub shown: bool = true
+}
+
+pub struct PsdFile {
+    /// Where the pixels of the layers wait for their place behind all the records.
+    data: str
+    bytes: u64 = 0
+    records: std.bytes.Bytes = std.bytes.Bytes.new()
+    pub layers: u64 = 0
+    pub groups: u64 = 0
+}
+
+pub fn append_bytes(path: str, data: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd: std.os.Fd = std.sys.Fs.open(path, std.sys.OpenHow.Append)?
+    let r: Result<(), std.sys.IoError> = try { std.sys.Fs.write_all(fd, data)? }
+    if r is .Err(e) {
+        std.sys.Fs.close_quiet(move fd)
+        fail e
+    }
+    std.sys.Fs.close(move fd)?
+}
+
+priv fn read_part(path: str, at: u64, n: u64) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd: std.os.Fd = std.sys.Fs.open(path, std.sys.OpenHow.Read)?
+    let r: Result<Vec<u8>, std.sys.IoError> = try { std.sys.Fs.read_exact_at(fd, at, n)? }
+    std.sys.Fs.close_quiet(move fd)
+    match r { .Ok(x) => x, .Err(e) => fail e }
+}
+
+priv fn literals(row: [u8], from0: u64, to: u64, mut out: std.bytes.Bytes) {
+    let from: u64 = from0
+    while from < to {
+        let n: u64 = std.num.min(to - from, 128)
+        out.push_byte((n - 1).to_u8())
+        out.push_bytes(row[from..from + n])
+        from += n
+    }
+}
+
+/// PackBits: runs of up to 128 equal bytes, or as many as they are.
+priv fn pack_row(row: [u8], mut out: std.bytes.Bytes) {
+    let (i, from): (u64, u64) = (0, 0)
+    while i < row.len() {
+        let j: u64 = i + 1
+        while j < row.len() && row[j] == row[i] && j - i < 128 { j += 1 }
+        if j - i >= 3 {
+            literals(row, from, i, mut out)
+            out.push_byte((257 - (j - i)).to_u8())
+            out.push_byte(row[i])
+            from = j
+        }
+        i = j
+    }
+    literals(row, from, row.len(), mut out)
+}
+
+/// Channel `c` of `img` within `b` (left, top, right, bottom), packed: the length of each row, and the rows.
+priv fn pack_plane(img: image.Image, c: u64, b: [u64; 4]) -> (std.bytes.Bytes, std.bytes.Bytes) {
+    let (sizes, rows): (std.bytes.Bytes, std.bytes.Bytes) = (std.bytes.Bytes.new(), std.bytes.Bytes.new())
+    let row = std.bytes.Bytes.with_capacity(b[2] - b[0])
+    for y in b[1]..b[3] {
+        row.clear()
+        let at: u64 = (y * img.w.to_u64() + b[0]) * 4 + c
+        for _x in b[0]..b[2] { row.push_byte(img.pixels[at]); at += 4 }
+        let before: u64 = rows.len()
+        pack_row(row.view_of(), mut rows)
+        sizes.push_u16_be((rows.len() - before).to_u16())
+    }
+    (sizes, rows)
+}
+
+/// The part of `img` that is not clear.
+priv fn seen_box(img: image.Image) -> [u64; 4] {
+    let w: u64 = img.w.to_u64()
+    let b: [u64; 4] = [w, img.h.to_u64(), 0, 0]
+    for y in 0..img.h.to_u64() {
+        let at: u64 = y * w * 4 + 3
+        for x in 0..w {
+            if img.pixels[at] != 0u8 { b = [std.num.min(b[0], x), std.num.min(b[1], y), std.num.max(b[2], x + 1), y + 1] }
+            at += 4
+        }
+    }
+    if b[2] == 0 { [0, 0, 0, 0] } else { b }
+}
+
+pub fn psd_begin(data: str) -> Result<PsdFile, SumiError> needs { std.sys.Fs } {
+    write_quick(data, []) catch { std.sys.IoError { kind, .. } => return .Err(io_error(kind, data)) }
+    .Ok(PsdFile { data: data.clone() })
+}
+
+priv fn PsdFile.record(mut f: PsdFile, b: [u64; 4], sizes: [u64; 4], look: PsdLook, section: u32) {
+    let r: std.bytes.Bytes = std.bytes.Bytes.new()
+    // Older programs read this name, others the one in UTF-16 below.
+    let plain: str = ""
+    for c in first_chars(look.name, 60).chars() { plain.push(if c >= 32 && c < 127 { std.text.from_utf8_lossy([c.to_u8()]) } else { "?" }) }
+    r.push_u64_be(0)
+    r.push_byte(plain.len().to_u8())
+    r.push_str(plain)
+    while r.len() % 4 != 0 { r.push_byte(0) }
+    let wide = std.bytes.Bytes.new()
+    for c in look.name.chars() {
+        if c >= 0x10000 { wide.push_u16_be((0xd800 + ((c - 0x10000) >> 10)).to_u16()); wide.push_u16_be((0xdc00 + ((c - 0x10000) & 1023)).to_u16()) } else { wide.push_u16_be(c.to_u16()) }
+    }
+    r.push_str("8BIMluni")
+    r.push_u32_be((4 + (wide.len() + 3) / 4 * 4).to_u32())
+    r.push_u32_be((wide.len() / 2).to_u32())
+    r.push_bytes(wide.view_of())
+    while wide.len() % 4 != 0 { r.push_u16_be(0); wide.push_u16_be(0) }
+    if section != 0 {
+        r.push_str("8BIMlsct")
+        r.push_u32_be(12)
+        r.push_u32_be(section)
+        r.push_str("8BIM${look.mode}")
+    }
+    for i in [1u64, 0, 3, 2] { f.records.push_u32_be(b[i].to_u32()) }
+    f.records.push_u16_be(4)
+    for i in 0..4 { f.records.push_u16_be(if i == 0 { 0xffff } else { (i - 1).to_u16() }); f.records.push_u32_be(sizes[i].to_u32()) }
+    f.records.push_str("8BIM${if look.mode == "pass" { "norm" } else { look.mode }}")
+    f.records.push_bytes([(look.opacity * 255.0).round().to_u8(), 0, if look.shown { 8 } else { 10 }, 0])
+    f.records.push_u32_be(r.len().to_u32())
+    f.records.push_bytes(r.view_of())
+}
+
+priv fn PsdFile.add(mut f: PsdFile, data: [u8]) -> Result<(), SumiError> needs { std.sys.Fs } {
+    f.bytes += data.len()
+    // Programs read the length of all layers as a signed number.
+    if f.bytes > 2_000_000_000 { return .Err(e_resource("the layers take more than the 2 GB a PSD can hold").hint("Export smaller (width), or fewer layers.")) }
+    append_bytes(f.data, data) catch { std.sys.IoError { kind, .. } => return .Err(io_error(kind, f.data)) }
+    .Ok(())
+}
+
+/// Layers and groups come from the bottom up. A group begins below its layers and ends, with its look, above them.
+pub fn PsdFile.layer(mut f: PsdFile, img: image.Image, look: PsdLook) -> Result<(), SumiError> needs { std.sys.Fs } {
+    let b: [u64; 4] = seen_box(img)
+    let sizes: [u64; 4] = [0, 0, 0, 0]
+    for i in 0..4 {
+        let (lens, rows): (std.bytes.Bytes, std.bytes.Bytes) = pack_plane(img, [3u64, 0, 1, 2][i], b)
+        f.add([0, 1])?
+        f.add(lens.view_of())?
+        f.add(rows.view_of())?
+        sizes[i] = 2 + lens.len() + rows.len()
+    }
+    f.layers += 1
+    f.record(b, sizes, look, 0)
+    .Ok(())
+}
+
+/// Without a look a group begins, with it it ends.
+pub fn PsdFile.group(mut f: PsdFile, look: Option<PsdLook>) -> Result<(), SumiError> needs { std.sys.Fs } {
+    f.groups += if look is .Some(_) { 1 } else { 0 }
+    f.record([0, 0, 0, 0], [2, 2, 2, 2], look ?? PsdLook { name: "</Layer group>" }, if look is .Some(_) { 1 } else { 3 })
+    f.add([0, 0, 0, 0, 0, 0, 0, 0])
+}
+
+/// Writes the file to `path`. `whole` is the picture that programs without layers show.
+pub fn PsdFile.finish(f: PsdFile, path: str, whole: image.Image, dpi: f64) -> Result<(), SumiError> needs { std.sys.Fs } {
+    let h = std.bytes.Bytes.new()
+    h.push_str("8BPS")
+    h.push_bytes([0, 1, 0, 0, 0, 0, 0, 0, 0, 3])
+    for n in [whole.h, whole.w] { h.push_u32_be(n) }
+    h.push_bytes([0, 8, 0, 3, 0, 0, 0, 0])
+    let icc: Vec<u8> = std.enc.base64_decode_vec(SRGB_ICC, std.enc.Base64.Standard) catch { std.Malformed { .. } => [] }
+    h.push_u32_be((28 + 12 + icc.len()).to_u32())
+    let fixed: u32 = (dpi * 65536.0).round().to_u32()
+    h.push_str("8BIM")
+    h.push_bytes([3, 0xed, 0, 0, 0, 0, 0, 16])
+    for _i in 0..2 { h.push_u32_be(fixed); h.push_bytes([0, 1, 0, 1]) }
+    h.push_str("8BIM")
+    h.push_bytes([4, 15, 0, 0])
+    h.push_u32_be(icc.len().to_u32())
+    h.push_bytes(icc.view_of())
+    let pad: u64 = (4 - (2 + f.records.len() + f.bytes) % 4) % 4
+    let info: u64 = 2 + f.records.len() + f.bytes + pad
+    for n in [info + 8, info] { h.push_u32_be(n.to_u32()) }
+    h.push_u16_be((f.layers + 2 * f.groups).to_u16())
+    h.push_bytes(f.records.view_of())
+    try {
+        write_plain(path, h.into_vec())?
+        let at: u64 = 0
+        while at < f.bytes {
+            let n: u64 = std.num.min(f.bytes - at, 8_000_000)
+            append_bytes(path, read_part(f.data, at, n)?.view_of())?
+            at += n
+        }
+        let tail = std.bytes.Bytes.new()
+        for _i in 0..pad + 4 { tail.push_byte(0) }
+        tail.push_bytes([0, 1])
+        let planes: Vec<std.bytes.Bytes> = []
+        for c in 0..3 {
+            let (lens, rows): (std.bytes.Bytes, std.bytes.Bytes) = pack_plane(whole, c, [0, 0, whole.w.to_u64(), whole.h.to_u64()])
+            tail.push_bytes(lens.view_of())
+            planes.push(move rows)
+        }
+        append_bytes(path, tail.view_of())?
+        for p in planes { append_bytes(path, p.view_of())? }
+    } catch { std.sys.IoError { kind, .. } => return .Err(io_error(kind, path)) }
+    .Ok(())
+}
+
+test "rows are packed as runs and as they are" {
+    let long: Vec<u8> = []
+    for i in 0..300 { long.push(if i < 260 { 7 } else { (i % 2).to_u8() }) }
+    let tries: [([u8], [u8]); 4] = [([1, 1, 1, 2, 3, 3], [254, 1, 2, 2, 3, 3]), ([5], [0, 5]), ([], []), ([9, 9, 9, 9], [253, 9])]
+    for (row, packed) in tries {
+        let out = std.bytes.Bytes.new()
+        pack_row(row, mut out)
+        assert(out.into_vec() == packed)
+    }
+    let out = std.bytes.Bytes.new()
+    pack_row(long.view_of(), mut out)
+    assert(out.len() == 47 && out.into_vec()[0..7].to_vec() == [129, 7, 129, 7, 253, 7, 39])
+}

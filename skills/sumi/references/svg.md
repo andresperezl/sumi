@@ -497,7 +497,7 @@ return {ids: wash.ids, opacities: wash.items.map(i => i.opacity), box: wash.box}
 - `render.preview` renders the page at `max_size` (default 1024; vector previews can be larger than the document);
   `region: {x, y, width, height}` (user units) zooms into a part.
 - For a small deliverable (logo, icon, web asset) use `doc.export` with `clean: true` (below); do not hand-write a tidier.
-- `doc.export {path}` formats: `png`, `jpg`, `webp`, `pdf`, `svg` (Inkscape SVG), `plain-svg`, `eps`, `ps`; options `width`, `height`, `dpi`,
+- `doc.export {path}` formats: `png`, `jpg`, `webp`, `pdf`, `svg` (Inkscape SVG), `plain-svg`, `eps`, `ps`, `psd`; options `width`, `height`, `dpi`,
   `area: "drawing"`, `ids` (only those elements' area) with `id_only`, `background`, `text_to_path`. It never changes
   the session's document. `session.save {path}` writes the Inkscape SVG and clears the dirty flag.
 - `svg` and `plain-svg` exports, and `session.save` to another directory, rewrite relative links so that they still reach their files
@@ -511,6 +511,11 @@ return {ids: wash.ids, opacities: wash.items.map(i => i.opacity), box: wash.box}
 - `jpg` has `quality` (90) and is white where nothing is drawn, unless `background` is given. `webp` keeps every pixel, which is also smallest for
   flat art; for photos, gradients and blurs pass `lossless: false` (with `quality`), often a tenth of the size. Each WebP takes about a
   second, because GIMP starts for it.
+- **`psd`** is for someone who goes on in a picture editor. Name the layers (`svg.layer("Title")`): they and their sublayers become layers and groups
+  with opacity, blend mode and visibility. All are pixels, also texts, so give `width` or `dpi` for the size needed. A layer with a clip, mask or
+  filter of its own is one layer (`psd_merged`). A shape blends only within its layer: put `mix-blend-mode` on the layer (`psd_blend`).
+  Layers end at the page (`psd_cut`). Tried with GIMP (draws some blend modes its own way), Krita (shows groups at 100 % opacity),
+  ImageMagick and `psd-tools`. More than 67 million pixels are refused.
 - `area` and `ids` crop PNG, JPG and WebP. SVG and PDF crop only with `ids` and `id_only: true`; EPS and PS are always the whole page. Other
   combinations are refused. An SVG icon keeps `transform`, `cursor`, `animation` and variables; its `viewBox` may then not start at 0.
 - Inkscape draws the space-separated `hsl(0 90% 50%)` black: write `hsl(0, 90%, 50%)`.

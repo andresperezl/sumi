@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- **`doc.export {path: "poster.psd"}` writes a PSD with layers from an Inkscape session:** layers and sublayers become layers and groups, with their
+  names, opacity, blend modes and visibility. Everything is pixels, texts too; warnings name what a PSD cannot hold. Tried with GIMP, Krita, ImageMagick
+  and `psd-tools`.
+
 ### Fixed
 
 - **`<feFlood>` is drawn with its `flood-color` and `flood-opacity` from `style` or a rule, and with an opacity in percent.** It came out

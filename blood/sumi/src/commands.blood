@@ -103,9 +103,9 @@ priv fn native_format_ok(kind: str, path: str) -> bool {
 priv fn export_format_from_ext(path: str) -> Result<str, SumiError> {
     match ascii_lower(extension(file_name(path))) {
         "png" => .Ok("png"), "jpg" | "jpeg" => .Ok("jpg"), "webp" => .Ok("webp"), "tif" | "tiff" => .Ok("tif"),
-        "bmp" => .Ok("bmp"), "ico" => .Ok("ico"), "gif" => .Ok("gif"), "pdf" => .Ok("pdf"), "svg" | "svgz" => .Ok("svg"), "eps" => .Ok("eps"), "ps" => .Ok("ps"),
+        "bmp" => .Ok("bmp"), "ico" => .Ok("ico"), "gif" => .Ok("gif"), "pdf" => .Ok("pdf"), "svg" | "svgz" => .Ok("svg"), "eps" => .Ok("eps"), "ps" => .Ok("ps"), "psd" => .Ok("psd"),
         _ => .Err(e_validation("cannot tell the export format from '${path}'")
-            .hint("Use a known extension (.png .jpg .webp .tif .bmp .gif .ico .pdf .svg .svgz .eps .ps) or pass format.")),
+            .hint("Use a known extension (.png .jpg .webp .tif .bmp .gif .ico .pdf .svg .svgz .eps .ps .psd) or pass format.")),
     }
 }
 
@@ -125,10 +125,11 @@ pub fn export_option_applies(kind: str, format: str, key: str) -> bool {
         "lossless" => format == "webp",
         "compression" => g && format == "png",
         "colors" | "dither" => format == "gif" || (g && format == "png"),
-        "width" | "height" => g || (ink && (raster || format == "gif")),
+        "width" | "height" => g || (ink && (raster || format == "gif" || format == "psd")),
         "background" => g || (ink && (raster || format == "ico" || format == "gif")),
-        "dpi" => ink && (raster || format == "pdf" || format == "eps" || format == "ps"),
-        "area" | "ids" | "id_only" | "page" => ink,
+        "dpi" => ink && (raster || format == "psd" || format == "pdf" || format == "eps" || format == "ps"),
+        "area" | "ids" | "id_only" => ink && format != "psd",
+        "page" => ink,
         "trim" | "bleed" | "date" | "cmyk" => ink && format == "pdf",
         "clean" | "precision" | "keep_ids" | "embed_images" | "embed_fonts" => ink && (format == "svg" || format == "plain-svg"),
         "text_to_path" => ink && (format == "pdf" || format == "eps" || format == "ps" || format == "svg" || format == "plain-svg"),
@@ -1003,7 +1004,7 @@ priv fn Session.doc_export(mut s: Session, p: std.json.Value) -> Result<std.json
     let path: str = jget_str(p, "path") ?? ""
     let overwrite: bool = jflag(p, "overwrite", false)
     let format: str = match jget_str(p, "format") { .Some(f) => f, .None => export_format_from_ext(path)? }
-    let allowed: Vec<str> = if kind == "gimp" { ["png", "jpg", "webp", "tif", "bmp", "gif", "ico"] } else { ["png", "jpg", "webp", "ico", "pdf", "svg", "plain-svg", "eps", "ps"] }
+    let allowed: Vec<str> = if kind == "gimp" { ["png", "jpg", "webp", "tif", "bmp", "gif", "ico"] } else { ["png", "jpg", "webp", "ico", "pdf", "svg", "plain-svg", "eps", "ps", "psd"] }
     let moves: bool = jget_bool(p, "animate") == .Some(true)
     let movie: bool = kind == "inkscape" && (format == "gif" || (format == "webp" && moves))
     let still: bool = kind == "inkscape" && !movie && (format == "jpg" || format == "webp")
@@ -1068,7 +1069,7 @@ priv fn Session.doc_export(mut s: Session, p: std.json.Value) -> Result<std.json
     let file: Output = s.files.output(path)?
     let part: str = file.part.clone()
     s.need_backend()?
-    let written: Result<std.json.Value, SumiError> = if movie { s.bk.ink.export_movie(s.policy, mut s.guard, part, format, options) } else if still { s.bk.ink.export_still(s.policy, mut s.guard, part, format, options) } else { s.bk.export(mut s.guard, part, format, options) }
+    let written: Result<std.json.Value, SumiError> = if movie { s.bk.ink.export_movie(s.policy, mut s.guard, part, format, options) } else if still { s.bk.ink.export_still(s.policy, mut s.guard, part, format, options) } else if format == "psd" { s.bk.ink.export_psd(part, options) } else { s.bk.export(mut s.guard, part, format, options) }
     let r: std.json.Value = match written {
         .Ok(x) => x,
         .Err(e) => {
@@ -1085,7 +1086,7 @@ priv fn Session.doc_export(mut s: Session, p: std.json.Value) -> Result<std.json
     if jget(r, "location") is .Some(l) { out.push("location", l) }
     if jget_u64(r, "width") is .Some(w) { out.push("width", ju(w)) }
     if jget_u64(r, "height") is .Some(h) { out.push("height", ju(h)) }
-    for k in ["frames", "delay_ms", "hold_ms", "duration", "loop", "embedded_fonts", "cmyk"] { if jget(r, k) is .Some(v) { out.push(k, v) } }
+    for k in ["frames", "delay_ms", "hold_ms", "duration", "loop", "embedded_fonts", "cmyk", "layers", "groups"] { if jget(r, k) is .Some(v) { out.push(k, v) } }
     let warnings: Vec<std.json.Value> = jitems(jat(r, "warnings"))
     if jget(r, "fitted") is .Some(x) { warnings.push(fitted_warning(x)) }
     if (format == "svg" || format == "plain-svg") && !outlined && !jflag(options, "embed_fonts", false) { if s.font_note() is .Some(w) { warnings.push(w) } }

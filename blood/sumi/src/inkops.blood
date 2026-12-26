@@ -756,7 +756,7 @@ priv fn Inkscape.export_page(mut b: Inkscape, path: str, format: str, o: std.jso
     .Ok(if drawn.0 is .Some(_) { with_warnings(r, drawn.1) } else { r })
 }
 
-priv fn Inkscape.export_alone(mut b: Inkscape, single: str, path: str, format: str, o: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+pub fn Inkscape.export_alone(mut b: Inkscape, single: str, path: str, format: str, o: std.json.Value) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
     let (text, gen): (str, u64) = (b.text.clone(), b.gen)
     let page: Option<u64> = page_wanted(o)?
     // The page, icon or print side alone stands in for the document; the generation comes back with it, so the DOM a
