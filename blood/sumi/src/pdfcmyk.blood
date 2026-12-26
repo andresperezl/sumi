@@ -5,6 +5,8 @@ namespace sumi
 
 /// Inks do not mix in a straight line between two colours, so a gradient gets steps in between.
 priv const GRADIENT_STEPS: u64 = 8
+/// What was a JPEG becomes one again; other pictures stay exact.
+priv const PHOTO_QUALITY: u32 = 90
 
 pub struct Printer {
     k: InkProfile
@@ -111,10 +113,15 @@ priv fn Printer.object(mut p: Printer, data: [u8], mut doc: pdf.Doc, n: u32) -> 
     let body: Option<Vec<u8>> = .None
     if pdf.arena_get(doc.arena, at) is .Stream { data_start, data_len, .. } {
         let raw: [u8] = data[data_start..data_start + data_len]
-        let changed: Option<Vec<u8>> = .None
+        let (changed, photo): (Option<Vec<u8>>, Option<Vec<u8>>) = (.None, .None)
         if sub == "Image" {
             if !p.masks.contains(n) && pdf_entry(data, mut doc, d, "ImageMask") is .None {
-                changed = .Some(p.picture(data, mut doc, d, raw)?)
+                let inks: Vec<u8> = p.picture(data, mut doc, d, raw)?
+                if name_at(data, mut doc, d, "Filter") == "DCTDecode" {
+                    let w: u64 = numbers_at(data, mut doc, d, "Width")?[0].to_u64()
+                    photo = jpeg_of_inks(inks, w, inks.len() / 4 / w, PHOTO_QUALITY)
+                }
+                changed = .Some(inks)
                 for key in ["ColorSpace", "BitsPerComponent", "Decode"] { skip.push(key.clone()) }
                 extra.push_str("/ColorSpace /DeviceCMYK /BitsPerComponent 8 ")
             }
@@ -127,8 +134,8 @@ priv fn Printer.object(mut p: Printer, data: [u8], mut doc: pdf.Doc, n: u32) -> 
             .Some(c) => {
                 skip.push("Filter")
                 skip.push("DecodeParms")
-                extra.push_str("/Filter /FlateDecode ")
-                std.compress.deflate.deflate_zlib(c)
+                extra.push_str(if photo is .Some(_) { "/Filter /DCTDecode /Decode [ 1 0 1 0 1 0 1 0 ] " } else { "/Filter /FlateDecode " })
+                match photo { .Some(j) => j, .None => std.compress.deflate.deflate_zlib(c) }
             },
             .None => raw.to_vec(),
         })

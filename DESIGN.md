@@ -553,7 +553,8 @@ text and areas print greys with black ink alone, pictures and filtered parts wit
 pixels are which. It leaves out coloured gradients as well, which have four inks throughout. Where both are the same, as in a photo's black on a black area, the pixel counts as drawn. A GIMP image is all picture.
 `doc.export {cmyk}` (`pdfcmyk.blood`) takes its inks from the same functions: it reads the PDF cairo wrote, replaces the colours in its
 operators, gradients (8 steps between two stops) and pictures, and writes a new file, as an update would keep the RGB pictures. Transparency
-masks stay as they are. Anything cairo is not known to write is an error, so RGB never stays behind unnoticed. Half-transparent colours mix
+masks stay as they are. What was a JPEG becomes a CMYK JPEG (`jpegcmyk.blood`: quality 90, inverted, with Adobe's marker and `/Decode`), other pictures
+stay exact. Its losses can lift single pixels over `max_ink`: by 5 points or more for at most 0.3 % of them in three photos, by 19 at worst. Anything cairo is not known to write is an error, so RGB never stays behind unnoticed. Half-transparent colours mix
 in ink there and in RGB in the preview: at most 8 (CIE94) apart in seven strong colours.
 
 **Motion** (`time`, `times`, `frames`; Inkscape only). Inkscape knows no CSS animation, so sumi works out each moment

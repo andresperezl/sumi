@@ -1,0 +1,117 @@
+namespace sumi
+
+// Pictures of four inks as JPEG, which the image package writes for RGB only. The samples are inverted and marked as Adobe's
+// programs do it, so a PDF needs /Decode [1 0 1 0 1 0 1 0]. The inks stay as they are, without a colour transform.
+
+priv const ZIGZAG_PLACES: [u8; 64] = [0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28,
+    35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63]
+/// What each frequency comes out too large by (Arai, Agui and Nakajima).
+priv const DCT_SCALE: [f32; 8] = [1.0, 1.387039845, 1.306562965, 1.175875602, 1.0, 0.785694958, 0.541196100, 0.275899379]
+
+priv struct JpegBits { out: Vec<u8>, held: u64 = 0, count: u64 = 0 }
+
+priv fn JpegBits.put(mut b: JpegBits, code: u64, len: u64) {
+    b.held = b.held << len | code
+    b.count += len
+    while b.count >= 8 {
+        b.count -= 8
+        let byte: u8 = (b.held >> b.count & 255).to_u8()
+        b.out.push(byte)
+        if byte == 255 { b.out.push(0) }
+    }
+    b.held = b.held & ((1u64 << b.count) - 1)
+}
+
+/// Code and length of each symbol of a table as it stands in the file, from its counts on.
+priv fn jpeg_codes(t: [u8]) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = Vec.filled(256, (0, 0))
+    let (code, at): (u64, u64) = (0, 16)
+    for len in 1..17u64 {
+        for _ in 0..t[len - 1].to_u64() { out[t[at].to_u64()] = (code, len); code += 1; at += 1 }
+        code = code << 1
+    }
+    out
+}
+
+priv fn dct_line(mut v: [f32; 64], at: u64, by: u64) {
+    let (s0, s1, s2, s3): (f32, f32, f32, f32) = (v[at] + v[at + 7 * by], v[at + by] + v[at + 6 * by], v[at + 2 * by] + v[at + 5 * by], v[at + 3 * by] + v[at + 4 * by])
+    let (d0, d1, d2, d3): (f32, f32, f32, f32) = (v[at] - v[at + 7 * by], v[at + by] - v[at + 6 * by], v[at + 2 * by] - v[at + 5 * by], v[at + 3 * by] - v[at + 4 * by])
+    let (a, b, c, d): (f32, f32, f32, f32) = (s0 + s3, s1 + s2, s0 - s3, s1 - s2)
+    let e: f32 = (c + d) * 0.707106781
+    v[at] = a + b
+    v[at + 4 * by] = a - b
+    v[at + 2 * by] = c + e
+    v[at + 6 * by] = c - e
+    let (f, g, h): (f32, f32, f32) = (d3 + d2, d2 + d1, d1 + d0)
+    let turn: f32 = (f - h) * 0.382683433
+    let (p, q, r): (f32, f32, f32) = (f * 0.541196100 + turn, h * 1.306562965 + turn, g * 0.707106781)
+    let (m, n): (f32, f32) = (d0 + r, d0 - r)
+    v[at + 5 * by] = n + p
+    v[at + 3 * by] = n - p
+    v[at + by] = m + q
+    v[at + 7 * by] = m - q
+}
+
+priv fn bits_in(v: u64) -> u64 { let (n, x): (u64, u64) = (0, v); while x > 0 { n += 1; x = x >> 1 }; n }
+
+/// `inks` has four bytes a pixel, 255 for full ink. None when it is too large for a JPEG, or stopped.
+pub fn jpeg_of_inks(inks: [u8], w: u64, h: u64, quality: u32) -> Option<Vec<u8>> needs { Tick } {
+    if w == 0 || h == 0 || w > 65535 || h > 65535 { return .None }
+    // Its header has the tables: 20 to 89 what is rounded to, 177 to 393 the codes.
+    let model: Vec<u8> = (try image.jpeg_encode(image.Image { w: 1, h: 1, pixels: [0, 0, 0, 255] }, quality)).ok()?
+    let b = JpegBits { out: [0xff, 0xd8, 0xff, 0xee, 0, 14, 'A', 'd', 'o', 'b', 'e', 0, 100, 0, 0, 0, 0, 0] }
+    for x in model[20..89] { b.out.push(x) }
+    for x in [0xffu8, 0xc0, 0, 20, 8, (h >> 8).to_u8(), (h & 255).to_u8(), (w >> 8).to_u8(), (w & 255).to_u8(), 4, 1, 0x11, 0, 2, 0x11, 0, 3, 0x11, 0, 4, 0x11, 0] { b.out.push(x) }
+    for x in model[177..393] { b.out.push(x) }
+    for x in [0xffu8, 0xda, 0, 14, 4, 1, 0, 2, 0, 3, 0, 4, 0, 0, 63, 0] { b.out.push(x) }
+    let (dc, ac): (Vec<(u64, u64)>, Vec<(u64, u64)>) = (jpeg_codes(model[182..210]), jpeg_codes(model[215..393]))
+    let by: [f32; 64] = [0.0; 64]
+    for i in 0..64u64 { let z: u64 = ZIGZAG_PLACES[i].to_u64(); by[i] = 1.0 / (model[25 + i].to_f32() * DCT_SCALE[z / 8] * DCT_SCALE[z % 8] * 8.0) }
+    let last: [i64; 4] = [0, 0, 0, 0]
+    let v: [f32; 64] = [0.0; 64]
+    for top in 0..(h + 7) / 8 {
+        if heard_stop() is .Err(_) { return .None }
+        for left in 0..(w + 7) / 8 { for c in 0..4u64 {
+            for y in 0..8u64 {
+                let row: u64 = std.num.min(top * 8 + y, h - 1) * w
+                for x in 0..8u64 { v[y * 8 + x] = 127.0 - inks[(row + std.num.min(left * 8 + x, w - 1)) * 4 + c].to_f32() }
+            }
+            for i in 0..8u64 { dct_line(mut v, i * 8, 1) }
+            for i in 0..8u64 { dct_line(mut v, i, 8) }
+            let run: u64 = 0
+            for i in 0..64u64 {
+                let n: i64 = (v[ZIGZAG_PLACES[i].to_u64()] * by[i]).round().to_i64()
+                let d: i64 = if i == 0 { n - last[c] } else { n }
+                if i == 0 { last[c] = n } else if d == 0 { run += 1; continue }
+                while run > 15 { b.put(ac[0xf0].0, ac[0xf0].1); run -= 16 }
+                let size: u64 = bits_in(d.abs().to_u64())
+                let code: (u64, u64) = if i == 0 { dc[size] } else { ac[run * 16 + size] }
+                b.put(code.0, code.1)
+                b.put((if d < 0 { d + (1u64 << size).to_i64() - 1 } else { d }).to_u64(), size)
+                run = 0
+            }
+            if run > 0 { b.put(ac[0].0, ac[0].1) }
+        } }
+    }
+    b.put(127, 7)
+    b.out.push(0xff)
+    b.out.push(0xd9)
+    .Some(b.out)
+}
+
+test "a JPEG in inks has them the way round Adobe's programs do" {
+    // Cyan, magenta, yellow, black, and a mix, on 11 by 9 pixels each.
+    for (ink, rgb) in [([255u8, 0u8, 0u8, 0u8], [0u8, 255u8, 255u8]), ([0, 255, 0, 0], [255, 0, 255]), ([0, 0, 255, 0], [255, 255, 0]), ([0, 0, 0, 255], [0, 0, 0]), ([51, 102, 0, 0], [204, 153, 255])] {
+        let inks: Vec<u8> = []
+        for i in 0..99u64 { for c in 0..4 { inks.push(if i % 11 < 6 { ink[c] } else { 0 }) } }
+        let .Some(file) = provide { Tick.Quiet } { jpeg_of_inks(inks, 11, 9, 90) } else { assert false; return }
+        let .Some(img) = (try image.decode(file, image.Caps {})).ok() else { std.r#test.fail_msg("cannot be read"); return }
+        assert img.w == 11 && img.h == 9
+        for c in 0..3u64 {
+            for (at, want) in [(34u64, rgb[c]), (42u64, 255u8)] {
+                let got: i64 = img.pixels[at * 4 + c].to_i64()
+                if (got - want.to_i64()).abs() > 6 { std.r#test.fail_msg("${rgb[0]} ${rgb[1]} ${rgb[2]}: ${got} instead of ${want}") }
+            }
+        }
+    }
+}
