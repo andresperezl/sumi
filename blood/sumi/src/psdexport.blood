@@ -49,16 +49,18 @@ priv fn Motion.look_of(mut m: Motion, e: u64) -> PsdLook {
     PsdLook { name, opacity: std.num.min(std.num.max(css_number(m.filled(e, much)) ?? 1.0, 0.0), 1.0), mode: psd_mode(m.value(m.at_rest(), e, "mix-blend-mode")) ?? "norm", shown: !m.is(e, "display", "none") }
 }
 
-/// What lies wholly outside `page`. What is hidden stays, and all with a nested <svg>: Inkscape gets the boxes in it wrong.
+/// What lies wholly outside `page`. All stays with a nested <svg>: Inkscape gets the boxes in it wrong.
 priv fn Motion.off_page(mut m: Motion, boxes: Map<str, [f64; 4]>, page: [f64; 4]) -> Set<u64> {
     let (out, kept, all): (Set<u64>, Set<u64>, Vec<u64>) = (Set.new(), Set.new(), svgdom.elements(m.d))
     if all.any({ e => e != m.root && svgdom.local_name(m.d, e) == "svg" }) { return out }
     for i in 0..all.len() {
         let e: u64 = all[all.len() - 1 - i]
-        let (kids, hidden): (Vec<u64>, bool) = (drawn_kids(m.d, e), m.is(e, "display", "none"))
-        if hidden || kept.contains(e) { kept.insert(e); kept.insert(m.d.nodes[e].parent) }
+        let kids: Vec<u64> = drawn_kids(m.d, e)
         let b: [f64; 4] = boxes.get_cloned(svgdom.attr(m.d, e, "id") ?? "-") ?? page
-        if (!kept.contains(e) && b[2] + b[3] > 0.0 && (b[0] > page[2] - 0.001 || b[1] > page[3] - 0.001 || b[0] + b[2] < page[0] + 0.001 || b[1] + b[3] < page[1] + 0.001)) || (!hidden && !m.wrapped(e) && kids.len() > 0 && !kids.any({ k => !out.contains(k) })) { out.insert(e) }
+        let past: bool = b[2] + b[3] > 0.0 && (b[0] > page[2] - 0.001 || b[1] > page[3] - 0.001 || b[0] + b[2] < page[0] + 0.001 || b[1] + b[3] < page[1] + 0.001)
+        let gone: bool = past || (!m.wrapped(e) && kids.len() > 0 && !kids.any({ k => !out.contains(k) }))
+        // The box of a group leaves out what is hidden in it.
+        if kept.contains(e) || (!gone && m.is(e, "display", "none")) { kept.insert(m.d.nodes[e].parent) } else if gone { out.insert(e) }
     }
     out
 }
