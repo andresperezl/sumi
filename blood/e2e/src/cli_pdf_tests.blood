@@ -160,11 +160,12 @@ test "a_text_of_a_pdf_keeps_all_its_letters" { provide { std.sys.Host } {
     let env: Env = Env.new()?
     defer env.cleanup()
     let map: str = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapType 2 def 1 begincodespacerange <00> <FF> endcodespacerange 1 beginbfchar <41> <00660074> endbfchar endcmap end end"
-    let file: str = hand_pdf(env, "ft.pdf", "BT /F 20 Tf 20 100 Td (soAware) Tj ET", "", "", ["<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 8 0 R >>", "<< /Length ${map.len()} >>\nstream\n${map}\nendstream"])?
+    let file: str = hand_pdf(env, "ft.pdf", "BT /F 20 Tf 20 100 Td (soAware) Tj ET", "", "", ["<< /Type /Font /Subtype /TrueType /BaseFont /DejaVuSans /ToUnicode 8 0 R >>", "<< /Length ${map.len()} >>\nstream\n${map}\nendstream"])?
     let words: str = "return doc.documentElement.outerHTML.includes(args.word)"
-    for (e, code, word) in [(env.clone(), "", "software"), (inkscape_without(env, "/clip.pdf")?, "letters_lost", "sofware")] {
+    // The PDF draws an A there, so that its picture differs is right.
+    for (e, lost, word) in [(env.clone(), false, "software"), (inkscape_without(env, "/clip.pdf")?, true, "sofware")] {
         let r = e.ok(word, "session.open", "{\"path\": ${q(file)}}")?
-        check((if has(r, "warnings/0") { str_at(r, "warnings/0/code") } else { "" }) == code && je(e.script_ok(word, std.text.replace(words, "args.word", q(word)), "")?, "result", "true"), "${word}: ${r.encode()}")
+        check(r.encode().contains("letters_lost") == lost && je(e.script_ok(word, std.text.replace(words, "args.word", q(word)), "")?, "result", "true"), "${word}: ${r.encode()}")
     }
     // A table nobody can read is a reason to look at the texts, no table is none.
     for key in ["/ToUnicode 8 0 R", ""] {
@@ -184,8 +185,8 @@ test "a_text_of_a_pdf_keeps_all_its_letters" { provide { std.sys.Host } {
     write_file(svg, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"300\" height=\"60\"><text x=\"9\" y=\"40\" font-family=\"DejaVu Sans\" font-size=\"24\">flexible office</text></svg>")?
     env.ok("m", "session.open", "{\"path\": ${q(svg)}}")?
     env.ok("m", "doc.export", "{\"path\": ${q(env.path("own.pdf"))}}")?
-    env.ok("p", "session.open", "{\"path\": ${q(env.path("own.pdf"))}}")?
-    check(je(env.script_ok("p", "return svg.runs(doc.querySelector('text'))", "")?, "result", "[\"flexible office\"]"), "not in ordinary letters, with the space")
+    let own = env.ok("p", "session.open", "{\"path\": ${q(env.path("own.pdf"))}}")?
+    check(!has(own, "warnings/0") && je(env.script_ok("p", "return svg.runs(doc.querySelector('text'))", "")?, "result", "[\"flexible office\"]"), "not in ordinary letters, with the space: ${own.encode()}")
 } }
 
 @tag("e2e")
