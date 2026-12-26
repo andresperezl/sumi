@@ -329,7 +329,7 @@ sumi --session guide-g snapshot.list
   they are mixed as on screen (`cmyk_blending`), so check a proof of the PDF. Half-transparent colours print a little differently too.
   Large black areas can look washed out in black ink alone (`large_black_area`): fill them with `#000001` for a deeper black from
   all four inks, and keep text and thin lines `#000`. `max_ink` holds there too, for printers that allow less than 300 %. Small white
-  text on such an area may get coloured edges.
+  text on such an area may get coloured edges, and so may small text in a near-black such as `#111827` (`small_text_inks`): take a true grey.
 - `reference: PATH` compares against an image and adds `rmse`, `psnr`, `changed_pct`, a diff PNG and a side-by-side
   PNG. Over MCP `attach: "small"` sends at most 768 px, `"full"` the size you asked for (up to 2000 px) and the comparison,
   `"none"` nothing; to read small text ask for a `region`. `image.stats` and `image.compare` work on any PNG/JPEG.

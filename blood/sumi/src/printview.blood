@@ -105,6 +105,46 @@ priv fn large_black(text: str) -> Result<Option<std.json.Value>, SumiError> need
     .Ok(if count == 0 { .None } else { .Some(mwarning("large_black_area", ids, "${if count == 1 { "A large black area prints" } else { "${count} large black areas print" }} with black ink alone and may look washed out. For a deeper black, fill ${if count == 1 { "it" } else { "them" }} with #000001: that gets all four inks.")) })
 }
 
+/// The font size of `e` in its own units.
+priv fn Motion.font_size(mut mo: Motion, e: u64) -> f64 {
+    let by: f64 = 1.0
+    for a in svgdom.ancestors(mo.d, e) {
+        let said: str = match mo.own(a, "font-size") { .Some(x) => x.value, .None => svgdom.attr(mo.d, a, "font-size") ?? "" }
+        let .Some((n, unit)) = svgdom.parse_length(said) else { continue }
+        if unit == "em" || unit == "%" { by *= if unit == "%" { n / 100.0 } else { n }; continue }
+        return by * n * (svgdom.unit_to_px(unit) ?? 16.0)
+    }
+    by * 16.0
+}
+
+/// `small_text_inks`: text printed below 12 pt in a colour of three or four strong inks, each run of a text by itself.
+priv fn InkProfile.small_text(k: InkProfile, text: str) -> Result<Option<std.json.Value>, SumiError> needs { Tick } {
+    let mo: Motion = read_motion(text)?
+    let (now, reuse, (ux, uy)): (Now, Reuse, (f64, f64)) = (mo.at_rest(), read_reuse(mo.d, mo.meta.user_size()), mo.meta.units_per_px())
+    let (ids, named): (Vec<str>, Vec<str>) = ([], [])
+    for e in svgdom.elements(mo.d) {
+        heard_stop()?
+        let up: Vec<u64> = svgdom.ancestors(mo.d, e)
+        let own: bool = mo.d.nodes[e].kids.any({ c => mo.d.nodes[c].kind != svgdom.ELEMENT && !mo.d.nodes[c].data.trim().is_empty() })
+        if !own || !up.any({ a => svgdom.local_name(mo.d, a) == "text" }) || mo.value(now, e, "visibility") == "hidden" || up.any({ a => mo.value(now, a, "display") == "none" }) { continue }
+        let .Some((hex, alpha)) = read_colour(mo.value(now, e, "fill")) else { continue }
+        let .Some(v) = color.parse_hex(hex) else { continue }
+        let (r, g, b): (f64, f64, f64) = ((v >> 24).to_f64() / 255.0, (v >> 16 & 255).to_f64() / 255.0, (v >> 8 & 255).to_f64() / 255.0)
+        let strong: u64 = 0
+        for ink in k.inks(r, g, b) { if ink >= 0.3 { strong += 1 } }
+        if strong < 3 || alpha == 0.0 { continue }
+        let (places, size): (Vec<svg.Transform>, f64) = ([], mo.font_size(e))
+        reuse.places(e, 0, mut places, svg.tf_identity())
+        if !places.any({ t => size * ((t.a * t.d - t.b * t.c).abs() / (ux * uy)).sqrt() * 0.75 < 11.99 }) { continue }
+        for a in up { if svgdom.attr(mo.d, a, "id") is .Some(id) { if ids.len() < 8 { add_unique(mut ids, id) }; break } }
+        let grey: u8 = color.to_srgb_u8_f64(0.2126 * color.Transfer.Srgb.decode(r) + 0.7152 * color.Transfer.Srgb.decode(g) + 0.0722 * color.Transfer.Srgb.decode(b))
+        add_unique(mut named, "${hex} (as light: #${std.enc.hex_str([grey, grey, grey])})")
+    }
+    if named.len() == 0 { return .Ok(.None) }
+    let more: str = if named.len() > 4 { " and ${named.len() - 4} more" } else { "" }
+    .Ok(.Some(mwarning("small_text_inks", ids, "Text below 12 pt in ${std.text.join(named[0..std.num.min(named.len(), 4)].to_vec(), ", ")}${more} prints with three or four inks, and gets coloured edges when they shift. A true grey is printed with black ink alone.")))
+}
+
 /// `print_color_shift`: colours of text, areas and gradients that come out clearly different, worst first; greys never do.
 /// `cmyk_blending`: what is mixed with the colours below it, which inks do otherwise.
 pub fn InkProfile.color_notes(k: InkProfile, text: str, shown: bool) -> Result<Vec<std.json.Value>, SumiError> needs { Tick } {
@@ -143,6 +183,7 @@ pub fn InkProfile.color_notes(k: InkProfile, text: str, shown: bool) -> Result<V
     }
     if blends { out.push(mwarning("cmyk_blending", mixed, "Blended colours (mix-blend-mode) are mixed as on screen in ${if shown { "this picture" } else { "render.preview" }} and may print differently: check a proof of the PDF.${if shown { "" } else { " With multiply, overlaps can hold more ink than max_ink." }}")) }
     if large_black(text)? is .Some(w) { out.push(w) }
+    if k.small_text(text)? is .Some(w) { out.push(w) }
     if far.len() == 0 { return .Ok(out) }
     far.sort_by({ a, b => if a.0 > b.0 { std.Ordering.Less } else if a.0 < b.0 { std.Ordering.Greater } else { std.Ordering.Equal } })
     let (ids, parts): (Vec<str>, Vec<str>) = ([], [])

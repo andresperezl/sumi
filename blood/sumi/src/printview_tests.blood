@@ -41,3 +41,15 @@ test "large black areas are named by their printed size" {
         if (ids == "") != (said == "") || !said.contains(ids) { std.r#test.fail_msg("${body}: ${said}") }
     }
 }
+
+test "small text in a colour of many inks is named by its printed size, once for all" {
+    for (body, want) in [
+        ("<text id='a' font-size='4' fill='#111827'>x</text>", "[\"a\"]"), ("<text font-size='4.3' fill='#111827'>x</text>", ""), ("<text font-size='4'>x</text><text font-size='4' fill='#0055aa'>x</text>", ""),
+        ("<g transform='scale(.1)'><text id='a' font-size='40' fill='#111827'>x</text></g>", "[\"a\"]"), ("<g transform='scale(9)'><text font-size='4' fill='#111827'>x</text></g>", ""),
+        ("<style>.s{font:bold 50%/1 Arial;fill:#111827}</style><text id='a' font-size='8'>x<tspan id='b' class='s'>y</tspan></text>", "[\"b\"]"),
+        ("<g fill='#111827' font-size='3'><text id='a'>x</text><text id='b'>y<tspan fill='#212529'>z</tspan></text></g>", "[\"a\",\"b\"],\"message\":\"Text below 12 pt in #111827 (as light: #181818), #212529 (as light: #242424) prints"),
+    ] {
+        let said: str = note_of("<svg xmlns='http://www.w3.org/2000/svg' width='200mm' height='100mm' viewBox='0 0 200 100'>${body}</svg>", "small_text_inks")
+        if (want == "") != (said == "") || !said.contains(want) { std.r#test.fail_msg("${body}: ${said}") }
+    }
+}
