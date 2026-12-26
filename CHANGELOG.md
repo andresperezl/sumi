@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **`<feFlood>` is drawn with its `flood-color` and `flood-opacity` from `style` or a rule, and with an opacity in percent.** It came out
+  black or opaque.
+
 ## 0.11.0
 
 Close your 0.10.1 sessions before updating: 0.11.0 does not carry them on, and the installer refuses to switch while one runs or is parked.

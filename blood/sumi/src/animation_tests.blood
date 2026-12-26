@@ -79,6 +79,7 @@ test "transforms from CSS are attributes in the drawn copy, as a browser reads t
         ("", "<a style=\"translate:9px;fill:red\" transform=\"scale(2)\"/>", "<a style=\"fill:red;\" transform=\"matrix(2 0 0 2 9 0)\"/>${end}"),
         ("", "<a style=\"transform:rotate(30)\" transform=\"scale(2)\" id=\"größe\"/>", "<a  transform=\"scale(2)\" id=\"größe\"/>${end}"),
         ("", "<pattern style=\"scale:2\"/>", "<pattern patternTransform=\"matrix(2 0 0 2 0 0)\" />${end}"),
+        ("", "<feFlood flood-color=\"#00f\" flood-opacity=\".5\"/><text>flood-a=flood-b</text>", "none"),
         ("", "<svg style=\"scale:2\"/>", "<g transform=\"matrix(2 0 0 2 0 0)\"><svg /></g>${end}"),
     ]
     for c in cases { std.testing.assert_eq_str("${c.0} ${c.1}", t_placed(c.0, c.1), c.2) }

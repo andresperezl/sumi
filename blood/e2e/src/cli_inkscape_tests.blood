@@ -1031,6 +1031,21 @@ test "opacity_in_percent_is_drawn_and_kept" { provide { std.sys.Host } {
 } }
 
 @tag("e2e")
+test "a_flood_has_its_colour_and_opacity_wherever_they_stand" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let (first, wrong): (str, str) = ("", "")
+    // All are blue, half see-through; the first is what Inkscape reads itself.
+    for (own, rule) in [("flood-color='#00f' flood-opacity='.5'", ""), ("flood-color='#00f' flood-opacity='50%'", ""), ("style='flood-color:#00f;flood-opacity:.5'", ""), ("style='flood-color:rgba(0,0,255,.8);flood-opacity:62.5%'", ""), ("class='k'", ".k{flood-color:blue;flood-opacity:50%}"), ("flood-color='red'", "feFlood{flood-color:rgb(0 0 255/.5)}")] {
+        write_file(env.path("f.svg"), "<svg xmlns='http://www.w3.org/2000/svg' width='80' height='80'><style>${rule}</style><filter id='f'><feFlood ${own}/></filter><path d='M20 20h40v40h-40z' filter='url(#f)'/></svg>")?
+        env.ok("f", "session.open", "{\"path\": ${q(env.path("f.svg"))}}")?
+        let seen: str = preview(env, "f")?
+        if first == "" { first = seen } else if compare(first, seen)?.rmse != 0.0 { wrong.push("${own} ${rule}\n") }
+    }
+    check(wrong == "", wrong)
+} }
+
+@tag("e2e")
 test "a_preview_in_print_colours_keeps_greys_and_warns_of_drawn_colours_only" { provide { std.sys.Host } {
     let env: Env = Env.new()?
     defer env.cleanup()
