@@ -630,11 +630,14 @@ test "values_of_variables_are_drawn_and_never_come_back" { provide { std.sys.Hos
     for d in [("odd", odd), ("bare", bare)] {
         write_file(env.path("${d.0}.svg"), d.1)?
         env.ok("v", "session.open", "{\"path\": ${q(env.path("${d.0}.svg"))}}")?
-        let looks: str = "sumi.render.preview(); svg.bbox('t'); svg.measure('#t'); sumi.doc.export({path: ${q(env.path("x.png"))}, overwrite: true}); inkscape.query(); for (const i of ['a', 'c', 'a']) sumi.doc.export({path: ${q(env.path("i.png"))}, ids: [i], id_only: true, overwrite: true});"
+        let looks: str = "sumi.render.preview(); svg.bbox('t'); svg.measure('#t'); sumi.doc.export({path: ${q(env.path("x.png"))}, overwrite: true}); inkscape.query();"
+        // The PNGs make Inkscape load the document again, so each command also runs without them.
+        let pictures: str = "for (const i of ['a', 'c', 'a']) sumi.doc.export({path: ${q(env.path("i.png"))}, ids: [i], id_only: true, overwrite: true});"
         for c in ["inkscape.object.to_path({ids:['b','c']})", "inkscape.path.boolean({op:'union',ids:['b','c']})", "inkscape.path.break_apart({ids:['a']})", "inkscape.path.simplify({ids:['a']})", "inkscape.path.stroke_to_path({ids:['c']})", "inkscape.object.align({ids:['b','c'],h:'left'})", "inkscape.object.distribute({ids:['a','b','c'],mode:'hgap'})", "inkscape.action.run({actions:['select-by-id:a','selection-raise']})", "inkscape.effect.add({id:'a',op:'offset',props:{offset:2}})", "sumi.doc.export({path:${q(env.path("plain.svg"))},format:'plain-svg',overwrite:true})"] {
-            for apart in [true, false] {
-                if apart { env.script_ok("v", looks, "")? }
-                env.script_ok("v", "${if apart { "" } else { looks }} ${c}", "")?
+            for m in [(true, ""), (false, ""), (true, pictures.clone()), (false, pictures.clone())] {
+                let before: str = "${looks} ${m.1}"
+                if m.0 { env.script_ok("v", before, "")? }
+                env.script_ok("v", "${if m.0 { "" } else { before }} ${c}", "")?
                 env.ok("v", "session.save", "{\"path\": ${q(env.path("out.svg"))}, \"overwrite\": true}")?
                 for f in ["out.svg", if c.contains("plain") { "plain.svg" } else { "out.svg" }] {
                     let t: str = read_file(env.path(f))
