@@ -178,6 +178,8 @@ priv fn Hub.accept_all(mut h: Hub) needs { std.os.Libc, std.sys.Net, std.sys.Clo
         let .Some(conn) = got else { return }
         std.sys.Net.set_nonblocking(conn, true) catch { std.sys.IoError { .. } => {} }
         let fd: i32 = std.os.into_raw(move conn)
+        // A host started meanwhile would keep it open after the daemon's end.
+        let _c: i32 = std.os.Libc.fcntl(fd, 2i32, std.os.FD_CLOEXEC) catch { std.os.Errno { .. } => 0i32 }
         if h.conns.len() >= MOST_CONNS {
             let _w: bool = write_frame(fd, response_err(.None, e_resource("too many connections to this session daemon").retry(true), 0.0))
             close_raw(fd)
@@ -840,7 +842,12 @@ pub fn run_daemon(args: DaemonArgs) -> Result<(), SumiError> needs { std.sys.Sig
     }
     let sig_fd: i32 = -1i32
     if watcher is .Some(w) { if std.sys.Signals.poll_fd(w) is .Some(b) { sig_fd = b.raw_fd() } }
-    let hub: std.sync.Shared<std.sync.Mutex<Hub>> = std.sync.Shared.new_mutex<Hub>(Hub { listener: lfd, log: logp.clone(), signal_fd: sig_fd, session: name.clone(), hist_dir: l.history_dir(name) })
+    // For a watcher that comes while the document is loaded.
+    let (backend, file): (Option<str>, Option<str>) = match read_manifest(l.manifest_path(name)) {
+        .Ok(m) if m.document => (m.backend.clone(), match m.doc_path { .Some(p) => .Some(file_name(p)), .None => .None }),
+        _ => (.None, .None),
+    }
+    let hub: std.sync.Shared<std.sync.Mutex<Hub>> = std.sync.Shared.new_mutex<Hub>(Hub { listener: lfd, log: logp.clone(), signal_fd: sig_fd, session: name.clone(), hist_dir: l.history_dir(name), backend, file })
     let bell: std.sync.Channel<u64> = std.sync.Channel.new(0)
     let wake: std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>> = std.sync.Shared.new_mutex<Option<std.sys.Waker>>(.None)
     let large: std.sync.Channel<Large> = std.sync.Channel.new(0)
@@ -850,13 +857,14 @@ pub fn run_daemon(args: DaemonArgs) -> Result<(), SumiError> needs { std.sys.Sig
     let deaf: bool = std.sys.Env.var("SUMI_TEST_DEAF_SCRIPT") == .Some("1")
     provide { Tick.Serve(deaf, enc_jobs, enc_done) } {
         let s: Session = session_new(args, policy)
-        s.init_from_manifest()
-        s.publish(.None)
         // The I/O loop needs a thread of its own: a pool too small would run it here, in place.
         scope(max_concurrency = 4) {
             let io: std.tasks.Task<(), std.tasks.NoError> = fork { io_loop(hub, wake, bell) }
             let small: std.tasks.Task<(), std.tasks.NoError> = fork { shrinker(large, shrunk, bell, logp) }
             let png: std.tasks.Task<(), std.tasks.NoError> = fork { encoder(enc_jobs, enc_done) }
+            // Watched like a round, and whoever waits for it hears that it goes on.
+            s.init_from_manifest()
+            s.publish(.None)
             serve(mut s, hub, wake, bell, large, shrunk)
             if hub_term(hub) {
                 if watcher is .Some(w) { let _g: Option<std.sys.Signal> = try { std.sys.Signals.try_recv(w)? } catch { std.sys.IoError { .. } => .None } }
@@ -910,12 +918,16 @@ priv fn serve(mut s: Session, hub: std.sync.Shared<std.sync.Mutex<Hub>>, wake: s
             .Some(job) => {
                 // A ping is a liveness probe (session.list sends one), not use of the session.
                 let activity: bool = job.req.cmd != "session.ping"
+                let due_ns: u64 = s.guard.next_look_ns
                 run_job(mut s, hub, wake, large, shrunk, job)
                 if activity {
                     s.checkpoint_if_busy()
                     s.force_if_due()
                     s.last_activity_ns = std.sys.Clock.now()
                 }
+                // Short commands can end, and the next one come, before any other look is due.
+                if s.guard.next_look_ns == 0 { s.guard.next_look_ns = due_ns }
+                guard_look(s.policy, mut s.guard)
             },
             .None => {
                 let _r = bell.recv_timeout(s.next_wait_ms() * 1000000)

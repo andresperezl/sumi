@@ -134,6 +134,32 @@ test "a_session_limit_set_by_the_user" { provide { std.sys.Host } {
     check(layer_names(env, "s")?.len() > 0, "no layers")
 } }
 
+/// A session over its limit while short commands come one after the other: beside GIMP a process takes 400 MiB when `go` appears.
+@tag("e2e")
+test "short_commands_do_not_hide_a_session_over_its_limit" { provide { std.sys.Host } {
+    for pause in [60u64, 150] {
+        let env: Env = Env.new()?.with_env("SUMI_MEMORY", "300M")
+        defer env.cleanup()
+        let (go, sh): (str, str) = (env.path("go"), env.path("gimp"))
+        write_file(env.path("hog.py"), "import os, sys, time\nup = os.getppid()\nwhile os.getppid() == up:\n    if os.path.exists(sys.argv[1]):\n        os.unlink(sys.argv[1]); held = b'x' * (400 << 20); open(sys.argv[1] + '.held', 'w'); time.sleep(100)\n    time.sleep(0.01)\n")?
+        write_file(sh, "#!/bin/sh\n/usr/bin/python3 -I '${env.path("hog.py")}' '${go}' &\nexec /usr/bin/gimp-console \"$@\"\n")?
+        let _m = run("/usr/bin/chmod", ["755", sh.clone()], "/", .None, 30)?
+        env = env.with_env("SUMI_GIMP_BINARY", sh)
+        let _n = env.ok("s", "session.new", "{\"backend\": \"gimp\", \"width\": 64, \"height\": 64}")?
+        wait_checkpointed(env, "s")
+        write_file(go, "")?
+        let o: Out = env.cmd("s", "doc.inspect", "{}")?
+        let held_at: u64 = 0
+        while o.ok() && (held_at == 0 || now_ms() < held_at + 5000) {
+            sleep_ms(pause)
+            o = env.cmd("s", "doc.inspect", "{}")?
+            if held_at == 0 && exists("${go}.held") { held_at = now_ms() }
+        }
+        check(!o.ok() && str_at(o.err()?, "message").contains("more than SUMI_MEMORY allows (300 MiB)"), "stopped with ${pause} ms between commands: ${first_chars(o.stdout, 600)}")
+        check(layer_names(env, "s")?.len() == 1, "the document is back")
+    }
+} }
+
 fn fill(env: Env, i: u64) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
     let _f = env.ok("s", "gimp.draw.fill", "{\"layer\": \"a\", \"color\": \"#0000${std.text.fmt_hex_u64(i, 2)}\"}")?
 }

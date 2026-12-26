@@ -256,7 +256,7 @@ for line in f:
 fn with_dying_gimp(move env: Env) -> Env needs { std.sys.Process, std.sys.Fs } fails { Stop } {
     let (flag, py, sh): (str, str, str) = (env.path("dies"), env.path("dying.py"), env.path("gimp"))
     write_file(py, DYING_GIMP)?
-    write_file(sh, "#!/bin/sh\nif [ -s '${flag}.start' ]; then sed -i 1d '${flag}.start'; exit 3; fi\nif [ -f '${flag}' ]; then exec /usr/bin/python3 -I '${py}' '${flag}'; fi\nexec /usr/bin/gimp-console \"$@\"\n")?
+    write_file(sh, "#!/bin/sh\nif [ -f '${flag}.late' ]; then rm '${flag}.late'; sleep 32; fi\nif [ -s '${flag}.start' ]; then sed -i 1d '${flag}.start'; exit 3; fi\nif [ -f '${flag}' ]; then exec /usr/bin/python3 -I '${py}' '${flag}'; fi\nexec /usr/bin/gimp-console \"$@\"\n")?
     let _m = run("/usr/bin/chmod", ["755", sh.clone()], "/", .None, 30)?
     env.with_env("SUMI_GIMP_BINARY", sh)
 }
@@ -317,14 +317,13 @@ test "a_checkpoint_that_only_lacks_memory_is_kept_and_loads_later" { provide { s
         wait_checkpointed(env, s)
         kill_session(env, s, true)?
         let held: Vec<u8> = read_bytes(checkpoint_of(env, s, b))
-        // The three tries of the daemon's start, then those of the commands.
-        let how: Vec<str> = ["exit", "exit", "exit"]
+        let how: Vec<str> = []
         for _ in 0..40 { how.push("hold") }
         write_file(env.path("dies"), std.text.join(how, " "))?
         for k in 0..4u64 {
-            // The first starts the daemon, which keeps its limit, and may only be told of the kill.
+            // The first starts the daemon, which keeps its limit.
             let o: Out = env.run_raw(["--session", s.clone(), "doc.inspect"], 120, if k == 0 { ["SUMI_MEMORY=${limit}"] } else { [] })?
-            check(!o.ok() && (k == 0 || str_at(o.err()?, "fix_hint").contains(why)), "${s}: ${limit} is too little, command ${k}: ${all_said(env, s, o)}")
+            check(!o.ok() && str_at(o.err()?, "fix_hint").contains(why), "${s}: ${limit} is too little, command ${k}: ${all_said(env, s, o)}")
             check(read_bytes(checkpoint_of(env, s, b)) == held && session_files(env, s, "unrestored").len() == 0, "${s}: kept where it is, command ${k}: ${all_said(env, s, o)}")
         }
         kill9_wait(pid_of_daemon(env, s))?
@@ -334,6 +333,45 @@ test "a_checkpoint_that_only_lacks_memory_is_kept_and_loads_later" { provide { s
         nothing_lost(env, s, ["é-one", "é-two"], [], s)?
         let _c = env.ok(s, "session.close", "{}")?
     }
+} }
+
+/// What others are told wrongly while a new daemon loads the document.
+fn wrong_meanwhile(env: Env, held: Vec<u8>) -> Vec<str> needs { std.sys.Fs, std.os.Libc, std.sys.Clock } fails { Stop } {
+    let wrong: Vec<str> = []
+    if !wait_exists(env.path("dies.late"), false, 20_000) { wrong.push("GIMP did not start") }
+    let h: Hub = Hub.new()
+    let (a, w): (u64, u64) = (h.open(env, "s")?, h.open(env, "s")?)
+    if !bool_at(h.call(a, "session.ping", "{}", 3000)?.1, "result/pong") { wrong.push("no answer to a ping") }
+    let _w = h.send(w, "session.watch", "{\"after\": 0}")?
+    let never: (str, u64) = h.send(a, "gimp.layer.new", "{\"name\": \"never\"}")?
+    h.pump(500)
+    let told: Vec<std.json.Value> = h.progress(w)
+    if told.len() == 0 || str_at(told[0], "backend") != "gimp" { wrong.push("a watcher is not told of the document") }
+    if !bool_at(h.call(a, "session.cancel", cancel_params(never.0), 3000)?.1, "result/cancelled") { wrong.push("a waiting command is not cancelled") }
+    if read_bytes(checkpoint_of(env, "s", "gimp")) != held { wrong.push("the checkpoint changed") }
+    h.close_all()
+    wrong
+}
+
+/// A new daemon loads the document for longer than a client waits for a silent one.
+@tag("e2e")
+test "a_command_waits_for_a_slow_load_and_runs_once" { provide { std.sys.Host, std.os.Libc } {
+    let env: Env = with_dying_gimp(Env.new()?)?
+    defer env.cleanup()
+    small_doc(env, "s", "gimp")?
+    round(env, "s", "gimp", "é-one")?
+    wait_checkpointed(env, "s")
+    kill_session(env, "s", true)?
+    let held: Vec<u8> = read_bytes(checkpoint_of(env, "s", "gimp"))
+    write_file(env.path("dies.late"), "")?
+    let r: Running = env.start("s", "gimp.layer.new", "{\"name\": \"new\"}")?
+    let wrong: Result<Vec<str>, Stop> = try wrong_meanwhile(env, held)
+    let o: Out = r.finish()
+    check(o.ok(), "the command waits and runs: ${all_said(env, "s", o)}")
+    let names: Vec<str> = layer_names(env, "s")?
+    check(same_strs(names, ["new", "é-one", "Background"]), "it ran once: ${names}")
+    let wrong: Vec<str> = wrong?
+    check(wrong.len() == 0, "meanwhile: ${wrong}")
 } }
 
 /// Leave the first `percent` of a file.

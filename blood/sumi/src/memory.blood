@@ -806,6 +806,7 @@ pub fn guard_look(p: MemoryPolicy, mut g: GuardState) needs { std.sys.Fs, std.sy
     }
     let headroom: u64 = U64_MAX
     for r in rooms { headroom = std.num.min(headroom, r.headroom()) }
+    if p.session_limit is .Some(l) { headroom = std.num.min(headroom, if l > used { l - used } else { 0 }) }
     for k in kids {
         let seen: bool = false
         for q in g.known { if q == k { seen = true } }

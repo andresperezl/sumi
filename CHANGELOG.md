@@ -28,6 +28,11 @@
 
 ### Fixed
 
+- **A command that waits for a slow document is no longer reported as failed and then carried out.** When a new daemon took over 30 s to
+  bring back a parked session, or one whose daemon had died, the command got `INTERNAL_ERROR`, "daemon stopped answering", and still ran
+  once the document was there; repeating it did it twice. Now it waits and answers. Meanwhile `session.list` and `session.watch` show the
+  session as running, not as died, and sumi stops the load if memory runs out. It also notices a shortage, or a session over
+  `SUMI_MEMORY`, while many short commands follow each other; before, that could go unnoticed for as long as they did.
 - **An export of single elements names only their texts in `missing_font` and `glyph_fallback`.** With `ids`, the warnings listed every text of
   the document with that font, 20 at most, and could leave out the exported one.
 - **A PNG no longer keeps the `background` of an earlier export** under its fully transparent pixels: the same document gives the same file.
