@@ -4,9 +4,27 @@
 
 ### Added
 
+- **PDFs for print in CMYK (Inkscape sessions).** `doc.export {path: "card.pdf", bleed: 3, cmyk: {}}` writes a PDF/X-4 in printing inks.
+  Give the profile and ink limit your printer names, `cmyk: {profile: "/work/printer.icc", max_ink: 280}`; without them it is coated paper
+  (FOGRA39) with at most 300 %. Black and grey text and areas print with black ink alone, and black text prints over what lies below
+  it, so no white edges show. Text stays text.
+- **`render.preview {cmyk: {}}` shows how it will print,** in GIMP sessions too. In Inkscape sessions warnings name colours that
+  ink cannot reach (`print_color_shift`), large black areas that may look washed out (`large_black_area`) and small text that may get
+  coloured edges (`small_text_inks`).
+- **Black from a CMYK PDF stays black.** A page opened from one had `#231f20` for black, which would print in four inks. Now it is `#000`,
+  greys are true greys, and both print with black ink alone again. An RGB `#231f20` on such a page becomes black too.
+  `print_colors_new` says on export when other inks differ from the original's.
 - **`inkscape.place` takes a page of a PDF or `.ai`:** `{path: "ad.pdf", page: 2, x: 40, y: 40, width: 200}`, also in a script and as
   `svg.place`. It is imported as `session.open` would, at the size of the trimmed page and cut there; `bleed: true` keeps what lies
   outside and says in `bleed_box` how far it reaches.
+
+Known limits of CMYK:
+
+- No print shop has checked such a file yet, so ask yours for a proof.
+- Only PDFs from Inkscape sessions can be CMYK. There are no spot colours and no print marks, and links are left out.
+- Blend modes may print differently than the preview shows, and half-transparent colours a little.
+- Grey photos print with four inks and may get a slight colour cast.
+- Black from a PDF with its own colour profile inside may print in four inks. `print_colors_new` says so.
 
 ### Fixed
 
