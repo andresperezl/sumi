@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **An arrowhead keeps its look in `inkscape.path.stroke_to_path` when its shape has a class.** It took on the colours of the class.
+  It still does where a rule reaches deeper into the marker, such as `marker g path`. One painted by a group or a rule is still refused.
+
 ## 0.12.0
 
 Close your 0.11.0 sessions before updating: 0.12.0 does not carry them on, and the installer refuses to switch while one runs or is parked.

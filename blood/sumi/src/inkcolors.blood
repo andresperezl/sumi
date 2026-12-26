@@ -390,6 +390,8 @@ priv fn paint_around(text: str) -> Result<Map<u64, str>, SumiError> needs { Tick
     if m.styles.rules.len() == 0 { return .Ok(out) }
     for e in svgdom.elements(m.d) {
         if !is_shape(svgdom.local_name(m.d, e)) && !["text", "tspan"].any({ t => t == svgdom.local_name(m.d, e) }) { continue }
+        // The copy of an arrowhead leaves out what it has from that group.
+        if svgdom.ancestors(m.d, e).any({ a => svgdom.local_name(m.d, a) == "marker" }) { continue }
         let (up, said): (u64, Vec<str>) = (m.d.nodes[e].parent, [])
         for p in ["fill", "fill-opacity", "stroke"] { said.push("${p}:${svgdom.xml_escape(m.value(Now {}, up, p))}") }
         out.insert(e, std.text.join(said, ";"))

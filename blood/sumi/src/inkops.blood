@@ -293,13 +293,14 @@ priv fn Inkscape.geometry(mut b: Inkscape, params: std.json.Value, actions: str,
     // them into style for the operation and put them back afterwards.
     let original: str = b.text.clone()
     let moved: Vec<svgdom.Moved> = []
-    let folded: Option<(str, Vec<svgdom.Moved>)> = svgdom.presentation_to_style(if actions == "object-stroke-to-path" { without_beaten(original, svgdom.id_set(ids))? } else { original }, ids, outlines) catch { svgdom.DomError.Bad { message } => return .Err(e_validation(message)), svgdom.DomError.Stopped { reason } => return .Err(e_stopped(reason)) }
+    let start: str = if actions == "object-stroke-to-path" { arrowheads_told(without_beaten(original, svgdom.id_set(ids))?)? } else { original.clone() }
+    let folded: Option<(str, Vec<svgdom.Moved>)> = svgdom.presentation_to_style(start, ids, outlines) catch { svgdom.DomError.Bad { message } => return .Err(e_validation(message)), svgdom.DomError.Stopped { reason } => return .Err(e_stopped(reason)) }
     if folded is .Some(f) {
         b.commit_text(f.0, false)?
         moved = f.1.clone()
-    }
+    } else if start != original { b.commit_text(start, false)? }
     let result: Result<std.json.Value, SumiError> = b.geometry_inner(ids, actions, deadline_ns)
-    if result is .Err(_) && moved.len() > 0 {
+    if result is .Err(_) && b.text != original {
         // The command failed: leave the document exactly as it was.
         b.commit_text(original, false)?
     }
@@ -317,7 +318,7 @@ priv fn Inkscape.geometry(mut b: Inkscape, params: std.json.Value, actions: str,
         for m in moved { painted.push(m.id.clone()) }
         let tidy: Result<str, SumiError> = try { .Ok(svgdom.tidy_outlines(b.text, ids, painted)?) } catch { svgdom.DomError.Bad { message } => .Err(e_validation(message)), svgdom.DomError.Stopped { reason } => .Err(e_stopped(reason)) }
         match tidy {
-            .Ok(t) => { if b.commit_text(std.text.replace(t, " sumi-was-", " "), false) is .Err(e) { result = .Err(e) } },
+            .Ok(t) => { if b.commit_text(markers_back(std.text.replace(t, " sumi-was-", " "), original)?, false) is .Err(e) { result = .Err(e) } },
             .Err(e) => result = .Err(e),
         }
     }
@@ -337,6 +338,31 @@ priv fn without_beaten(text: str, ids: Set<str>) -> Result<str, SumiError> needs
     let (m, edits): (Motion, Vec<svgdom.Edit>) = (read_motion(text)?, [])
     for e in svgdom.elements(m.d).filter({ e => under_ids(m.d, e, ids) }) {
         for s in svgdom.attr_spans(text, m.d, e) { if m.styles.hits(m.d, e, true).any({ h => h.level == 1 && h.decl.prop == s.name }) { edits.push(svgdom.Edit { start: s.start, end: s.start, with: "sumi-was-" }) } }
+    }
+    .Ok(svgdom.apply_edits(text, edits))
+}
+
+/// `text` in which each arrowhead says how it is painted: its copy comes to lie in a group with the class of the shape.
+priv fn arrowheads_told(text: str) -> Result<str, SumiError> needs { Tick } {
+    if !text.contains("marker") { return .Ok(text.clone()) }
+    let (m, edits): (Motion, Vec<svgdom.Edit>) = (read_motion(text)?, [])
+    for e in svgdom.elements(m.d) {
+        let up: u64 = m.d.nodes[e].parent
+        // One without an id is never drawn, and could not be put back.
+        if svgdom.local_name(m.d, up) != "marker" || svgdom.attr(m.d, up, "id") is .None || !in_list16(svgdom.local_name(m.d, e), DRAWN) { continue }
+        let said: Vec<str> = []
+        // Paint comes first in the list.
+        for p in INHERITED[0..13] { said.push("${p.0}:${svgdom.xml_escape(m.value(Now {}, e, p.0))}") }
+        edits.push(style_edit(text, m.d, e, std.text.join(said, ";")))
+    }
+    .Ok(svgdom.apply_edits(text, edits))
+}
+
+/// `text` with the markers as they are in `was`.
+priv fn markers_back(text: str, was: str) -> Result<str, SumiError> needs { Tick } {
+    let (d, o, edits): (svgdom.Dom, svgdom.Dom, Vec<svgdom.Edit>) = (parse_checked(text)?, parse_checked(was)?, [])
+    for e in svgdom.elements(d).filter({ e => svgdom.local_name(d, e) == "marker" }) {
+        if find_id(o, svgdom.attr(d, e, "id") ?? "") is .Some(k) { edits.push(svgdom.Edit { start: d.nodes[e].at, end: d.nodes[e].elem_end, with: was[o.nodes[k].at..o.nodes[k].elem_end].clone() }) }
     }
     .Ok(svgdom.apply_edits(text, edits))
 }
