@@ -6,8 +6,9 @@
 
 - **PDFs for print in CMYK (Inkscape sessions).** `doc.export {path: "card.pdf", bleed: 3, cmyk: {}}` writes a PDF/X-4 in printing inks.
   Give the profile and ink limit your printer names, `cmyk: {profile: "/work/printer.icc", max_ink: 280}`; without them it is coated paper
-  (FOGRA39) with 300 %, up to 329 % where black prints over other inks. Black and grey text and areas print with
-  black ink alone, and black text prints over what lies below it, so no white edges show. Text stays text. `bleed` is in user units: in a drawing in px, 3 mm are 11.34.
+  (FOGRA39) with 300 %, up to 329 % where black prints over other inks. Black and grey text and areas print with black ink alone, and
+  black text prints over what lies below it, so no white edges show. Text stays text. `bleed` is in user units: in a drawing in px, 3 mm
+  are 11.34.
 - **`render.preview {cmyk: {}}` shows how it will print,** in GIMP sessions too. In Inkscape sessions warnings name colours that
   ink cannot reach (`print_color_shift`), large black areas that may look washed out (`large_black_area`) and small text that may get
   coloured edges (`small_text_inks`).
@@ -31,7 +32,8 @@ Known limits of CMYK:
 - **`align` and other commands keep stroke widths and dashes in `calc()`, `rem`, `vw` and the like,** and `stroke_to_path` takes the right width.
   If the command works a scale into the width, the new number stays. Of a value sumi cannot work out, such as `calc()` with mixed units, the text
   stays, but the stroke is not scaled along, and `stroke_to_path` still takes 1 px.
-- **`stroke_to_path` keeps the look that comes from a rule.** The outlines got the stroke and the fill of the class once more.
+- **`stroke_to_path` keeps the look that comes from a rule.** The outlines got the stroke and the fill of the class once more. An arrowhead can still
+  come out wrong then, and a shape without a stroke in a converted group loses attributes that a rule beats anyway, which changes nothing drawn.
 - **A line with a coloured word comes from a PDF as one text,** with the word as a run, no longer as a text for each colour, also from Chrome
   and Ghostscript. A page from Word came as 106 pieces and is 58 texts now. The cells of a table stay apart.
 - **A heading with a gradient comes from a PDF of sumi or Inkscape as one text** with one gradient, no longer letter by letter. Letters that have
