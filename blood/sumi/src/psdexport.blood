@@ -196,11 +196,13 @@ pub fn Inkscape.export_psd(mut b: Inkscape, path: str, o: std.json.Value) -> Res
     psd_goes_on()?
     let whole: image.Image = image.flatten_rgba(load_rgba(all)?, 0xffffff) catch { e => return .Err(image_error(path, e)) }
     let guides: Vec<(bool, f64)> = []
+    // The part of the drawing the picture shows, with the room around it.
+    let s: [f64; 4] = match fit_asked(page[2] - page[0], page[3] - page[1], o) { .Some(x) => x.area(page), .None => page }
     if print is .Some(a) {
-        let s: [f64; 4] = match fit_asked(page[2] - page[0], page[3] - page[1], o) { .Some(x) => x.area(page), .None => page }
-        for t in a.trims { for i in 0..4 { guides.push((i % 2 == 1, (t[i] - s[i % 2]) * (if i % 2 == 0 { w } else { h }).to_f64() / (s[i % 2 + 2] - s[i % 2]))) } }
+        // Without `page` other pages can lie outside the picture.
+        for t in a.trims { if t[0] >= s[0] - 0.01 && t[1] >= s[1] - 0.01 && t[2] <= s[2] + 0.01 && t[3] <= s[3] + 0.01 { for i in 0..4 { guides.push((i % 2 == 1, (t[i] - s[i % 2]) * (if i % 2 == 0 { w } else { h }).to_f64() / (s[i % 2 + 2] - s[i % 2]))) } } }
     }
-    f.finish(path, whole, 96.0 * w.to_f64() / m.meta.width_px, guides)?
+    f.finish(path, whole, 96.0 * w.to_f64() / (s[2] - s[0]), guides)?
     let warnings: Vec<std.json.Value> = jitems(jat(r, "warnings"))
     let (merged, blended, near, cut): (Vec<u64>, Vec<u64>, Vec<(u64, [f64; 4])>, Vec<u64>) = ([], [], [], [])
     m.lost_in(items, boxes, page, mut merged, mut blended, mut near)
