@@ -167,7 +167,7 @@ const fs = Object.freeze({
 
 // An Inkscape document: `doc`, `svg`, `inkscape` and `DOMParser`, and hooks around commands and at the end.
 const INK = BACKEND === 'inkscape'
-  ? M('<sumi-svgdom>')({ host, SumiError, access: JP(ACCESS) })
+  ? M('<sumi-svgdom>')({ host, SumiError, access: JP(ACCESS), codes: () => M('<sumi-codes>') })
   : null;
 
 function setData(k, v) {

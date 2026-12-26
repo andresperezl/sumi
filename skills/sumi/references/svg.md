@@ -24,6 +24,7 @@ sumi --session ref-v doc.inspect
 | `svg.text(content, attrs, parent)`, `svg.path(d, attrs, parent)` | shortcuts for `<text>` and `<path>`; `parent` is an element or `"#id"` |
 | `svg.measure`, `svg.wrap`, `svg.fit` | text sizes, line breaks, font size for a width (see *Text*) |
 | `svg.uid(prefix)` | a fresh unique id |
+| `svg.barcode({kind, value, x, y})` | an EAN-13, UPC-A or EAN-8 in its real size (see *Barcodes*) |
 | `svg.layer(label)`, `svg.layers()` | find or create an Inkscape layer (`<g inkscape:groupmode="layer" inkscape:label=...>`) |
 | `svg.style(el, {prop: value})` | merge into `style=""`; `null` removes a property |
 | `svg.bbox(elOrId)` | `{x, y, width, height}` visual box via Inkscape (assigns an id when needed) |
@@ -400,6 +401,27 @@ const star = logo.renamed.classes.star;                       // "logo-star": th
 svg.byId("logo").querySelectorAll("." + star).forEach(e => svg.style(e, {fill: "#2a9d8f"}));
 return logo;
 EOF
+```
+
+## Barcodes
+
+`svg.barcode({kind, value, x, y, ...})` draws an `ean13` (also for an ISBN), `upca` or `ean8` as one group: background, bars as one path, and the
+digits as live text. It returns `{id, ids, kind, value, check_digit, size_mm, box}`, and a `note` where something may not be what you meant.
+
+- **Value:** a string; spaces and hyphens are fine. Without the check digit it is added, with it it is checked (`check_digit`).
+- **Size:** `size_mm` is the printed size, in any unit and in scaled groups. `scale` 1 (0.8 to 2 is usual) makes an EAN-13 37.29 mm wide;
+  `height` is that of the bars in mm. A document without a size, or with one in percent, counts as 1/96 inch per unit, and `note` says so.
+- **The quiet zone counts** in `x`, `y`, `scale` and `box`: keep everything else out of `box`, which is in the units of `parent`.
+- **Looks:** `fill` and `background` as `#rrggbb`, `font`, `digits: false`, `id`, `parent`.
+- `code_hard_to_read` warns of a small scale, no background, or little contrast in red light. The contrast is estimated from the colours, once,
+  when the code is drawn. Test a printed sample.
+
+```sh
+sumi --session ref-code session.new --backend inkscape --width 91 --height 61 --units mm --background "#ffffff"
+sumi --session ref-code script - <<'EOF'
+return svg.barcode({kind: "ean13", value: "400638133393", x: 10, y: 20});
+EOF
+sumi --session ref-code session.close
 ```
 
 ## Raster ink to vector paths

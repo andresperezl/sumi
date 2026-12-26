@@ -5,7 +5,7 @@ session.save: save as, write to disk, keep my work, store, project file, source 
 session.close: quit, exit, end, finish, shut down
 session.cancel: abort, interrupt, stop a running script, kill, stuck, hangs, takes too long
 session.ping: alive, running, health check, responding, connection
-script.run: code, js, program, automate, batch, macro, loop, several steps at once, draw svg shapes, rectangle, circle, line, polygon, edit svg elements, css style, stroke color, clip path, group objects
+script.run: code, js, program, automate, batch, macro, loop, several steps at once, draw svg shapes, rectangle, circle, line, polygon, edit svg elements, css style, stroke color, clip path, group objects, barcode, ean, upc, isbn, strichcode
 ext.run: plugin, add-on, use an extension, tool
 ext.list: plugins, add-ons, available extensions, third party
 ext.describe: plugin help, add-on, documentation, usage, arguments

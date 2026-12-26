@@ -18,6 +18,7 @@
     const SumiError = api.SumiError;
     const touched = () => T.epoch >= 0;
     function flush() { if (touched()) api.host(__d_flush()); }
+    let codes = null;
     let mark = null; // [generation, dirty] before a command that does not flush
     const hooks = {
       before(name) {
@@ -47,7 +48,7 @@
     };
     const values = (inkscape) => ({
       doc: MAIN,
-      svg: prelude(inkscape, { warn: (w) => warn(JSON.stringify(w)), lineBreaks: (s) => breaks(s) }),
+      svg: prelude(inkscape, { warn: (w) => warn(JSON.stringify(w)), lineBreaks: (s) => breaks(s), barcode: (...a) => (codes ??= api.codes())(...a) }),
       inkscape,
       DOMParser: Parser,
     });

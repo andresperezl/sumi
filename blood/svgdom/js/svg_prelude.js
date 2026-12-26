@@ -911,6 +911,9 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
     fit: fit,
     uid: uid,
     place: place,
+    barcode: function (opts) {
+      return natives.barcode(Object.assign({ resolve: resolve, length: length, warn: warn, root: root() }, api), opts);
+    },
     layer: layer,
     layers: layers,
     style: style,

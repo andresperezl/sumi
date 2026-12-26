@@ -14,6 +14,7 @@ priv const MAX_SCRIPT_SOURCE: u64 = 67_108_864
 pub const PS_MAX_STRING: u64 = 16_777_216
 priv const CORE_NAME: str = "<sumi-core>"
 priv const SVGDOM_NAME: str = "<sumi-svgdom>"
+priv const CODES_NAME: str = "<sumi-codes>"
 /// What the user's code and its modules get from the core, in this order (gimp only with a GIMP document).
 priv const SCOPE_NAMES: str = "require, sumi, params, console, fs, queueMicrotask, performance"
 priv const HOST_FNS: [str; 9] = ["__sumi_call", "__sumi_part", "__sumi_part_bytes", "__sumi_log", "__sumi_fs", "__sumi_resolve", "__sumi_done", "__sumi_failed", "__sumi_now"]
@@ -611,6 +612,7 @@ priv fn ScriptRun.module_refused(mut r: ScriptRun, e: SumiError) -> ps.ModuleSou
 pub fn ScriptRun.load_module(mut r: ScriptRun, name: str) -> ps.ModuleSource needs { std.sys.Fs } {
     if name == CORE_NAME { return ps.ModuleSource.Code { name: CORE_NAME, code: CORE_JS } }
     if name == SVGDOM_NAME { return ps.ModuleSource.Code { name: SVGDOM_NAME, code: "${svgdom.BUNDLE_JS}\nreturn globalThis.__svgdom;" } }
+    if name == CODES_NAME { return ps.ModuleSource.Code { name: CODES_NAME, code: svgdom.CODES_JS } }
     if r.ext is .Some(x) {
         return match x.source(name) { .Ok(t) => r.module_code(name, t), .Err(e) => r.module_refused(e) }
     }

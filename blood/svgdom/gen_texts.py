@@ -34,6 +34,7 @@ with open(os.path.join(HERE, "src", "bundle.blood"), "w", encoding="utf-8") as f
     f.write("namespace svgdom\n\n// Generated from js/ by gen_texts.py.\n\n")
     f.write("/// The script side of the Inkscape document: evaluated before the core in every run of an Inkscape session.\n")
     f.write('pub const BUNDLE_JS: str = r###"' + js + '"###\n')
+    f.write('\n/// `svg.barcode`, a module of its own: loaded when a script draws the first code.\npub const CODES_JS: str = r###"' + open(os.path.join(HERE, "js", "codes.js"), encoding="utf-8").read() + '"###\n')
 
 
 def removed_rows():

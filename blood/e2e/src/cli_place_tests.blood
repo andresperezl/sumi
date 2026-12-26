@@ -222,3 +222,28 @@ test "a_rule_of_the_poster_that_counts_from_the_end_is_named" { provide { std.sy
         let _c = env.ok("p", "session.close", "{}")?
     }
 } }
+
+@tag("e2e")
+test "barcodes_have_the_right_bars_and_the_same_size_in_mm_everywhere" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    // The bars as zxing-cpp draws them.
+    let codes: [(str, str, str, str); 3] = [("ean13", "400638133393", "4006381333931", "10100011010100111010111101111010001001011001101010100001010000101000010111010010000101100110101"),
+        ("upca", "0 36000 29145-2", "036000291452", "10100011010111101010111100011010001101000110101010110110011101001100110101110010011101101100101"),
+        ("ean8", "9638507", "96385074", "1010001011010111101111010110111010101001110111001010001001011100101")]
+    for (page, unit) in [("\"width\": 120, \"height\": 80, \"units\": \"mm\"", "1"), ("\"width\": 460, \"height\": 310", "(96 / 25.4)")] {
+        env.ok("b", "session.new", "{\"backend\": \"inkscape\", ${page}}")?
+        for (kind, value, full, bars) in codes { for group in ["", "scale(2)", "translate(9 9) rotate(90) scale(.5)"] {
+            let code: str = "const g = svg.el('g', {transform: '${group}'}), r = svg.barcode({kind: '${kind}', value: '${value}', parent: g, font: 'DejaVu Sans Mono'}), b = []; svg.byId(r.ids.bars).getAttribute('d').replace(/M(\\d+) 0h(\\d+)/g, (_, x, w) => { b.length = x; for (let i = 0; i < w; i++) b.push(1) }); const q = svg.bbox(r.id), mm = Math.max(q.width, q.height) / ${unit}; return [r.value, Array.from(b, v => v || 0).join('').replace(/^0+/, ''), svg.byId(r.ids.digits).textContent, Math.abs(mm - r.size_mm.width) < 0.01 && r.size_mm.width === ${if kind == "ean8" { "26.73" } else { "37.29" }}].join()"
+            let got: str = env.script_ok("b", code, "")?.encode()
+            check(got.contains("${full},${bars},${full},true"), "${kind} in '${group}': ${got}")
+        } }
+    }
+    for (opts, want) in [("kind: 'ean13', value: '4006381333932'", "its check digit is 1 (4006381333931)"), ("kind: 'ean13', value: '40063813339'", "which upca would take"), ("kind: 'ean13', value: '978-3-16-148410-X'", "this has 'X'"), ("kind: 'ean8', value: 9638507", "must be a string"),
+        ("kind: 'ean8', value: '9638507', fill: 'black'", "black is #000"), ("kind: 'ean8', value: '9638507', parent: svg.el('g', {transform: 'scale(2 1)'})", "the size in mm cannot be kept"), ("kind: 'ean13', value: '036000291452'", "use kind upca"),
+        ("kind: 'ean8', value: '9638507', fill: '#c00'", "by 40 % in red light"), ("kind: 'ean8', value: '9638507', scale: 0.7", "below 0.8"), ("kind: 'ean8', value: '9638507', background: 'none'", "code_hard_to_read")] {
+        check(env.script("b", "return svg.barcode({${opts}})", "")?.stdout.contains(want), "${opts}: ${want}")
+    }
+    check(!env.script("b", "return svg.barcode({kind: 'ean8', value: '9638507', fill: '#00c', digits: false})", "")?.stdout.contains("hard_to_read"), "blue bars are fine")
+    check(env.script("b", "svg.root.setAttribute('width', '100%'); svg.root.removeAttribute('height'); return svg.barcode({kind: 'ean8', value: '9638507'})", "")?.stdout.contains("counts as 1/96 inch"), "a page in percent")
+} }

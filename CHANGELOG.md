@@ -7,6 +7,8 @@
 - **`doc.export {path: "poster.psd"}` writes a PSD with layers from an Inkscape session:** layers and sublayers become layers and groups, with their
   names, opacity, blend modes and visibility. Everything is pixels, texts too; warnings name what a PSD cannot hold. `bleed` and `trim` put guide lines at the cut. Tried with GIMP, Krita, ImageMagick
   and `psd-tools`.
+- **Barcodes (Inkscape sessions).** `svg.barcode({kind: "ean13", value: "400638133393", x: 10, y: 40})` in a script draws an EAN-13, UPC-A or EAN-8
+  at its real size in mm, with the digits as live text, and adds or checks the check digit. Test a printed sample.
 
 ### Fixed
 
