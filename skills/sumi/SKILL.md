@@ -124,7 +124,7 @@ return inkscape.query({ids: ["sun", "box"]}).items;
 - Files created by `post` (previews, exports) and renders persist. `post` failures land in `post.error`; the round stands.
 - Every warning of a script (its helpers, commands and `post` steps) is in its top-level `warnings`; steps keep their own copies too.
 - `fail_on: ["missing_image", "text_overflow"]` (or `["all"]`) turns those warnings into a rollback: `VALIDATION_ERROR` with `details.warnings`. They are checked before commit, as a preview of the whole document would give them; a warning only a `post` step gives is reported, not failed on.
-- **For a printer, export the PDF with `bleed` (or `bleed: 0`):** without it nothing warns of coarse pictures, text near the cut or missing bleed. `render.preview` with `bleed` shows the cut.
+- **For a printer, export the PDF with `bleed` (or `bleed: 0`):** without it nothing warns of coarse pictures, text near the cut or missing bleed. `render.preview` with `bleed` shows the cut. `cmyk`, crop marks, spot colours and cutting lines: *PDF for print* in `references/svg.md`.
 - `--rollback` probes without changing anything: run, return what you measured, look at `post.preview`, all is restored.
 - Each committed round is one undo step (20 kept); a top-level mutating command such as `sumi gimp.layer.new` is a
   round too. Undo lives in memory only: idle parking (10 minutes), a crash of the host or of sumi, `session.open` and `session.new` clear
@@ -176,8 +176,9 @@ sumi --session flyer snapshot.undo
 - Rounded corners, offsets, tapered strokes, patterns along a path, mirrored or rotated copies: `inkscape.effect.add` keeps
   them editable (`list`, `stack`, `set`, `delete`, `flatten`). Do not edit the `d` of such an object: `references/svg.md`.
 - `inkscape.query {selector}` assigns ids to what it matches.
+- One design in several sizes or languages: *Several sizes and languages* in `references/svg.md`.
 - Icons: `doc.export --path 'icon-{size}.png' --sizes '[16, 32, 180, 512]'`, or `--path favicon.ico`; `margin` leaves room (*Icons* in `references/svg.md`).
-- For a small SVG to ship (icon, logo, web) use `doc.export --clean`: minified, renders the same; do not hand-write a tidier.
+- For a small SVG to ship (icon, logo, web) use `doc.export --clean`: minified, renders the same. For another designer use `plain-svg`, which keeps the names of the shapes.
 - Image references must stay under the document's directory or the script `root`; in an **unsaved** SVG
   relative references are refused, so use absolute paths under the root. A round that adds any other reference
   (`/etc/...`, `http:`, `file:` elsewhere) fails with `PERMISSION_DENIED` as its cause and is rolled back.
@@ -192,30 +193,19 @@ side by side, `snapshot.save --name v3` after each build and `snapshot.restore` 
 
 ## Sessions
 
-Names are unique addresses; `sumi session.list` shows running, parked and recoverable ones (`--all` adds closed ones;
-a session whose daemon was killed is `died`, and wakes on its next command when `recoverable`)
-and `sumi session.stop_all` closes every running session, leaving parked ones. Deep runtime directories are fine (long socket paths are aliased).
-`session.close` on a stopped session is `NOT_FOUND`. A close (also `session.stop_all`) cancels a running round first:
-close a session only when that round's result is no longer wanted. To stop a mistaken round without closing the
-session, run `sumi --session NAME session.cancel` from another shell; another agent on the same MCP server can call
-`session_cancel`. An agent cannot cancel its own blocked call. A `session.new` or `session.open` that is loading
-cannot be cancelled (the answer is `cancelled: false`, reason `loading`); `session.close` stops it. Reason `committed` means the cancel
-came too late: the round lands. A client that goes away (a killed `sumi`) does not
-cancel: its round finishes and lands, and the next command waits for it. Only a cancel cancels. Over MCP an interrupted
-or timed-out call is cancelled, also while it waits its turn: its round does not run or is rolled back, unless it had already
-committed or was loading a document. During a round `session.ping` answers at once, with
-`busy: {cmd, ms}`; other commands wait for the round and see its result. A session parks after 10 idle minutes and wakes on the next
-command with its document and named snapshots intact (undo is gone; `session.info` shows `recovery`). After a host
-crash the daemon restores the last checkpoint and returns `HOST_CRASHED`; its `fix:` says which rounds to redo. If the checkpoint is
-damaged, you are back at the saved or blank document and `details.unrestored` names the kept file. A fault inside sumi (`INTERNAL_ERROR`,
-`details.reason` `fault`) costs the round and the undo history; earlier rounds stay, or `details.lost_rounds` counts them. If something
-died between two commands, the next one does not run but says so first (`details.executed: false`, `lost_rounds`),
-even when it is `session.new`, `session.open` or `session.close`: send it again to go ahead. Agents sharing a session
-each set their own `SUMI_CLIENT`, so each is told of the rounds it lost. When
-nothing was lost, recovery is silent: the document is what you last saw. A round is real only once its call has
-answered. Resuming after an interrupt, do not assume the interrupted round happened: an MCP call that was cancelled
-did not unless it had already committed, and a call whose answer never came may still have committed. Compare `session.info` `round` before sending
-it again (`references/mcp.md`, "After a disconnect").
+Names are unique addresses; `sumi session.list` shows running, parked and recoverable ones (`--all` adds closed ones), and
+`sumi session.stop_all` closes every running session, leaving parked ones.
+
+- A session parks after 10 idle minutes and wakes on the next command with its document and named snapshots; undo is gone.
+- **Closing cancels a running round.** To stop a round and keep the session: `sumi --session NAME session.cancel` from another shell, or
+  `session_cancel` from another agent. A round that has already committed stays, and a killed `sumi` client does not cancel its round.
+- During a round `session.ping` answers at once with `busy: {cmd, ms}`; other commands wait for it.
+- **After a crash the document is back** at its last checkpoint; the `fix:` of the answer says what to do again. If the next command says it did
+  not run (`details.executed: false`), it tells you first what was lost: send it again.
+- A round is real only once its call has answered. After an interrupt compare `session.info` `round` before you send it again.
+- Agents sharing a session each set their own `SUMI_CLIENT`, so each is told of the rounds it lost.
+
+More: `sumi guide Sessions`, and "After a disconnect" in `references/mcp.md`.
 
 ## Traps
 
@@ -250,7 +240,7 @@ it again (`references/mcp.md`, "After a disconnect").
 | `stale element` error | You wrote through a handle taken before an `inkscape.*` command; re-find it with `svg.byId` |
 | `id '…' is already used` / `duplicate id` | Ids must be unique (a duplicate captures `url(#id)`); use `svg.uid(prefix)` |
 | Need raster ink as vector paths | `inkscape.trace {path, threshold, levels, ...}` on a PNG/JPEG from GIMP; needs `potrace` (`sumi doctor`), see `references/svg.md` |
-| Have a flat logo or icon only as PNG/JPEG | `inkscape.trace {path, colors: "auto", id}`: one group per colour, the shapes overlap; `background: "drop"` for a logo on white |
+| Have a flat logo or icon only as PNG/JPEG | `inkscape.trace {path, colors: "auto", id}`: one group per colour, the shapes overlap; `background: "drop"` for a logo on white. It rounds corners: a logo of simple shapes is better measured, redrawn in the old colours, checked with `image.compare`, then recoloured |
 | `render.preview --path` says ALREADY_EXISTS | Add `--overwrite` |
 | `image.compare` / `image.stats` need no session, yet leave files | They write previews and diffs under the runtime dir's `default` session (`~/.sumi/sessions/default/previews` unless you pass `--runtime-dir`) |
 

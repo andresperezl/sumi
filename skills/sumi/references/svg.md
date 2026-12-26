@@ -136,7 +136,7 @@ All take element **ids** and need no selection. They run in Inkscape on the live
 |---|---|
 | `inkscape.query {ids \| selector}` | visual bounding boxes (stroke, transforms and text metrics included): `items[] {id, x, y, width, height}`. A `selector` (CSS) assigns ids to matches. |
 | `inkscape.path.boolean {op, ids}` | `union`, `difference`, `intersection`, `exclusion`, `division`, `cut`, `combine`. The topmost element cuts the one below for `difference`, `division`, `cut`. |
-| `inkscape.path.break_apart`, `simplify`, `stroke_to_path` | split subpaths, reduce nodes, turn strokes into filled outlines (filled with the old stroke paint; a class stays, but no longer changes their colour) |
+| `inkscape.path.break_apart`, `simplify`, `stroke_to_path` | split subpaths, reduce nodes, turn strokes into filled outlines (filled with the old stroke paint, `currentColor` included; rules of a class for `fill` and `stroke` no longer reach them) |
 | `inkscape.object.to_path {ids}` | shapes and text become `<path>` (text keeps an `aria-label`) |
 | `inkscape.object.align {ids, h, v, relative_to, as_group}` | `h` left/hcenter/right, `v` top/vcenter/bottom; `relative_to` selection, page, drawing, first, last, biggest, smallest |
 | `inkscape.object.distribute {ids, mode}` | at least 3 ids; `hgap`, `vgap`, `left`, `hcenter`, `right`, `top`, `vcenter`, `bottom` |
@@ -156,7 +156,7 @@ Each editing command returns `ids` (the resulting elements) and `removed` (ids t
    possibly new ids appear. Do all DOM edits first, geometry last in the round, and do not diff the file as text.
 3. `query` with `selector` assigns ids, so it mutates; with `ids` it does not.
 4. Ids are your handle: give important elements stable `id`s on creation (`svg.el("rect", {id: "card", ...})`).
-5. Boolean results keep the bottom operand's id and paint (`fill=`/`stroke=` attributes or `style`).
+5. Boolean results keep the bottom operand's id, paint (`fill=`/`stroke=` attributes or `style`) and `transform`: their `d` is in its units, so copy both.
 6. **Path density follows the inputs**: a union of rectangles is a handful of straight segments, a union with a dense brush
    path is dense. `inkscape.path.simplify` uses Inkscape's default threshold, turns straight edges into curves and rounds small
    corners (squares become pillows): simplify only the curved shapes and keep rectilinear ones separate.
@@ -584,8 +584,9 @@ EOF
 - `warnings` says `gradient` (it became bands: draw a `<linearGradient>` instead) or `colors_missing` (the list or number is too short).
 - A photo falls into thousands of shapes and is refused above `max_shapes` (1000) before anything is outlined. Place it as an `<image>`.
 - Text becomes shapes, lines become filled outlines. `alphamax: 0` keeps corners sharp in a drawing without curves.
-- Edges can be off by about a pixel of the picture and corners come out slightly rounded: start from the largest picture there is,
-  500 px or more, and redraw simple shapes that must be exact as `<circle>` or `<rect>`.
+- Edges can be off by about a pixel of the picture and corners come out rounded: start from the largest picture there is, 500 px or more.
+- **A logo of simple shapes is better redrawn:** measure its edges with `gimp.pixels.read`, draw circles, rectangles and paths in the old colours,
+  check with `image.compare` against the picture, and only then change colours. A trace is a sketch, not a master.
 
 **Texture and grain get big.** Paper grain traced at 1600 px and four levels is about 4 MB and 170k nodes; every speck becomes
 a subpath. Size follows the detail in the bitmap, so prepare it in GIMP: scale it to about the size it will be shown
@@ -608,7 +609,8 @@ return {ids: wash.ids, opacities: wash.items.map(i => i.opacity), box: wash.box}
 
 - `render.preview` renders the page at `max_size` (default 1024; vector previews can be larger than the document);
   `region: {x, y, width, height}` (user units) zooms into a part.
-- For a small deliverable (logo, icon, web asset) use `doc.export` with `clean: true` (below); do not hand-write a tidier.
+- For the web (logo, icon) use `doc.export` with `clean: true` (below); do not hand-write a tidier. It drops the names of shapes, so give another
+  designer `plain-svg` without `clean`.
 - `doc.export {path}` formats: `png`, `jpg`, `webp`, `pdf`, `svg` (Inkscape SVG), `plain-svg`, `eps`, `ps`, `psd`; options `width`, `height`, `dpi`,
   `area: "drawing"`, `ids` (only those elements' area) with `id_only`, `background`, `text_to_path`. It never changes
   the session's document. `session.save {path}` writes the Inkscape SVG and clears the dirty flag.
@@ -626,7 +628,7 @@ return {ids: wash.ids, opacities: wash.items.map(i => i.opacity), box: wash.box}
 - **`psd`** is for someone who goes on in a picture editor. Name the layers (`svg.layer("Title")`): they and their sublayers become layers and groups
   with opacity, blend mode and visibility. All are pixels, also texts, so give `width` or `dpi` for the size needed. A layer with a clip, mask or
   filter of its own is one layer (`psd_merged`). A shape blends only within its layer: put `mix-blend-mode` on the layer (`psd_blend`).
-  Layers end at the page (`psd_cut`); `bleed` or `trim`, as for PDF, put guide lines at the cut. Tried with GIMP (draws some blend modes its own way), Krita (shows groups at 100 % opacity),
+  Ordinary groups in a layer are merged into it: make each part that must stay apart a layer or sublayer. Layers end at the page (`psd_cut`); `bleed` or `trim`, as for PDF, put guide lines at the cut. Tried with GIMP (draws some blend modes its own way), Krita (shows groups at 100 % opacity),
   ImageMagick and `psd-tools`. More than 67 million pixels are refused.
 - `area` and `ids` crop PNG, JPG and WebP. SVG and PDF crop only with `ids` and `id_only: true`; EPS and PS are always the whole page. Other
   combinations are refused. An SVG icon keeps `transform`, `cursor`, `animation` and variables; its `viewBox` may then not start at 0.
@@ -665,6 +667,8 @@ sumi --session ref-icon session.close
 - An `.ico` holds all its sizes, 16, 32 and 48 unless `sizes` says otherwise, up to 256.
 - `margin` is the share left free on each side. A maskable icon may lose 0.1 at its edge; for a square drawing to lie wholly inside its safe
   circle it takes about 0.22. Give such an icon, and Apple's 180 px one, a `background`: they are shown without transparency.
+- **An icon that takes the colour of its text on a page:** paint it with `currentColor` (`stroke="currentColor"` on the `<svg>`) and put the SVG into the
+  page's HTML; in an `<img>` it stays black. Exports to SVG keep it.
 - Every size is the same drawing, so a line needs a full pixel at 16 px (4 units of a 64-unit drawing) not to turn grey: look first, see *See it as an icon*.
 
 ### Export a whole set
@@ -711,6 +715,32 @@ sumi --session ref-set session.close
 
 - A script stops after 60 s and takes its files back: for hundreds of large pictures, SVGs or WebPs pass a larger `--timeout_ms`.
 - Two exports to one path are refused, or with `overwrite: true` named in `written_twice`.
+
+## Several sizes and languages
+
+One design as a post, a story and a banner, in every language you translate it to: a page per size, the words in a file per language, and one
+script that builds it all. Look at every page in every language, since longer words need more room and nothing warns of texts that overlap.
+
+```sh
+echo '{"title": "3 for 2 on croissants"}' > en.json; echo '{"title": "3x2 en cruasanes"}' > es.json
+cat > build.js <<'EOF'
+const words = JSON.parse(fs.read(`${params.lang}.json`)), view = svg.el("sodipodi:namedview", {id: "view"});
+let left = 0;
+for (const [name, width, height] of [["post", 1080, 1080], ["story", 1080, 1920], ["banner", 1920, 640]]) {
+  svg.el("inkscape:page", {x: left, y: 0, width, height}, view);
+  const layer = svg.layer(name);
+  svg.el("rect", {x: left, y: 0, width, height, fill: "#1d3557"}, layer);
+  svg.text(words.title, {x: left + 80, y: height / 2, width: width - 160, "font-size": 96, fill: "#ffd166"}, layer);
+  left += width + 100;
+}
+["post", "story", "banner"].forEach((name, i) => sumi.doc.export({path: `${name}-${params.lang}.png`, page: i + 1, overwrite: true}));
+EOF
+for lang in en es; do
+  sumi --session ref-lang session.new --backend inkscape --width 4280 --height 1920
+  sumi --session ref-lang script build.js --root . --params "{\"lang\": \"$lang\"}"
+done
+sumi --session ref-lang session.close
+```
 
 ## PDF for print
 
@@ -759,7 +789,8 @@ sumi --session ref-set session.close
   plain or `clean`, of the page alone: page size, `viewBox` from `0 0`, the drawing moved onto it with a `translate`,
   no `inkscape:page`, and elements with an id that lie wholly on other pages and are not referenced left out. `page` does
   not combine with `region`, `ids` or `area: "drawing"`.
-- **Text.** Straight lines of live text can be selected and searched. Inkscape writes the PDF's text layer from the glyphs, not
+- **Title.** A PDF is called "Untitled" unless the SVG has a `<title>`: `svg.el("title", {}).textContent = "Business card"`.
+- **Text.** Most straight lines of live text can be selected and searched. Inkscape writes the PDF's text layer from the glyphs, not
   from your text, so some of it looks right but extracts wrong (`pdftotext`, search, copy, screen readers):
   - `letter-spacing` splits words into letters (`D AY O N E`);
   - Arabic comes out in joined letter forms with pieces missing; right-to-left and Indic text in general, and text on a path,
@@ -781,12 +812,15 @@ sumi --session ref-print script - <<'EOF'
 const view = svg.el("sodipodi:namedview", {id: "view"});
 svg.el("inkscape:page", {x: 0, y: 0, width: 96, height: 61}, view);
 svg.el("inkscape:page", {x: 101, y: 0, width: 96, height: 61}, view);
+svg.el("title", {}).textContent = "Business card";
+svg.el("rect", {id: "front", x: 3, y: 3, width: 90, height: 55, fill: "none"});   // the finished front, for the web picture
 svg.text("Front", {x: 10, y: 32, "font-size": 8});
 svg.text("Back", {x: 111, y: 32, "font-size": 8});
 return true;
 EOF
 sumi --session ref-print render.preview --bleed 3 --max_size 800
-sumi --session ref-print doc.export --path card.pdf --bleed 3 --overwrite
+sumi --session ref-print doc.export --path card.pdf --bleed 3 --marks --cmyk '{}' --overwrite   # for the printer: both pages
+sumi --session ref-print doc.export --path card-front.png --ids '["front"]' --width 900 --overwrite   # for the web: without the bleed
 sumi --session ref-print render.preview --page 2 --max_size 400
 sumi --session ref-print doc.export --path card-back.png --page 2 --overwrite
 sumi --session ref-print doc.export --path card-back.svg --page 2 --overwrite
@@ -842,6 +876,8 @@ Give one of the three; `region`, `page`, `background` and `max_size` (the whole 
 - What is not shown is named in `warnings` as `animation_not_shown {ids, property, message}`, with what to write instead: SMIL
   (`<animate>`), transitions and `:hover`, `filter`, `d`, `em` lengths, `transform-box: fill-box` on text or `<use>`.
 - `@media` counts as in an ordinary light browser window of the document's size, in PDF, EPS and PS as in print. A preview with `bleed` shows the screen.
+- **Less motion:** draw the finished picture and put the animation into `@media (prefers-reduced-motion: no-preference) {…}`. Whoever wants less motion
+  then sees the finished picture at once; previews and GIFs show the motion.
 - Turn a shape around its own middle with `transform-box: fill-box; transform-origin: center`, and draw a line with `pathLength="1"`:
 
 ```sh
@@ -880,6 +916,7 @@ sumi --session ref-move session.close
   the drawing at rest: give a frame rect in `ids` when something moves out of it.
 - WebP keeps every pixel (`lossless: false` with `quality` for photos). GIF has at most 256 colours and no soft edges: on a transparent
   background they turn hard (`hard_edges` in `warnings`), so give a `background` or use WebP.
+- **Some mail programs show only the first picture,** which is empty in a logo that builds itself: for mail, let the finished logo stand first, then build it.
 - Motion that cannot be shown is refused by name, never left out. Rules on `:hover` and transitions do not count.
 
 ## Where browsers differ
