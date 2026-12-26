@@ -1,0 +1,141 @@
+namespace sumi
+
+// doc.export {cmyk: {spots}}: what is drawn in exactly the colour of a spot ink prints with that ink. In the copy Inkscape draws, each
+// such element gets a colour of its own, and pdfcmyk.blood has to find every one of them on the page: none goes missing unsaid.
+
+pub struct SpotInk {
+    name: str
+    hex: str
+    cut: bool
+}
+
+/// The fill or stroke of one element, by the colour it has in the copy.
+pub struct SpotUse {
+    hex: str
+    ink: u64
+    id: str
+}
+
+pub struct Spots {
+    inks: Vec<SpotInk> = []
+    uses: Vec<SpotUse> = []
+}
+
+pub fn spots_wanted(o: std.json.Value) -> Result<Vec<SpotInk>, SumiError> {
+    let (all, out): (std.json.Value, Vec<SpotInk>) = (jat(jat(o, "cmyk"), "spots"), [])
+    for name in jkeys(all) {
+        let v: std.json.Value = jat(all, name)
+        if !jis_obj(v) || jkeys(v).any({ k => k != "color" && k != "cut" }) || jhas(v, "cut") && jget_bool(v, "cut") is .None { return .Err(e_validation("the spot colour '${name}' must be {color: \"#ff00ff\"}, with cut: true for a cutting line")) }
+        if ["", "All", "None", "Cyan", "Magenta", "Yellow", "Black"].any({ x => x == name }) { return .Err(e_validation("'${name}' cannot be the name of a spot colour: a PDF means something else by it")) }
+        let (hex, alpha): (str, f64) = read_colour(jget_str(v, "color") ?? "") ?? ("", 0.0)
+        if alpha != 1.0 || hex == "#000000" || hex == "#ffffff" || out.any({ x => x.hex == hex }) { return .Err(e_validation("the spot colour '${name}' needs an opaque color of its own, not black or white").hint("Give it one that nothing else in the drawing has.")) }
+        out.push(SpotInk { name: name.clone(), hex, cut: jflag(v, "cut", false) })
+    }
+    .Ok(out)
+}
+
+pub fn spot_refused(what: str, ids: Vec<str>, hint: str) -> SumiError {
+    e_validation("${what}: ${std.text.join(ids, ", ")}. Nothing was written.").hint(hint)
+}
+
+priv fn inherited(d: svgdom.Dom, st: Styles, e: u64, prop: str) -> str {
+    for a in svgdom.ancestors(d, e) { if st.value(d, a, prop) is .Some(v) { if v != "inherit" { return v } } }
+    ""
+}
+
+priv fn less_than_whole(v: str) -> bool { v.starts_with("0") || v.starts_with(".") || v.ends_with("%") && v != "100%" }
+
+/// What keeps `e` from being an opaque shape on the page, for the message; what this overlooks, the PDF shows.
+priv fn in_the_way(d: svgdom.Dom, st: Styles, e: u64, cut: bool) -> Option<str> {
+    for a in svgdom.ancestors(d, e) {
+        if less_than_whole(st.value(d, a, "opacity") ?? "1") { return .Some("see-through") }
+        for p in ["filter", "mask", "mix-blend-mode", "clip-path"] {
+            let v: str = st.value(d, a, p) ?? "none"
+            if v != "none" && v != "normal" && (cut || p != "clip-path") { return .Some("under a ${p}") }
+        }
+    }
+    .None
+}
+
+/// The copy of `text` with a colour of its own for each use of a spot ink, what these are, and warnings.
+pub fn spots_marked(text: str, inks: Vec<SpotInk>) -> Result<(str, Spots, Vec<std.json.Value>), SumiError> needs { Tick } {
+    let d: svgdom.Dom = parse_checked(text)?
+    let (st, taken): (Styles, Set<str>) = (plain_styles(d), colours_in(text))
+    let (edits, uses, marked, next): (Vec<svgdom.Edit>, Vec<SpotUse>, Set<u64>, u64) = ([], [], Set.new(), 0x0a1b2c)
+    let (filled, open, hidden): (Vec<str>, Vec<str>, Vec<str>) = ([], [], [])
+    for e in svgdom.elements(d) {
+        heard_stop()?
+        let (tag, up): (str, Vec<u64>) = (svgdom.local_name(d, e), svgdom.ancestors(d, e))
+        let id: str = svgdom.attr(d, e, "id") ?? "<${tag}> without an id"
+        for p in ["stop-color", "flood-color"] {
+            let hex: str = (read_colour(st.value(d, e, p) ?? "") ?? ("", 0.0)).0
+            let of: str = svgdom.attr(d, d.nodes[e].parent, "id") ?? ""
+            if inks.any({ k => k.hex == hex }) && referenced(text, of) { return .Err(spot_refused("a spot colour cannot be in a ${if p == "stop-color" { "gradient" } else { "filter" }}", [of], "Use it as a plain fill or stroke, or give the gradient or filter another colour.")) }
+        }
+        let letters: bool = ["text", "tspan", "textPath"].any({ t => t == tag }) && d.nodes[e].kids.any({ k => svgdom.local_name(d, k) == "" && std.text.trim(d.nodes[k].data) != "" })
+        if !letters && tag != "use" && !is_shape(tag) || up.any({ a => ["clipPath", "mask"].any({ t => t == svgdom.local_name(d, a) }) }) { continue }
+        // Kept for later, and never drawn.
+        if up.any({ a => ["defs", "symbol", "marker", "pattern"].any({ t => t == svgdom.local_name(d, a) }) }) && !up.any({ a => referenced(text, svgdom.attr(d, a, "id") ?? "") }) { continue }
+        let more: Vec<str> = []
+        for p in ["fill", "stroke"] {
+            let said: str = inherited(d, st, e, p)
+            let (hex, alpha): (str, f64) = read_colour(if ascii_lower(said) == "currentcolor" { inherited(d, st, e, "color") } else { said }) ?? ("", 0.0)
+            for i in 0..inks.len() {
+                if inks[i].hex != hex || p == "fill" && tag == "line" { continue }
+                if up.any({ a => st.value(d, a, "display") == .Some("none") || (svgdom.attr(d, a, "style") ?? "").contains(UNSEEN) }) { if !hidden.contains(id) { hidden.push(id.clone()) }; continue }
+                let why: Option<str> = if alpha < 1.0 || less_than_whole(inherited(d, st, e, "${p}-opacity")) { .Some("see-through") } else { in_the_way(d, st, e, inks[i].cut) }
+                if why is .Some(w) { return .Err(spot_refused("the spot colour '${inks[i].name}' would be lost, because this is ${w}", [id], "Draw it opaque, outside such groups, or in another colour.")) }
+                if inks[i].cut && p == "fill" { filled.push(id.clone()) }
+                if inks[i].cut && p == "stroke" && (tag == "line" || tag == "polyline" || tag == "path" && !ascii_lower(svgdom.attr(d, e, "d") ?? "").contains("z")) { open.push(id.clone()) }
+                loop { next = (next + 0x010305) % 0x1000000; if !taken.contains("#${hex16(next)[10..16]}") { break } }
+                let mark: str = "#${hex16(next)[10..16]}"
+                taken.insert(mark.clone())
+                uses.push(SpotUse { hex: mark.clone(), ink: i, id: id.clone() })
+                more.push("${p}:${mark}!important")
+                marked.insert(e)
+            }
+        }
+        if more.len() > 0 { edits.push(style_edit(text, d, e, std.text.join(more, ";"))) }
+    }
+    // A copy that is lost would not be missed: its original is found.
+    for e in svgdom.elements(d) {
+        let to: str = attr_local(d, e, "href") ?? ""
+        if svgdom.local_name(d, e) != "use" || !to.starts_with("#") { continue }
+        let .Some(w) = in_the_way(d, st, e, true) else { continue }
+        for m in marked.items_view() { if svgdom.ancestors(d, m).any({ a => svgdom.attr(d, a, "id") == .Some(to[1..to.len()].clone()) }) { return .Err(spot_refused("a spot colour would be lost, because this copy of it is ${w}", [svgdom.attr(d, e, "id") ?? to], "Draw it opaque, outside such groups, or in another colour.")) } }
+    }
+    for i in 0..inks.len() {
+        if !uses.any({ u => u.ink == i }) { return .Err(spot_refused("nothing visible is drawn in ${inks[i].hex}, the colour of the spot colour '${inks[i].name}'", if hidden.len() > 0 { hidden } else { ["no element has it"] }, "Give the elements exactly this fill or stroke, and show their layer.")) }
+    }
+    let warnings: Vec<std.json.Value> = []
+    if hidden.len() > 0 { warnings.push(mwarning("spot_hidden", hidden, "These have a spot colour but are hidden, so they are not in the PDF.")) }
+    if filled.len() > 0 { warnings.push(mwarning("cut_line_filled", filled, "A cutting line usually has a stroke and no fill; printers may refuse a filled one.")) }
+    if open.len() > 0 { warnings.push(mwarning("cut_line_open", open, "These cutting lines are not closed (no Z at the end), so nothing is cut out.")) }
+    .Ok((svgdom.apply_edits(text, edits), Spots { inks: inks.clone(), uses }, warnings))
+}
+
+/// For the notes on colours: these are no CMYK colours.
+pub fn Spots.whitened(s: Spots, text: str) -> str { let t: str = text.clone(); for u in s.uses { t = std.text.replace(t, u.hex, "#ffffff") }; t }
+
+pub fn Spots.facts(s: Spots) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    for i in 0..s.inks.len() {
+        let ids: Vec<str> = []
+        for u in s.uses { if u.ink == i && !ids.contains(u.id) { ids.push(u.id.clone()) } }
+        out.push(jset(jset(jset(std.json.object().finish(), "name", jstr(s.inks[i].name)), "cut", jbool(s.inks[i].cut)), "ids", jstrs(ids)))
+    }
+    jlist(out)
+}
+
+/// The inks as colour spaces for the resources of a page. A cutting line shows as magenta, as printers ask for.
+pub fn Spots.spaces(s: Spots, k: InkProfile) -> str {
+    let out: str = ""
+    for i in 0..s.inks.len() {
+        let name = std.bytes.Bytes.new()
+        for b in std.bytes.of_str(s.inks[i].name) { if std.text.is_ascii_alnum(b) { let one: Vec<u8> = [b]; name.push_bytes(one.view_of()) } else { name.push_str("#"); name.push_hex(b.to_u64(), 2, std.enc.Case.Upper) } }
+        let v: u32 = color.parse_hex(s.inks[i].hex) ?? 0
+        let ink: [f64; 4] = if s.inks[i].cut { [0.0, 1.0, 0.0, 0.0] } else { k.inks((v >> 24).to_f64() / 255.0, (v >> 16 & 255).to_f64() / 255.0, (v >> 8 & 255).to_f64() / 255.0) }
+        out.push("/spot${i} [ /Separation /${std.text.from_utf8_lossy(name.view_of())} /DeviceCMYK << /FunctionType 2 /Domain [ 0 1 ] /C0 [ 0 0 0 0 ] /C1 [ ${ink_text(ink)} ] /N 1 >> ] ")
+    }
+    out
+}

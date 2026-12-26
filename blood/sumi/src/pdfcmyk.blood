@@ -15,6 +15,9 @@ pub struct Printer {
     day: str = "20260101120000Z"
     /// Memory that may be used.
     room: u64
+    spots: Spots = Spots {}
+    /// The spot uses on the page, each with what is wrong with it.
+    found: Map<str, str> = Map.new()
     /// Pictures that hold only the transparency of others, and streams that draw a page with what they draw with, by object number.
     masks: Set<u32> = Set.new()
     pages: Map<u32, Option<u32>> = Map.new()
@@ -23,12 +26,28 @@ pub struct Printer {
 }
 
 /// Written anew as a whole: an update would keep the RGB pictures in the file.
-pub fn pdf_in_inks(data: [u8], move k: InkProfile, title: str, room: u64) -> Result<Vec<u8>, SumiError> needs { Tick } {
-    let p = Printer { k: move k, title: title.clone(), room }
+pub fn pdf_in_inks(data: [u8], move k: InkProfile, title: str, room: u64, spots: Spots = Spots {}) -> Result<Vec<u8>, SumiError> needs { Tick } {
+    let p = Printer { k: move k, title: title.clone(), room, spots: spots.clone() }
     match p.file(data) {
-        .Some(out) => .Ok(out),
+        .Some(out) => { p.spots_there()?; .Ok(out) },
         .None => .Err(p.said ?? e_host("cannot convert to CMYK: the PDF Inkscape wrote has an unexpected structure")),
     }
+}
+
+/// Fails unless every use of a spot ink is on the page, opaque, and no cutting line has anything drawn on it.
+priv fn Printer.spots_there(p: Printer) -> Result<(), SumiError> {
+    for why in ["", "see-through", "covered"] {
+        let ids: Vec<str> = []
+        for u in p.spots.uses { if (match p.found.get_cloned(u.hex) { .Some(w) => w != "" && w == why, .None => why == "" }) && !ids.contains(u.id) { ids.push(u.id.clone()) } }
+        if ids.len() == 0 { continue }
+        return .Err(match why {
+            "" => spot_refused("these have a spot colour but are not in the PDF as shapes: they have no width, lie off the page, or became part of a picture", ids, "Draw them as plain shapes on the page, outside filters and masks, or in another colour."),
+            "covered" => spot_refused("something is drawn after these cutting lines and could cover them", ids, "Put the cutting lines on top of everything else."),
+            _ => spot_refused("a spot colour would be lost, because these are see-through or in a group that is", ids, "Draw them opaque, outside such groups, or in another colour."),
+        })
+    }
+    if p.found.contains("") { return .Err(spot_refused("something is drawn in a spot colour that sumi cannot assign to an element", ["look for a <use> or a marker"], "Give the drawn shape itself the fill or stroke.")) }
+    .Ok(())
 }
 
 priv fn ref_of(data: [u8], doc: pdf.Doc, dict: pdf.ObjId, key: str) -> Option<u32> {
@@ -131,7 +150,11 @@ priv fn Printer.object(mut p: Printer, data: [u8], mut doc: pdf.Doc, n: u32) -> 
     if pdf_entry(data, mut doc, d, "ExtGState") is .Some(states) {
         skip.push("ExtGState")
         extra.push_str("/ExtGState ")
-        emit_dict(mut extra, data, doc, states, [], "/over << /OP true /op true /OPM 1 >> /plain << /OP false /op false /BM /Normal >> /dark << /BM /Multiply >> ", 1)?
+        emit_dict(mut extra, data, doc, states, [], "/over << /OP true /op true /OPM 1 >> /plain << /OP false /op false /BM /Normal >> /dark << /BM /Multiply >> ${if p.spots.inks.len() > 0 { "/line << /OP true /op false /OPM 1 >> " } else { "" }}", 1)?
+        if p.spots.inks.len() > 0 {
+            if pdf_entry(data, mut doc, d, "ColorSpace") is .Some(_) { return .None }
+            extra.push_str("/ColorSpace << ${p.spots.spaces(p.k)}>> ")
+        }
     }
     if kind == "Catalog" {
         for key in ["StructTreeRoot", "MarkInfo", "Metadata", "OutputIntents"] { skip.push(key.clone()) }
@@ -175,7 +198,7 @@ priv fn Printer.object(mut p: Printer, data: [u8], mut doc: pdf.Doc, n: u32) -> 
             let drawn: Vec<u8> = stream_bytes(data, doc, at, mut s)?
             // In a group nothing lies below to print over.
             let own: Option<pdf.ObjId> = if (p.pages.get_cloned(n) ?? .None) is .Some(r) { (try pdf.get_obj(data, mut doc, r)).ok() } else if tile is .None && space == "" { pdf_entry(data, mut doc, d, "Resources") } else { .None }
-            changed = .Some(p.drawing(drawn.view_of(), paints(data, mut doc, own, 0) ?? Paints {})?)
+            changed = .Some(p.drawing(drawn.view_of(), paints(data, mut doc, own, 0) ?? Paints {}, if p.pages.contains(n) { "page" } else if tile is .None { "group" } else { "pattern" })?)
         }
         body = .Some(match changed {
             .Some(c) => {
@@ -275,14 +298,30 @@ priv fn all_black(data: [u8], mut doc: pdf.Doc, at: pdf.ObjId, depth: u64) -> Op
 }
 
 /// The operators `c` with inks for their colours. Opaque black text overprints; see-through black multiplies, or it would thin the inks below.
-pub fn Printer.drawing(p: Printer, c: [u8], with: Paints) -> Option<Vec<u8>> {
+pub fn Printer.drawing(mut p: Printer, c: [u8], with: Paints, on: str = "page") -> Option<Vec<u8>> {
     let (out, ops, done, free): (Vec<u8>, PdfOps, u64, u64) = ([], PdfOps {}, 0, 0)
     // Black fill, black line, how opaque, another blend mode, a pattern as the fill, which programs overprint differently.
     let (now, saved): ((bool, bool, u64, bool, bool), Vec<(bool, bool, u64, bool, bool)>) = ((false, false, 0, false, false), [])
+    // The spot use that fills, the one that draws lines, and the cutting lines so far.
+    let (spot, spots, cuts): ((str, str), Vec<(str, str)>, Vec<str>) = (("", ""), [], [])
     while ops.next(c)? {
         let (n, text): (Vec<f64>, bool) = (ops.nums.clone(), ops.word == "Tj" || ops.word == "TJ")
         let paint: bool = match ops.word { "Tj" | "TJ" | "f" | "f*" => now.0, "S" | "s" => now.1, "B" | "B*" | "b" | "b*" => now.0 && now.1, "Do" | "sh" => with.black.contains(ops.name_in(c)), _ => false }
         let soft: bool = now.2 == 2 || ops.word == "Do" && with.black.get_cloned(ops.name_in(c)) == .Some(true)
+        let used: Vec<str> = match ops.word { "Tj" | "TJ" | "f" | "f*" => [spot.0.clone()], "S" | "s" => [spot.1.clone()], "B" | "B*" | "b" | "b*" => [spot.0.clone(), spot.1.clone()], "Do" | "sh" => [""], _ => [] }
+        if used.len() > 0 && p.spots.uses.len() > 0 {
+            let cut: Vec<bool> = used.map({ h => p.spots.uses.any({ u => u.hex == h && p.spots.inks[u.ink].cut }) })
+            for i in 0..used.len() { let h: str = used[i].clone(); if h != "" { p.found.insert(h.clone(), if on == "pattern" || on == "group" && cut[i] || now.2 == 2 || now.3 { "see-through" } else { p.found.get_cloned(h) ?? "" }) } }
+            if !cut.all({ x => x }) { for h in cuts { p.found.insert(h.clone(), "covered") } }
+            for i in 0..cut.len() { if cut[i] { cuts.push(used[i].clone()) } }
+            if cut.any({ x => x }) {
+                for x in c[done..free] { out.push(x) }
+                push_text(mut out, if cut[0] && ops.word != "S" && ops.word != "s" { " /over gs" } else { " /line gs" })
+                for x in c[free..ops.i] { out.push(x) }
+                push_text(mut out, " /plain gs")
+                done = ops.i
+            }
+        }
         if paint && !now.3 && (soft || now.2 == 1 && text && !now.4) {
             // A state may not come between a path and its paint.
             for x in c[done..free] { out.push(x) }
@@ -292,8 +331,8 @@ pub fn Printer.drawing(p: Printer, c: [u8], with: Paints) -> Option<Vec<u8>> {
             done = ops.i
         }
         match ops.word {
-            "q" => saved.push(now),
-            "Q" => { now = (try saved.pop()).ok()? },
+            "q" => { saved.push(now); spots.push(spot.clone()) },
+            "Q" => { now = (try saved.pop()).ok()?; spot = (try spots.pop()).ok()? },
             "gs" => match with.states.get_cloned(ops.name_in(c)) ?? 0 { 3 => { now.3 = true }, 4 => { now.3 = false }, v => { now.2 = v } },
             "rg" | "cs" | "g" => { now.0 = n.len() == 3 && prints_over(n[0], n[1], n[2]); now.4 = false },
             "scn" => { now.0 = with.black.contains(ops.name_in(c)); now.4 = true },
@@ -305,14 +344,21 @@ pub fn Printer.drawing(p: Printer, c: [u8], with: Paints) -> Option<Vec<u8>> {
         let (r, g, b): (f64, f64, f64) = match ops.word {
             "rg" | "RG" => { if n.len() != 3 { return .None }; (n[0], n[1], n[2]) },
             "g" | "G" => { if n.len() != 1 { return .None }; (n[0], n[0], n[0]) },
-            "cs" | "CS" => { if ops.name_in(c) != "Pattern" { return .None }; continue },
+            "cs" | "CS" => { if ops.name_in(c) != "Pattern" { return .None }; if ops.word == "cs" { spot.0 = "" } else { spot.1 = "" }; continue },
             "scn" | "SCN" => { if n.len() > 0 { return .None }; continue },
             "sc" | "SC" => return .None,
             _ => continue,
         }
         for x in c[done..ops.first] { out.push(x) }
-        push_text(mut out, "${ink_text(p.k.inks(r, g, b))} ${if ops.word == "rg" || ops.word == "g" { "k" } else { "K" }}")
         done = ops.i
+        if p.spots.inks.len() > 0 {
+            let hex: str = "#${std.enc.hex_str([(r * 255.0).round().to_u8(), (g * 255.0).round().to_u8(), (b * 255.0).round().to_u8()])}"
+            if p.spots.inks.any({ k => k.hex == hex }) { p.found.insert("", "") }
+            let use_of: Vec<SpotUse> = p.spots.uses.filter({ u => u.hex == hex })
+            if ops.word == "rg" || ops.word == "g" { spot.0 = if use_of.len() > 0 { hex.clone() } else { "" } } else { spot.1 = if use_of.len() > 0 { hex.clone() } else { "" } }
+            if use_of.len() > 0 { push_text(mut out, if ops.word == "rg" { "/spot${use_of[0].ink} cs 1 scn" } else { "/spot${use_of[0].ink} CS 1 SCN" }); continue }
+        }
+        push_text(mut out, "${ink_text(p.k.inks(r, g, b))} ${if ops.word == "rg" || ops.word == "g" { "k" } else { "K" }}")
     }
     for x in c[done..c.len()] { out.push(x) }
     .Some(out)
