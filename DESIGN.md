@@ -69,6 +69,7 @@ Behaviour of the hosts and libraries that the code depends on, seen with GIMP 3.
 - Importing a PDF, Inkscape exits with 0 whatever happened, opens page 1 for a page that is not there, and drops or changes gradients,
   Type 3 fonts and blended pictures without a word. Its shell ignores `--pdf-font-strategy`, and an open there would replace the document: each
   import is a process of its own. `--pdf-poppler` draws every page right but keeps no text, so it is what `pdfopen.blood` compares with.
+  It paints a gradient only into a clip, which cairo leaves out: `pdfclip.blood` adds it in a copy, or the file is opened as it is.
 - `object-trace` segfaults headless: `inkscape.trace` runs `potrace` instead (§10.1).
 
 **Scripts and the DOM**

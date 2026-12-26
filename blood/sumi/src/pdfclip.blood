@@ -1,0 +1,134 @@
+namespace sumi
+
+// Inkscape draws a gradient of a PDF only into a clip, and cairo, which writes sumi's own PDFs, leaves out one that covers all.
+// A copy with these clips keeps the gradients. It looks the same everywhere else.
+
+/// Everything cairo writes into a page but pictures within it.
+priv const CLIP_OPS: str = " q Q cm w J j M d ri i gs m l c v y h re S s f F f* B B* b b* n W W* BT ET Tc Tw Tz TL Tf Tr Ts Td TD Tm T* Tj TJ ' \" CS cs SC SCN sc scn G g RG rg K k sh Do MP DP BMC BDC EMC BX EX true false null "
+
+/// The PDF with a clip before each gradient that has none. None when there is none to add, or anything in it is not understood.
+pub fn pdf_with_clips(data: Vec<u8>, page: u64) -> Option<Vec<u8>> {
+    let main: [u8] = data.view_of()
+    let doc: pdf.Doc = (try pdf.parse_doc(main)).ok()?
+    if !doc.has_xref_stream || doc.declared_size >= 1000000 { return .None }
+    let info: pdf.ObjId = (try pdf.get_obj(main, mut doc, doc.info_ref?.0)).ok()?
+    let by: pdf.ObjId = pdf_entry(main, mut doc, info, "Producer")?
+    let .Str(sp) = pdf.arena_get(doc.arena, by) else { return .None }
+    if !span_text(main, doc, sp).starts_with("cairo ") { return .None }
+    let pages: Vec<pdf.PageInfo> = (try pdf.collect_pages(main, mut doc)).ok()?
+    if page == 0 || page > pages.len() { return .None }
+    let id: pdf.ObjId = (try pdf.get_obj(main, mut doc, pages[page - 1].obj_num)).ok()?
+    let media: pdf.ObjId = match pdf_entry(main, mut doc, id, "MediaBox") { .Some(m) => m, .None => pages[page - 1].inh_mediabox? }
+    let of_page: pdf.ObjId = pdf.dict_get(main, doc.arena, doc.objstm_pool.view_of(), id, "Contents")?
+    let .Ref { num, .. } = pdf.arena_get(doc.arena, of_page) else { return .None }
+    let todo: Vec<(u32, pdf.ObjId)> = [(num, media)]
+    for n in 1..doc.declared_size {
+        let at: pdf.ObjId = (try pdf.get_obj(main, mut doc, n.to_u32())).ok()?
+        let .Stream { dict, .. } = pdf.arena_get(doc.arena, at) else { continue }
+        if name_of(main, doc, pdf_entry(main, mut doc, dict, "Subtype")) != "Form" { continue }
+        if pdf_entry(main, mut doc, dict, "Matrix") is .Some(_) { return .None }
+        todo.push((n.to_u32(), pdf_entry(main, mut doc, dict, "BBox")?))
+    }
+    let out: Vec<u8> = data.clone()
+    let offsets: Vec<(u64, u64)> = []
+    let s = InkScan {}
+    for (n, area) in todo {
+        let at: pdf.ObjId = (try pdf.get_obj(main, mut doc, n)).ok()?
+        let box: [f64; 4] = pdf_rect(main, mut doc, area)?
+        let drawn: Vec<u8> = stream_bytes(main, doc, at, mut s)?
+        let clips: Vec<(u64, str)> = missing_clips(drawn.view_of(), box)?
+        if clips.len() == 0 { continue }
+        let c = std.bytes.Bytes.new()
+        let from: u64 = 0
+        for (to, clip) in clips {
+            c.push_bytes(drawn[from..to])
+            c.push_str(clip)
+            from = to
+        }
+        c.push_bytes(drawn[from..drawn.len()])
+        let o = std.bytes.Bytes.new()
+        o.push_str("\n${n} 0 obj\n")
+        emit_dict(mut o, main, doc, dict_of(doc, at), ["Length", "Filter"], "/Length ${c.len()} ", 0)?
+        o.push_str("\nstream\n")
+        o.push_bytes(c.view_of())
+        o.push_str("\nendstream\nendobj")
+        offsets.push((n.to_u64(), out.len() + 1))
+        for b in o.view_of() { out.push(b) }
+    }
+    if offsets.len() == 0 { return .None }
+    pdf_end_update(mut out, main, doc, mut offsets)?
+    .Some(out)
+}
+
+/// Where in the operators `c` a gradient has no clip, and one as large as `box` and a little more. None when `c` has anything unknown.
+priv fn missing_clips(c: [u8], box: [f64; 4]) -> Option<Vec<(u64, str)>> {
+    let out: Vec<(u64, str)> = []
+    let (m, clip): ([f64; 6], bool) = ([1.0, 0.0, 0.0, 1.0, 0.0, 0.0], false)
+    let saved: Vec<([f64; 6], bool)> = []
+    let nums: Vec<f64> = []
+    let (i, name): (u64, Option<u64>) = (0, .None)
+    while i < c.len() {
+        let (b, from): (u8, u64) = (c[i], i)
+        i += 1
+        if b <= 32 || b == '[' || b == ']' || b == '>' { continue }
+        if b == '(' {
+            let open: u64 = 1
+            while open > 0 {
+                if i >= c.len() { return .None }
+                if c[i] == '\\' { i += 1 } else if c[i] == '(' { open += 1 } else if c[i] == ')' { open -= 1 }
+                i += 1
+            }
+            continue
+        }
+        if b == '<' {
+            while i < c.len() && c[i] != '<' && c[i] != '>' { i += 1 }
+            i += 1
+            continue
+        }
+        if b != '/' && !is_regular(b) { return .None }
+        while i < c.len() && is_regular(c[i]) { i += 1 }
+        if b == '/' { name = .Some(from); continue }
+        let word: str = (try std.bytes.to_str(c[from..i])).ok()?.clone()
+        if (b >= '0' && b <= '9') || b == '-' || b == '+' || b == '.' { nums.push((try std.num.parse_f64(word)).ok()?); continue }
+        if !CLIP_OPS.contains(" ${word} ") { return .None }
+        match word {
+            "q" => saved.push((m, clip)),
+            "Q" => { let was: ([f64; 6], bool) = (try saved.pop()).ok()?; m = was.0; clip = was.1 },
+            "W" | "W*" => { clip = true },
+            "cm" => {
+                if nums.len() != 6 { return .None }
+                let n: Vec<f64> = nums.clone()
+                m = [n[0] * m[0] + n[1] * m[2], n[0] * m[1] + n[1] * m[3], n[2] * m[0] + n[3] * m[2], n[2] * m[1] + n[3] * m[3], n[4] * m[0] + n[5] * m[2] + m[4], n[4] * m[1] + n[5] * m[3] + m[5]]
+            },
+            "sh" if !clip => {
+                let det: f64 = m[0] * m[3] - m[1] * m[2]
+                if det.abs() < 0.000000001 { return .None }
+                let path: str = ""
+                for (k, x, y) in [(0u64, box[0] - 10.0, box[1] - 10.0), (1u64, box[2] + 10.0, box[1] - 10.0), (2u64, box[2] + 10.0, box[3] + 10.0), (3u64, box[0] - 10.0, box[3] + 10.0)] {
+                    let (dx, dy): (f64, f64) = (x - m[4], y - m[5])
+                    path.push("${pdf_num((m[3] * dx - m[2] * dy) / det)} ${pdf_num((m[0] * dy - m[1] * dx) / det)} ${if k == 0 { "m" } else { "l" }} ")
+                }
+                out.push((name?, "${path}h W n "))
+                clip = true
+            },
+            _ => {},
+        }
+        nums.clear()
+        name = .None
+    }
+    if saved.len() > 0 { return .None }
+    .Some(out)
+}
+
+test "a gradient without a clip gets one, and only then" {
+    let area: [f64; 4] = [0.0, 0.0, 100.0, 50.0]
+    let whole: str = "-10 -10 m 110 -10 l 110 60 l -10 60 l h W n "
+    for (c, at, clip) in [("/a sh", 0u64, whole.clone()), ("q 0 0 9 9 re W n /a sh Q /b sh", 25u64, whole.clone()), ("q 2 0 0 -2 0 50 cm /a sh Q", 19u64, "-5 30 m 55 30 l 55 -5 l -5 -5 l h W n ")] {
+        assert missing_clips(c, area) == .Some([(at, clip.clone())])
+    }
+    for c in ["0 0 9 9 re W* n /a sh", "BT <41> Tj (sh \\) \\( sh) Tj [(a) -3 <42>] TJ ET /P << /MCID 0 >> BDC EMC"] {
+        let none: Vec<(u64, str)> = []
+        assert missing_clips(c, area) == .Some(none)
+    }
+    for c in ["/a sh odd", "/a sh Q", "q /a sh", "0 0 0 0 0 0 cm /a sh", "/a sh (", "% /a sh", "{ /a sh", "1 cm /a sh", "sh"] { assert missing_clips(c, area) is .None }
+}

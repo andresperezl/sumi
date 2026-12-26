@@ -279,13 +279,7 @@ priv fn pdf_update(data: Vec<u8>, boxes: Option<PdfBoxes>, date: Option<str>, si
     let doc: pdf.Doc = (try pdf.parse_doc(main)).ok()?
     // The update's cross-reference stream must extend one of the same kind.
     if !doc.has_xref_stream { return .None }
-    let sx: [u8] = "startxref"
-    let at: u64 = std.bytes.rfind(main, sx)?
-    let tail: str = (try std.bytes.to_str(main[at + 9..main.len()])).ok()?
-    let previous: u64 = (try std.num.parse_u64(std.text.split_whitespace(tail)[0])).ok()?
-    let size: u64 = doc.declared_size
-    if size >= 1000000 { return .None }
-    let root: u32 = doc.root_ref?.0
+    if doc.declared_size >= 1000000 { return .None }
     let info: Option<u32> = match doc.info_ref { .Some(r) => .Some(r.0), .None => .None }
 
     let out: Vec<u8> = data.clone()
@@ -343,6 +337,18 @@ priv fn pdf_update(data: Vec<u8>, boxes: Option<PdfBoxes>, date: Option<str>, si
         for c in o.view_of() { out.push(c) }
         push_text(mut out, "\nendobj")
     }
+    pdf_end_update(mut out, main, doc, mut offsets)?
+    .Some(out)
+}
+
+/// Ends an update of `main` with the objects at `offsets`.
+priv fn pdf_end_update(mut out: Vec<u8>, main: [u8], doc: pdf.Doc, mut offsets: Vec<(u64, u64)>) -> Option<()> {
+    let sx: [u8] = "startxref"
+    let at: u64 = std.bytes.rfind(main, sx)?
+    let tail: str = (try std.bytes.to_str(main[at + 9..main.len()])).ok()?
+    let previous: u64 = (try std.num.parse_u64(std.text.split_whitespace(tail)[0])).ok()?
+    let size: u64 = doc.declared_size
+    let root: u32 = doc.root_ref?.0
     out.push(10)
     let xref_at: u64 = out.len()
     offsets.push((size, xref_at))
@@ -360,11 +366,11 @@ priv fn pdf_update(data: Vec<u8>, boxes: Option<PdfBoxes>, date: Option<str>, si
         entries.push(0)
         entries.push(0)
     }
-    let info_ref: str = match info { .Some(i) => " /Info ${i} 0 R", .None => "" }
+    let info_ref: str = match doc.info_ref { .Some(i) => " /Info ${i.0} 0 R", .None => "" }
     push_text(mut out, "${size} 0 obj\n<< /Type /XRef /Size ${size + 1} /Index [ ${index.finish()}] /W [1 4 2] /Root ${root} 0 R${info_ref} /Prev ${previous} /Length ${entries.len()} >>\nstream\n")
     for b in entries { out.push(b) }
     push_text(mut out, "\nendstream\nendobj\nstartxref\n${xref_at}\n%%EOF\n")
-    .Some(out)
+    .Some(())
 }
 
 priv fn pdf_page_boxes_err() -> SumiError {

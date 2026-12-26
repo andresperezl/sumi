@@ -2,12 +2,12 @@ namespace e2e
 
 // A page of a PDF opened for editing (`session.open` with `page` and `import`).
 
-/// A PDF of one page, 300 x 200 points, that draws `content`; `Fade` is a gradient. Not cairo's, so sumi takes it as it is.
+/// A PDF of one page, 300 x 200 points, that draws `content`; `Fade` is a gradient. As by an old cairo: sumi can make no copy with clips of it.
 fn hand_pdf(env: Env, name: str, content: str, trailer: str) -> str needs { std.sys.Fs } fails { Stop } {
     let objs: Vec<str> = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources << /Shading << /Fade 5 0 R >> >> >>",
         "<< /Length ${content.len()} >>\nstream\n${content}\nendstream",
-        "<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 300 0] /Extend [true true] /Function << /FunctionType 2 /Domain [0 1] /C0 [0 0.4 0.8] /C1 [0.8 0 0.4] /N 1 >> >>"]
+        "<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 300 0] /Extend [true true] /Function << /FunctionType 2 /Domain [0 1] /C0 [0 0.4 0.8] /C1 [0.8 0 0.4] /N 1 >> >>", "<< /Producer (cairo 1.16.0) >>"]
     let (out, table): (str, str) = ("%PDF-1.4\n", "0000000000 65535 f \n")
     for i in 0..objs.len() {
         let at: str = "${out.len()}"
@@ -16,7 +16,7 @@ fn hand_pdf(env: Env, name: str, content: str, trailer: str) -> str needs { std.
         out.push("${i + 1} 0 obj\n${objs[i]}\nendobj\n")
     }
     let end: u64 = out.len()
-    out.push("xref\n0 6\n${table}trailer\n<< /Size 6 /Root 1 0 R ${trailer} >>\nstartxref\n${end}\n%%EOF\n")
+    out.push("xref\n0 7\n${table}trailer\n<< /Size 7 /Root 1 0 R /Info 6 0 R ${trailer} >>\nstartxref\n${end}\n%%EOF\n")
     write_file(env.path(name), out)?
     env.path(name)
 }
@@ -91,15 +91,52 @@ test "what_the_import_of_a_pdf_loses_is_said_with_the_call_that_keeps_it" { prov
     }
 } }
 
+/// An Inkscape that fails when `word` is in its arguments.
+fn inkscape_without(env: Env, word: str) -> Env needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    let real: str = std.sys.Env.var_non_empty("SUMI_INKSCAPE_BINARY") ?? "/usr/bin/inkscape"
+    let wrap: str = env.path("inkscape")
+    write_file(wrap, "#!/bin/sh\ncase \"$*\" in *${word}*) exit 1;; esac\nexec ${real} \"$@\"\n")?
+    let _m: str = sh("chmod 755 '${wrap}'")?
+    env.clone().with_env("SUMI_INKSCAPE_BINARY", wrap)
+}
+
+fn sumis_gradient(env: Env) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    let (svg, file): (str, str) = (env.path("own.svg"), env.path("own.pdf"))
+    write_file(svg, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\"><linearGradient id=\"g\"><stop stop-color=\"#0a0\"/><stop offset=\"1\" stop-color=\"#00c\"/></linearGradient><rect x=\"-9\" y=\"-9\" width=\"218\" height=\"118\" fill=\"url(#g)\"/></svg>")?
+    env.ok("m", "session.open", "{\"path\": ${q(svg)}}")?
+    env.ok("m", "doc.export", "{\"path\": ${q(file)}}")?
+    file
+}
+
+@tag("e2e")
+test "a_gradient_in_sumis_own_pdf_opens_whole" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let r = env.ok("p", "session.open", "{\"path\": ${q(sumis_gradient(env)?)}}")?
+    check(!has(r, "warnings") && corner(env, "p")?[1] > 160, r.encode())
+} }
+
+@tag("e2e")
+test "a_pdf_whose_copy_inkscape_refuses_opens_as_it_is" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let r = inkscape_without(env, "/clip.pdf")?.ok("p", "session.open", "{\"path\": ${q(sumis_gradient(env)?)}}")?
+    check(str_at(r, "warnings/0/code") == "import_differs" && !has(r, "warnings/1"), r.encode())
+} }
+
+@tag("e2e")
+test "a_pdf_of_which_no_copy_can_be_made_opens_as_it_is" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let r = env.ok("p", "session.open", "{\"path\": ${q(hand_pdf(env, "fade.pdf", FADE, "")?)}}")?
+    check(str_at(r, "warnings/0/code") == "import_differs" && !has(r, "warnings/1"), r.encode())
+} }
+
 @tag("e2e")
 test "a_pdf_that_could_not_be_checked_says_so" { provide { std.sys.Host } {
     let env: Env = Env.new()?
     defer env.cleanup()
-    let real: str = std.sys.Env.var_non_empty("SUMI_INKSCAPE_BINARY") ?? "/usr/bin/inkscape"
-    let wrap: str = env.path("inkscape")
-    write_file(wrap, "#!/bin/sh\ncase \" $* \" in *\" --pdf-poppler \"*) exit 1;; esac\nexec ${real} \"$@\"\n")?
-    let _m: str = sh("chmod 755 '${wrap}'")?
-    let e: Env = env.clone().with_env("SUMI_INKSCAPE_BINARY", wrap)
+    let e: Env = inkscape_without(env, "--pdf-poppler")?
     let r = e.ok("p", "session.open", "{\"path\": ${q(hand_pdf(env, "fade.pdf", FADE, "")?)}}")?
     check(str_at(r, "warnings/0/code") == "import_not_checked" && !has(r, "warnings/1"), r.encode())
 } }

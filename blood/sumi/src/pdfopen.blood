@@ -104,7 +104,7 @@ pub struct PdfImport {
 pub fn Session.import_pdf(mut s: Session, path: str, p: std.json.Value) -> Result<PdfImport, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
     let name: str = file_name(path)
     let exact: bool = jget_str(p, "import") == .Some(EXACT)
-    s.policy.require((file_bytes(path) ?? 0) * 2, "opening ${path}")?
+    s.policy.require((file_bytes(path) ?? 0) * 3, "opening ${path}")?
     let data: Vec<u8> = std.sys.Fs.read(path) catch { std.sys.IoError { kind, .. } => return .Err(io_error(kind, path)) }
     let page: PdfPage = pdf_page(name, data.view_of(), jget_u64(p, "page") ?? 1, jflag(p, "strict", false))?
     let dir: str = "${s.layout.scratch_dir(s.name)}/pdf"
@@ -114,6 +114,7 @@ pub fn Session.import_pdf(mut s: Session, path: str, p: std.json.Value) -> Resul
     s.pdf_checked = .None
     if !kept { std.sys.Fs.remove_tree(dir) catch { std.sys.IoError { .. } => {} } }
     mkdirs(dir)?
+    let clipped: Option<Vec<u8>> = if exact { .None } else { pdf_with_clips(data, page.number) }
     write_atomic("${dir}/in.pdf", data)?
     let warnings: Vec<std.json.Value> = []
     if page.locked { warnings.push(mwarning("pdf_protected", [], "${name} forbids some uses, such as changing it, though it opens without a password: ask whoever made it")) }
@@ -125,7 +126,17 @@ pub fn Session.import_pdf(mut s: Session, path: str, p: std.json.Value) -> Resul
     about.push("pages", jopt_u(page.pages))
     about.push("import", jstr(if exact { EXACT } else { EDITABLE }))
     let mode: str = if exact { EXACT } else { EDITABLE }
-    if !kept { s.run_import(name, page, dir, mode, !exact)? }
+    let done: bool = kept
+    if clipped is .Some(c) && write_atomic("${dir}/clip.pdf", c) is .Ok(_) {
+        match s.run_import(name, page, dir, "clip.pdf", mode, true) {
+            .Ok(_) => { done = true },
+            .Err(e) => {
+                if Tick.stopped() != STOP_NONE { return .Err(e) }
+                for ext in ["svg", "png"] { std.sys.Fs.remove("${dir}/${mode}.${ext}") catch { std.sys.IoError { .. } => {} } }
+            },
+        }
+    }
+    if !done { s.run_import(name, page, dir, "in.pdf", mode, !exact)? }
     let svg: str = "${dir}/${mode}.svg"
     let text: str = s.bk.ink.read_svg(svg)?
     if !exact {
@@ -157,8 +168,8 @@ priv const CHECK_MAX_PIXELS: f64 = 8000000.0
 /// What an import may print; Inkscape has a line for each empty letter.
 priv const IMPORT_MAX_PRINT: u64 = 16777216
 
-/// Writes `mode`.svg, and `mode`.png of the page as cut with `picture`.
-priv fn Session.run_import(mut s: Session, name: str, page: PdfPage, dir: str, mode: str, picture: bool) -> Result<(), SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
+/// Writes `mode`.svg of `file`, and `mode`.png of the page as cut with `picture`.
+priv fn Session.run_import(mut s: Session, name: str, page: PdfPage, dir: str, file: str, mode: str, picture: bool) -> Result<(), SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
     let args: Vec<str> = ["--pages=${page.number}", "--export-type=${if picture { "svg,png" } else { "svg" }}", "--export-filename=${dir}/${mode}"]
     if mode == EXACT { args.push("--pdf-poppler") }
     if picture {
@@ -170,7 +181,7 @@ priv fn Session.run_import(mut s: Session, name: str, page: PdfPage, dir: str, m
         }
         for a in ["--export-width=${width.to_u64()}", "--export-background=white", "--export-background-opacity=1"] { args.push(a.clone()) }
     }
-    args.push("${dir}/in.pdf")
+    args.push("${dir}/${file}")
     let env: Vec<str> = with_conf(shell_env(ink_spec(s.env, s.policy)?), font_setup(s.env.layout, s.env.session)?)
     let cmd: HostCommand = host_command(s.env.inkscape_binary, args, "import", s.policy.scoped(), s.policy.session_limit)
     let oom_before: Option<u64> = own_oom_kills()
@@ -199,7 +210,7 @@ priv fn Session.run_import(mut s: Session, name: str, page: PdfPage, dir: str, m
 /// Imports the page through Poppler too and says where the editable import looks different, or that this could not be checked.
 priv fn Session.check_import(mut s: Session, path: str, page: PdfPage, dir: str, has_text: bool) -> Result<Option<std.json.Value>, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
     let (own, right): (str, str) = ("${dir}/${EDITABLE}.png", "${dir}/${EXACT}.png")
-    let failed: Option<str> = match s.run_import(file_name(path), page, dir, EXACT, true) {
+    let failed: Option<str> = match s.run_import(file_name(path), page, dir, "in.pdf", EXACT, true) {
         .Ok(_) => .None,
         .Err(e) => if Tick.stopped() != STOP_NONE { return .Err(e) } else { .Some(e.message) },
     }
