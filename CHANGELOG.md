@@ -6,8 +6,8 @@
 
 - **PDFs for print in CMYK (Inkscape sessions).** `doc.export {path: "card.pdf", bleed: 3, cmyk: {}}` writes a PDF/X-4 in printing inks.
   Give the profile and ink limit your printer names, `cmyk: {profile: "/work/printer.icc", max_ink: 280}`; without them it is coated paper
-  (FOGRA39) with at most 300 %. Black and grey text and areas print with black ink alone, and black text prints over what lies below
-  it, so no white edges show. Text stays text.
+  (FOGRA39) with 300 %, up to 329 % where black prints over other inks. Black and grey text and areas print with
+  black ink alone, and black text prints over what lies below it, so no white edges show. Text stays text. `bleed` is in user units: in a drawing in px, 3 mm are 11.34.
 - **`render.preview {cmyk: {}}` shows how it will print,** in GIMP sessions too. In Inkscape sessions warnings name colours that
   ink cannot reach (`print_color_shift`), large black areas that may look washed out (`large_black_area`) and small text that may get
   coloured edges (`small_text_inks`).

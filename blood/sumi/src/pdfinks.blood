@@ -222,7 +222,8 @@ priv const INKS_NAMED: u64 = 8
 /// The warning that these colours are lost, or that nobody knows.
 pub fn inks_warning(k: PdfInks, name: str) -> Option<std.json.Value> {
     let n: u64 = k.spots.len()
-    let end: str = "become RGB here, and stay so in what is exported. For print, keep ${name} or ask for its original."
+    let gone: str = if n > 0 || k.unread { ", and spot colours do not come back" } else { "" }
+    let end: str = "become RGB here. doc.export {cmyk: {}} turns them into CMYK again, but the inks may differ${gone}. For the exact inks, keep ${name} or ask for its original."
     if !k.cmyk && n == 0 {
         if !k.unread { return .None }
         return .Some(mwarning("print_colors_not_checked", [], "sumi could not read which colours this page uses: any CMYK or spot colours ${end}"))
@@ -265,6 +266,7 @@ priv fn said(k: PdfInks) -> str { match inks_warning(k, "a.pdf") { .Some(w) => j
 test "lost print colours are named" {
     assert said(PdfInks {}) == ""
     assert said(PdfInks { unread: true }).starts_with("sumi could not read which colours this page uses")
-    assert said(PdfInks { cmyk: true }).starts_with("This page uses CMYK colours: they become RGB")
+    assert said(PdfInks { cmyk: true }).starts_with("This page uses CMYK colours: they become RGB") && !said(PdfInks { cmyk: true }).contains("spot")
     assert said(PdfInks { cmyk: true, spots: ["Gold", "Dieline"], unread: true }).starts_with("This page uses CMYK colours and the spot colours Gold, Dieline: they")
+    assert said(PdfInks { spots: ["Gold"] }).contains("may differ, and spot colours do not come back. For the exact inks, keep a.pdf")
 }

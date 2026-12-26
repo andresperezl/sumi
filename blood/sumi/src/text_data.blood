@@ -210,12 +210,12 @@ EOF
   call: added later they change nothing, as texts without their font are shapes by then. Look at the picture a warning `import_differs` names;
   if what Inkscape lost matters, send the call it gives (`import: "exact"`: looks right, all texts are shapes). `import_not_checked`:
   compare the page with the PDF yourself. The document has no path, so `session.save` needs one; colours are RGB
-  from then on: `print_colors_lost` names the CMYK and spot colours a printer would miss. `letters_lost`: words may lack letters
+  from then on: `print_colors_lost` names the CMYK and spot colours the page had. `letters_lost`: words may lack letters
   (`fexible` for `flexible`), so compare the texts with the PDF; sumi cannot know this of a font without a letter table (ToUnicode).
   Texts come as words, one for each block of lines, and `svg.runs` reads them. Their letters keep the PDF's places until `svg.text` with
   `replace` sets them again. `text_gap_unclear`: where nobody can tell whether a space belongs, the text is in two parts, named in the
   warning. `texts_not_tidied`: they stayed as Inkscape imports them, often without spaces. Turned and right-to-left texts always do.
-  A gradient stays where the PDF has it: after new words, set its `x1`, `x2` and `gradientTransform` anew, or fill the text with one of your own.
+  A gradient stays where the PDF has it: after new words, set `x1`, `x2` and `gradientTransform` so that it spans the new width, or use your own.
   `letters_apart`: letters with a gradient or pattern each, as in a heading that fades to clear, stay single texts.
 - `doc` is the SVG as a W3C DOM; edit it like a web page. `svg.el(tag, attrs, parent)`, `svg.text`, `svg.path`,
   `svg.byId`, `svg.$`, `svg.$$`, `svg.layer(label)`, `svg.layers()`, `svg.style(el, {prop: value|null})`,
@@ -234,9 +234,9 @@ EOF
 - `inkscape.place {path, x, y, width, height, fit}` (`svg.place` in a script) puts another SVG, a logo or icon, in as one editable
   group that looks as it does alone: names both files use are renamed (`renamed`), and the document's rules are kept off it
   (`warnings` says how). Rules added later can still reach it. An `<image>` is enough for one you will not change.
-- `inkscape.place {path: "ad.pdf", page: 2, ...}` places a page of a PDF or `.ai`, cut at its trimmed size (`box`); `bleed: true` also shows
-  what lies outside it (`bleed_box`). Warnings and `import` are as in `session.open`; missing fonts go in with `font.add` first. An import takes
-  seconds, 20 for a heavy page, and counts against the script's time limit: raise `timeout_ms` (60000 by default) for several pages.
+- `inkscape.place {path: "ad.pdf", page: 2, ...}` places a page of a PDF or `.ai`, cut at its trimmed size, the finished page without bleed
+  (`box`); `bleed: true` also shows what lies outside (`bleed_box`). Warnings and `import` are as in `session.open`; missing fonts go in with
+  `font.add` first. An import takes seconds, 20 for a heavy page, and counts against the script's time limit: raise `timeout_ms` (60000 by default) for several pages.
 - `inkscape.trace {path, threshold | levels | colors, turdsize, alphamax, color, id, parent, x, y, width, height}` turns a PNG or JPEG
   (ink painted in GIMP and exported) into filled `<path>` elements, one per tone level, with ids it returns. Inkscape's own
   trace crashes headless, so sumi thresholds the image and runs `potrace` on it; `sumi doctor` says whether `potrace` is
@@ -270,14 +270,14 @@ EOF
   `page: N` (from 1, as in the PDF; `doc.inspect` lists `pages`) picks one, which also gives a one-page PDF or SVG.
 - A printer wants CMYK: `doc.export {path: "card.pdf", bleed: 3, cmyk: {}}`, after a look with `render.preview {cmyk: {}}`. Give both the
   profile and ink limit the printer names: `cmyk: {profile: "/work/printer.icc", max_ink: 280}`. Without them it is coated paper
-  (FOGRA39) and 300 %.
-  - The printer gets a PDF/X-4. Black and grey text and areas print with black ink alone. Pictures print with four inks, so a grey
-    photo may get a slight colour cast; see-through ones in pure black, such as blurred shadows, stay black ink alone.
+  (FOGRA39) and 300 %. `bleed` is in user units: in a drawing in px, 3 mm are 11.34.
+  - The printer gets a PDF/X-4, a PDF made for print shops. Black and grey text and areas print with black ink alone. Pictures print with
+    four inks, so a grey photo may get a slight colour cast; see-through ones in pure black, such as blurred shadows, stay black ink alone.
   - Links are left out (`links_dropped`).
   - Black text prints over the inks below it, and so does all see-through black. Together they can pass `max_ink`, up to 329 %.
   - The preview shows see-through black in a `<use>` a little too dark.
-  - A page opened from a CMYK PDF: black ink alone comes back as a true grey, 100 % as `#000`, and prints so again. An RGB `#231f20`
-    there becomes black too. If the PDF has a colour profile inside, its black may print in four inks.
+  - A page opened from a CMYK PDF: black ink alone comes back as a true grey (`#808080`: equal red, green, blue), 100 % as `#000`, and prints so
+    again. An RGB `#231f20` there becomes black too. If the PDF has a colour profile inside, its black may print in four inks.
   - `print_colors_new`: the inks differ from those of the PDF the page came from, or may, as sumi could not read its colours.
 - For a small SVG to ship, `doc.export {clean: true}` drops editor data, unused ids and definitions, and extra digits.
 
