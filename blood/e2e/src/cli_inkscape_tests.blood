@@ -1358,4 +1358,12 @@ test "a_spot_colour_prints_with_its_own_ink_or_is_refused" { provide { std.sys.H
         let r: std.json.Value = env.ok("s", "doc.export", "{\"path\": ${q(env.path("w.pdf"))}, \"overwrite\": true, \"cmyk\": {\"spots\": {${cut}}}}")?
         check(has(r, "warnings") == (code != "") && (code == "" || str_at(r, "warnings/0/code") == code && je(r, "warnings/0/ids", ids)) && !has(r, "warnings/1"), "${shape}: ${r.encode()}")
     }
+    // Each sticker alone, and all of them: only what is exported counts. The last one draws the first again.
+    let stickers: str = "<g id='s1'><path d='M0 0h50v50z' fill='#fc0'/><path id='c1' d='M0 0h60v60z' fill='none' stroke='#f0f'/></g><g id='s2'><path d='M100 0h50v50z' fill='#05a'/><path id='c2' d='M100 0h60v60z' fill='none' stroke='#f0f'/></g><g id='s3'><use href='#s1' x='200'/></g><path id='bare' d='M0 99h50v50z'/>"
+    write_file(env.path("s.svg"), "<svg xmlns='http://www.w3.org/2000/svg' width='300' height='200'>${stickers}</svg>")?
+    env.ok("s", "session.open", "{\"path\": ${q(env.path("s.svg"))}}")?
+    for (ids, got) in [("[\"s1\"]", "[\"c1\"]"), ("[\"s2\"]", "[\"c2\"]"), ("[\"s3\"]", "[\"c1\"]"), ("[\"c1\", \"c2\"]", "[\"c1\",\"c2\"]"), ("[\"s1\", \"s2\"]", "could cover them: c1."), ("[\"bare\"]", "nothing visible")] {
+        let r: Out = env.cmd("s", "doc.export", "{\"path\": ${q(env.path("i.pdf"))}, \"overwrite\": true, \"ids\": ${ids}, \"id_only\": true, \"cmyk\": {\"spots\": {${cut}}}}")?
+        check(if !got.starts_with("[") { str_at(r.json, "error/message").contains(got) } else { je(r.json, "cmyk/spots/0/ids", got) && !has(r.json, "warnings") }, "${ids}: ${r.stdout}")
+    }
 } }

@@ -724,6 +724,8 @@ sumi --session ref-set session.close
 - **Spot colours and cutting lines.** Draw them in a colour nothing else has, and name the ink the printer asks for:
   `cmyk: {spots: {"CutContour": {color: "#ff00ff", cut: true}, "PANTONE 185 C": {color: "#e4002b"}}}`. `cmyk.spots` in the answer lists
   the ids that got each ink. With `cut` the line overprints, shows as magenta, and must lie on top of everything.
+  - **Several stickers in one drawing:** `ids: ["sticker-1"], id_only: true` exports one, and only its own spot colours count. For all on one sheet,
+    draw every cutting line after the last sticker.
   - **The printer's own rules for name and width count:** many want `CutContour`, a thin closed stroke and no fill; sumi changes neither. It warns of
     a line that is not closed (`cut_line_open`), has a fill (`cut_line_filled`) or runs past the edge of the exported page (`cut_line_off_page`).
   - Refused, with the ids: a spot colour that is see-through, in a gradient, pattern, filter or mask, off the page, or nowhere. Also in an

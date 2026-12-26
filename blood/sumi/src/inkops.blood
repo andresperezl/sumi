@@ -857,8 +857,10 @@ priv fn Inkscape.export_doc(mut b: Inkscape, path: str, fmt: str, o: std.json.Va
         return .Ok(with_warnings(b.write_svg(path, o, text)?, warnings))
     }
     b.require_ids(ids)?
-    // Inkscape's own crop loses what only CSS knows, places the rest without it, takes percentages of the crop, and knows one element.
-    if jflag(o, "id_only", false) && (ids.len() > 1 || fmt != "png" && ids.len() > 0 && (!drawn_as_is(text) || css_or_percent(parse_checked(text)?)?)) {
+    // Inkscape's own crop loses what only CSS knows, places the rest without it, takes percentages of the crop, and knows one element. The spot colours
+    // of the other elements must not count.
+    let boxed: bool = ["bleed", "trim"].any({ k => !(jat(o, k) is std.json.Value.Null) })
+    if jflag(o, "id_only", false) && (ids.len() > 1 || ids.len() > 0 && wanted.len() > 0 && !boxed || fmt != "png" && ids.len() > 0 && (!drawn_as_is(text) || css_or_percent(parse_checked(text)?)?)) {
         let (drawn, said): (Option<str>, Vec<std.json.Value>) = drawn_values(text)?
         let motion: Motion = read_motion(text)?
         let from: str = if motion.declared(motion.root).any({ x => css_transform_prop(x.prop) }) { drawn ?? text } else { text }
