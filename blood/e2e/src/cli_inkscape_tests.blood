@@ -800,6 +800,32 @@ test "a_drop_shadow_is_drawn_and_kept" { provide { std.sys.Host } {
     check(said.contains("filter_not_drawn") && said.contains("feDropShadow"), said)
 } }
 
+@tag("e2e")
+test "a_command_leaves_the_regions_of_filters" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let filters: Vec<str> = ["<filter id=\"a\" x=\"-1\" y=\"-1\" width=\"3\" height=\"3\">", "<filter id=\"b\">", "<filter id=\"c\" y=\"-20%\" height=\"140%\">"]
+    write_file(env.path("f.svg"), "<svg xmlns='http://www.w3.org/2000/svg' width='200' height='90'>${filters[0]}<feDropShadow dx='9'/></filter>${filters[1]}<feColorMatrix values='0'/></filter>${filters[2]}<feGaussianBlur stdDeviation='2'/></filter><rect id='r' width='40' height='30' filter='url(#a)'/><rect x='60' width='40' height='30' filter='url(#b)'/><rect x='120' width='40' height='30' filter='url(#c)'/><rect id='q' y='50' width='9' height='9'/></svg>")?
+    for c in ["inkscape.object.to_path({ids: ['q']})", "inkscape.action.run({actions: ['select-by-id:r', 'transform-scale:9']})"] {
+        env.ok("s", "session.open", "{\"path\": ${q(env.path("f.svg"))}}")?
+        env.script_ok("s", c, "")?
+        env.ok("s", "session.save", "{\"path\": ${q(env.path("out.svg"))}, \"overwrite\": true}")?
+        let saved: str = std.text.replace(std.text.join(std.text.split_whitespace(read_file(env.path("out.svg"))), " "), " >", ">")
+        for f in filters { check(saved.contains(f), "${c}: ${f} in ${saved}") }
+    }
+    // A region in the drawing's own coordinates goes along when all that has the filter moved alike; otherwise it stays, with a warning.
+    for (act, place, told) in [("'select-by-id:r','transform-translate:100,50'", "x=\"100\" y=\"50\"", false), ("'select-by-id:t','transform-translate:100,50'", "x=\"0\" y=\"0\"", true), ("'select-by-id:r','duplicate','transform-translate:100,50'", "x=\"0\" y=\"0\"", true), ("'select-by-id:g','transform-translate:100,50'", "x=\"0\" y=\"0\"", false)] {
+        let on: str = if act.contains(":r") { "<rect id='r' x='9' y='9' width='30' height='20' filter='url(#f)'/>" } else { "<g id='g' filter='url(#f)'><path d='M9 9h9v9z'/><text id='t' x='9' y='29' font-family='DejaVu Sans'>Ab</text></g>" }
+        write_file(env.path("u.svg"), "<svg xmlns='http://www.w3.org/2000/svg' width='200' height='90'><filter id='f' filterUnits='userSpaceOnUse' x='0' y='0' width='60' height='40'><feDropShadow dx='9'/></filter>${on}</svg>")?
+        env.ok("s", "session.open", "{\"path\": ${q(env.path("u.svg"))}}")?
+        let said: str = env.script_ok("s", "return inkscape.action.run({actions: [${act}]})", "")?.encode()
+        check(said.contains("filter \\\"f\\\" has its region") == told, "${act}: ${said}")
+        env.ok("s", "session.save", "{\"path\": ${q(env.path("out.svg"))}, \"overwrite\": true}")?
+        let saved: str = std.text.join(std.text.split_whitespace(read_file(env.path("out.svg"))), " ")
+        check(saved.contains("filterUnits=\"userSpaceOnUse\" ${place} width=\"60\" height=\"40\""), "${act}: ${saved}")
+    }
+} }
+
 /// The picture, the boxes and a text's size in session `s`.
 fn looks_of(env: Env, s: str) -> (Vec<u8>, str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
     let png: str = env.path("${s}.png")

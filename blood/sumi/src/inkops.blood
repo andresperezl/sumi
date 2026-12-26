@@ -78,12 +78,74 @@ pub fn fix_docname(text: str, name: Option<str>) -> str {
     text.clone()
 }
 
-/// Text Inkscape wrote, mapped back to the document's frame of reference and checked once more.
-pub fn Inkscape.accept_output(b: Inkscape, produced: str) -> Result<str, SumiError> needs { std.sys.Fs, Tick } {
+/// Text Inkscape wrote, mapped back to the document's frame of reference and checked once more, and what to warn of.
+pub fn Inkscape.accept_output(b: Inkscape, produced: str) -> Result<(str, Vec<str>), SumiError> needs { std.sys.Fs, Tick } {
     if b.loaded_values { return .Err(e_host("Inkscape had the copy for pictures open, whose values must not come back; nothing was changed")) }
     let back: str = match refs.from_inkscape(unmarked(produced, b.marks)?, b.scratch_dir()?, b.doc_dir(), b.allowed, b.originals) { .Ok(t) => t, .Err(o) => return .Err(refused(o)) }
     let name: Option<str> = match b.doc_path { .Some(p) => .Some(file_name(p)), .None => .None }
-    .Ok(fix_docname(back, name))
+    let (text, notes): (str, Vec<str>) = regions_kept(b.text, back)?
+    .Ok((fix_docname(text, name), notes))
+}
+
+/// `now` with the region each `<filter>` had in `was`: Inkscape writes its own, 0 to 1 for steps it does not know, and a browser cuts there.
+/// One in the drawing's own coordinates, which Inkscape leaves behind, goes along when all that has the filter moved alike; else a warning.
+priv fn regions_kept(was: str, now: str) -> Result<(str, Vec<str>), SumiError> needs { Tick } {
+    if !was.contains("filter") { return .Ok((now.clone(), [])) }
+    let (d, n): (svgdom.Dom, svgdom.Dom) = (parse_checked(was)?, parse_checked(now)?)
+    let (edits, notes): (Vec<svgdom.Edit>, Vec<str>) = ([], [])
+    let looks: Vec<Motion> = if was.contains("filterUnits") { [read_motion(was)?, read_motion(now)?] } else { [] }
+    for e in svgdom.elements(n).filter({ e => svgdom.local_name(n, e) == "filter" }) {
+        let id: str = svgdom.attr(n, e, "id") ?? ""
+        let .Some(o) = find_id(d, id) else { continue }
+        let units: Option<str> = svgdom.attr(d, o, "filterUnits")
+        if units != svgdom.attr(n, e, "filterUnits") { continue }
+        let by: [f64; 2] = [0.0, 0.0]
+        if units == .Some("userSpaceOnUse") {
+            match moved_by(looks[0].filtered(id), looks[1].filtered(id)) {
+                .Some(v) => { by = v },
+                .None => { notes.push("The filter \"${id}\" has its region in the drawing's own coordinates (filterUnits=\"userSpaceOnUse\"), which stayed where it was while what has the filter changed: a browser may cut it off. Set x, y, width and height of the <filter> anew.") },
+            }
+        }
+        for (i, p) in [(0u64, "x"), (1, "y"), (2, "width"), (3, "height")] {
+            let had: Option<str> = svgdom.attr(d, o, p)
+            if i < 2 && by[i] != 0.0 { had = .Some(pnum9((css_length(had ?? "-10%", looks[0].whole_for(p)) ?? 0.0) + by[i])) }
+            if had == svgdom.attr(n, e, p) { continue }
+            let at: u64 = n.nodes[e].at + attr_insert_at(now, n.nodes[e].at)
+            let (start, end): (u64, u64) = match span_of(now, n, e, p) { .Some(s) => (s.start, s.end), .None => (at, at) }
+            edits.push(svgdom.Edit { start, end, with: match had { .Some(v) => "${if start == end { " " } else { "" }}${p}=\"${svgdom.xml_escape(v)}\"", .None => "" } })
+        }
+    }
+    .Ok((svgdom.apply_edits(now, edits), notes))
+}
+
+/// How far all of `a` moved to be `b`: nowhere when `b` lies within `a`, .None when not alike.
+priv fn moved_by(a: Vec<[f64; 4]>, b: Vec<[f64; 4]>) -> Option<[f64; 2]> {
+    let all: Option<[f64; 4]> = .None
+    for x in a { all = join_box(all, .Some(x)) }
+    let .Some(w) = all else { return if b.len() == 0 { .Some([0.0, 0.0]) } else { .None } }
+    if !b.any({ x => x[0] < w[0] - 0.01 || x[1] < w[1] - 0.01 || x[2] > w[2] + 0.01 || x[3] > w[3] + 0.01 }) { return .Some([0.0, 0.0]) }
+    if a.len() != b.len() { return .None }
+    let by: [f64; 2] = [b[0][0] - a[0][0], b[0][1] - a[0][1]]
+    for i in 0..a.len() { for k in 0..4u64 { if (b[i][k] - a[i][k] - by[k % 2]).abs() > 0.01 { return .None } } }
+    .Some(by)
+}
+
+/// The boxes of all that has the filter `id`, each in the coordinates of the filter.
+priv fn Motion.filtered(mut m: Motion, id: str) -> Vec<[f64; 4]> {
+    let out: Vec<[f64; 4]> = []
+    for e in svgdom.elements(m.d) { if std.text.replace(std.text.replace(m.value(Now {}, e, "filter"), "\"", ""), "'", "") == "url(#${id})" { m.add_boxes(e, svg.tf_identity(), mut out) } }
+    out
+}
+
+priv fn Motion.add_boxes(mut m: Motion, e: u64, by: svg.Transform, mut out: Vec<[f64; 4]>) {
+    let tag: str = svgdom.local_name(m.d, e)
+    if tag == "g" || tag == "a" {
+        for k in m.d.nodes[e].kids.clone() { if m.d.nodes[k].kind == svgdom.ELEMENT { m.add_boxes(k, svg.tf_mul(by, m.transform(Now {}, k) ?? svg.tf_identity()), mut out) } }
+    } else if tag == "text" || tag == "use" {
+        // Not its size, but it moves and grows with it.
+        let (x, y, s): (f64, f64, f64) = (m.length_of(Now {}, e, "x") ?? 0.0, m.length_of(Now {}, e, "y") ?? 0.0, css_length(m.value(Now {}, e, "font-size"), 0.0) ?? 16.0)
+        if outline_box([Outline { start: [x, y], pieces: [line_piece(x, y, x + s, y + s)] }], by) is .Some(b) { out.push(b) }
+    } else if m.fill_box(Now {}, e, by) is .Some(.Some(b)) { out.push(b) }
 }
 
 /// SVG `text` with references that work from where `dest` is.
@@ -260,7 +322,10 @@ priv fn Inkscape.geometry(mut b: Inkscape, params: std.json.Value, actions: str,
     // Inkscape's copy may have been edited; resync before the next use.
     if result is .Err(_) { b.loaded_gen = .None }
     match result {
-        .Ok(v) => .Ok(if warnings.len() > 0 { jset(v, "warnings", jlist(warnings)) } else { v }),
+        .Ok(v) => {
+            if jget(v, "warnings") is .Some(l) { for w in jitems(l) { warnings.push(w.clone()) } }
+            .Ok(if warnings.len() > 0 { jset(v, "warnings", jlist(warnings)) } else { v })
+        },
         .Err(e) => .Err(e),
     }
 }
@@ -282,7 +347,7 @@ priv fn Inkscape.geometry_inner(mut b: Inkscape, ids: Vec<str>, actions: str, de
     host_errors(out)?
     let produced: str = read_produced(out_file, out)?
     css_kept(b.text, produced, b.marks)?
-    let new_text: str = b.accept_output(produced)?
+    let (new_text, notes): (str, Vec<str>) = b.accept_output(produced)?
     let result_ids: Vec<str> = []
     for l in out.out {
         let ws: Vec<str> = std.text.split(std.text.replace(l.trim(), "\t", " "), " ")
@@ -295,6 +360,7 @@ priv fn Inkscape.geometry_inner(mut b: Inkscape, ids: Vec<str>, actions: str, de
     let o = std.json.object()
     o.push("ids", jstrs(result_ids))
     o.push("removed", jstrs(removed))
+    if notes.len() > 0 { o.push("warnings", jlist(notes.map({ w => mwarning("filter_region", [], w) }))) }
     .Ok(o.finish())
 }
 
@@ -354,8 +420,9 @@ priv fn Inkscape.action_run_inner(mut b: Inkscape, acts: Vec<str>, mutating: boo
     if mutating {
         let produced: str = read_produced(f, out)?
         css_kept(b.text, produced, b.marks)?
-        let text: str = b.accept_output(produced)?
+        let (text, notes): (str, Vec<str>) = b.accept_output(produced)?
         b.commit_text(text, b.marks.list.len() == 0)?
+        for w in notes { out.err.push(w.clone()) }
     }
     let o = std.json.object()
     o.push("output", jstrs(out.out))
@@ -924,8 +991,7 @@ priv fn Inkscape.export_inner(mut b: Inkscape, path: str, fmt: str, o: std.json.
     if fit is .Some(f) { f.clear_file(out, bg_of(jget_str(o, "background"))?)? }
     if svg_like {
         let produced: str = match read_text(out) { .Some(t) => t, .None => return .Err(e_io("${out}: Inkscape's output could not be read")) }
-        let text: str = b.accept_output(produced)?
-        return b.write_svg(path, o, text)
+        return b.write_svg(path, o, b.accept_output(produced)?.0)
     }
     let (w, h): (Option<u64>, Option<u64>) = if fmt == "png" { match png_size(out) { .Some((x, y)) => (.Some(x), .Some(y)), .None => (.None, .None) } } else { (.None, .None) }
     let sizes: Vec<[f64; 2]> = if paged { pdf_page_sizes(m, b.text)? } else { [] }

@@ -434,7 +434,7 @@ priv fn instead_of(prop: str) -> str {
     }
 }
 
-priv fn Motion.whole_for(m: Motion, prop: str) -> f64 {
+pub fn Motion.whole_for(m: Motion, prop: str) -> f64 {
     let (w, h): (f64, f64) = m.meta.user_size()
     match length_axis_of(prop) { 'x' => w, 'y' => h, _ => ((w * w + h * h) / 2.0).sqrt() }
 }
@@ -532,7 +532,7 @@ pub fn Motion.at(mut m: Motion, t: f64) -> Now {
 
 // ---- boxes and transforms
 
-priv fn Motion.length_of(mut m: Motion, now: Now, e: u64, name: str) -> Option<f64> {
+pub fn Motion.length_of(mut m: Motion, now: Now, e: u64, name: str) -> Option<f64> {
     let v: str = m.value(now, e, name)
     if v == "" || v == "auto" { .None } else { css_length(v, m.whole_for(name)) }
 }
@@ -548,7 +548,7 @@ pub fn Motion.outlines(mut m: Motion, now: Now, e: u64) -> Option<Vec<Outline>> 
 }
 
 /// The box of what `e` draws in its own coordinates, without strokes; .None when sumi cannot tell (text, use).
-priv fn Motion.fill_box(mut m: Motion, now: Now, e: u64, by: svg.Transform) -> Option<Option<[f64; 4]>> {
+pub fn Motion.fill_box(mut m: Motion, now: Now, e: u64, by: svg.Transform) -> Option<Option<[f64; 4]>> {
     let tag: str = svgdom.local_name(m.d, e)
     if is_shape(tag) { return .Some(outline_box(m.outlines(now, e) ?? [], by)) }
     if tag == "image" {
