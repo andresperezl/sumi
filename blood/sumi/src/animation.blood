@@ -54,6 +54,7 @@ pub struct Motion {
     dashed: bool = false
     sheets: bool = false
     pub unshown: Vec<Unshown> = []
+    off: Set<u64> = Set.new()
 }
 
 /// A document that may hold an animation; only then is it read.

@@ -63,6 +63,11 @@ test "a_psd_says_what_it_cannot_hold_and_only_that" { provide { std.sys.Host } {
     let said: Vec<str> = []
     for w in items_at(r, "warnings") { said.push("${str_at(w, "code")} ${at(w, "ids").encode()}") }
     check(std.text.join(said, " ") == "psd_merged [\"room\"] psd_blend [\"in\"] psd_mode [\"add\"] psd_cut [\"out\"]" && str_at(r, "warnings/3/message").ends_with("1 of 2 have no id."), r.encode())
+    write_file(file, "<svg xmlns='http://www.w3.org/2000/svg' xmlns:inkscape='http://www.inkscape.org/namespaces/inkscape' xmlns:sodipodi='http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd' width='100' height='90'><sodipodi:namedview><inkscape:page x='0' y='0' width='100' height='90'/><inkscape:page x='100' y='0' width='100' height='90'/><inkscape:page x='200' y='0' width='100' height='90'/></sodipodi:namedview><filter id='s' x='-2' width='5'><feDropShadow dx='-20' stdDeviation='1'/></filter><rect id='one' width='100' height='90'/><g id='others'><rect id='o1' width='9' height='9'/><g id='third'><text id='t3' x='210' y='20'>3</text></g></g><rect id='both' x='90' y='5' width='20' height='9'/><rect id='shadow' x='210' y='20' width='9' height='9' filter='url(#s)'/><path id='outline' d='M95 30v20' stroke='#000' stroke-width='14'/><rect id='two' x='120' y='30' width='9' height='9'/><rect width='9' height='9'/><g id='hidden' style='display:none'><rect x='210' width='9' height='9'/></g></svg>")?
+    env.ok("i", "session.open", "{\"path\": ${q(file)}}")?
+    let p = env.ok("i", "doc.export", "{\"path\": ${q(env.path("p.psd"))}, \"page\": 2}")?
+    env.ok("g", "session.open", "{\"path\": ${q(env.path("p.psd"))}}")?
+    check(tree(items_at(env.ok("g", "doc.inspect", "{}")?, "layers")) == "both 100 normal, shadow 100 normal, outline 100 normal, two 100 normal, rect 100 normal, (hidden 100 normal)" && !p.encode().contains("t3") && !p.encode().contains("\"one\""), p.encode())
 } }
 
 @tag("e2e")
