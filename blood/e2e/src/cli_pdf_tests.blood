@@ -3,11 +3,12 @@ namespace e2e
 // A page of a PDF opened for editing (`session.open` with `page` and `import`).
 
 /// A PDF of one page, 300 x 200 points, that draws `content`; `Fade` is a gradient. As by an old cairo: sumi can make no copy with clips of it.
-fn hand_pdf(env: Env, name: str, content: str, trailer: str, page: str = "") -> str needs { std.sys.Fs } fails { Stop } {
+fn hand_pdf(env: Env, name: str, content: str, trailer: str, page: str = "", more: Vec<str> = []) -> str needs { std.sys.Fs } fails { Stop } {
     let objs: Vec<str> = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] ${page} /Contents 4 0 R /Resources << /Shading << /Fade 5 0 R >> >> >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] ${page} /Contents 4 0 R /Resources << /Shading << /Fade 5 0 R >>${if more.len() > 0 { " /Font << /F 7 0 R >>" } else { "" }} >> >>",
         "<< /Length ${content.len()} >>\nstream\n${content}\nendstream",
         "<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 300 0] /Extend [true true] /Function << /FunctionType 2 /Domain [0 1] /C0 [0 0.4 0.8] /C1 [0.8 0 0.4] /N 1 >> >>", "<< /Producer (cairo 1.16.0) >>"]
+    for m in more { objs.push(m.clone()) }
     let (out, table): (str, str) = ("%PDF-1.4\n", "0000000000 65535 f \n")
     for i in 0..objs.len() {
         let at: str = "${out.len()}"
@@ -16,7 +17,7 @@ fn hand_pdf(env: Env, name: str, content: str, trailer: str, page: str = "") -> 
         out.push("${i + 1} 0 obj\n${objs[i]}\nendobj\n")
     }
     let end: u64 = out.len()
-    out.push("xref\n0 7\n${table}trailer\n<< /Size 7 /Root 1 0 R /Info 6 0 R ${trailer} >>\nstartxref\n${end}\n%%EOF\n")
+    out.push("xref\n0 ${objs.len() + 1}\n${table}trailer\n<< /Size ${objs.len() + 1} /Root 1 0 R /Info 6 0 R ${trailer} >>\nstartxref\n${end}\n%%EOF\n")
     write_file(env.path(name), out)?
     env.path(name)
 }
@@ -152,4 +153,30 @@ test "a_pdf_with_empty_page_boxes_opens_whole" { provide { std.sys.Host } {
             check(je(r, "width", if how == "exact" { "300" } else { "400" }) && !has(r, "warnings") && corner(env, "p")? == [0, 255, 0], "${boxes} ${how}: ${r.encode()}")
         }
     }
+} }
+
+@tag("e2e")
+test "a_text_of_a_pdf_keeps_all_its_letters" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let map: str = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapType 2 def 1 begincodespacerange <00> <FF> endcodespacerange 1 beginbfchar <41> <00660074> endbfchar endcmap end end"
+    let file: str = hand_pdf(env, "ft.pdf", "BT /F 20 Tf 20 100 Td (soAware) Tj ET", "", "", ["<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 8 0 R >>", "<< /Length ${map.len()} >>\nstream\n${map}\nendstream"])?
+    let words: str = "return doc.documentElement.outerHTML.includes(args.word)"
+    for (e, code, word) in [(env.clone(), "", "software"), (inkscape_without(env, "/clip.pdf")?, "letters_lost", "sofware")] {
+        let r = e.ok(word, "session.open", "{\"path\": ${q(file)}}")?
+        check((if has(r, "warnings/0") { str_at(r, "warnings/0/code") } else { "" }) == code && je(e.script_ok(word, std.text.replace(words, "args.word", q(word)), "")?, "result", "true"), "${word}: ${r.encode()}")
+    }
+    // A table nobody can read is a reason to look at the texts, no table is none.
+    for key in ["/ToUnicode 8 0 R", ""] {
+        let file: str = hand_pdf(env, "odd.pdf", "BT /F 20 Tf 20 100 Td (sofware) Tj ET", "", "", ["<< /Type /Font /Subtype /TrueType /BaseFont /DejaVuSans ${key} >>", "<< /Filter /Odd /Length 2 >>\nstream\nab\nendstream"])?
+        let r = env.ok("p", "session.open", "{\"path\": ${q(file)}}")?
+        check(je(r, "pdf/texts", "1") && r.encode().contains("letters_lost") == (key != ""), "${key}: ${r.encode()}")
+    }
+    // Characters that are "fl" and "ffi" by themselves, as sumi's own PDFs have them.
+    let svg: str = env.path("own.svg")
+    write_file(svg, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"300\" height=\"60\"><text x=\"9\" y=\"40\" font-family=\"DejaVu Sans\" font-size=\"24\">flexible office</text></svg>")?
+    env.ok("m", "session.open", "{\"path\": ${q(svg)}}")?
+    env.ok("m", "doc.export", "{\"path\": ${q(env.path("own.pdf"))}}")?
+    env.ok("p", "session.open", "{\"path\": ${q(env.path("own.pdf"))}}")?
+    check(je(env.script_ok("p", "return doc.querySelector('text').textContent.replace(/\\s/g, '')", "")?, "result", "\"flexibleoffice\""), "not in ordinary letters")
 } }

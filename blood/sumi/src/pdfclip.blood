@@ -2,14 +2,34 @@ namespace sumi
 
 // Inkscape draws a gradient of a PDF only into a clip, and cairo, which writes sumi's own PDFs, leaves out one that covers all.
 // A copy with these clips keeps the gradients. It looks the same everywhere else.
+// Of a sign that stands for several letters, as "fi" may, Inkscape keeps the first. In the copy such a sign stands for one private character.
 
 /// Everything cairo writes into a page but pictures within it.
 priv const CLIP_OPS: str = " q Q cm w J j M d ri i gs m l c v y h re S s f F f* B B* b b* n W W* BT ET Tc Tw Tz TL Tf Tr Ts Td TD Tm T* Tj TJ ' \" CS cs SC SCN sc scn G g RG rg K k sh Do MP DP BMC BDC EMC BX EX true false null "
 
-/// The PDF with a clip before each gradient that has none. None when there is none to add, or anything in it is not understood.
-pub fn pdf_with_clips(data: Vec<u8>, page: u64) -> Option<Vec<u8>> {
-    let main: [u8] = data.view_of()
-    let doc: pdf.Doc = (try pdf.parse_doc(main)).ok()?
+/// The PDF as Inkscape reads it best, None when nothing is to be changed, and what each private character in it stands for.
+/// `maps` are the objects that name the letters of the page's fonts; true when one of them could not be read.
+pub fn pdf_copy(data: Vec<u8>, page: u64, maps: Vec<u32>) -> (Option<Vec<u8>>, Vec<(str, str)>, bool) {
+    let (main, signs, unread): ([u8], Vec<(str, str)>, bool) = (data.view_of(), [], false)
+    let .Ok(doc) = try pdf.parse_doc(main) else { return (.None, signs, false) }
+    let changed: Vec<(u32, Vec<u8>)> = with_clips(main, mut doc, page) ?? []
+    let s = InkScan {}
+    for n in maps {
+        let .Ok(at) = try pdf.get_obj(main, mut doc, n) else { unread = true; continue }
+        // A name, such as Identity-H, is a table too.
+        if pdf.arena_get(doc.arena, at) is .Name(_) { continue }
+        let .Some(map) = stream_bytes(main, doc, at, mut s) else { unread = true; continue }
+        if std.bytes.rfind(map.view_of(), "endcmap") is .None { unread = true }
+        let had: u64 = signs.len()
+        let .Some((better, whole)) = with_private(std.text.from_utf8_lossy(map.view_of()), mut signs) else { unread = true; continue }
+        if !whole { unread = true }
+        if signs.len() > had { changed.push((n, better)) }
+    }
+    (if changed.len() > 0 { with_streams(data, mut doc, changed) } else { .None }, signs, unread)
+}
+
+/// The streams that lack a clip, with it. None when anything is not understood.
+priv fn with_clips(main: [u8], mut doc: pdf.Doc, page: u64) -> Option<Vec<(u32, Vec<u8>)>> {
     if !doc.has_xref_stream || doc.declared_size >= 1000000 { return .None }
     let info: pdf.ObjId = (try pdf.get_obj(main, mut doc, doc.info_ref?.0)).ok()?
     let by: pdf.ObjId = pdf_entry(main, mut doc, info, "Producer")?
@@ -29,8 +49,7 @@ pub fn pdf_with_clips(data: Vec<u8>, page: u64) -> Option<Vec<u8>> {
         if pdf_entry(main, mut doc, dict, "Matrix") is .Some(_) { return .None }
         todo.push((n.to_u32(), pdf_entry(main, mut doc, dict, "BBox")?))
     }
-    let out: Vec<u8> = data.clone()
-    let offsets: Vec<(u64, u64)> = []
+    let out: Vec<(u32, Vec<u8>)> = []
     let s = InkScan {}
     for (n, area) in todo {
         let at: pdf.ObjId = (try pdf.get_obj(main, mut doc, n)).ok()?
@@ -46,9 +65,20 @@ pub fn pdf_with_clips(data: Vec<u8>, page: u64) -> Option<Vec<u8>> {
             from = to
         }
         c.push_bytes(drawn[from..drawn.len()])
+        out.push((n, c.view_of().to_vec()))
+    }
+    .Some(out)
+}
+
+priv fn with_streams(data: Vec<u8>, mut doc: pdf.Doc, changed: Vec<(u32, Vec<u8>)>) -> Option<Vec<u8>> {
+    let main: [u8] = data.view_of()
+    let out: Vec<u8> = data.clone()
+    let offsets: Vec<(u64, u64)> = []
+    for (n, c) in changed {
+        let at: pdf.ObjId = (try pdf.get_obj(main, mut doc, n)).ok()?
         let o = std.bytes.Bytes.new()
         o.push_str("\n${n} 0 obj\n")
-        emit_dict(mut o, main, doc, dict_of(doc, at), ["Length", "Filter"], "/Length ${c.len()} ", 0)?
+        emit_dict(mut o, main, doc, dict_of(doc, at), ["Length", "Filter", "DecodeParms"], "/Length ${c.len()} ", 0)?
         o.push_str("\nstream\n")
         o.push_bytes(c.view_of())
         o.push_str("\nendstream\nendobj")
@@ -58,6 +88,76 @@ pub fn pdf_with_clips(data: Vec<u8>, page: u64) -> Option<Vec<u8>> {
     if offsets.len() == 0 { return .None }
     pdf_end_update(mut out, main, doc, mut offsets)?
     .Some(out)
+}
+
+/// A font's table of letters (ToUnicode), with a private character for each group of them, and whether it has them all. None for a damaged one.
+priv fn with_private(map: str, mut signs: Vec<(str, str)>) -> Option<(Vec<u8>, bool)> {
+    let (out, new, whole): (str, Vec<(str, str)>, bool) = ("", [], true)
+    // Codes before the letters: one, or the first and last of a range.
+    let (before, codes, list): (u64, Vec<str>, bool) = (0, [], false)
+    for part in std.text.split(map, "<") {
+        let end: u64 = part.find(">") ?? 0
+        let hex: str = std.text.join(std.text.split_whitespace(part[0..end]), "")
+        if end > 0 && codes.len() < before { codes.push(hex.clone()) } else if before > 0 && end > 0 {
+            let (first, last): (u32, u32) = (hex_u32(codes[0])?, hex_u32(codes[before - 1])?)
+            if last < first || std.bytes.of_str(hex).any({ b => !is_hex_byte(b) }) { return .None }
+            let more: u32 = if list { 0 } else { last - first }
+            let at: u64 = signs.len() + new.len()
+            // The last one is checked too: a range may run into codes that are no letters.
+            if at + more.to_u64() < 1024 && letters_of(hex, 0) is .Some(_) && letters_of(hex, more) is .Some(_) {
+                for k in 0..more + 1 { new.push((std.text.from_scalar(0xF0000 + at.to_u32() + k), letters_of(hex, k)?)) }
+                hex = "DB80${hex_code(0xDC00 + at.to_u32())[2..6]}"
+            } else if hex.len() > 4 && (hex.len() != 8 || hex_u32(hex)? / 0x4000000 != 0x36) { whole = false }
+            if !list { codes.clear() }
+        }
+        out.push(if end > 0 { "<${hex}${part[end..part.len()]}" } else if out == "" { part } else { "<${part}" })
+        if part.contains("[") { list = true } else if part.contains("]") { list = false; codes.clear() }
+        if part.contains("beginbf") { before = if part.contains("beginbfchar") { 1 } else { 2 }; codes.clear() } else if part.contains("endbf") { before = 0 }
+    }
+    for n in new { signs.push(n.clone()) }
+    .Some((std.bytes.of_str(out), whole))
+}
+
+/// Two letters or more of UTF-16, the last one `more` further on. None for one, which may take two units.
+priv fn letters_of(hex: str, more: u32) -> Option<str> {
+    let (out, n): (str, u64) = ("", hex.len() / 4)
+    if n < 2 || hex.len() % 4 != 0 { return .None }
+    for k in 0..n {
+        let c: u32 = hex_u32(hex[k * 4..k * 4 + 4].clone())? + if k + 1 == n { more } else { 0 }
+        if c < 32 || (c >= 0xD800 && c < 0xE000) { return .None }
+        out.push(std.text.from_scalar(c))
+    }
+    .Some(out)
+}
+
+/// Characters that are several letters by themselves; sumi's own PDFs and Chrome's have them.
+priv const LIGATURES: [(str, str); 5] = [("\u{FB00}", "ff"), ("\u{FB01}", "fi"), ("\u{FB02}", "fl"), ("\u{FB03}", "ffi"), ("\u{FB04}", "ffl")]
+
+/// The SVG of an import with the letters themselves in its texts, each one more with an offset (`dx`) of 0.
+pub fn with_letters(svg: str, signs: Vec<(str, str)>) -> str {
+    let used: Map<str, str> = Map.new()
+    for all in [LIGATURES.to_vec(), signs.clone()] { for (c, letters) in all { if svg.contains(c) { used.insert(c.clone(), escaped_text(letters)) } } }
+    if used.len() == 0 { return svg.clone() }
+    let out: Vec<str> = []
+    for part in std.text.split(svg, "<") {
+        let (from, at): (u64, u64) = (part.find(">") ?? 0, part.find(" dx=\"") ?? part.len())
+        if at >= from { out.push(part.clone()); continue }
+        let end: u64 = part.find_from("\"", at + 5) ?? from
+        let list: str = std.text.replace(part[at + 5..end].clone(), ",", " ")
+        let was: Vec<str> = std.text.split_whitespace(list)
+        let (now, n, entity): (Vec<str>, u64, bool) = ([], 0, false)
+        for c in part[from + 1..part.len()].chars() {
+            if entity { entity = c != ';'; continue }
+            entity = c == '&'
+            if n < was.len() { now.push(was[n].clone()) }
+            n += 1
+            if n < was.len() { for _k in 1..utf16_len(used.get(std.text.from_scalar(c)) ?? "-") { now.push("0") } }
+        }
+        out.push("${part[0..at + 5]}${std.text.join(now, " ")}${part[end..part.len()]}")
+    }
+    let all: str = std.text.join(out, "<")
+    for (c, letters) in used.entries() { all = std.text.replace(all, c, letters) }
+    all
 }
 
 /// Where in the operators `c` a gradient has no clip, and one as large as `box` and a little more. None when `c` has anything unknown.
@@ -131,4 +231,32 @@ test "a gradient without a clip gets one, and only then" {
         assert missing_clips(c, area) == .Some(none)
     }
     for c in ["/a sh odd", "/a sh Q", "q /a sh", "0 0 0 0 0 0 cm /a sh", "/a sh (", "% /a sh", "{ /a sh", "1 cm /a sh", "sh"] { assert missing_clips(c, area) is .None }
+}
+
+test "several letters of one sign become one character and come back whole" {
+    let signs: Vec<(str, str)> = [("#", "ab")]
+    let map: str = "1 begincodespacerange <00> <FF> endcodespacerange 2 beginbfchar <01> <0066 0074> <02> <0041> endbfchar 3 beginbfrange <03> <04> <00540068> <05> <05> [<D835DF0B>] <06> <07> [<0051> <00510075>] endbfrange"
+    let (made, all): (Vec<u8>, bool) = with_private(map, mut signs) ?? ([], false)
+    assert all
+    assert std.text.from_utf8_lossy(made.view_of()) == "1 begincodespacerange <00> <FF> endcodespacerange 2 beginbfchar <01> <DB80DC01> <02> <0041> endbfchar 3 beginbfrange <03> <04> <DB80DC02> <05> <05> [<D835DF0B>] <06> <07> [<0051> <DB80DC04>] endbfrange"
+    let whole: Vec<(str, str)> = [("#", "ab"), ("\u{F0001}", "ft"), ("\u{F0002}", "Th"), ("\u{F0003}", "Ti"), ("\u{F0004}", "Qu")]
+    assert signs == whole
+    let got: str = with_letters("<g aria-label=\"a\u{F0001}\"/><tspan x=\"1\" dx=\"0 1,2 3\" y=\"2\">&amp;\u{F0004}\u{FB03}c</tspan><tspan>\u{F0002}e</tspan>", signs)
+    assert got == "<g aria-label=\"aft\"/><tspan x=\"1\" dx=\"0 1 0 2 0 0 3\" y=\"2\">&amp;Quffic</tspan><tspan>The</tspan>"
+}
+
+test "a damaged table of letters is passed over" {
+    let map: str = "1 beginbfchar <01> <00660074> endbfchar 3 beginbfrange <03> <04> <00540068> <05> <06> [<D835DF0B> <0051 0075>] <07> <09> <0041> endbfrange endcmap"
+    let none: Vec<(str, str)> = []
+    for k in 0..map.len() {
+        for c in ["", "<", ">", "[", "]", "F", "0", " ", "\u{FFFD}"] {
+            let signs: Vec<(str, str)> = []
+            if with_private("${map[0..k]}${c}${if c == "" { "" } else { map[k + 1..map.len()] }}", mut signs) is .None { assert signs == none }
+        }
+    }
+    for (bad, whole) in [("<45> <41> <00660074>", Option<bool>.None), ("<41> <4141414141414141> <0066>", Option<bool>.None), ("<41> <41> <00\u{FFFD}\u{FFFD}74>", Option<bool>.None), ("<0000> <FFFF> <00660074>", Option<bool>.Some(false)), ("<41> <42> <0066D7FF>", Option<bool>.Some(false)), ("<41> <42> <D835DF0B>", Option<bool>.Some(true))] {
+        let signs: Vec<(str, str)> = []
+        let got: Option<bool> = match with_private("1 beginbfrange ${bad} endbfrange", mut signs) { .Some(m) => .Some(m.1), .None => .None }
+        assert got == whole && signs == none
+    }
 }

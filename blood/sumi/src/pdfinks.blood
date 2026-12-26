@@ -6,6 +6,8 @@ pub struct PdfInks {
     pub cmyk: bool = false
     /// Names of spot colours, such as a Pantone.
     pub spots: Vec<str> = []
+    /// The objects that say which letters the signs of its fonts stand for.
+    pub letters: Vec<u32> = []
     /// Part of the page could not be read, so there may be more.
     pub unread: bool = false
 }
@@ -160,6 +162,7 @@ priv fn InkScan.resource(mut s: InkScan, data: [u8], mut doc: pdf.Doc, res: Opti
     let sub: str = name_of(data, doc, pdf_entry(data, mut doc, d, "Subtype"))
     let inner: Option<pdf.ObjId> = match pdf_entry(data, mut doc, d, "Resources") { .Some(r) => .Some(r), .None => res }
     if kind == "Font" {
+        if pdf.dict_get(data, doc.arena, doc.objstm_pool.view_of(), d, "ToUnicode") is .Some(m) && pdf.arena_get(doc.arena, m) is .Ref { num, .. } { s.inks.letters.push(num) }
         if sub != "Type3" { return .Some(()) }
         let glyphs: pdf.ObjId = pdf_entry(data, mut doc, d, "CharProcs")?
         let .Dict { start, len } = pdf.arena_get(doc.arena, glyphs) else { return .None }

@@ -9,7 +9,9 @@
   words in `aria-label`; the bleed is kept. Inkscape often loses parts of a PDF, so sumi compares the page with it and warns
   (`import_differs`) with a picture and the call that opens it looking right, `import: "exact"`, with all texts as shapes. The PDF itself is
   never written. Gradients in PDFs made by sumi, which Inkscape alone would lose, are kept. Colours become RGB; when the page uses CMYK or
-  spot colours, a warning says so and names them (`print_colors_lost`). Passwords, forms and PostScript `.ai` files are not supported.
+  spot colours, a warning says so and names them (`print_colors_lost`). Letters that Inkscape would drop where a font draws several as one
+  sign (`fexible` for `flexible`) are kept; where sumi cannot do that, `letters_lost` says so. Passwords, forms and PostScript `.ai` files
+  are not supported.
 
 ### Fixed
 
