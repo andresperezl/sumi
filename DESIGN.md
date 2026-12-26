@@ -548,15 +548,28 @@ increasing), asks the backend for the PNG, then computes its stats; with `refere
 bilinear filter when the sizes differ), writing `<stem>.diff.png` and `<stem>.cmp.png`. `post.preview` in
 script.run does the same after commit and lists every preview in `previews`.
 
-**Print colours** (`cmyk`, `printview.blood`, `icc.blood`). The finished PNG goes through the printer profile and back. In an Inkscape document
-text and areas print greys with black ink alone, pictures and filtered parts with four inks; a second drawing without the latter tells which
-pixels are which. It leaves out coloured gradients as well, which have four inks throughout. Where both are the same, as in a photo's black on a black area, the pixel counts as drawn. A GIMP image is all picture.
-`doc.export {cmyk}` (`pdfcmyk.blood`) takes its inks from the same functions: it reads the PDF cairo wrote, replaces the colours in its
-operators, gradients (8 steps between two stops) and pictures, and writes a new file, as an update would keep the RGB pictures. Transparency
-masks stay as they are. What was a JPEG becomes a CMYK JPEG (`jpegcmyk.blood`: quality 90, inverted, with Adobe's marker and `/Decode`), other pictures
-stay exact. Its losses can lift single pixels over `max_ink`: by 5 points or more for at most 0.3 % of them in three photos, by 19 at worst. The file is PDF/X-4: links and the structure tree go, the title is the
-document's `<title>` or "Untitled". Anything cairo is not known to write is an error, so RGB never stays behind unnoticed. Half-transparent colours mix
-in ink there and in RGB in the preview: at most 8 (CIE94) apart in seven strong colours. Opaque black text overprints (`/over gs`) and see-through black, also as a group or picture, has the blend mode Multiply (`/dark gs`); the preview draws the document once more without both (`without_black`).
+**Print colours** (`cmyk`, `printview.blood`, `icc.blood`). The finished PNG goes through the printer profile and back. A GIMP image is
+all picture. In an Inkscape document, text and areas print greys with black ink alone, pictures and filtered parts with four inks. A
+second drawing without pictures, filtered parts and coloured gradients, which have four inks throughout, tells which pixels are which.
+Where both drawings are the same, as in a photo's black on a black area, the pixel counts as drawn. Opaque black text and see-through
+black leave the inks below as they are, so the document is drawn once more without both (`without_black`).
+
+`doc.export {cmyk}` (`pdfcmyk.blood`) takes its inks from the same functions. It reads the PDF cairo wrote, replaces the colours in its
+operators, gradients (8 steps between two stops) and pictures, and writes a new file, as an update would keep the RGB pictures.
+Transparency masks stay as they are. Anything cairo is not known to write is an error, so RGB never stays behind unnoticed.
+
+- **Black:** opaque black text overprints (`/over gs`). See-through black, also as a group or picture, has the blend mode Multiply
+  (`/dark gs`).
+- **Half-transparent colours** mix in ink there and in RGB in the preview: at most 8 (CIE94) apart in seven strong colours.
+- **Pictures:** what was a JPEG becomes a CMYK JPEG (`jpegcmyk.blood`: quality 90, inverted, with Adobe's marker and `/Decode`), others
+  stay exact. JPEG losses can lift single pixels over `max_ink`: by 5 points or more for at most 0.3 % of them in three photos, by 19
+  at worst.
+- **PDF/X-4:** links and the structure tree go. The title is the document's `<title>` or "Untitled".
+
+**Black from a CMYK PDF** (`pdfblack.blood`). Without a profile Inkscape shows black ink alone on a line from white to `#231f20`, which
+would print in four inks again. At the end of `import_pdf` colours on that line become the grey that prints with as much black ink. This
+comes after the picture check, which compares with the PDF as Inkscape shows it. Black with a profile inside the PDF is not on the line
+and stays as it came. `data-sumi-inks` on the drawing remembers all this for `print_colors_new`, also when it is saved or placed.
 
 **Motion** (`time`, `times`, `frames`; Inkscape only). Inkscape knows no CSS animation, so sumi works out each moment
 (`animation.blood`: rules through `placecss.blood`, `@media` in `cssmedia.blood`, easing and mixing in `motion.blood`) and has Inkscape draw a

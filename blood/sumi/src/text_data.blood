@@ -212,9 +212,6 @@ EOF
   compare the page with the PDF yourself. The document has no path, so `session.save` needs one; colours are RGB
   from then on: `print_colors_lost` names the CMYK and spot colours a printer would miss. `letters_lost`: words may lack letters
   (`fexible` for `flexible`), so compare the texts with the PDF; sumi cannot know this of a font without a letter table (ToUnicode).
-  On a page that uses CMYK, black ink alone comes back as a true grey, 100 % as `#000`, and `cmyk` prints it so again. An RGB `#231f20`
-  there becomes black too. CMYK with a colour profile inside the PDF is not covered: its black would print in four inks.
-  `print_colors_new` names a `cmyk` export whose inks differ from the PDF's, or may because sumi could not read its colours.
   Texts come as words, one for each block of lines, and `svg.runs` reads them. Their letters keep the PDF's places until `svg.text` with
   `replace` sets them again. `text_gap_unclear`: where nobody can tell whether a space belongs, the text is in two parts, named in the
   warning. `texts_not_tidied`: they stayed as Inkscape imports them, often without spaces. Turned and right-to-left texts always do.
@@ -267,12 +264,21 @@ EOF
 - Inkscape previews are rendered at the requested size, so they can be larger than the document.
 - `<image href>` may be a plain file name, even with `#`, `?` or `%` in it. A file that is missing gives a `missing_image` warning on
   preview and export.
-- PDF: filters and masks are rasterised at `dpi` (default 300; less, with a warning, if memory is short), so prefer `clip-path` or gradient `stop-opacity` to masks. `bleed` and `trim` set the
-  print boxes and switch the print warnings on, so give a printer's PDF `bleed` (or `bleed: 0`); `inkscape:page` elements become the pages of one PDF. Previews and PNG show the document's own area unless
+- PDF: filters and masks are rasterised at `dpi` (default 300; less, with a warning, if memory is short), so prefer `clip-path` or
+  gradient `stop-opacity` to masks. `bleed` and `trim` set the print boxes and switch the print warnings on, so give a printer's PDF
+  `bleed` (or `bleed: 0`). `inkscape:page` elements become the pages of one PDF. Previews and PNG show the document's own area unless
   `page: N` (from 1, as in the PDF; `doc.inspect` lists `pages`) picks one, which also gives a one-page PDF or SVG.
-  `cmyk: {}` writes the PDF in printing inks instead of RGB, for a printer that wants CMYK (`profile` and `max_ink` as in
-  `render.preview`, which shows it first). Black text and areas get black ink alone (opaque text and all see-through black leave the inks below as they are, so there the total ink can pass `max_ink`, up to 329 %; the preview shows see-through black in a `<use>` a little too dark), pictures four inks except see-through ones in pure black, such as blurred shadows, so a grey photo may
-  print with a slight colour cast. It is PDF/X-4, so links are left out (`links_dropped`).
+- A printer wants CMYK: `doc.export {path: "card.pdf", bleed: 3, cmyk: {}}`, after a look with `render.preview {cmyk: {}}`. Give both the
+  profile and ink limit the printer names: `cmyk: {profile: "/work/printer.icc", max_ink: 280}`. Without them it is coated paper
+  (FOGRA39) and 300 %.
+  - The printer gets a PDF/X-4. Black and grey text and areas print with black ink alone. Pictures print with four inks, so a grey
+    photo may get a slight colour cast; see-through ones in pure black, such as blurred shadows, stay black ink alone.
+  - Links are left out (`links_dropped`).
+  - Black text prints over the inks below it, and so does all see-through black. Together they can pass `max_ink`, up to 329 %.
+  - The preview shows see-through black in a `<use>` a little too dark.
+  - A page opened from a CMYK PDF: black ink alone comes back as a true grey, 100 % as `#000`, and prints so again. An RGB `#231f20`
+    there becomes black too. If the PDF has a colour profile inside, its black may print in four inks.
+  - `print_colors_new`: the inks differ from those of the PDF the page came from, or may, as sumi could not read its colours.
 - For a small SVG to ship, `doc.export {clean: true}` drops editor data, unused ids and definitions, and extra digits.
 
 ```sh
@@ -329,13 +335,15 @@ sumi --session guide-g snapshot.list
 - Inkscape: `time: 0.4` shows the CSS animation at that moment, `frames: 8` or `times: [...]` as a strip with its times.
 - Inkscape: `icons: true` or `icons: [16, 32]` shows the drawing as icons and names blurred edges, `pixel_grid: 16` lays the icon's
   pixels over it, `grid: true` shows lines in document units.
-- `cmyk: {}` shows the picture in print colours on coated paper, `cmyk: {profile: "/work/printer.icc", max_ink: 280}` for the profile the
-  printer names. `print_color_shift` in `warnings` names colours that ink cannot reach.
-  Black text and areas look dark grey because they are printed with black ink alone. Blend modes are not shown as they print:
-  they are mixed as on screen (`cmyk_blending`), so check a proof of the PDF. Half-transparent colours print a little differently too.
-  Large black areas can look washed out in black ink alone (`large_black_area`): fill them with `#000001` for a deeper black from
-  all four inks, and keep text and thin lines `#000`. `max_ink` holds there too, for printers that allow less than 300 %. Small white
-  text on such an area may get coloured edges, and so may small text in a near-black such as `#111827` (`small_text_inks`): take a true grey.
+- `cmyk: {}` shows how the picture prints on coated paper, also in GIMP sessions; `profile` and `max_ink` as in
+  `doc.export` under Inkscape. The warnings below come in Inkscape sessions only.
+  - `print_color_shift` names colours that ink cannot reach.
+  - Black text and areas look dark grey, as black ink alone prints them. A large area can look washed out (`large_black_area`): fill it
+    with `#000001` for a deeper black from all four inks, within `max_ink`. Keep text and thin lines `#000`.
+  - Small text in a near-black such as `#111827` may get coloured edges (`small_text_inks`): take a true grey. So may small white text
+    on an area in `#000001`.
+  - Blend modes are shown as on screen and may print differently (`cmyk_blending`): check a proof of the PDF. Half-transparent colours
+    print a little differently too.
 - `reference: PATH` compares against an image and adds `rmse`, `psnr`, `changed_pct`, a diff PNG and a side-by-side
   PNG. Over MCP `attach: "small"` sends at most 768 px, `"full"` the size you asked for (up to 2000 px) and the comparison,
   `"none"` nothing; to read small text ask for a `region`. `image.stats` and `image.compare` work on any PNG/JPEG.
