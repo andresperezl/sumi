@@ -1,4 +1,0 @@
-{
- "#why": "JPG and WebP from Inkscape (CHANGELOG.md, Unreleased)",
- ".result.text": "doc.export             Write a derived file without changing the document (GIMP: PNG JPEG WebP TIFF BMP GIF; Inkscape: PNG JPEG WebP PDF SVG plain-SVG EPS PS, animated GIF; both: icons in many sizes, ICO; clean: minified SVG)\nrender.preview         Render the live document to a PNG you can look at\ninkscape.trace         Trace a PNG or JPEG into filled path elements (potrace), by tone or in its colours\nsession.save           Write the document in its native format (GIMP .xcf/.xcf.gz, Inkscape .svg)\nimage.stats            Measure a PNG/JPEG: size, mean luma, alpha, clipping\nand 10 more: add a word to narrow the search; `sumi --help` lists every command\n"
-}
