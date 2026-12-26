@@ -56,6 +56,26 @@ test "a_css_animation_exports_as_gif_and_webp" { provide { std.sys.Host } {
     check(je(held, "loop", "true") && f64_at(held, "duration") >= 2.2 && f64_at(held, "duration") < 2.21 && u64_at(held, "hold_ms") >= 700, held.encode())
 } }
 
+// Fading in with soft edges makes far more colours than a GIF holds.
+const BRAND: str = """
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="160" viewBox="0 0 240 160"><style>@keyframes a { from { opacity: 0 } to { opacity: 1 } } g { animation: a .9s linear both }</style>
+<g><rect x="10" y="10" width="60" height="60" fill="#0b3954"/><rect x="90" y="10" width="60" height="60" fill="#ff5a5f"/><rect x="170" y="10" width="60" height="60" fill="#ffd166"/>
+<circle cx="60" cy="110" r="33" fill="#0b3954"/><circle cx="130" cy="110" r="33" fill="#ff5a5f"/><circle cx="200" cy="110" r="33" fill="#ffd166"/><circle cx="95" cy="110" r="25" fill="#0b3954" opacity=".6"/></g></svg>
+"""
+
+@tag("e2e")
+test "a_gif_keeps_the_colours_of_large_areas" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    motion_open(env, "m", BRAND)?
+    for o in [", \"background\": \"#ffffff\"", ", \"background\": \"#ffffff\", \"colors\": 32", ", \"loop\": true"] {
+        let gif: str = env.path("brand.gif")
+        env.ok("m", "doc.export", "{\"path\": ${q(gif)}, \"animate\": true, \"overwrite\": true, \"delay_ms\": 30${o}}")?
+        let got: str = sh("magick '${gif}' -coalesce -delete 0--2 -depth 8 -format '%[hex:p{40,40}] %[hex:p{120,40}] %[hex:p{200,40}]' info:")?
+        for c in ["0B3954", "FF5A5F", "FFD166"] { check(got.contains(c), "${o}: ${got}") }
+    }
+} }
+
 @tag("e2e")
 test "an_animated_export_is_refused_rather_than_wrong" { provide { std.sys.Host } {
     let env: Env = Env.new()?

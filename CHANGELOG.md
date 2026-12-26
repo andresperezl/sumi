@@ -15,6 +15,8 @@
 - **`render.preview --icons` draws `currentColor` white on the dark half,** as a dark page would. It was black there. Icons with colours of their own stay as they are.
 - **`sumi search` finds spot colours and cutting lines,** which are in `doc.export`. "translate" and "languages" lead to the place in the guide.
 - **`inkscape.font.list` says in a `note` when it left out families,** how many there are and how to get them. By default it lists 40.
+- **Colours in a GIF.** In an animation with soft edges or fades, large areas came out a little off, such as `#083954` for `#0b3954`.
+  They keep their exact colour now, also with a small `colors`.
 
 ## 0.15.0
 

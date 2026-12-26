@@ -916,8 +916,9 @@ sumi --session ref-move session.close
   30 fps gives `[30, 40]`, and the whole still lasts as long as it should.
 - `width` or `height` sets the size; with both, another shape is fitted as in a PNG. `area`, `page`, `ids` and `id_only` work as for PNG and look at
   the drawing at rest: give a frame rect in `ids` when something moves out of it.
-- WebP keeps every pixel (`lossless: false` with `quality` for photos). GIF has at most 256 colours and no soft edges: on a transparent
-  background they turn hard (`hard_edges` in `warnings`), so give a `background` or use WebP.
+- WebP keeps every pixel (`lossless: false` with `quality` for photos). GIF has at most 256 colours: large flat areas keep
+  theirs exactly, soft edges and gradients come close. It has no soft edges on a transparent background: they turn hard (`hard_edges` in
+  `warnings`), so give a `background` or use WebP.
 - **Some mail programs show only the first picture,** which is empty in a logo that builds itself: for mail, let the finished logo stand first, then build it.
 - Motion that cannot be shown is refused by name, never left out. Rules on `:hover` and transitions do not count.
 
