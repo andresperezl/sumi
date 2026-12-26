@@ -51,7 +51,8 @@ pub fn css_kept(before: str, after: str, m: Marks) -> Result<(), SumiError> need
 priv fn css_refusal(text: str, lost: Vec<Mark>) -> Result<SumiError, SumiError> needs { Tick } {
     let m: Motion = read_motion(text)?
     let all: Vec<u64> = svgdom.elements(m.d)
-    let (said, unknown, ways, items): (Vec<str>, Vec<str>, Vec<str>, Vec<std.json.Value>) = ([], [], [], [])
+    let (said, unknown, turned, ways, items): (Vec<str>, Vec<str>, Vec<str>, Vec<str>, Vec<std.json.Value>) = ([], [], [], [], [])
+    let (ruled, by_rule): (Vec<u64>, bool) = (m.turned_by_rules(), false)
     for x in lost {
         let n: u64 = 0
         while all[n] != x.e { n += 1 }
@@ -59,10 +60,15 @@ priv fn css_refusal(text: str, lost: Vec<Mark>) -> Result<SumiError, SumiError> 
         let who: str = match id { .Some(i) => "'${i}'", .None => "a <${svgdom.local_name(m.d, x.e)}> without id" }
         let own: Vec<str> = x.css.clone()
         for u in x.vars { unknown.push("${u.prop}: ${u.said} of ${who}"); own = own.filter({ c => c != u.prop }) }
-        if own.len() > 0 { said.push("${std.text.join(own, ", ")} of ${who}") }
+        let deleted: Vec<str> = own.filter({ c => !x.turned.contains(c) })
+        if deleted.len() > 0 { said.push("${std.text.join(deleted, ", ")} of ${who}") }
+        if x.turned.len() > 0 { turned.push("${std.text.join(x.turned, ", ")} of ${who}") }
+        // The code for the style sheets has the whole transform of all these elements.
+        let left: Vec<str> = x.css.clone()
+        if ruled.contains(x.e) { left = left.filter({ c => !css_transform_prop(c) }); if left.len() < x.css.len() { by_rule = true } }
         if ways.len() < if x.vars.len() > 0 { 50 } else { 5 } {
             let (more, whys): (str, Vec<str>) = values_way(x.vars, x.css)
-            let start: str = match m.way_out(x.e, n, x.css) { .Ok(code) => code, .Err(why) => { whys.push(why); match m.way_out(x.e, n, []) { .Ok(c) => c, .Err(_) => "" } } }
+            let start: str = match m.way_out(x.e, n, left) { .Ok(code) => code, .Err(why) => { whys.push(why); match m.way_out(x.e, n, []) { .Ok(c) => c, .Err(_) => "" } } }
             if start.contains("; ") || more.len() > 0 { ways.push("{ ${start}${more} }") }
             for why in whys { ways.push("// ${who}: no exact replacement, ${why}") }
         }
@@ -74,8 +80,10 @@ priv fn css_refusal(text: str, lost: Vec<Mark>) -> Result<SumiError, SumiError> 
     }
     let why: str = if said.len() > 0 { "Inkscape would delete CSS from 'style': ${first_five(said)}. " } else { "" }
     if unknown.len() > 0 { why = "${why}Inkscape does not know the value of a variable, and the result would be wrong without it: ${first_five(unknown)}. " }
+    if turned.len() > 0 { why = "${why}Inkscape does not know a transform in CSS, or its origin, and the result would be wrong without it: ${first_five(turned)}. " }
+    if by_rule { ways.push(match m.rules_way(ruled) { .Ok(code) => code.clone(), .Err(x) => "// no exact replacement for the transforms in <style>, ${x}" }) }
     .Ok(e_validation("${why}Nothing was changed.")
-        .hint("${if unknown.len() > 0 { "Write the value" } else { "Move it out of 'style'" }} in a script first, then run the command again:\n${std.text.join(ways, "\n")}").detail("lost", jlist(items)))
+        .hint("${if unknown.len() > 0 { "Write the value" } else { "Move it out of CSS" }} in a script first, then run the command again:\n${std.text.join(ways, "\n")}").detail("lost", jlist(items)))
 }
 
 priv fn first_five(l: Vec<str>) -> str {
@@ -86,14 +94,56 @@ priv fn first_five(l: Vec<str>) -> str {
 
 /// Browsers ignore a `transform` with such a number; sumi reads it as px or deg.
 priv fn without_unit(x: CssDecl) -> bool {
-    if x.value.contains("calc(") { return false }
+    if !css_transform_prop(x.prop) || x.value.contains("calc(") { return false }
     for part in std.text.split(x.value, ")") {
         let f: Vec<str> = std.text.split(part, "(")
         let name: str = ascii_lower(std.text.trim(if f.len() > 1 { f[0] } else { x.prop }))
-        if !(name.starts_with("translate") || name.starts_with("rotate") || name.starts_with("skew")) { continue }
+        if !(name.starts_with("translate") || name.starts_with("rotate") || name.starts_with("skew") || name == "transform-origin") { continue }
         for a in css_split(f[f.len() - 1], [' ', ',']) { if css_quantity(std.text.trim(a)) is .Some(q) { if q.1 == "" && q.0 != 0.0 { return true } } }
     }
     false
+}
+
+/// The elements that rules transform.
+priv fn Motion.turned_by_rules(m: Motion) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for e in svgdom.elements(m.d) { if m.styles.hits(m.d, e, true).any({ h => h.level == 1 && css_transform_prop(h.decl.prop) }) { out.push(e) } }
+    out
+}
+
+/// Code that takes the transforms out of the style sheets and gives each element they reach its own, or why there is none.
+priv fn Motion.rules_way(mut m: Motion, ruled: Vec<u64>) -> Result<str, str> {
+    if ruled.len() > 50 { return .Err("they reach ${ruled.len()} elements") }
+    let (code, all): (Vec<str>, Vec<u64>) = ([], svgdom.elements(m.d))
+    for n in 0..all.len() {
+        let e: u64 = all[n]
+        if !ruled.contains(e) { continue }
+        if e == m.root || m.anims.any({ a => a.e == e }) { return .Err("one reaches an animated element or the root") }
+        code.push("{ ${m.way_out(e, n, ["transform"])?} }")
+    }
+    let _first: Map<str, str> = Map.new()
+    for e in all {
+        if svgdom.local_name(m.d, e) != "style" { continue }
+        let raw: str = sheet_chars(m.d, e)
+        for it in viewer_items(css_items(without_comments(raw)), m.meta.width_px, m.meta.height_px, mut _first) {
+            let decls: Vec<CssDecl> = css_decls(it.body)
+            let kept: Vec<CssDecl> = decls.filter({ x => !css_transform_prop(x.prop) })
+            let read: u64 = css_split(it.head, [',']).filter({ s => read_selector(s) is .Some(_) }).len()
+            if kept.len() == decls.len() || read == 0 { continue }
+            let body: str = "{${it.body}}"
+            let at: u64 = (try raw.find(body)).ok() ?? raw.len()
+            let before: str = raw[0..at].clone()
+            while !before.trim().ends_with(it.head) {
+                let .Some(k) = (try raw[std.num.min(at + 1, raw.len())..raw.len()].find(body)).ok() else { break }
+                at += 1 + k
+                before = raw[0..at].clone()
+            }
+            if !before.trim().ends_with(it.head) || css_nested(it.body) || read < css_split(it.head, [',']).len() { return .Err("the rule '${it.head}' has to be taken apart by hand") }
+            let from: u64 = (try std.text.rfind(before, it.head)).ok() ?? 0
+            code.push("for (const s of doc.querySelectorAll(\"style\")) s.textContent = s.textContent.split(${jstr(raw[from..at + body.len()].clone()).encode()}).join(${jstr("${it.head}{${decl_text(kept)}}").encode()});")
+        }
+    }
+    .Ok(std.text.join(code, "\n"))
 }
 
 /// Code that says the same outside `style`, or why there is none.
@@ -101,29 +151,28 @@ priv fn Motion.way_out(mut m: Motion, e: u64, n: u64, css: Vec<str>) -> Result<s
     let (names, all): (Vec<str>, bool) = (css.clone(), false)
     for x in css { if css_transform_prop(x) { all = true } }
     for x in css_decls(svgdom.attr(m.d, e, "style") ?? "") { if all && css_transform_prop(x.prop) && !names.contains(x.prop) { names.push(x.prop.clone()) } }
-    for h in m.styles.hits(m.d, e, true) {
-        if h.level != 1 { continue }
-        for x in names { if h.decl.prop == x || css_transform_prop(x) && css_transform_prop(h.decl.prop) { return .Err("a style rule sets its ${h.decl.prop} too") } }
-    }
+    for x in css_decls(svgdom.attr(m.d, e, "style") ?? "") { if names.contains(x.prop) && without_unit(x) { return .Err("browsers ignore '${x.prop}: ${x.value}', which lacks a unit such as px or deg") } }
+    for h in m.styles.hits(m.d, e, true) { if h.level == 1 && !css_transform_prop(h.decl.prop) && names.contains(h.decl.prop) { return .Err("a style rule sets its ${h.decl.prop} too") } }
     let moves: bool = false
     for a in m.anims { if a.e == e { moves = true } }
-    let (code, rule, turns): (str, Vec<str>, bool) = ("", [], false)
+    let turns: bool = all && !(moves && (names.contains("transform-origin") || names.contains("transform-box")))
+    if all && !turns && m.transform(m.at_rest(), e) is .Some(_) { return .Err("it has a transform and an animation, which share its ${std.text.join(names.filter({ x => x.starts_with("transform-") }), ", ")}") }
+    let (code, rule): (str, Vec<str>) = ("", [])
     for x in names {
         let .Some(v) = m.own(e, plain_prop(x)) else { continue }
         code = "${code} el.style.removeProperty(${jstr(x).encode()});"
-        if css_transform_prop(x) && !(moves && (names.contains("transform-origin") || names.contains("transform-box"))) {
-            if without_unit(v) { return .Err("browsers ignore '${x}: ${v.value}', which lacks a unit such as px or deg") }
-            turns = true
-        } else if is_geometry(ascii_lower(x)) || x == "cursor" || x == "pointer-events" { code = "${code} el.setAttribute(${jstr(x).encode()}, ${jstr(v.value).encode()});" }
+        if css_transform_prop(x) && turns { continue }
+        if is_geometry(ascii_lower(x)) || x == "cursor" || x == "pointer-events" { code = "${code} el.setAttribute(${jstr(x).encode()}, ${jstr(v.value).encode()});" }
         else { rule.push("${x}: ${v.value}${if v.important { " !important" } else { "" }}") }
     }
     if turns {
         let told: u64 = m.unshown.len()
         let t: Option<svg.Transform> = m.transform(m.at_rest(), e)
         if m.unshown.len() > told { return .Err(m.unshown[told].message.clone()) }
+        let name: str = attr_of(svgdom.local_name(m.d, e), "transform")
         code = match t {
-            .Some(x) => "${code} el.setAttribute(\"transform\", \"${if x.a == 1.0 && x.b == 0.0 && x.c == 0.0 && x.d == 1.0 { "translate(${pnum9(x.e)} ${pnum9(x.f)})" } else { matrix_text(x) }}\");",
-            .None => "${code} el.removeAttribute(\"transform\");",
+            .Some(x) => "${code} el.setAttribute(\"${name}\", \"${if x.a == 1.0 && x.b == 0.0 && x.c == 0.0 && x.d == 1.0 { "translate(${pnum9(x.e)} ${pnum9(x.f)})" } else { matrix_text(x) }}\");",
+            .None => "${code} el.removeAttribute(\"${name}\");",
         }
         for k in ["transform-origin", "transform-box"] { if svgdom.attr(m.d, e, k) is .Some(_) { code = "${code} el.removeAttribute(\"${k}\");" } }
     }

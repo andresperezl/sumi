@@ -41,7 +41,7 @@ pub fn Inkscape.commit_text(mut b: Inkscape, text: str, inkscape_has_it: bool) -
     if text == b.text { return .Ok(b.gen) }
     b.text = text.clone()
     b.gen += 1
-    if inkscape_has_it && var_at(text) is .None { b.loaded_gen = .Some(b.gen) }
+    if inkscape_has_it && drawn_as_is(text) { b.loaded_gen = .Some(b.gen) }
     .Ok(b.gen)
 }
 
@@ -571,7 +571,7 @@ pub fn Inkscape.preview(mut b: Inkscape, mut _g: GuardState, path: str, max_size
         remove_quiet(out)
         b.loaded_gen = .None
         let (w, h): (u64, u64) = drawn?
-        for x in mo.warnings() { warnings.push(x.clone()) }
+        for x in mo.warnings() { if !warnings.any({ w => jat(w, "message") == jat(x, "message") }) { warnings.push(x.clone()) } }
         if !span.moves && mo.unshown.len() == 0 { warnings.push(mwarning("not_animated", [], "Nothing in the document moves by CSS @keyframes, so every moment looks the same.")) }
         return .Ok(PreviewOut { width: w, height: h, warnings, animation: if span.moves { .Some(span.to_json()) } else { .None }, times })
     }
@@ -654,7 +654,9 @@ priv fn Inkscape.export_page(mut b: Inkscape, path: str, format: str, o: std.jso
     }
     page_user_box(m, b.text, n)?
     let boxes: Map<str, [f64; 4]> = box_map(b.query_px(.None)?)
-    let single: str = page_document(b.text, m, n, boxes)?
+    // Percentages in a transform are of the whole document. What comes back keeps them.
+    let drawn: (Option<str>, Vec<std.json.Value>) = if format == "svg" || format == "plain-svg" { (.None, []) } else { drawn_values(b.text)? }
+    let single: str = page_document(drawn.0 ?? b.text, m, n, boxes)?
     let (text, gen): (str, u64) = (b.text.clone(), b.gen)
     // The page alone stands in for the document; the generation comes back with it, so the DOM a
     // running script holds stays valid.
@@ -665,7 +667,7 @@ priv fn Inkscape.export_page(mut b: Inkscape, path: str, format: str, o: std.jso
     b.gen = gen
     b.loaded_gen = .None
     if b.findings_gen == .Some(gen + 1) { b.findings_gen = .None }
-    r
+    if drawn.0 is .Some(_) { .Ok(with_warnings(r?, drawn.1)) } else { r }
 }
 
 /// A PNG with `id_only` leaves Inkscape's copy with another page and other definitions, but the next one comes out the
@@ -730,6 +732,8 @@ priv fn Inkscape.export_doc(mut b: Inkscape, path: str, fmt: str, o: std.json.Va
     }
     let max_dpi: Option<f64> = .None
     if vector {
+        // Its boxes are of the drawn copy.
+        source = drawn_values(source)?.0 ?? source
         let named: Option<str> = name_rasterised(source)?
         let frame: Option<VectorFrame> = .None
         if named is .Some(t) {
@@ -783,7 +787,7 @@ priv fn Inkscape.export_doc(mut b: Inkscape, path: str, fmt: str, o: std.json.Va
 /// What only matters on paper.
 priv fn Inkscape.print_warnings(mut b: Inkscape, a: PrintArea, m: svgdom.Meta, page: Option<u64>, dpi: Option<f64>) -> Result<Vec<std.json.Value>, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
     let out: Vec<std.json.Value> = []
-    let text: str = with_values(b.text)?
+    let text: str = drawn_values(b.text)?.0 ?? b.text.clone()
     let boxes: Map<str, [f64; 4]> = box_map(b.query_px(.None)?)
     if coarse_images(text, b.doc_dir(), m, a, boxes, dpi)? is .Some(w) { out.push(w) }
     if short_of_bleed(text, m, a, boxes)? is .Some(w) { out.push(w) }

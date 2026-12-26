@@ -345,8 +345,8 @@ pub fn Inkscape.ensure_editable(mut b: Inkscape, more: str) -> Result<(), SumiEr
     b.loaded_gen = .None
     let text: str = b.text.clone()
     b.load_errors = b.load_copy(text, .Some(more.clone()))?
-    // Without the values it is no copy to draw or measure.
-    if !odd && var_at(b.text) is .None { b.loaded_gen = .Some(b.gen) }
+    // Without values and transforms it is no copy to draw or measure.
+    if !odd && drawn_as_is(b.text) { b.loaded_gen = .Some(b.gen) }
     .Ok(())
 }
 

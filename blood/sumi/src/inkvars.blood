@@ -146,10 +146,10 @@ pub fn filled_variables(text: str, colours: bool) -> Result<(Option<str>, Vec<st
             if !colours && coloured(u.prop) { continue }
             let start: (bool, str) = css_start(u.prop) ?? (true, "")
             let what: str = "'${u.prop}: ${u.said}'"
-            if not_drawn(u.prop) { told.push("${what} is not drawn: Inkscape reads no variable and no CSS there. Write the number itself into the attribute ${u.prop}."); continue }
+            if not_drawn(u.prop) && !css_transform_prop(u.prop) { told.push("${what} is not drawn: Inkscape reads no variable and no CSS there. Write the number itself into the attribute ${u.prop}."); continue }
             if u.value is .Some(v) {
                 add.push("${u.prop}:${v}!important")
-                if v.contains("calc(") { told.push("${what} is not drawn: sumi works out calc() only with units of one kind, and this is ${v}. Write the result.") }
+                if v.contains("calc(") && !css_transform_prop(u.prop) { told.push("${what} is not drawn: sumi works out calc() only with units of one kind, and this is ${v}. Write the result.") }
                 continue
             }
             add.push("${u.prop}:${if start.0 { "inherit" } else { start.1 }}!important")
@@ -185,8 +185,9 @@ pub fn with_values(text: str) -> Result<str, SumiError> needs { Tick } { .Ok(fil
 
 /// The properties that come out right in each kind of command although Inkscape does not see their value; anything else is
 /// refused. Tried with every action on drawings with and without transforms, in `style`, in rules and from a group.
-priv const PASSES: [(str, str); 10] = [
+priv const PASSES: [(str, str); 11] = [
     ("selection-raise selection-lower selection-top selection-bottom selection-stack-up selection-stack-down selection-group selection-hide selection-set-backup selection-empty-backup selection-lock selection-unlock selection-unlock-below unlock-all delete delete-selection object-set-attribute object-set-property object-set-clip object-set-mask object-set-clip-group swap-fill-and-stroke path-combine path-fill-between-paths", "*"),
+    ("object-to-path object-stroke-to-path path-simplify path-break-apart path-split", "around"),
     ("object-to-path", "fill:none fill:url stroke:none stroke:url opacity fill-opacity stroke-opacity visibility display fill-rule stroke-* marker* clip-path mask filter"),
     ("object-align object-distribute object-align-text object-distribute-text object-remove-overlaps object-rearrange fit-canvas-to-selection page-fit-to-selection", "fill:none opacity fill-opacity stroke-opacity visibility display fill-rule"),
     ("transform-translate transform-scale transform-rotate transform-rotate-step transform-grow transform-grow-step object-flip-horizontal object-flip-vertical object-rotate-90-cw object-rotate-90-ccw", "fill:none opacity fill-opacity stroke-opacity visibility display fill-rule marker*"),
@@ -218,6 +219,20 @@ priv fn Variables.sets(mut vs: Variables, e: u64, p: str) -> bool {
     v != "inherit" && v != "unset"
 }
 
+/// The declarations and attributes that transform `e` in a browser and not in Inkscape.
+priv fn Variables.turned(mut vs: Variables, e: u64) -> Vec<str> {
+    let had: bool = svgdom.attr(vs.d, e, attr_of(svgdom.local_name(vs.d, e), "transform")) is .Some(_)
+    let (out, moves): (Vec<str>, bool) = ([], had)
+    for h in vs.of(e) {
+        let p: str = plain_prop(h.decl.prop)
+        if !css_transform_prop(p) || without_unit(h.decl) || ascii_lower(h.decl.value) == "none" && !(p == "transform" && had) { continue }
+        note(mut out, h.decl.prop)
+        if !p.starts_with("transform-") { moves = true }
+    }
+    for p in ["transform-origin", "transform-box"] { if svgdom.attr(vs.d, e, p) is .Some(_) { note(mut out, p) } }
+    if moves { out } else { [] }
+}
+
 /// The elements `e` draws with: its clip, mask, markers, pattern, filter and what a <use> repeats.
 priv fn Variables.drawn_with(mut vs: Variables, e: u64) -> Vec<u64> {
     let said: Vec<str> = []
@@ -236,7 +251,7 @@ priv fn Variables.drawn_with(mut vs: Variables, e: u64) -> Vec<u64> {
 
 /// Fails when the actions, on `ids` or anywhere, would come out wrong because Inkscape does not know a value.
 pub fn refuse_variables(text: str, ids: Option<Vec<str>>, acts: Vec<str>) -> Result<(), SumiError> needs { Tick } {
-    if var_at(text) is .None || all_pass(acts, "") { return .Ok(()) }
+    if var_at(text) is .None && !may_turn(text) || all_pass(acts, "") { return .Ok(()) }
     let vs: Variables = read_variables(text)?
     let all: Vec<u64> = svgdom.elements(vs.d)
     let (on, words): (Set<u64>, bool) = (Set.new(), false)
@@ -266,6 +281,7 @@ pub fn refuse_variables(text: str, ids: Option<Vec<str>>, acts: Vec<str>) -> Res
         let names: Vec<str> = css.get_cloned(e) ?? []
         for u in vs.uses(e) {
             let p: str = u.prop.clone()
+            if css_transform_prop(p) { continue }
             if coloured(p) {
                 if p != "fill" && p != "stroke" { continue }
                 let v: str = ascii_lower(u.value ?? if p == "fill" { "url(" } else { "none" })
@@ -282,7 +298,9 @@ pub fn refuse_variables(text: str, ids: Option<Vec<str>>, acts: Vec<str>) -> Res
             bad.push(u.clone())
             if not_drawn(u.prop) && svgdom.attr(vs.d, e, u.prop) != .Some(u.said.clone()) { names.push(u.prop.clone()) }
         }
-        if bad.len() > 0 { found.push(Mark { hex: "", value: "", decls: true, e, css: names, vars: bad }) }
+        let turned: Vec<str> = if all_pass(acts, if on.contains(e) { "transform" } else { "around" }) { [] } else { vs.turned(e) }
+        for p in turned { note(mut names, p) }
+        if bad.len() > 0 || turned.len() > 0 { found.push(Mark { hex: "", value: "", decls: true, e, css: names, vars: bad, turned }) }
     }
     if found.len() == 0 { .Ok(()) } else { .Err(css_refusal(text, found)?) }
 }

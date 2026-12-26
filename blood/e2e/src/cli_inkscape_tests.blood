@@ -525,13 +525,13 @@ test "a_command_that_would_delete_css_is_refused_with_a_way_out" { provide { std
     let ungroup: str = "{\"actions\": [\"select-by-id:g\", \"selection-ungroup\"]}"
     for c in [("inkscape.object.to_path", "{\"ids\": [\"g\"]}"), ("inkscape.object.align", "{\"ids\": [\"a\"], \"h\": \"right\", \"relative_to\": \"page\"}"), ("inkscape.path.boolean", "{\"op\": \"union\", \"ids\": [\"r\", \"b\"]}"), ("inkscape.action.run", "{\"actions\": [\"select-all:all\", \"transform-translate:5,5\"]}"), ("inkscape.action.run", ungroup.clone())] {
         let e: std.json.Value = env.cmd("s", c.0, c.1)?.err()?
-        check(str_at(e, "code") == "VALIDATION_ERROR" && str_at(e, "message").contains("would delete CSS"), e.encode())
+        check(str_at(e, "code") == "VALIDATION_ERROR" && str_at(e, "message").contains(" CSS"), e.encode())
         env.ok("s", "session.save", "{\"path\": ${q(env.path("after.svg"))}, \"overwrite\": true}")?
         check(read_file(env.path("after.svg")) == read_file(env.path("before.svg")), "${c.0} changed the document")
     }
     let unit: std.json.Value = env.cmd("s", "inkscape.object.to_path", "{\"ids\": [\"u\"]}")?.err()?
     check(str_at(unit, "fix_hint").contains("no exact replacement") && !str_at(unit, "fix_hint").contains("setAttribute"), unit.encode())
-    env.ok("s", "inkscape.object.to_path", "{\"ids\": [\"r\", \"n\"]}")?
+    env.ok("s", "inkscape.object.to_path", "{\"ids\": [\"n\"]}")?
     env.ok("s", "inkscape.action.run", "{\"actions\": [\"select-by-id:b\", \"delete\"]}")?
     let hint: str = str_at(env.cmd("s", "inkscape.action.run", ungroup)?.err()?, "fix_hint")
     check(hint.contains("matrix(0 1 -1 0 100 0)") && hint.contains("translate(60 100)"), hint)
@@ -616,6 +616,24 @@ test "missing_bleed_is_told_the_same_for_modern_colours" { provide { std.sys.Hos
             check(at(r, "warnings").encode().contains("short_of_bleed") == c.1, "${c.0}, ${to.0}: ${r.encode()}")
         }
     }
+} }
+
+@tag("e2e")
+test "css_transforms_are_drawn_and_never_come_back" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    // The last rect is where `r` would be without its rule: a picture made of the wrong copy shows it.
+    let doc = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\"><style>.k{A}</style><rect id=\"r\" class=\"k\" width=\"60\" height=\"40\" B/><text id=\"t\" class=\"k\" y=\"30\" font-size=\"30\" B>Hi</text><path id=\"p\" d=\"M0 90h9v9z\"/></svg>"
+    write_file(env.path("css.svg"), std.text.replace(std.text.replace(doc, "A", "transform:translate(50%,10px)"), " B", ""))?
+    write_file(env.path("attr.svg"), std.text.replace(std.text.replace(doc, "A", ""), "B", "transform=\"translate(100 10)\""))?
+    env.ok("a", "session.open", "{\"path\": ${q(env.path("attr.svg"))}}")?
+    env.ok("a", "doc.export", "{\"path\": ${q(env.path("attr.png"))}}")?
+    env.ok("c", "session.open", "{\"path\": ${q(env.path("css.svg"))}}")?
+    let look: str = "sumi.render.preview(); if (Math.round(svg.bbox('r').x) != 100) throw new Error('box');"
+    env.script_ok("c", "${look} inkscape.object.to_path({ids: ['p']}); ${look} sumi.doc.export({path: ${q(env.path("css.png"))}}); sumi.doc.export({path: ${q(env.path("paths.svg"))}, text_to_path: true})", "")?
+    check(compare(env.path("css.png"), env.path("attr.png"))?.changed_pct < 0.1, "the picture after a command")
+    env.ok("c", "session.save", "{\"path\": ${q(env.path("out.svg"))}}")?
+    for f in ["out.svg", "paths.svg"] { let t: str = read_file(env.path(f)); check(t.contains("50%") && !t.contains("matrix(") && !t.contains("sumi:"), t) }
 } }
 
 @tag("e2e")

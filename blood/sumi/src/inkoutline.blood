@@ -97,6 +97,7 @@ pub fn Inkscape.outline(mut b: Inkscape, svg: str) -> Result<str, SumiError> nee
     let traced: svgdom.Dom = parse_checked(done)?
     let by_id: Map<str, u64> = Map.new()
     for e in svgdom.elements(traced) { if svgdom.attr(traced, e, "id") is .Some(i) { if !by_id.contains(i) { by_id.insert(i.clone(), e) } } }
+    let looks: Variables = read_variables(named)?
     let out_edits: Vec<svgdom.Edit> = []
     for t in texts {
         let .Some(id) = svgdom.attr(d, t, "id") else { continue }
@@ -108,9 +109,15 @@ pub fn Inkscape.outline(mut b: Inkscape, svg: str) -> Result<str, SumiError> nee
         let own: Option<str> = match svgdom.attr(d, t, "style") { .Some(s) => inline_opacity(s), .None => .None }
         let value: Option<f64> = match sheet.opacity(d, t) { .Some(o) => .Some(o.value), .None => .None }
         let inner: Vec<svgdom.Edit> = []
-        if value is .Some(_) || own is .Some(_) {
-            let flag: str = if sheet.is_empty() { "" } else { " !important" }
-            let o: str = "opacity:${svgdom.fmt_num(value ?? 1.0)}${flag}"
+        // Inkscape drops these.
+        let says: Vec<str> = []
+        for h in looks.of(t) {
+            if !lost_in_style("text", give(h.decl, h.decl.prop, "lost"), true) { continue }
+            if best_hit(looks.of(t), h.decl.prop, true) is .Some(x) { note(mut says, svgdom.xml_escape(decl_text([x.decl.clone()]))) }
+        }
+        if value is .Some(_) || own is .Some(_) { says.push("opacity:${svgdom.fmt_num(value ?? 1.0)}${if sheet.is_empty() { "" } else { " !important" }}") }
+        if says.len() > 0 {
+            let o: str = std.text.join(says, ";")
             match style_span(done, traced, p) {
                 .Some(s) => inner.push(svgdom.Edit { start: s.end - 1 - ps, end: s.end - 1 - ps, with: ";${o}" }),
                 .None => {

@@ -213,7 +213,7 @@ priv fn style_edit(text: str, d: svgdom.Dom, e: u64, more: str) -> svgdom.Edit {
 
 /// `text` with colours Inkscape reads; None when it reads them all.
 pub fn drawn_colors(text0: str) -> Result<Option<str>, SumiError> needs { Tick } {
-    let filled: Option<str> = filled_variables(text0, true)?.0
+    let filled: Option<str> = drawn_values(text0)?.0
     let text: str = filled ?? text0.clone()
     if !maybe_odd(text) { return .Ok(filled) }
     let d: svgdom.Dom = parse_checked(text)?
@@ -242,6 +242,8 @@ pub struct Mark {
     pub css: Vec<str> = []
     /// Its variables that are in the way.
     pub vars: Vec<VarUse> = []
+    /// Its transforms that are.
+    pub turned: Vec<str> = []
 }
 
 pub struct Marks {
@@ -475,7 +477,7 @@ priv fn colours_back(text: str, marks: Vec<Mark>) -> str {
 
 /// A warning for each value that neither Inkscape nor sumi reads.
 pub fn color_warnings(text0: str) -> Result<Vec<std.json.Value>, SumiError> needs { Tick } {
-    let (filled, out): (Option<str>, Vec<std.json.Value>) = filled_variables(text0, true)?
+    let (filled, out): (Option<str>, Vec<std.json.Value>) = drawn_values(text0)?
     let text: str = filled ?? text0.clone()
     if !maybe_odd(text) { return .Ok(out) }
     let d: svgdom.Dom = parse_checked(text)?

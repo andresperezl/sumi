@@ -261,7 +261,7 @@ pub fn Gimp.is_alive(mut b: Gimp) -> bool needs { std.sys.ProcSys } {
     }
 }
 
-/// A copy of an SVG with the values of its variables, which GIMP does not know, and what cannot be shown; None if it has none
+/// A copy of an SVG with the values of variables and CSS transforms GIMP does not know, and what cannot be shown; None if it has none
 /// or cannot be read, which GIMP says better.
 priv fn drawn_svg(env: BackendEnv, path: str) -> Option<(str, Vec<std.json.Value>)> needs { std.sys.Fs, Tick } {
     let low: str = ascii_lower(path)
@@ -271,7 +271,7 @@ priv fn drawn_svg(env: BackendEnv, path: str) -> Option<(str, Vec<std.json.Value
     let raw: Vec<u8> = std.sys.Fs.read(path) catch { _ => return .None }
     if low.ends_with("z") { raw = try { std.compress.gzip.decompress(raw.view_of(), MAX_SVG_BYTES)? } catch { _ => return .None } }
     let text: str = std.text.from_utf8(raw) catch { _ => return .None }
-    let .Ok(f) = filled_variables(text, true) else { return .None }
+    let .Ok(f) = drawn_values(text) else { return .None }
     let filled: str = f.0?
     let to: str = "${env.session_dir}/drawn.svg"
     // Linked images are put in: GIMP reads them only from beside the file.
