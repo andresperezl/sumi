@@ -142,6 +142,7 @@ experimental. It has not been tried in OpenCode's web client. What it reads from
 [`skills/sumi/SKILL.md`](skills/sumi/SKILL.md) is the agent skill: the loop, rollback semantics, the GIMP and SVG traps.
 `references/javascript.md`, `references/gimp.md`, `references/svg.md` and `references/mcp.md` go deeper. `sumi guide [topic]`, `sumi describe <command> --full` and
 `sumi search <words>` print the same material from the binary.
+On `main` these files can already describe what the next version brings; the skill for the version you have is in `~/.local/share/sumi/current/skills/sumi`.
 What changed for agents is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Extensions
