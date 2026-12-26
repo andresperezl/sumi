@@ -203,8 +203,9 @@ pub fn PsdFile.finish(f: PsdFile, path: str, whole: image.Image, dpi: f64, guide
     h.push_bytes(icc.view_of())
     let pad: u64 = (4 - (2 + f.records.len() + f.bytes) % 4) % 4
     let info: u64 = 2 + f.records.len() + f.bytes + pad
-    for n in [info + 8, info] { h.push_u32_be(n.to_u32()) }
-    h.push_u16_be((f.layers + 2 * f.groups).to_u16())
+    // Without layers the section is only its length, 0.
+    let any: bool = f.layers + f.groups > 0
+    if any { for n in [info + 8, info] { h.push_u32_be(n.to_u32()) }; h.push_u16_be((f.layers + 2 * f.groups).to_u16()) } else { h.push_u32_be(0) }
     h.push_bytes(f.records.view_of())
     try {
         write_plain(path, h.into_vec())?
@@ -215,7 +216,7 @@ pub fn PsdFile.finish(f: PsdFile, path: str, whole: image.Image, dpi: f64, guide
             at += n
         }
         let tail = std.bytes.Bytes.new()
-        for _i in 0..pad + 4 { tail.push_byte(0) }
+        for _i in 0..(if any { pad + 4 } else { 0 }) { tail.push_byte(0) }
         tail.push_bytes([0, 1])
         let planes: Vec<std.bytes.Bytes> = []
         for c in 0..3 {

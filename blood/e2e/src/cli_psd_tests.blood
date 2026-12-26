@@ -75,7 +75,7 @@ test "a_psd_has_guide_lines_at_the_cut_and_its_resolution" { provide { std.sys.H
     let env: Env = Env.new()?
     defer env.cleanup()
     let (file, psd): (str, str) = (env.path("c.svg"), env.path("c.psd"))
-    let one: str = "<svg xmlns='http://www.w3.org/2000/svg' width='200' height='100' viewBox='-10 -10 200 100'><rect x='-10' y='-10' width='200' height='100' fill='#eee'/></svg>"
+    let one: str = "<svg xmlns='http://www.w3.org/2000/svg' width='200' height='100' viewBox='-10 -10 200 100'><rect id='all' x='-10' y='-10' width='200' height='100' fill='#eee'/></svg>"
     // The second page is narrower than the document, and lies left of it.
     let two: str = std.text.replace(std.text.replace(one, "<rect", "<sodipodi:namedview><inkscape:page x='0' y='0' width='200' height='100'/><inkscape:page x='-150' y='0' width='100' height='50'/></sodipodi:namedview><rect"), "<svg", "<svg xmlns:inkscape='http://www.inkscape.org/namespaces/inkscape' xmlns:sodipodi='http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd'")
     let card: str = "<svg xmlns='http://www.w3.org/2000/svg' width='91mm' height='61mm' viewBox='0 0 91 61'><rect width='91' height='61' fill='#eee'/></svg>"
@@ -87,6 +87,7 @@ test "a_psd_has_guide_lines_at_the_cut_and_its_resolution" { provide { std.sys.H
         write_file(file, svg)?
         env.ok("i", "session.open", "{\"path\": ${q(file)}}")?
         env.ok("i", "doc.export", "{\"path\": ${q(psd)}, \"overwrite\": true, ${o}}")?
+        magick(["${psd}"], env.path("c.png"))?
         env.ok("g", "session.open", "{\"path\": ${q(psd)}}")?
         let got = env.script_ok("g", "const run = (p, a) => gimp.pdb.run({procedure: p, args: a}).values[0]; const out = []; for (let g = run('gimp-image-find-next-guide', {guide: 0}); g; g = run('gimp-image-find-next-guide', {guide: g})) out.push(run('gimp-image-get-guide-orientation', {guide: g}) + ' ' + Math.round(run('gimp-image-get-guide-position', {guide: g}) * ${if svg.contains("mm") { "25.4 / 300" } else { "1" }})); return out.sort().join() + ' at ' + Math.round(gimp.pdb.run({procedure: 'gimp-image-get-resolution', args: {}}).values[0] * 50) / 50", "")?
         check(str_at(got, "result") == cut, "${o}: ${got.encode()}")
