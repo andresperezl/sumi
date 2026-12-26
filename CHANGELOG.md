@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.8.1
+
+Save and close your 0.8.0 sessions before updating: 0.8.1 does not carry them on, and the installer refuses to switch while one runs or
+is parked. The skill has not changed.
 
 ### Fixed
 
