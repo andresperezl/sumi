@@ -202,6 +202,7 @@ version is raised, the others after changing the engine or its patches.
 blood build sumi.main --release -o ../target/sumi
 blood build conform.main --release -o ../target/conform
 ../scripts/conform-pair.sh ../target/sumi ../target/conform         # answers against the last release's and Node's
+../scripts/letters-sweep.py ../target/sumi                         # no text is cut inside a character; before a release, 3 minutes
 python3 -I ../scripts/gen-rooting-corpus.py --check                 # the generated cases match their entries
 ../scripts/rooting-stress.sh ../target/sumi ../target/conform       # the generated cases, collecting at every allocation
 ```
