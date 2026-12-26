@@ -64,3 +64,20 @@ test "a_psd_says_what_it_cannot_hold_and_only_that" { provide { std.sys.Host } {
     for w in items_at(r, "warnings") { said.push("${str_at(w, "code")} ${at(w, "ids").encode()}") }
     check(std.text.join(said, " ") == "psd_merged [\"room\"] psd_blend [\"in\"] psd_mode [\"add\"] psd_cut [\"out\"]" && str_at(r, "warnings/3/message").ends_with("1 of 2 have no id."), r.encode())
 } }
+
+@tag("e2e")
+test "a_psd_has_guide_lines_at_the_cut" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let (file, psd): (str, str) = (env.path("c.svg"), env.path("c.psd"))
+    write_file(file, "<svg xmlns='http://www.w3.org/2000/svg' width='200' height='100' viewBox='-10 -10 200 100'><rect x='-10' y='-10' width='200' height='100' fill='#eee'/></svg>")?
+    env.ok("i", "session.open", "{\"path\": ${q(file)}}")?
+    // As GIMP reads them, 0 lies across. The third picture is fitted into a square, with room above and below.
+    for (o, cut) in [("\"width\": 400, \"bleed\": 10", "0 180,0 20,1 20,1 380"), ("\"width\": 400, \"bleed\": 5, \"trim\": {\"x\": 0, \"y\": 5, \"width\": 150, \"height\": 60}", "0 150,0 30,1 20,1 320"), ("\"width\": 200, \"height\": 200, \"bleed\": 10", "0 140,0 60,1 10,1 190"), ("\"width\": 400", "")] {
+        env.ok("i", "doc.export", "{\"path\": ${q(psd)}, \"overwrite\": true, ${o}}")?
+        env.ok("g", "session.open", "{\"path\": ${q(psd)}}")?
+        let got = env.script_ok("g", "const run = (p, a) => gimp.pdb.run({procedure: p, args: a}).values[0]; const out = []; for (let g = run('gimp-image-find-next-guide', {guide: 0}); g; g = run('gimp-image-find-next-guide', {guide: g})) out.push(run('gimp-image-get-guide-orientation', {guide: g}) + ' ' + run('gimp-image-get-guide-position', {guide: g})); return out.sort().join()", "")?
+        check(str_at(got, "result") == cut, "${o}: ${got.encode()}")
+    }
+    check(env.cmd("i", "doc.export", "{\"path\": ${q(psd)}, \"overwrite\": true, \"bleed\": 60}")?.err_code()? == "VALIDATION_ERROR", "no room for the cut")
+} }

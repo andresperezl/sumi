@@ -905,7 +905,7 @@ priv fn Inkscape.export_doc(mut b: Inkscape, path: str, fmt: str, o: std.json.Va
 }
 
 /// What only matters on paper.
-priv fn Inkscape.print_warnings(mut b: Inkscape, a: PrintArea, m: svgdom.Meta, page: Option<u64>, dpi: Option<f64>) -> Result<Vec<std.json.Value>, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+pub fn Inkscape.print_warnings(mut b: Inkscape, a: PrintArea, m: svgdom.Meta, page: Option<u64>, dpi: Option<f64>) -> Result<Vec<std.json.Value>, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
     let out: Vec<std.json.Value> = []
     let text: str = drawn_values(b.text)?.0 ?? b.text.clone()
     let boxes: Map<str, [f64; 4]> = box_map(b.query_px(.None)?)
@@ -1003,7 +1003,7 @@ priv fn Inkscape.export_inner(mut b: Inkscape, path: str, fmt: str, o: std.json.
     let height: Option<u64> = jget_u64(o, "height")
     let dpi: Option<f64> = jget_f64(o, "dpi")
     let bg: Option<(str, f64)> = bg_of(jget_str(o, "background"))?
-    let boxes: Option<PdfBoxes> = pdf_box_options(o, m, b.text)?
+    let boxes: Option<PdfBoxes> = if fmt == "pdf" { pdf_box_options(o, m, b.text)? } else { .None }
     let date: Option<str> = pdf_date(o)?
     if boxes is .Some(_) && ids.len() > 0 { return .Err(e_validation("trim and bleed cannot be combined with ids")) }
     if fmt == "png" { png_fits(area, width, height, dpi)? }

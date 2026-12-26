@@ -5,7 +5,7 @@
 ### Added
 
 - **`doc.export {path: "poster.psd"}` writes a PSD with layers from an Inkscape session:** layers and sublayers become layers and groups, with their
-  names, opacity, blend modes and visibility. Everything is pixels, texts too; warnings name what a PSD cannot hold. Tried with GIMP, Krita, ImageMagick
+  names, opacity, blend modes and visibility. Everything is pixels, texts too; warnings name what a PSD cannot hold. `bleed` and `trim` put guide lines at the cut. Tried with GIMP, Krita, ImageMagick
   and `psd-tools`.
 
 ### Fixed

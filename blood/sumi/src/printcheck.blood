@@ -41,6 +41,16 @@ pub fn PrintArea.only(a: PrintArea, n: Option<u64>) -> PrintArea {
     }
 }
 
+/// Refuses what a PDF refuses: a cut that is not inside its page with the bleed asked for.
+pub fn PrintArea.fitting(a: PrintArea) -> Result<PrintArea, SumiError> {
+    let b: f64 = (if a.bled { a.bleed } else { 0.0 }) - 0.01
+    for i in 0..a.trims.len() {
+        let (p, t): ([f64; 4], [f64; 4]) = (a.pages[i], a.trims[i])
+        if t[0] - b < p[0] || t[1] - b < p[1] || t[2] + b > p[2] || t[3] + b > p[3] || t[0] >= t[2] || t[1] >= t[3] { return .Err(pdf_page_boxes_err()) }
+    }
+    .Ok(a.clone())
+}
+
 /// The cut as a dashed line in the picture `img` of `area`.
 pub fn PrintArea.draw_cut(a: PrintArea, mut img: image.Image, area: [f64; 4]) {
     let (w, h): (f64, f64) = (img.w.to_f64(), img.h.to_f64())

@@ -378,7 +378,7 @@ priv fn pdf_end(mut out: Vec<u8>, doc: pdf.Doc, mut offsets: Vec<(u64, u64)>, pr
     .Some(())
 }
 
-priv fn pdf_page_boxes_err() -> SumiError {
+pub fn pdf_page_boxes_err() -> SumiError {
     e_validation("the trim box and its bleed must lie inside the page")
         .hint("Make the page the finished size plus bleed on every side.")
 }

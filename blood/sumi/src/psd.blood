@@ -174,14 +174,24 @@ pub fn PsdFile.group(mut f: PsdFile, look: Option<PsdLook>) -> Result<(), SumiEr
 }
 
 /// Writes the file to `path`. `whole` is the picture that programs without layers show.
-pub fn PsdFile.finish(f: PsdFile, path: str, whole: image.Image, dpi: f64) -> Result<(), SumiError> needs { std.sys.Fs } {
+/// `guides`: whether each lies across, and its place in pixels; an even number of them.
+pub fn PsdFile.finish(f: PsdFile, path: str, whole: image.Image, dpi: f64, guides: Vec<(bool, f64)>) -> Result<(), SumiError> needs { std.sys.Fs } {
     let h = std.bytes.Bytes.new()
     h.push_str("8BPS")
     h.push_bytes([0, 1, 0, 0, 0, 0, 0, 0, 0, 3])
     for n in [whole.h, whole.w] { h.push_u32_be(n) }
     h.push_bytes([0, 8, 0, 3, 0, 0, 0, 0])
     let icc: Vec<u8> = std.enc.base64_decode_vec(SRGB_ICC, std.enc.Base64.Standard) catch { std.Malformed { .. } => [] }
-    h.push_u32_be((28 + 12 + icc.len()).to_u32())
+    let r = std.bytes.Bytes.new()
+    if guides.len() > 0 {
+        r.push_str("8BIM")
+        r.push_bytes([4, 8, 0, 0])
+        for n in [16 + 5 * guides.len(), 1, 576, 576, guides.len()] { r.push_u32_be(n.to_u32()) }
+        // In 1/32 of a pixel.
+        for (across, at) in guides { r.push_u32_be((at * 32.0).round().to_u32()); r.push_byte(if across { 1 } else { 0 }) }
+    }
+    h.push_u32_be((28 + 12 + icc.len() + r.len()).to_u32())
+    h.push_bytes(r.view_of())
     let fixed: u32 = (dpi * 65536.0).round().to_u32()
     h.push_str("8BIM")
     h.push_bytes([3, 0xed, 0, 0, 0, 0, 0, 16])

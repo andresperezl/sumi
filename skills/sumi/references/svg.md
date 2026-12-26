@@ -514,7 +514,7 @@ return {ids: wash.ids, opacities: wash.items.map(i => i.opacity), box: wash.box}
 - **`psd`** is for someone who goes on in a picture editor. Name the layers (`svg.layer("Title")`): they and their sublayers become layers and groups
   with opacity, blend mode and visibility. All are pixels, also texts, so give `width` or `dpi` for the size needed. A layer with a clip, mask or
   filter of its own is one layer (`psd_merged`). A shape blends only within its layer: put `mix-blend-mode` on the layer (`psd_blend`).
-  Layers end at the page (`psd_cut`). Tried with GIMP (draws some blend modes its own way), Krita (shows groups at 100 % opacity),
+  Layers end at the page (`psd_cut`); `bleed` or `trim`, as for PDF, put guide lines at the cut. Tried with GIMP (draws some blend modes its own way), Krita (shows groups at 100 % opacity),
   ImageMagick and `psd-tools`. More than 67 million pixels are refused.
 - `area` and `ids` crop PNG, JPG and WebP. SVG and PDF crop only with `ids` and `id_only: true`; EPS and PS are always the whole page. Other
   combinations are refused. An SVG icon keeps `transform`, `cursor`, `animation` and variables; its `viewBox` may then not start at 0.

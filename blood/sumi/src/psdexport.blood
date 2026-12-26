@@ -182,6 +182,8 @@ pub fn Inkscape.export_psd(mut b: Inkscape, path: str, o: std.json.Value) -> Res
     defer remove_quiet(png)
     defer remove_quiet(data)
     let (page, boxes): ([f64; 4], Map<str, [f64; 4]>) = (b.export_area(o, m.meta, [])?, Map.new())
+    let only: Option<u64> = jget_u64(o, "page")
+    let print: Option<PrintArea> = match print_area(o, m.meta, b.text)? { .Some(a) => .Some(a.only(only).fitting()?), .None => .None }
     let listed: Vec<PxBox> = b.query_px(.None)?
     if listed.len() > 0 { boxes = box_map(listed); boxes.insert("", listed[0].b) }
     let r: std.json.Value = b.export_alone(b.text.clone(), all, "png", o)?
@@ -192,12 +194,18 @@ pub fn Inkscape.export_psd(mut b: Inkscape, path: str, o: std.json.Value) -> Res
     b.draw_items(mut f, m.d, items, png, o)?
     psd_goes_on()?
     let whole: image.Image = image.flatten_rgba(load_rgba(all)?, 0xffffff) catch { e => return .Err(image_error(path, e)) }
-    f.finish(path, whole, 96.0 * w.to_f64() / m.meta.width_px)?
+    let guides: Vec<(bool, f64)> = []
+    if print is .Some(a) {
+        let s: [f64; 4] = match fit_asked(page[2] - page[0], page[3] - page[1], o) { .Some(x) => x.area(page), .None => page }
+        for t in a.trims { for i in 0..4 { guides.push((i % 2 == 1, (t[i] - s[i % 2]) * (if i % 2 == 0 { w } else { h }).to_f64() / (s[i % 2 + 2] - s[i % 2]))) } }
+    }
+    f.finish(path, whole, 96.0 * w.to_f64() / m.meta.width_px, guides)?
     let warnings: Vec<std.json.Value> = jitems(jat(r, "warnings"))
     let (merged, blended, near, cut): (Vec<u64>, Vec<u64>, Vec<(u64, [f64; 4])>, Vec<u64>) = ([], [], [], [])
     m.lost_in(items, boxes, page, mut merged, mut blended, mut near)
     for (e, box) in near { if b.seen_outside(m.d, e, box, page, png)? { cut.push(e) } }
     b.loaded_gen = .None
+    if print is .Some(a) { for w in b.print_warnings(a, m.meta, only, .None)? { warnings.push(w.clone()) } }
     for w in m.psd_warnings(move merged, move blended, move cut) { warnings.push(w.clone()) }
     if warnings.len() > 0 { r = jset(r, "warnings", jlist(warnings)) }
     .Ok(jset(jset(jset(jset(r, "path", jstr(path)), "bytes", ju(file_len(path))), "layers", ju(f.layers)), "groups", ju(f.groups)))
