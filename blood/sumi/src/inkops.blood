@@ -339,6 +339,16 @@ priv fn read_produced(f: str, out: ShellOutput) -> Result<str, SumiError> needs 
     }
 }
 
+/// Runs a command again on `spaced`, on which no text loses a space, and puts the texts back as they were written.
+priv fn Inkscape.run_spaced(mut b: Inkscape, spaced: str, ids: Vec<str>, acts: Vec<str>, deadline_ns: Option<u64>) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    let was: str = b.text.clone()
+    let moved: bool = ids.len() > 0 || acts.all({ a => ["select", "unselect", "transform-translate", "transform-rotate", "object-align", "object-distribute", "object-flip", "object-to-path", "duplicate"].any({ p => a.starts_with(p) }) })
+    b.commit_text(spaced, false)?
+    let r: Result<std.json.Value, SumiError> = if ids.len() > 0 { b.geometry_inner(ids, acts[0], deadline_ns) } else { b.action_run_inner(acts, true, deadline_ns) }
+    b.commit_text(if r is .Ok(_) { as_written(was, b.text, moved)? } else { was }, false)?
+    r
+}
+
 priv fn Inkscape.geometry_inner(mut b: Inkscape, ids: Vec<str>, actions: str, deadline_ns: Option<u64>) -> Result<std.json.Value, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
     b.ensure_editable(actions)?
     let out_file: str = b.scratch_file("svg")?
@@ -348,6 +358,7 @@ priv fn Inkscape.geometry_inner(mut b: Inkscape, ids: Vec<str>, actions: str, de
     let produced: str = read_produced(out_file, out)?
     css_kept(b.text, produced, b.marks)?
     let (new_text, notes): (str, Vec<str>) = b.accept_output(produced)?
+    if spaced_for(b.text, new_text, false)? is .Some(s) { return b.run_spaced(s, ids, [actions.clone()], deadline_ns) }
     let result_ids: Vec<str> = []
     for l in out.out {
         let ws: Vec<str> = std.text.split(std.text.replace(l.trim(), "\t", " "), " ")
@@ -421,6 +432,7 @@ priv fn Inkscape.action_run_inner(mut b: Inkscape, acts: Vec<str>, mutating: boo
         let produced: str = read_produced(f, out)?
         css_kept(b.text, produced, b.marks)?
         let (text, notes): (str, Vec<str>) = b.accept_output(produced)?
+        if spaced_for(b.text, text, acts.any({ a => a.starts_with("duplicate") || a.starts_with("clone-unlink") }))? is .Some(s) { return b.run_spaced(s, [], acts, deadline_ns) }
         b.commit_text(text, b.marks.list.len() == 0)?
         for w in notes { out.err.push(w.clone()) }
     }

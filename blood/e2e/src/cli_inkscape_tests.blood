@@ -902,14 +902,24 @@ test "a_space_at_the_edge_of_a_tspan_is_kept" { provide { std.sys.Host } {
     let env: Env = Env.new()?
     defer env.cleanup()
     let parts: str = "font-family=\"DejaVu Sans\" font-size=\"20\"><tspan>Two </tspan><tspan>parts</tspan></text>"
-    write_file(env.path("a.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"120\"><text id=\"b\" y=\"60\" xml:space=\"preserve\" ${parts}<text id=\"c\" y=\"100\" ${parts}<g id=\"a\"><text y=\"20\" ${parts}</g></svg>")?
-    for (name, cmd, given) in [
-        ("t", "session.save", "{\"path\":${q(env.path("b.svg"))}}"), ("r", "inkscape.action.run", "{\"actions\":[\"select-by-id:b\",\"object-flip-horizontal\"]}"),
+    write_file(env.path("a.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"120\"><text id=\"b\" y=\"60\" xml:space=\"preserve\" ${parts}<text id=\"c\" y=\"100\" style=\"white-space:nowrap;font:20px 'DejaVu Sans';fill:red\" ${std.text.replace(parts, " </tspan>", "  </tspan>\n ")}<g id=\"a\"><text y=\"20\" ${parts}</g></svg>")?
+    // As text and as paths, which "a" becomes; "c" stays a text as it was written, wherever it goes.
+    let source: str = "return doc.getElementById('c').outerHTML.replace(/ (id=.tspan\\d+|x=.[-\\d.]+|y=.[-\\d.]+|transform=.[^\"]+)\"/g, '') + doc.getElementById('a').querySelectorAll('text').length"
+    for (name, cmd, given, left) in [
+        ("t", "session.save", "{\"path\":${q(env.path("b.svg"))}}", "1"), ("p", "inkscape.object.to_path", "{\"ids\":[\"a\"]}", "0"),
+        ("r", "inkscape.action.run", "{\"actions\":[\"select-all\",\"unselect-by-id:b,c\",\"object-to-path\"]}", "0"), ("s", "inkscape.path.simplify", "{\"ids\":[\"c\"]}", "1"),
+        ("m", "inkscape.object.align", "{\"ids\":[\"c\",\"b\"],\"h\":\"right\",\"relative_to\":\"page\"}", "1"), ("q", "inkscape.action.run", "{\"actions\":[\"select-all\",\"transform-translate:5,5\"]}", "1"),
     ] {
         env.ok(name, "session.open", "{\"path\":${q(env.path("a.svg"))}}")?
+        let was: str = str_at(env.script(name, source, "")?.json, "result")
         env.ok(name, cmd, given)?
         let r = env.ok(name, "inkscape.query", "{\"ids\":[\"a\",\"b\",\"c\"]}")?
         let w: [f64; 3] = [f64_at(r, "items/0/width"), f64_at(r, "items/1/width"), f64_at(r, "items/2/width")]
         check(w[0] > 50.0 && (w[0] - w[1]).abs() < 0.1 && (w[0] - w[2]).abs() < 0.1, "${name}: ${r.encode()}")
+        let now: str = str_at(env.script(name, source, "")?.json, "result")
+        check(was.contains("Two  </tspan>\n <tspan") && now == "${was[0..was.len() - 1]}${left}", "${name}: ${now} was ${was}")
     }
+    env.ok("q", "inkscape.action.run", "{\"actions\":[\"select-by-id:c\",\"object-set-property:opacity,0.5\"]}")?
+    let s = env.script("q", "return /opacity:0.5.*white-space:nowrap\".*>Two  </.test(doc.getElementById('c').outerHTML)", "")?
+    check(je(s.json, "result", "true"), s.stdout)
 } }

@@ -23,6 +23,7 @@
   functions such as `blur()`, also beside `drop-shadow()`, are still not drawn, but `filter_not_drawn` now names them and gives a filter to use.
 - **A space at the edge of a `<tspan>` is kept.** `<tspan>Two </tspan><tspan>parts</tspan>` came out as "Twoparts" in pictures, PDF, texts turned
   into paths, `svg.bbox` and an SVG opened in GIMP. Texts now have the spaces a browser shows; the document stays as written.
+  Aligning, moving, turning or `action.run` took the space out of the document for good; now such a text keeps its source.
 - **Geometry commands leave the region of filters alone.** Inkscape wrote its own `x`, `y`, `width` and `height` into every `<filter>` of the
   document, also far from what the command changed, so that a browser cut off `<feDropShadow>` and outlines in the saved file.
   A region in the drawing's own coordinates (`filterUnits="userSpaceOnUse"`) goes along with a moved shape; where only some of what has the

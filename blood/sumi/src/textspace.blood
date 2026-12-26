@@ -52,13 +52,64 @@ pub fn loses_space(text: str) -> bool {
     svgdom.elements(d).any({ t => svgdom.local_name(d, t) == "text" && kept_spaces(text, d, t) is .Some(_) })
 }
 
-/// `text` with the spaces a browser shows between the parts of its texts; None if none would be lost.
-pub fn spaced_texts(text: str) -> Result<Option<str>, SumiError> needs { Tick } {
-    if !loses_space(text) { return .Ok(.None) }
-    let (d, all): (svgdom.Dom, Vec<svgdom.Edit>) = (parse_checked(text)?, [])
-    let mo: Option<Motion> = .None
+priv const PLACE: [str; 3] = ["x", "y", "transform"]
+
+priv fn chars_of(d: svgdom.Dom, t: u64) -> str { let all: str = ""; for n in char_nodes(d, t) { all.push(d.nodes[n].data) }; all }
+
+/// `was` prepared for a second run if a command that made `now` of it lost such a space, in a text it moved or made a path of, or, with
+/// `copied`, in a copy; None if all is well. Texts without an id get one first, as Inkscape gives them.
+pub fn spaced_for(was: str, now: str, copied: bool) -> Result<Option<str>, SumiError> needs { Tick } {
+    if !loses_space(was) { return .Ok(.None) }
+    let (d, n, harmed, nameless): (svgdom.Dom, svgdom.Dom, Vec<str>, Vec<u64>) = (parse_checked(was)?, parse_checked(now)?, [], [])
     for t in svgdom.elements(d) {
         if svgdom.local_name(d, t) != "text" { continue }
+        let .Some(id) = svgdom.attr(d, t, "id") else { if kept_spaces(was, d, t) is .Some(_) { nameless.push(t) }; continue }
+        if find_id(n, id) is .Some(e) { if svgdom.local_name(n, e) == "text" && chars_of(n, e) == chars_of(d, t) && !(copied && kept_spaces(was, d, t) is .Some(_)) { continue } }
+        harmed.push(id)
+    }
+    if nameless.len() > 0 { return .Ok(.Some(svgdom.assign_ids(was, nameless) catch { _ => return .Ok(.None) })) }
+    if harmed.len() == 0 { .Ok(.None) } else { spaced_some(was, harmed) }
+}
+
+/// `now` with the texts that `spaced_for` prepared as they are written in `was`, but for what the command changed: with `moved` only the place.
+pub fn as_written(was: str, now: str, moved: bool) -> Result<str, SumiError> needs { Tick } {
+    let (d, n, edits): (svgdom.Dom, svgdom.Dom, Vec<svgdom.Edit>) = (parse_checked(was)?, parse_checked(now)?, [])
+    for e in svgdom.elements(n) {
+        if svgdom.local_name(n, e) != "text" || svgdom.attr(n, e, "xml:space") != .Some("preserve") { continue }
+        let .Some(t) = find_id(d, svgdom.attr(n, e, "id") ?? "") else { continue }
+        let (here, there): (Vec<u64>, Vec<u64>) = (svgdom.subtree_elements(n, e), svgdom.subtree_elements(d, t))
+        if here.len() != there.len() || svgdom.local_name(d, t) != "text" { continue }
+        let (from, own): (u64, Vec<svgdom.Edit>) = (d.nodes[t].at, [])
+        for k in 0..here.len() {
+            let (x, keys): (u64, Vec<str>) = (there[k], d.nodes[there[k]].anames.clone())
+            for a in n.nodes[here[k]].anames { if !keys.contains(a) { keys.push(a.clone()) } }
+            for a in keys {
+                let (old, new): (str, str) = (svgdom.attr(d, x, a) ?? "", svgdom.attr(n, here[k], a) ?? "")
+                if a == "id" || a == "xml:space" || moved && !PLACE.any({ p => p == a }) || old == new { continue }
+                if a == "style" {
+                    let said: Vec<str> = std.text.split(new, ";").filter({ y => !y.contains("white-space") })
+                    for y in std.text.split(old, ";") { if y.contains("white-space") { said.push(y.clone()) } }
+                    new = std.text.join(said, ";")
+                }
+                let end: u64 = d.nodes[x].at + 1 + d.nodes[x].name.len()
+                let (i, j): (u64, u64) = if span_of(was, d, x, a) is .Some(s) { (s.start, s.end) } else { (end, end) }
+                own.push(svgdom.Edit { start: i - from, end: j - from, with: if new == "" { "" } else { "${if i == j { " " } else { "" }}${a}=\"${svgdom.xml_escape(new)}\"" } })
+            }
+        }
+        edits.push(svgdom.Edit { start: n.nodes[e].at, end: n.nodes[e].elem_end, with: svgdom.apply_edits(was[from..d.nodes[t].elem_end].clone(), own) })
+    }
+    .Ok(svgdom.apply_edits(now, edits))
+}
+
+/// `text` with the spaces a browser shows between the parts of its texts; None if none would be lost.
+pub fn spaced_texts(text: str) -> Result<Option<str>, SumiError> needs { Tick } { spaced_some(text, []) }
+priv fn spaced_some(text: str, only: Vec<str>) -> Result<Option<str>, SumiError> needs { Tick } {
+    if !loses_space(text) { return .Ok(.None) }
+    let (d, all): (svgdom.Dom, Vec<svgdom.Edit>) = (parse_checked(text)?, [])
+    let (mo, wanted): (Option<Motion>, Set<str>) = (.None, Set.new())
+    for i in only { wanted.insert(i.clone()) }
+    for t in svgdom.elements(d) {
+        if svgdom.local_name(d, t) != "text" || only.len() > 0 && !under_ids(d, t, wanted) { continue }
         let .Some(edits) = kept_spaces(text, d, t) else { continue }
         if text.contains("white-space") {
             let m: Motion = match mo { .Some(x) => x, .None => read_motion(text)? }
