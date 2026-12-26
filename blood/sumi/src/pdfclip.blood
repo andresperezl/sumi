@@ -20,6 +20,8 @@ pub fn pdf_copy(data: Vec<u8>, page: u64, maps: Vec<u32>) -> (Option<Vec<u8>>, V
         if pdf.arena_get(doc.arena, at) is .Name(_) { continue }
         let .Some(map) = stream_bytes(main, doc, at, mut s) else { unread = true; continue }
         if std.bytes.rfind(map.view_of(), "endcmap") is .None { unread = true }
+        // A character that would be taken for one of the private ones: no copy then.
+        if std.bytes.rfind(map.view_of(), "DBBE") is .Some(_) || std.bytes.rfind(map.view_of(), "dbbe") is .Some(_) { return (.None, [], true) }
         let had: u64 = signs.len()
         let .Some((better, whole)) = with_private(std.text.from_utf8_lossy(map.view_of()), mut signs) else { unread = true; continue }
         if !whole { unread = true }
@@ -91,6 +93,7 @@ priv fn with_streams(data: Vec<u8>, mut doc: pdf.Doc, changed: Vec<(u32, Vec<u8>
 }
 
 /// A font's table of letters (ToUnicode), with a private character for each group of them, and whether it has them all. None for a damaged one.
+/// They start at U+FF800, as icon fonts have theirs from U+F0001 on.
 priv fn with_private(map: str, mut signs: Vec<(str, str)>) -> Option<(Vec<u8>, bool)> {
     let (out, new, whole): (str, Vec<(str, str)>, bool) = ("", [], true)
     // Codes before the letters: one, or the first and last of a range.
@@ -105,8 +108,8 @@ priv fn with_private(map: str, mut signs: Vec<(str, str)>) -> Option<(Vec<u8>, b
             let at: u64 = signs.len() + new.len()
             // The last one is checked too: a range may run into codes that are no letters.
             if at + more.to_u64() < 1024 && letters_of(hex, 0) is .Some(_) && letters_of(hex, more) is .Some(_) {
-                for k in 0..more + 1 { new.push((std.text.from_scalar(0xF0000 + at.to_u32() + k), letters_of(hex, k)?)) }
-                hex = "DB80${hex_code(0xDC00 + at.to_u32())[2..6]}"
+                for k in 0..more + 1 { new.push((std.text.from_scalar(0xFF800 + at.to_u32() + k), letters_of(hex, k)?)) }
+                hex = "DBBE${hex_code(0xDC00 + at.to_u32())[2..6]}"
             } else if hex.len() > 4 && (hex.len() != 8 || hex_u32(hex)? / 0x4000000 != 0x36) { whole = false }
             if !list { codes.clear() }
         }
@@ -238,10 +241,10 @@ test "several letters of one sign become one character and come back whole" {
     let map: str = "1 begincodespacerange <00> <FF> endcodespacerange 2 beginbfchar <01> <0066 0074> <02> <0041> endbfchar 3 beginbfrange <03> <04> <00540068> <05> <05> [<D835DF0B>] <06> <07> [<0051> <00510075>] endbfrange"
     let (made, all): (Vec<u8>, bool) = with_private(map, mut signs) ?? ([], false)
     assert all
-    assert std.text.from_utf8_lossy(made.view_of()) == "1 begincodespacerange <00> <FF> endcodespacerange 2 beginbfchar <01> <DB80DC01> <02> <0041> endbfchar 3 beginbfrange <03> <04> <DB80DC02> <05> <05> [<D835DF0B>] <06> <07> [<0051> <DB80DC04>] endbfrange"
-    let whole: Vec<(str, str)> = [("#", "ab"), ("\u{F0001}", "ft"), ("\u{F0002}", "Th"), ("\u{F0003}", "Ti"), ("\u{F0004}", "Qu")]
+    assert std.text.from_utf8_lossy(made.view_of()) == "1 begincodespacerange <00> <FF> endcodespacerange 2 beginbfchar <01> <DBBEDC01> <02> <0041> endbfchar 3 beginbfrange <03> <04> <DBBEDC02> <05> <05> [<D835DF0B>] <06> <07> [<0051> <DBBEDC04>] endbfrange"
+    let whole: Vec<(str, str)> = [("#", "ab"), ("\u{FF801}", "ft"), ("\u{FF802}", "Th"), ("\u{FF803}", "Ti"), ("\u{FF804}", "Qu")]
     assert signs == whole
-    let got: str = with_letters("<g aria-label=\"a\u{F0001}\"/><tspan x=\"1\" dx=\"0 1,2 3\" y=\"2\">&amp;\u{F0004}\u{FB03}c</tspan><tspan>\u{F0002}e</tspan>", signs)
+    let got: str = with_letters("<g aria-label=\"a\u{FF801}\"/><tspan x=\"1\" dx=\"0 1,2 3\" y=\"2\">&amp;\u{FF804}\u{FB03}c</tspan><tspan>\u{FF802}e</tspan>", signs)
     assert got == "<g aria-label=\"aft\"/><tspan x=\"1\" dx=\"0 1 0 2 0 0 3\" y=\"2\">&amp;Quffic</tspan><tspan>The</tspan>"
 }
 
@@ -259,4 +262,10 @@ test "a damaged table of letters is passed over" {
         let got: Option<bool> = match with_private("1 beginbfrange ${bad} endbfrange", mut signs) { .Some(m) => .Some(m.1), .None => .None }
         assert got == whole && signs == none
     }
+}
+
+test "an icon next to joined letters stays an icon" {
+    let signs: Vec<(str, str)> = []
+    assert with_private("3 beginbfchar <41> <00660074> <42> <00660069> <43> <DB80DC01> endbfchar endcmap", mut signs) is .Some(_)
+    assert with_letters("<tspan>so${signs[0].0}ware \u{F0001}${signs[1].0}</tspan>", signs) == "<tspan>software \u{F0001}fi</tspan>"
 }

@@ -172,6 +172,13 @@ test "a_text_of_a_pdf_keeps_all_its_letters" { provide { std.sys.Host } {
         let r = env.ok("p", "session.open", "{\"path\": ${q(file)}}")?
         check(je(r, "pdf/texts", "1") && r.encode().contains("letters_lost") == (key != ""), "${key}: ${r.encode()}")
     }
+    // An icon keeps its character, and so does one from where sumi has its private ones.
+    for (icon, word, code) in [("DB80DC01", "software \\u{F0001}fi", false), ("DBBEDC01", "sofware \\u{FF801}f", true)] {
+        let map: str = "begincmap 3 beginbfchar <41> <00660074> <42> <${icon}> <43> <00660069> endbfchar endcmap"
+        let file: str = hand_pdf(env, "icon.pdf", "BT /F 20 Tf 20 100 Td (soAware BC) Tj ET", "", "", ["<< /Type /Font /Subtype /TrueType /BaseFont /DejaVuSans /ToUnicode 8 0 R >>", "<< /Length ${map.len()} >>\nstream\n${map}\nendstream"])?
+        let r = env.ok("p", "session.open", "{\"path\": ${q(file)}}")?
+        check(r.encode().contains("letters_lost") == code && je(env.script_ok("p", "return doc.querySelector('text').textContent === '${word}'", "")?, "result", "true"), "${icon}: ${r.encode()}")
+    }
     // Characters that are "fl" and "ffi" by themselves, as sumi's own PDFs have them.
     let svg: str = env.path("own.svg")
     write_file(svg, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"300\" height=\"60\"><text x=\"9\" y=\"40\" font-family=\"DejaVu Sans\" font-size=\"24\">flexible office</text></svg>")?
