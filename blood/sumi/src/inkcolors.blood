@@ -383,6 +383,18 @@ priv fn colours_in(text: str) -> Set<str> {
     out
 }
 
+/// The `currentColor` or `var()` that `e` inherits for `prop`, as it was written; with its variables filled in where they stand for something else on `e`.
+pub fn Motion.passed_on(mut m: Motion, e: u64, prop: str) -> Option<str> {
+    for a in svgdom.ancestors(m.d, e).filter({ a => a != e }) {
+        let said: Vec<CssDecl> = m.declared(a).filter({ x => x.prop == prop })
+        let v: str = if said.len() > 0 { said[said.len() - 1].value.clone() } else { svgdom.attr(m.d, a, prop) ?? "inherit" }
+        if v == "inherit" || v == "unset" { continue }
+        if ascii_lower(v) != "currentcolor" && !v.contains("var(") { return .None }
+        return .Some(if m.filled(e, v) == m.filled(a, v) { v } else { m.filled(a, v) })
+    }
+    .None
+}
+
 /// The paint each shape would inherit, if there are rules or it has a class. Inkscape does not state it on an outline, but gives the class of the shape to the
 /// group around the outlines.
 priv fn paint_around(text: str) -> Result<Map<u64, str>, SumiError> needs { Tick } {
@@ -393,7 +405,7 @@ priv fn paint_around(text: str) -> Result<Map<u64, str>, SumiError> needs { Tick
         // The copy of an arrowhead leaves out what it has from that group.
         if svgdom.ancestors(m.d, e).any({ a => svgdom.local_name(m.d, a) == "marker" }) { continue }
         let (up, said): (u64, Vec<str>) = (m.d.nodes[e].parent, [])
-        for p in ["fill", "fill-opacity", "stroke"] { said.push("${p}:${svgdom.xml_escape(m.value(Now {}, up, p))}") }
+        for p in ["fill", "fill-opacity", "stroke"] { said.push("${p}:${svgdom.xml_escape(m.passed_on(e, p) ?? m.value(Now {}, up, p))}") }
         out.insert(e, std.text.join(said, ";"))
     }
     .Ok(out)
