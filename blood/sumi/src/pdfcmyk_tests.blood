@@ -41,7 +41,7 @@ test "a PDF is written anew in inks, or refused" {
     let read: Result<PdfPage, SumiError> = pdf_page("a.pdf", out.view_of(), 1, true)
     assert (match read { .Ok(p) => p.inks.cmyk && !p.inks.unread && p.damage is .None, _ => false })
     for (i, with, why) in [
-        (2u64, "<< /ShadingType 7 /ColorSpace /DeviceRGB >>", "a mesh gradient"), (1u64, std.text.replace(photo, "/Width 9", "/Width 900"), "of memory"),
+        (2u64, "<< /ShadingType 7 /ColorSpace /DeviceRGB >>", ""), (1u64, std.text.replace(photo, "/Width 9", "/Width 900"), "of memory"),
         (1u64, std.text.replace(photo, "/Height 2", "/Height 3"), ""), (1u64, std.text.replace(photo, "/DeviceGray", "[/ICCBased 9 0 R]"), ""),
         (2u64, std.text.replace(fade, "/N 1", "/N 2"), ""), (3u64, "<< /Type /FontDescriptor /FontName /Odd >>", "the font Odd is not embedded"), (3u64, "<< /X /DeviceRGB >>", ""), (3u64, "<< /S /Luminosity /G 4 0 R >>", ""),
     ] {

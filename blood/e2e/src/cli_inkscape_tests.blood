@@ -1059,9 +1059,10 @@ test "a_pdf_in_inks_has_what_the_preview_showed" { provide { std.sys.Host } {
     let cells: Vec<(str, u8)> = [
         ("${box}/>", 31u8), (img.clone(), 7u8), ("${box} fill=\"url(#tile)\"/>", 7u8), ("${box} fill=\"url(#plain)\"/>", 31u8), ("<use href=\"#shared\"/>", 7u8),
         ("<g mask=\"url(#hole)\">${img}</g>", 31u8), ("<g mask=\"url(#hole)\">${box}/></g>", 31u8), ("${box} filter=\"url(#blur)\"/>", 31u8), ("<image href=\"fade.png\" width=\"40\" height=\"40\"/>", 0u8), ("<image href=\"photo.jpg\" width=\"40\" height=\"40\"/>", 7u8),
-        ("<g opacity=\".5\">${box}/></g>", 0u8), ("<g opacity=\".5\">${img}</g>", 0u8), ("${box} fill=\"url(#blue)\"/>", 7u8), ("${box} fill=\"url(#grey)\"/>", 31u8), ("${box} fill=\"#000001\"/>", 7u8),
+        ("<g opacity=\".5\">${box}/></g>", 0u8), ("<g opacity=\".5\">${img}</g>", 0u8), ("${box} fill=\"url(#blue)\"/>", 7u8), ("${box} fill=\"url(#grey)\"/>", 31u8), ("${box} fill=\"#000001\"/>", 7u8), ("${box} fill=\"url(#net)\"/>", 0u8), ("${box} fill=\"url(#net)\" opacity=\".5\"/>", 0u8), ("${box} fill=\"url(#ink)\"/>", 31u8),
     ]
-    let doc: str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"${cells.len() * 50}\" height=\"50\"><defs><g id=\"shared\">${img}</g><pattern id=\"tile\" width=\"20\" height=\"20\" patternUnits=\"userSpaceOnUse\">${img}</pattern><pattern id=\"plain\" width=\"20\" height=\"20\" patternUnits=\"userSpaceOnUse\">${box}/></pattern><mask id=\"hole\">${box} fill=\"#fff\"/><circle cx=\"30\" cy=\"20\" r=\"8\"/></mask><filter id=\"blur\"><feGaussianBlur stdDeviation=\"1\"/></filter><linearGradient id=\"blue\"><stop offset=\".5\"/><stop offset=\"1\" stop-color=\"#06f\"/></linearGradient><linearGradient id=\"grey\"><stop offset=\".5\"/><stop offset=\"1\" stop-color=\"#aaa\"/></linearGradient></defs><rect width=\"100%\" height=\"100%\" fill=\"#fff\"/>"
+    let net: str = "x=\"0\" y=\"0\" gradientUnits=\"userSpaceOnUse\"><meshrow><meshpatch><stop path=\"l 40,0\" stop-color=\"#000\"/><stop path=\"l 0,40\"/><stop path=\"l -40,0\"/><stop path=\"l 0,-40\"/></meshpatch></meshrow></meshgradient>"
+    let doc: str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"${cells.len() * 50}\" height=\"50\"><defs><meshgradient id=\"ink\" ${net}<meshgradient id=\"net\" ${std.text.replace(net, "#000", "#c33")}<g id=\"shared\">${img}</g><pattern id=\"tile\" width=\"20\" height=\"20\" patternUnits=\"userSpaceOnUse\">${img}</pattern><pattern id=\"plain\" width=\"20\" height=\"20\" patternUnits=\"userSpaceOnUse\">${box}/></pattern><mask id=\"hole\">${box} fill=\"#fff\"/><circle cx=\"30\" cy=\"20\" r=\"8\"/></mask><filter id=\"blur\"><feGaussianBlur stdDeviation=\"1\"/></filter><linearGradient id=\"blue\"><stop offset=\".5\"/><stop offset=\"1\" stop-color=\"#06f\"/></linearGradient><linearGradient id=\"grey\"><stop offset=\".5\"/><stop offset=\"1\" stop-color=\"#aaa\"/></linearGradient></defs><rect width=\"100%\" height=\"100%\" fill=\"#fff\"/>"
     for i in 0..cells.len() { doc.push("<g transform=\"translate(${i * 50} 5)\">${cells[i].0}</g>") }
     write_file(env.path("a.svg"), "${doc}</svg>")?
     env.ok("a", "session.open", "{\"path\":${q(env.path("a.svg"))}}")?
@@ -1084,10 +1085,6 @@ test "a_pdf_in_inks_has_what_the_preview_showed" { provide { std.sys.Host } {
     let t = env.ok("t", "doc.export", "{\"path\":${q(env.path("t.pdf"))},\"cmyk\":{}}")?
     let raw: str = text(std.sys.Fs.read(env.path("t.pdf")) catch { _ => [] })
     check(str_at(t, "warnings/0/code") == "links_dropped" && je(t, "warnings/0/ids", "[\"web\"]") && je(t, "warnings/1/ids", "[\"mix\"]") && raw.contains(">Tür &amp; Tor<") && !raw.contains("example.com"), t.encode())
-    write_file(env.path("m.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\"><defs><meshgradient id=\"m\" x=\"0\" y=\"0\" gradientUnits=\"userSpaceOnUse\"><meshrow><meshpatch><stop path=\"c 33,0 66,0 100,0\" stop-color=\"#f00\"/><stop path=\"c 0,33 0,66 0,100\" stop-color=\"#0f0\"/><stop path=\"c -33,0 -66,0 -100,0\" stop-color=\"#00f\"/><stop path=\"c 0,-33 0,-66 0,-100\" stop-color=\"#ff0\"/></meshpatch></meshrow></meshgradient></defs><rect width=\"100\" height=\"100\" fill=\"url(#m)\"/></svg>")?
-    env.ok("m", "session.open", "{\"path\":${q(env.path("m.svg"))}}")?
-    let e = env.cmd("m", "doc.export", "{\"path\":${q(env.path("m.pdf"))},\"cmyk\":{}}")?
-    check(e.stdout.contains("a mesh gradient cannot become CMYK yet") && !is_file(env.path("m.pdf")), e.stdout)
     // Black text overprints. What it is, the inks below, and whether they stay. Half black (6) mixes in ink there and in RGB in the preview.
     sumi.save_png(image.Image { w: 1, h: 1, pixels: [200, 30, 60, 255] }, env.path("red.png"))?
     let k: sumi.InkProfile = sumi.default_profile()?
