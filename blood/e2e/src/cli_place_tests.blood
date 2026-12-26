@@ -135,6 +135,9 @@ test "placing_sizes_fit_names_and_refusals" { provide { std.sys.Host } {
     for c in ["inkscape.place", "session.open", "font.add", "inkscape.trace", "image.stats", "script.run"] { check(str_at(env.cmd("p", c, "{\"path\": ${q(env.path("none.svg"))}}")?.err()?, "fix_hint").starts_with("Check the path"), c) }
     // A script reads only under its root.
     mkdirs(env.path("root"))?
+    for (root, code) in [("root", "fs.read('none.txt')"), ("root", "import './none.js'"), ("none", "1")] {
+        check(str_at(env.cmd("p", "script.run", "{\"root\": ${q(env.path(root))}, \"code\": ${q(code)}}")?.err()?, "fix_hint").starts_with("Check the path"), code)
+    }
     let o: Out = env.cmd("p", "script.run", "{\"root\": ${q(env.path("root"))}, \"code\": \"svg.place('../logo.svg', {})\"}")?
     check(o.cause_code()? == "PERMISSION_DENIED", o.stdout)
     check(placed_text(env, "p")? == before, "a refused script changed the document")

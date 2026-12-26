@@ -344,7 +344,7 @@ pub fn ScriptRun.command(mut r: ScriptRun, cmd: str, params: std.json.Value) -> 
 priv fn fs_io_error(kind: std.sys.IoKind, path: str) -> SumiError {
     let m: str = "${path}: ${io_kind_text(kind)}"
     match kind {
-        .NotFound => e_not_found(m),
+        .NotFound => e_not_found(m).hint("Check the path: a relative one starts at the script root."),
         .Denied => e_permission(m),
         .Exists => e_exists(m),
         _ => e_io(m),
@@ -592,7 +592,7 @@ pub fn ScriptRun.resolve_module(r: ScriptRun, base: str, spec: str) -> Result<st
     }
     match outside {
         .Some(real) => .Err(e_permission("import '${spec}' resolves to ${real} which is outside the script root and module_paths")),
-        .None => .Err(e_not_found("cannot find module '${spec}' (imported from ${base})")),
+        .None => .Err(e_not_found("cannot find module '${spec}' (imported from ${base})").hint("Check the path: it starts at the importing file, then at root, then at each of module_paths.")),
     }
 }
 

@@ -15,7 +15,7 @@ pub struct Confine {
 
 pub fn confine_rooted(root: str, read_only: Vec<str>) -> Result<Confine, SumiError> needs { std.sys.Fs } {
     let real: str = std.sys.Fs.resolve(root) catch { std.sys.IoError { kind, .. } => return .Err(e_not_found("script root ${root}: ${io_kind_text(kind)}")) }
-    if !exists(real) { return .Err(e_not_found("script root ${root}: No such file or directory (os error 2)")) }
+    if !exists(real) { return .Err(e_not_found("script root ${root}: No such file or directory (os error 2)").hint("Check the path: it has to name a folder that exists.")) }
     if !is_dir(real) { return .Err(e_validation("script root ${root} is not a directory")) }
     let ro: Vec<str> = []
     for p in read_only {
