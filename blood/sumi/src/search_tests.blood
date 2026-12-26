@@ -29,6 +29,7 @@ UPC | script.run | 3
 ISBN | script.run | 3
 strichcode | script.run | 3
 qr code | script.run | 3
+code 128 | script.run | 3
 look at the result | render.preview | 3
 fonts | gimp.font.list inkscape.font.list | 3
 measure text width | inkscape.text.measure | 3
@@ -82,7 +83,7 @@ test "a search for what one wants to do finds the command near the top" {
         let at: u64 = place(search(reg, p[0]), want)
         if at == 0 || at > (parse_u64_opt(p[2]) ?? 0) { bad.push("'${p[0]}': ${std.text.join(want, " or ")} is ${if at == 0 { "not shown" } else { "number ${at}" }}, wanted in the first ${p[2]}") }
     }
-    assert n == 58
+    assert n == 59
     assert std.text.join(bad, "\n") == ""
 }
 

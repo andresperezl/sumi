@@ -237,7 +237,7 @@ EOF
 - `inkscape.place {path: "ad.pdf", page: 2, ...}` places a page of a PDF or `.ai`, cut at its trimmed size, the finished page without bleed
   (`box`); `bleed: true` also shows what lies outside (`bleed_box`). Warnings and `import` are as in `session.open`; missing fonts go in with
   `font.add` first. An import takes seconds, 20 for a heavy page, and counts against the script's time limit: raise `timeout_ms` (60000 by default) for several pages.
-- `svg.barcode({kind: "ean13", value: "400638133393", x, y, scale})` in a script draws an EAN-13, UPC-A or EAN-8 at its real size in mm,
+- `svg.barcode({kind: "ean13", value: "400638133393", x, y, scale})` in a script draws an EAN-13, UPC-A, EAN-8 or Code 128 at its real size in mm,
   `svg.qr("https://example.com", {x, y, width})` a QR code: "Barcodes" and "QR codes" in the skill's `references/svg.md`.
 - `inkscape.trace {path, threshold | levels | colors, turdsize, alphamax, color, id, parent, x, y, width, height}` turns a PNG or JPEG
   (ink painted in GIMP and exported) into filled `<path>` elements, one per tone level, with ids it returns. Inkscape's own
@@ -970,7 +970,7 @@ session.save: save as, write to disk, keep my work, store, project file, source 
 session.close: quit, exit, end, finish, shut down
 session.cancel: abort, interrupt, stop a running script, kill, stuck, hangs, takes too long
 session.ping: alive, running, health check, responding, connection
-script.run: code, js, program, automate, batch, macro, loop, several steps at once, draw svg shapes, rectangle, circle, line, polygon, edit svg elements, css style, stroke color, clip path, group objects, barcode, ean, upc, isbn, strichcode, qr code
+script.run: code, js, program, automate, batch, macro, loop, several steps at once, draw svg shapes, rectangle, circle, line, polygon, edit svg elements, css style, stroke color, clip path, group objects, barcode, ean, upc, isbn, strichcode, qr code, code 128
 ext.run: plugin, add-on, use an extension, tool
 ext.list: plugins, add-ons, available extensions, third party
 ext.describe: plugin help, add-on, documentation, usage, arguments

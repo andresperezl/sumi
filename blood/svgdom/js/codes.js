@@ -32,6 +32,34 @@ function ean(kind, given) {
   return out;
 }
 
+// Code 128: the widths of the bars and gaps of symbols 0 to 105; the stop has one bar more.
+const WIDTHS = ('212222 222122 222221 121223 121322 131222 122213 122312 132212 221213 221312 231212 112232 122132 122231 113222 123122 123221 223211 221132 221231 '
+  + '213212 223112 312131 311222 321122 321221 312212 322112 322211 212123 212321 232121 111323 131123 131321 112313 132113 132311 211313 231113 231311 112133 '
+  + '112331 132131 113123 113321 133121 313121 211331 231131 213113 213311 213131 311123 311321 331121 312113 312311 332111 314111 221411 431111 111224 111422 '
+  + '121124 121421 141122 141221 112214 112412 122114 122411 142112 142211 241211 221114 413111 241112 134111 111242 121142 121241 114212 124112 124211 411212 '
+  + '421112 421211 212141 214121 412121 111143 111341 131141 114113 114311 411113 411311 113141 114131 311141 411131 211412 211214 211232 2331112').split(' ');
+const SHIFT = 98, SWITCH = { A: 101, B: 100, C: 99 }, START = { A: 103, B: 104, C: 105 }, STOP = 106;
+
+function code128(value) {
+  const odd = /[^\x00-\x7f]/u.exec(value), shorter = (a, b) => !a || b && b.length < a.length ? b : a;
+  if (!value) fail('value is empty');
+  if (odd) fail(`code128 cannot hold '${odd[0]}', only ASCII characters; svg.qr takes any text`);
+  // From the end: the fewest symbols for the rest of the text, when set A, B or C is on. A has control characters, B small letters, C pairs of digits.
+  let next = { A: [], B: [], C: [] }, afterNext = {};
+  for (let i = value.length - 1; i >= 0; i--) {
+    const c = value.charCodeAt(i), inA = c < 32 ? c + 64 : c - 32, pair = /^\d\d/.test(value.slice(i, i + 2)) && afterNext.C;
+    const here = { A: [...(c < 96 ? [] : [SHIFT]), inA, ...next.A], B: [...(c > 31 ? [] : [SHIFT]), inA, ...next.B], C: pair && [Number(value.slice(i, i + 2)), ...pair] };
+    const best = {};
+    for (const on of 'ABC') best[on] = 'ABC'.split('').reduce((a, to) => to === on || !here[to] ? a : shorter(a, [SWITCH[to], ...here[to]]), here[on]);
+    [next, afterNext] = [best, next];
+  }
+  const symbols = ['B', 'A', 'C'].map((on) => [START[on], ...next[on]]).reduce(shorter), bars = [];
+  symbols.push(symbols.reduce((sum, symbol, i) => sum + symbol * i) % 103, STOP);
+  let x = 0;
+  symbols.map((symbol) => WIDTHS[symbol]).join('').split('').forEach((w, i) => { if (i % 2 === 0) bars.push([x, Number(w), false]); x += Number(w); });
+  return { value, width: x + 20, left: 10, height: 15, below: 11.5, bars, label: value.replace(/[\x00-\x1f\x7f]/g, ' '), notes: [] };
+}
+
 // How many mm a unit of `parent` is when printed.
 function unitMm(parent, svg) {
   const css = svg.$$('style').some((s) => /(^|[;{\s])(transform|scale|rotate|zoom)\s*:/.test(s.textContent)), no = (e, why) => fail(`the size in mm cannot be kept in '${e.id || e.localName}': ${why}. Put the code outside it`);
@@ -238,14 +266,26 @@ function draw(svg, kind, code, o, { parent, mm, unit, part, seen, why, bars }, m
 
 function barcode(svg, o) {
   o = options(svg, 'barcode', o, { scale: 1, digits: true, font: 'monospace' }, ['kind', 'value', 'x', 'y', 'scale', 'height', 'digits', 'font', 'fill', 'background', 'id', 'parent']);
-  if (!Object.hasOwn(EAN, o.kind)) fail(`kind is one of ${Object.keys(EAN).join(', ')}, not '${o.kind}'`);
+  const long = o.kind === 'code128';
+  if (!long && !Object.hasOwn(EAN, o.kind)) fail(`kind is one of ${Object.keys(EAN).join(', ')}, code128, not '${o.kind}'`);
   if (typeof o.value !== 'string') fail('value must be a string: a number loses its leading zeros');
-  const code = ean(o.kind, o.value), parent = o.parent ? svg.resolve(o.parent) : svg.root, mm = MM * o.scale, tall = (o.height || code.height * o.scale) / mm;
-  code.height = tall + (o.digits ? BELOW : 0);
+  const code = long ? code128(o.value) : ean(o.kind, o.value), parent = o.parent ? svg.resolve(o.parent) : svg.root, mm = MM * o.scale, tall = (o.height || code.height * o.scale) / mm;
+  code.height = tall + (o.digits ? code.below || BELOW : 0);
   code.d = code.bars.map(([x, w, long]) => `M${code.left + x} 0h${w}v${round(tall + (o.digits && long ? GUARD : 0))}h-${w}z`).join('');
-  code.facts = { kind: o.kind, value: code.value, check_digit: code.check_digit };
-  return draw(svg, o.kind, code, o, { parent, mm, unit: mm / unitMm(parent, svg), part: [1, 0, 0], seen: 'red light', bars: 'bars', why: o.scale < 0.8 ? [`its scale ${o.scale} is below 0.8`] : [] }, o.digits && ((add, ids) => {
+  const module_mm = Number(mm.toFixed(3)), why = [];
+  if (long && module_mm < 0.25) why.push(`a module is ${module_mm} mm in print, less than 0.25 mm`);
+  if (!long && o.scale < 0.8) why.push(`its scale ${o.scale} is below 0.8`);
+  code.facts = { kind: o.kind, value: code.value, ...(long ? { module_mm } : { check_digit: code.check_digit }) };
+  return draw(svg, o.kind, code, o, { parent, mm, unit: mm / unitMm(parent, svg), part: [1, 0, 0], seen: 'red light', bars: 'bars', why }, o.digits && !/^ +$/.test(code.label) && ((add, ids) => {
     const look = `;font-family:${o.font};font-weight:400;font-style:normal;letter-spacing:0;text-anchor:start`;
+    if (long) {
+      // In the middle under the bars, as large as the digits of an EAN if it fits between the quiet zones and above the edge.
+      const style = look + ';white-space:pre', [digit, text] = svg.measure(['0', code.label], { style: 'font-size:100px' + style });
+      const size = Math.min(DIGIT / digit.height, (code.width - 20) / text.width, (code.below - DIGIT - 1.5) / Math.max(0.01, text.y + text.height));
+      add('digits', 'text', { x: round(code.width / 2 - (text.x + text.width / 2) * size), y: round(tall + 1 + DIGIT) }, o.fill, `;font-size:${round(size * 100)}px${style}`);
+      svg.byId(ids.digits).textContent = code.label;
+      return;
+    }
     const box = svg.measure(code.value.split(''), { style: 'font-size:100px' + look });
     const size = Math.min(DIGIT / Math.max(...box.map((b) => b.height)), 6 / Math.max(...box.map((b) => b.width)));
     add('digits', 'text', { y: round(tall + 1 + DIGIT) }, o.fill, look);

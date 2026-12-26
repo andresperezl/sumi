@@ -24,7 +24,7 @@ sumi --session ref-v doc.inspect
 | `svg.text(content, attrs, parent)`, `svg.path(d, attrs, parent)` | shortcuts for `<text>` and `<path>`; `parent` is an element or `"#id"` |
 | `svg.measure`, `svg.wrap`, `svg.fit` | text sizes, line breaks, font size for a width (see *Text*) |
 | `svg.uid(prefix)` | a fresh unique id |
-| `svg.barcode({kind, value, x, y})` | an EAN-13, UPC-A or EAN-8 in its real size (see *Barcodes*) |
+| `svg.barcode({kind, value, x, y})` | an EAN-13, UPC-A, EAN-8 or Code 128 in its real size (see *Barcodes*) |
 | `svg.qr(text, {x, y, width})` | a QR code (see *QR codes*) |
 | `svg.layer(label)`, `svg.layers()` | find or create an Inkscape layer (`<g inkscape:groupmode="layer" inkscape:label=...>`) |
 | `svg.style(el, {prop: value})` | merge into `style=""`; `null` removes a property |
@@ -406,12 +406,16 @@ EOF
 
 ## Barcodes
 
-`svg.barcode({kind, value, x, y, ...})` draws an `ean13` (also for an ISBN), `upca` or `ean8` as one group: background, bars as one path, and the
+`svg.barcode({kind, value, x, y, ...})` draws an `ean13` (also for an ISBN), `upca`, `ean8` or `code128` as one group: background, bars as one path, and the
 digits as live text. It returns `{id, ids, kind, value, check_digit, size_mm, box}`, and a `note` where something may not be what you meant.
 
 - **Value:** a string; spaces and hyphens are fine. Without the check digit it is added, with it it is checked (`check_digit`).
 - **Size:** `size_mm` is the printed size, in any unit and in scaled groups. `scale` 1 (0.8 to 2 is usual) makes an EAN-13 37.29 mm wide;
   `height` is that of the bars in mm. A document without a size, or with one in percent, counts as 1/96 inch per unit, and `note` says so.
+- **`code128`** is for labels and part numbers of your own: any ASCII text, taken as it is; for umlauts use `svg.qr`. Digits in pairs take the
+  least room. The check symbol is always added, but it is not part of the text, so instead of `check_digit` the answer has `module_mm`, the
+  thinnest bar: 0.33 mm at `scale` 1. Under 0.25 mm `code_hard_to_read` warns. The bars are 15 mm high unless `height` says otherwise, and the
+  text below is in the middle; control characters show as spaces. It is plain Code 128, not GS1-128.
 - **The quiet zone counts** in `x`, `y`, `scale` and `box`: keep everything else out of `box`, which is in the units of `parent`.
 - **Looks:** `fill` and `background` as `#rrggbb`, `font`, `digits: false`, `id`, `parent`.
 - `code_hard_to_read` warns of a small scale, no background, or little contrast in red light, which many scanners use (for QR codes it is brightness, because cameras read them). The contrast is estimated from the colours, once,

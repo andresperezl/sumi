@@ -269,3 +269,20 @@ test "qr_codes_have_the_right_modules_in_one_outline" { provide { std.sys.Host }
     }
     check(!env.script("q", "return svg.qr('x', {width: 25, fill: '#c00'})", "")?.stdout.contains("hard_to_read"), "dark red is fine for a camera")
 } }
+
+@tag("e2e")
+test "code_128_takes_the_shortest_way_through_its_sets" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let _n = env.ok("c", "session.new", "{\"backend\": \"inkscape\", \"width\": 200, \"height\": 200, \"units\": \"mm\"}")?
+    // The bars as zint draws them.
+    for (value, bars) in [("SUMI-0042", "110100100001101110100011011101110101110110001100010001010011011100101110111101101100110010110111000110010001001100011101011"), ("ab\\tCD", "11010010000100101100001001000011011110100010100001101001000100011010110001000101101110001100011101011"),
+        ("LOT 12345678 kg", "1101001000010001101110100011101101101110001011011001100101110111101011001110010001011000111000101101100001010010111101110110110011001100001001010011010000111001001101100011101011")] {
+        let code: str = "const r = svg.barcode({kind: 'code128', value: '${value}', font: 'DejaVu Sans Mono'}), b = []; svg.byId(r.ids.bars).getAttribute('d').replace(/M(\\d+) 0h(\\d+)/g, (_, x, w) => { b.length = x - 10; for (let i = 0; i < w; i++) b.push(1) }); const t = svg.bbox(r.ids.digits), a = svg.bbox(r.ids.bars), mid = (q) => q.x + q.width / 2; return [Array.from(b, (v) => v || 0).join(''), 'check_digit' in r, Math.abs(mid(t) - mid(a)) < 0.1 && t.y + t.height < r.box.height].join()"
+        let got: str = env.script_ok("c", code, "")?.encode()
+        check(got.contains("\"${bars},false,true\""), "${value}: ${got}")
+    }
+    for (opts, want) in [("value: 'Grüße'", "cannot hold 'ü'"), ("value: ''", "value is empty"), ("value: 'A', scale: 0.7", "0.231 mm in print"), ("value: '1'.repeat(60)", "\"width\":127.05")] {
+        check(env.script("c", "return svg.barcode({kind: 'code128', ${opts}})", "")?.stdout.contains(want), "${opts}: ${want}")
+    }
+} }
