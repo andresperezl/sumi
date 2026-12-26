@@ -461,7 +461,9 @@ priv fn takes(tag: str, prop: str) -> bool {
         "cx" | "cy" => tag == "circle" || tag == "ellipse",
         "r" => tag == "circle",
         "rx" | "ry" => tag == "rect" || tag == "ellipse",
-        "x" | "y" | "width" | "height" => tag == "rect" || tag == "image",
+        "x" | "y" => tag == "rect" || tag == "image" || tag == "use",
+        "width" | "height" => tag == "rect" || tag == "image",
+        "d" => tag == "path",
         _ => true,
     }
 }
@@ -724,7 +726,7 @@ pub fn Motion.still(mut m: Motion, t: Option<f64>) -> Result<Option<str>, SumiEr
         if all {
             for p in SHOWN {
                 let .Some(v) = now.vals.get_cloned(at_key(e, p.0)) else { continue }
-                if is_geometry(p.0) { attrs.push((p.0.clone(), v)) } else if !css_transform_prop(p.0) { style.push("${p.0}:${v}") }
+                if is_geometry(p.0) { if m.own(e, p.0) is .Some(_) { style.push("${p.0}:${v}") }; attrs.push((p.0.clone(), v)) } else if !css_transform_prop(p.0) { style.push("${p.0}:${v}") }
             }
             for p in ["fill-opacity", "stroke-opacity", "stop-opacity"] {
                 if now.vals.get_cloned(at_key(e, "alpha of ${p}")) is .Some(a) { style.push("${p}:${pnum9((css_number(a) ?? 1.0) * (css_number(m.value(now, e, p)) ?? 1.0))}") }
@@ -811,13 +813,13 @@ pub fn whole_dashes(text: str) -> Result<Option<str>, SumiError> needs { Tick } 
     m.still(.None)
 }
 
-/// Where a declaration that transforms starts, if its colon is at `i`.
-priv fn turn_at(s: str, i: u64) -> Option<u64> {
+/// Where a declaration of `what` starts, if its colon is at `i`.
+priv fn decl_at(s: str, i: u64, what: fn(str) -> bool) -> Option<u64> {
     let v: [u8] = s
     let k: u64 = i
     while k > 0 && css_space(v[k - 1]) { k -= 1 }
     let from: u64 = name_end_back(v, k)
-    if !css_transform_prop(ascii_lower(s[from..k].clone())) { return .None }
+    if !what(ascii_lower(s[from..k].clone())) { return .None }
     k = from
     while k > 0 && css_space(v[k - 1]) { k -= 1 }
     if k == 0 || v[k - 1] == '{' || v[k - 1] == ';' || v[k - 1] == '/' || v[k - 1] == '"' || v[k - 1] == '\'' { .Some(from) } else { .None }
@@ -826,21 +828,29 @@ priv fn turn_at(s: str, i: u64) -> Option<u64> {
 /// Whether CSS may transform something; without it the text is not even parsed.
 priv fn may_turn(s: str) -> bool {
     if s.contains("transform-origin") || s.contains("transform-box") { return true }
+    declares(s, css_transform_prop)
+}
+
+priv fn declares(s: str, what: fn(str) -> bool) -> bool {
     let v: [u8] = s
-    for i in 0..v.len() { if v[i] == ':' && turn_at(s, i) is .Some(_) { return true } }
+    for i in 0..v.len() { if v[i] == ':' && decl_at(s, i, what) is .Some(_) { return true } }
     false
 }
+
+/// A size that is also an attribute, the only place where Inkscape reads it.
+priv fn is_size(p: str) -> bool { is_geometry(p) || p == "d" }
+priv fn may_size(s: str) -> bool { declares(s, is_size) }
 
 /// A stylesheet without what transforms, so that the copy stays the same when it is worked out again.
 priv fn without_turns(css: str) -> str {
     let v: [u8] = css
     let edits: Vec<svgdom.Edit> = []
-    for i in 0..v.len() { if v[i] == ':' { if turn_at(css, i) is .Some(from) { edits.push(svgdom.Edit { start: from, end: css_until(v, i, [';', '}']), with: "" }) } } }
+    for i in 0..v.len() { if v[i] == ':' { if decl_at(css, i, css_transform_prop) is .Some(from) { edits.push(svgdom.Edit { start: from, end: css_until(v, i, [';', '}']), with: "" }) } } }
     svgdom.apply_edits(css, edits)
 }
 
 /// Whether a copy that comes back also shows the document as it is drawn.
-pub fn drawn_as_is(text: str) -> bool { var_at(text) is .None && !may_turn(text) }
+pub fn drawn_as_is(text: str) -> bool { var_at(text) is .None && !may_turn(text) && !may_size(text) }
 
 /// `text` as it is drawn: with the values of its variables and its transforms from CSS (None if it has none), and warnings
 /// where a browser shows something else.

@@ -15,6 +15,7 @@ test "variables: a drawn copy has their values as in a browser" {
         (":root{--a:var(--b);--b:var(--a)}", "<a fill=\"var(--a)\" opacity=\"var(--a)\"/>", "<a style=\"fill:inherit!important;opacity:1!important\" fill=\"var(--a)\" opacity=\"var(--a)\"/> css_variable css_variable"),
         ("@property --a{syntax:'*';initial-value:3}@media (prefers-color-scheme:dark){:root{--a:4}}@media (min-width:150px){:root{--b:5}}", "<a opacity=\"var(--a)\" stroke-width=\"var(--b)\"/>", "<a style=\"opacity:3!important;stroke-width:5!important\" opacity=\"var(--a)\" stroke-width=\"var(--b)\"/>"),
         ("", "<a style=\"--a:1;fill:red\"/>", "none"),
+        ("rect{rx:10%;y:var(--no)}", "<rect rx=\"3\" y=\"4\"/><rect style=\"width:auto;height:calc(2px*3)\"/><a style=\"rx:3px\"/>", "<rect rx=\"10%\" /><rect rx=\"10%\" height=\"6px\" style=\"width:auto;height:calc(2px*3)\"/><a style=\"rx:3px\"/> css_variable"),
     ]
     for c in cases { std.testing.assert_eq_str(c.0, valued(c.0, c.1), c.2) }
 }

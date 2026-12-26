@@ -11,6 +11,11 @@
   never written. Gradients in PDFs made by sumi, which Inkscape alone would lose, are kept. Colours become RGB; when the page uses CMYK or
   spot colours, a warning says so and names them (`print_colors_lost`). Passwords, forms and PostScript `.ai` files are not supported.
 
+### Fixed
+
+- **Sizes set in CSS are drawn.** `rx`, `ry`, `x`, `y`, `width`, `height`, `cx`, `cy`, `r` and `d` in `style` or a rule (`rect {rx: 10px}`)
+  were ignored without a warning in pictures, PDF, `svg.bbox` and an SVG opened in GIMP, so corners came out square.
+
 ## 0.9.0
 
 Close your 0.8.1 sessions before updating: 0.9.0 does not carry them on, and the installer refuses to switch while one runs or
