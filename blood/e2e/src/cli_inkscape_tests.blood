@@ -990,3 +990,32 @@ test "a_script_past_its_time_inside_inkscape_costs_the_round_and_not_the_session
     check(env.ok("s", "snapshot.undo", "{}")?.encode().contains("undone"), "no undo")
     check(sh("ls '${env.path("")}'")?.contains("a.p") == false, "a file was left")
 } }
+
+@tag("e2e")
+test "opacity_in_percent_is_drawn_and_kept" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let wrong: str = ""
+    for prop in ["opacity", "fill-opacity", "stroke-opacity", "stop-opacity"] {
+        for said in ["${prop}=\"50%\"", "style=\"${prop}:50%\"", "class=\"k\""] {
+            let (shape, stop): (str, str) = if prop == "stop-opacity" { ("", said.clone()) } else { (said.clone(), "") }
+            let doc: str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"80\" height=\"80\"><style>.k{${prop}:50%}</style><linearGradient id=\"g\"><stop ${stop}/></linearGradient><path fill=\"#05a\" d=\"M0 0h80v80H0z\"/><path id=\"a\" d=\"M20 20h40v40h-40z\" fill=\"url(#g)\" stroke=\"#000\" stroke-width=\"9\" ${shape}/></svg>"
+            let seen: Vec<str> = []
+            for t in [std.text.replace(doc, "50%", ".5"), doc.clone()] {
+                write_file(env.path("o.svg"), t)?
+                env.ok("o", "session.open", "{\"path\": ${q(env.path("o.svg"))}}")?
+                seen.push(preview(env, "o")?)
+            }
+            let after: str = str_at(env.script_ok("o", "inkscape.object.align({ids: ['a'], h: 'left', relative_to: 'page'}); return doc.documentElement.outerHTML", "")?, "result")
+            if compare(seen[0], seen[1])?.rmse != 0.0 { wrong.push("${said} of ${prop} is drawn as another\n") }
+            if !after.contains(said) || ["${prop}:0", "${prop}:1", "${prop}=\"1"].any({ x => after.contains(x) }) { wrong.push("${said} of ${prop} after align: ${after}\n") }
+        }
+    }
+    for (said, number) in [("opacity=\"50%\"", "opacity:0.5"), ("class=\"k\"", "opacity:0.5"), ("stroke-width=\".5rem\"", "stroke-width:8px")] {
+        write_file(env.path("o.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"80\" height=\"80\"><style>.k{opacity:50%}</style><g id=\"g\" ${said}><path id=\"a\" d=\"M20 20h40v40h-40z\" stroke=\"red\"/></g></svg>")?
+        env.ok("o", "session.open", "{\"path\": ${q(env.path("o.svg"))}}")?
+        let after: str = str_at(env.script_ok("o", "inkscape.action.run({actions: ['select-by-id:g', 'selection-ungroup']}); return svg.byId('a').outerHTML", "")?, "result")
+        if !after.contains(number) { wrong.push("${said} of a dissolved group: ${after}\n") }
+    }
+    check(wrong == "", wrong)
+} }

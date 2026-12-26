@@ -11,6 +11,9 @@
   and Ghostscript. A page from Word came as 106 pieces and is 58 texts now. The cells of a table stay apart.
 - **A heading with a gradient comes from a PDF of sumi or Inkscape as one text** with one gradient, no longer letter by letter. Letters that have
   to stay apart, as in a heading that fades to clear, are named (`letters_apart`).
+- **Opacity in percent is drawn.** `opacity`, `fill-opacity`, `stroke-opacity` and `stop-opacity` such as `50%` came out opaque in pictures and
+  PDF, without a word. Drawings with them look different now. `align` and other commands also wrote `1` into the document for `fill-opacity` and
+  `stroke-opacity`; now the text stays. Ungrouping passes on a group's opacity in percent, or width in `rem` and the like, as a number.
 
 ## 0.10.1
 

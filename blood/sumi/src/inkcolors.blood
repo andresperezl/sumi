@@ -490,7 +490,9 @@ pub fn unmarked(text0: str, m: Marks) -> Result<str, SumiError> needs { Tick } {
                 while up != 0 { if (svgdom.attr(d, up, "style") ?? "").contains(mark) || source.id != "" && svgdom.attr(d, up, "id") == .Some(source.id.clone()) { whole = up }; up = d.nodes[up].parent }
                 let looks: Vec<(str, str)> = look_decls(value)
                 if whole == e {
-                    left = widths_back(with_looks(left, looks), source.widths)
+                    // The attribute or class of a group that was dissolved is gone: the number stays.
+                    let sizes: Vec<(str, str, str)> = source.widths.map({ w => if w.2 == "" && w.1 != "" && svgdom.attr(d, e, w.0) is .None && !hits.any({ h => h.level == 1 && h.decl.prop == w.0 }) { (w.0.clone(), w.1.clone(), "${w.0}:${w.1}") } else { w.clone() } })
+                    left = widths_back(with_looks(left, looks), sizes)
                     for a in source.attrs {
                         let (start, end): (u64, u64) = match span_of(colours, d, e, a.0) { .Some(s) => (s.start, s.end), .None => (span.1 + 1, span.1 + 1) }
                         if start == end || a.0 == "filter" { edits.push(svgdom.Edit { start, end, with: "${if start == end { " " } else { "" }}${a.0}=\"${svgdom.xml_escape(a.1)}\"" }) }
