@@ -114,7 +114,7 @@ priv fn parse_profile(move bytes: Vec<u8>) -> Result<InkProfile, str> {
 }
 
 pub fn read_profile(path: str) -> Result<InkProfile, SumiError> needs { std.sys.Fs } {
-    let .Some(len) = file_bytes(path) else { return .Err(e_not_found("${path} is not a file")) }
+    let .Some(len) = file_bytes(path) else { return .Err(e_no_file("${path} is not a file")) }
     if len > MAX_PROFILE_BYTES { return .Err(e_resource("${path} is larger than ${MAX_PROFILE_BYTES / 1048576} MiB")) }
     let raw: Vec<u8> = std.sys.Fs.read(path) catch { std.sys.IoError { kind, .. } => return .Err(io_error(kind, path)) }
     match parse_profile(move raw) {

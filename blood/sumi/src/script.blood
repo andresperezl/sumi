@@ -980,7 +980,7 @@ pub fn Session.script_round(mut s: Session, params: std.json.Value) -> Result<st
         (.None, .Some(p)) => {
             let t: str = std.sys.Fs.read_text(p) catch {
                 std.sys.IoError { kind, .. } => {
-                    if kind is std.sys.IoKind.NotFound { return .Err(e_not_found("script file ${p}: ${io_kind_text(kind)}")) }
+                    if kind is std.sys.IoKind.NotFound { return .Err(e_no_file("script file ${p}: ${io_kind_text(kind)}")) }
                     return .Err(e_io("reading script file ${p}: ${io_kind_text(kind)}"))
                 },
                 std.Malformed { .. } => return .Err(e_io("reading script file ${p}: stream did not contain valid UTF-8")),

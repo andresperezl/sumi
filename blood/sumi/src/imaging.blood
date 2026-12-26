@@ -16,7 +16,7 @@ pub fn image_error(path: str, e: image.Error) -> SumiError {
 priv fn read_image_bytes(path: str) -> Result<Vec<u8>, SumiError> needs { std.sys.Fs } {
     let b: Vec<u8> = std.sys.Fs.read(path) catch {
         std.sys.IoError { kind, path: p } => {
-            if kind is std.sys.IoKind.NotFound { return .Err(e_not_found("no such file: ${path}")) }
+            if kind is std.sys.IoKind.NotFound { return .Err(e_no_file("no such file: ${path}")) }
             return .Err(e_io("${p}: ${io_kind_text(kind)}"))
         }
     }

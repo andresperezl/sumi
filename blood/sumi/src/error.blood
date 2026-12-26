@@ -99,6 +99,7 @@ pub fn e_validation(m: str) -> SumiError { err("VALIDATION_ERROR", m) }
 pub fn e_unknown_command(name: str) -> SumiError { err("UNKNOWN_COMMAND", "unknown command '${name}'") }
 pub fn e_unsupported(m: str) -> SumiError { err("UNSUPPORTED", m) }
 pub fn e_not_found(m: str) -> SumiError { err("NOT_FOUND", m) }
+pub fn e_no_file(m: str) -> SumiError { e_not_found(m).hint("Check the path: it has to name a file that exists.") }
 pub fn e_exists(m: str) -> SumiError { err("ALREADY_EXISTS", m) }
 pub fn e_state(m: str) -> SumiError { err("INVALID_STATE", m) }
 pub fn e_permission(m: str) -> SumiError { err("PERMISSION_DENIED", m) }

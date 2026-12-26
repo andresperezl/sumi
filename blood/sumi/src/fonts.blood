@@ -149,7 +149,7 @@ priv fn font_error(path: str, why: str) -> SumiError {
 }
 
 priv fn read_font(path: str) -> Result<Vec<u8>, SumiError> needs { std.sys.Fs } {
-    let .Some(len) = file_bytes(path) else { return .Err(e_not_found("${path} is not a file")) }
+    let .Some(len) = file_bytes(path) else { return .Err(e_no_file("${path} is not a file")) }
     if len > MAX_FONT_BYTES { return .Err(e_resource("${path} is larger than ${MAX_FONT_BYTES / 1048576} MiB")) }
     .Ok(std.sys.Fs.read(path) catch { std.sys.IoError { kind, .. } => return .Err(io_error(kind, path)) })
 }

@@ -132,6 +132,7 @@ test "placing_sizes_fit_names_and_refusals" { provide { std.sys.Host } {
         check(o.err_code()? == c.1, "${c.0}: ${o.stdout}")
         check(placed_text(env, "p")? == before, "${c.0} changed the document")
     }
+    for c in ["inkscape.place", "session.open", "font.add", "inkscape.trace", "image.stats", "script.run"] { check(str_at(env.cmd("p", c, "{\"path\": ${q(env.path("none.svg"))}}")?.err()?, "fix_hint").starts_with("Check the path"), c) }
     // A script reads only under its root.
     mkdirs(env.path("root"))?
     let o: Out = env.cmd("p", "script.run", "{\"root\": ${q(env.path("root"))}, \"code\": \"svg.place('../logo.svg', {})\"}")?

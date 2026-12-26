@@ -204,7 +204,7 @@ priv fn read_trace_file(path: str, room: u64) -> Result<Vec<u8>, SumiError> need
     // A FIFO or device must not hang the daemon; the type is checked on the open file, not on the name.
     let fd: std.os.Fd = std.sys.Fs.open(path, std.sys.OpenHow.ReadNonBlock) catch {
         std.sys.IoError { kind, .. } => {
-            if kind is std.sys.IoKind.NotFound { return .Err(e_not_found("${path}: not found")) }
+            if kind is std.sys.IoKind.NotFound { return .Err(e_no_file("${path}: not found")) }
             return .Err(e_io("${path}: ${io_kind_text(kind)}"))
         }
     }

@@ -17,7 +17,7 @@ UNSUPPORTED (exit 5)
   fix: Check session.info backend; `sumi describe <command>` shows which backend it needs.
 NOT_FOUND (exit 3)
   A named layer, element, snapshot, session, procedure or file does not exist.
-  fix: Run doc.inspect (or snapshot.list / session.list) to see what exists.
+  fix: Run doc.inspect (or snapshot.list / session.list) to see what exists; for a file, check the path.
 ALREADY_EXISTS (exit 5)
   An output file or snapshot name already exists and overwrite was not requested.
   fix: Choose a new path or name, or pass overwrite:true.

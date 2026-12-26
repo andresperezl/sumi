@@ -2214,7 +2214,7 @@ def layer_from_file(p):
     img = require_image()
     path = p["path"]
     if not os.path.isfile(path):
-        raise OpError("NOT_FOUND", f"file '{path}' does not exist")
+        raise OpError("NOT_FOUND", f"file '{path}' does not exist", {"fix": "Check the path: it has to name a file that exists."})
     warnings = check_image_file(path)
     fit = p.get("fit") or "none"
     if fit not in ("none", "contain", "cover"):

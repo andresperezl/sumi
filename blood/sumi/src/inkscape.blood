@@ -86,7 +86,7 @@ priv fn parse_checked(text: str) -> Result<svgdom.Dom, SumiError> needs { Tick }
 pub fn Inkscape.read_svg(b: Inkscape, path: str) -> Result<str, SumiError> needs { std.sys.Fs, std.os.Libc } {
     let st: std.sys.Stat = std.sys.Fs.stat(path) catch {
         std.sys.IoError { kind, .. } => {
-            if kind is std.sys.IoKind.NotFound { return .Err(e_not_found("${path}: not found")) }
+            if kind is std.sys.IoKind.NotFound { return .Err(e_no_file("${path}: not found")) }
             return .Err(io_error(kind, path))
         }
     }
