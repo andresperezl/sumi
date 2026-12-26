@@ -831,6 +831,13 @@ test "a_command_leaves_the_regions_of_filters" { provide { std.sys.Host } {
         let saved: str = env.script_ok("s", "inkscape.${act}; return doc.documentElement.outerHTML", "")?.encode()
         check(saved.contains(">Two </tspan>") && std.text.split(saved, "drop-shadow(").len() == n + 1 && std.text.split(saved, "class=").len() >= n, "${act}: ${saved}")
     }
+    for (look, act, n) in [("style='/* a;b */FILTER : blur(2px)'", "object.align({ids: ['a'], h: 'right', relative_to: 'page'})", 2u64), ("filter='url(#f) blur(2px)'", "object.align({ids: ['a'], h: 'right', relative_to: 'page'})", 2), ("data-q=\"a:b;'c'\" style='FILTER:blur(2px)'", "path.break_apart({ids: ['a']})", 3)] {
+        write_file(env.path("l.svg"), "<svg xmlns='http://www.w3.org/2000/svg' width='90' height='90'><path id='a' d='M9 9h9v9zM29 9h9v9z' ${look}/></svg>")?
+        env.ok("s", "session.open", "{\"path\": ${q(env.path("l.svg"))}}")?
+        check(env.ok("s", "doc.export", "{\"path\": ${q(env.path("l.png"))}, \"overwrite\": true}")?.encode().contains("filter_not_drawn"), "${look}: a warning")
+        let saved: str = env.script_ok("s", "inkscape.${act}; return doc.documentElement.outerHTML", "")?.encode()
+        check(std.text.split(saved, "blur(2px)").len() == n && (n == 2 || std.text.split(saved, "a:b;'c'").len() == n), "${look}: ${saved}")
+    }
     // A region in the drawing's own coordinates goes along when all that has the filter moved alike; otherwise it stays, with a warning.
     for (act, place, told) in [("'select-by-id:r','transform-translate:100,50'", "x=\"100\" y=\"50\"", false), ("'select-by-id:t','transform-translate:100,50'", "x=\"0\" y=\"0\"", true), ("'select-by-id:r','duplicate','transform-translate:100,50'", "x=\"0\" y=\"0\"", true), ("'select-by-id:g','transform-translate:100,50'", "x=\"0\" y=\"0\"", false)] {
         let on: str = if act.contains(":r") { "<rect id='r' x='9' y='9' width='30' height='20' filter='url(#f)'/>" } else { "<g id='g' filter='url(#f)'><path d='M9 9h9v9z'/><text id='t' x='9' y='29' font-family='DejaVu Sans'>Ab</text></g>" }

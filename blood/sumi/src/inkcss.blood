@@ -20,7 +20,7 @@ pub fn css_only(d: svgdom.Dom) -> Result<Map<u64, Vec<str>>, SumiError> needs { 
         let Some(s) = svgdom.attr(d, e, "style") else { continue }
         if d.nodes[e].parent == 0 { continue }
         let names: Vec<str> = []
-        for x in css_decls(s) { if lost_in_style(svgdom.local_name(d, e), x, svgdom.attr(d, e, "transform") is .Some(_)) && !names.contains(x.prop) { names.push(x.prop.clone()) } }
+        for x in css_decls(without_comments(s)) { if lost_in_style(svgdom.local_name(d, e), x, svgdom.attr(d, e, "transform") is .Some(_)) && !names.contains(x.prop) { names.push(x.prop.clone()) } }
         if names.len() > 0 { out.insert(e, names) }
     }
     .Ok(out)

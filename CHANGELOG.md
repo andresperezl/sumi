@@ -7,6 +7,9 @@
 - **A script whose time runs out during a large picture no longer costs the undo history (Inkscape sessions).** An export or preview ran on past
   `timeout_ms`, and 5 s later the session ended itself. Now Inkscape is stopped and only the script is lost.
 - **A link with `é` or an apostrophe in its address no longer ruins the PDF.** Inkscape stopped in the middle of the file, which nothing could open.
+- **`break_apart` keeps all attributes:** every piece takes `onclick`, `role`, `aria-label`, `data-…` and the others along.
+- **Commands keep more of the look.** They still deleted declarations after a comment or with a space before the colon from `style`, and
+  `align` left only `url(#f)` of the attribute `filter="url(#f) blur(1px)"`. `FILTER:` in capitals is drawn.
 
 ## 0.10.0
 

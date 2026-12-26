@@ -248,7 +248,7 @@ pub fn presentation_to_style(text: str, ids: Vec<str>, paths: bool) -> Option<(s
         }
         let existing: str = match style_at { .Some(i) => spans[i].value.clone(), .None => "" }
         let declared: Vec<str> = []
-        for decl in std.text.split(existing, ";") {
+        for decl in std.text.split(uncommented(existing), ";") {
             let k: str = std.text.ascii_lower_str(std.text.split(decl, ":")[0].trim())
             if k.len() > 0 { declared.push(k) }
         }
@@ -317,9 +317,15 @@ priv struct Decl {
     v: str
 }
 
+priv fn uncommented(style: str) -> str {
+    let out: Vec<str> = []
+    for p in std.text.split(style, "/*") { out.push(if out.len() == 0 { p.clone() } else { p[std.num.min(std.text.split(p, "*/")[0].len() + 2, p.len())..p.len()].clone() }) }
+    std.text.join(out, " ")
+}
+
 priv fn declarations(d: Dom, e: u64) -> Vec<Decl> {
     let out: Vec<Decl> = []
-    for raw in std.text.split(attr(d, e, "style") ?? "", ";") {
+    for raw in std.text.split(uncommented(attr(d, e, "style") ?? ""), ";") {
         let parts: Vec<str> = std.text.split(raw, ":")
         if parts.len() < 2 { continue }
         out.push(Decl { k: parts[0].trim().clone(), v: raw[parts[0].len() + 1..raw.len()].trim().clone() })

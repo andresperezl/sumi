@@ -6,7 +6,7 @@ priv const FILTER_FNS: [str; 10] = ["drop-shadow(", "blur(", "brightness(", "con
 
 priv fn may_filter(text: str) -> bool {
     if text.contains("feDropShadow") { return true }
-    if !text.contains("filter") { return false }
+    if !text.contains("ilter") && !text.contains("ILTER") { return false }
     let low: str = ascii_lower(text)
     for f in FILTER_FNS { if low.contains(f) { return true } }
     false
