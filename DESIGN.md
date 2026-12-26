@@ -548,6 +548,10 @@ increasing), asks the backend for the PNG, then computes its stats; with `refere
 bilinear filter when the sizes differ), writing `<stem>.diff.png` and `<stem>.cmp.png`. `post.preview` in
 script.run does the same after commit and lists every preview in `previews`.
 
+**Print colours** (`cmyk`, `printview.blood`, `icc.blood`). The finished PNG goes through the printer profile and back. In an Inkscape document
+text and areas print greys with black ink alone, pictures and filtered parts with four inks; a second drawing without the latter tells which
+pixels are which. Where both are the same, as in a photo's black on a black area, the pixel counts as drawn. A GIMP image is all picture.
+
 **Motion** (`time`, `times`, `frames`; Inkscape only). Inkscape knows no CSS animation, so sumi works out each moment
 (`animation.blood`: rules through `placecss.blood`, `@media` in `cssmedia.blood`, easing and mixing in `motion.blood`) and has Inkscape draw a
 copy of the document with the values written in. The session's text, undo history and checkpoint are not touched; the next command

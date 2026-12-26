@@ -130,7 +130,26 @@ pub fn default_profile() -> Result<InkProfile, SumiError> {
     match parse_profile(move raw) { .Ok(p) => .Ok(p), .Err(why) => .Err(e_internal("the built-in printer profile: ${why}")) }
 }
 
-// ---- colours
+/// The parameter `cmyk`, read here alone: what is made for print and what shows it cannot differ.
+pub fn cmyk_wanted(p: std.json.Value) -> Result<Option<InkProfile>, SumiError> needs { std.sys.Fs } {
+    let c: std.json.Value = jat(p, "cmyk")
+    if c.is_null() { return .Ok(.None) }
+    if !jis_obj(c) { return .Err(e_validation("cmyk must be an object, such as {} or {profile: \"/work/printer.icc\"}")) }
+    let k: InkProfile = match jget_str(c, "profile") { .Some(path) => read_profile(path)?, .None => default_profile()? }
+    if jhas(c, "max_ink") { k = k.with_max_ink(jget_f64(c, "max_ink") ?? std.f64.NAN)? }
+    .Ok(.Some(k))
+}
+
+/// What the answer says of it.
+pub fn InkProfile.facts(k: InkProfile, built_in: bool) -> std.json.Value {
+    let o = std.json.object()
+    o.push("profile", jstr(k.name))
+    o.push("max_ink", jnum(k.max_ink))
+    if built_in { o.push("note", jstr("Built-in profile for coated paper. Ask the printer which profile they want; many name PSO Coated v3.")) }
+    o.finish()
+}
+
+// ---- colours: `inks` for text and areas, `picture_inks` for pictures, both within the ink limit
 
 priv fn InkProfile.value(p: InkProfile, t: InkTable, i: u64) -> f64 {
     if t.wide { (p.bytes[t.at + i * 2].to_u64() * 256 + p.bytes[t.at + i * 2 + 1].to_u64()).to_f64() / 65535.0 } else { p.bytes[t.at + i].to_f64() / 255.0 }
@@ -202,16 +221,43 @@ priv fn InkProfile.black_ink(p: InkProfile, v: f64) -> f64 {
     1.0
 }
 
-/// Inks for an sRGB colour in a picture, where greys are made of all four inks and black is deeper for it.
-pub fn InkProfile.picture_inks(p: InkProfile, r: f64, g: f64, b: f64) -> [f64; 4] {
+/// The colour print aims at for an sRGB colour: L*, a*, b* with black no deeper than the inks make it.
+pub fn InkProfile.wanted(p: InkProfile, r: f64, g: f64, b: f64) -> [f64; 3] {
     let (r, g, b): (f64, f64, f64) = (color.Transfer.Srgb.decode(r), color.Transfer.Srgb.decode(g), color.Transfer.Srgb.decode(b))
     // sRGB to XYZ under D50.
     let xyz: [f64; 3] = [0.4360747 * r + 0.3850649 * g + 0.1430804 * b, 0.2225045 * r + 0.7168786 * g + 0.0606169 * b, 0.0139322 * r + 0.0971045 * g + 0.7141733 * b]
     let f: [f64; 3] = [0.0, 0.0, 0.0]
     for i in 0..3 { f[i] = lab_f(p.black + xyz[i] / WHITE[i] * (1.0 - p.black)) }
-    let ink: [f64; 4] = p.look_up(p.to_ink, lab_code(p.to_ink, [116.0 * f[1] - 16.0, 500.0 * (f[0] - f[1]), 200.0 * (f[1] - f[2])]))
+    [116.0 * f[1] - 16.0, 500.0 * (f[0] - f[1]), 200.0 * (f[1] - f[2])]
+}
+
+/// Inks for an sRGB colour in a picture, where greys are made of all four inks and black is deeper for it.
+pub fn InkProfile.picture_inks(p: InkProfile, r: f64, g: f64, b: f64) -> [f64; 4] {
+    let ink: [f64; 4] = p.look_up(p.to_ink, lab_code(p.to_ink, p.wanted(r, g, b)))
     // Too much ink: black stays, the colours go down together.
     let (tint, room): (f64, f64) = (ink[0] + ink[1] + ink[2], p.max_ink / 100.0 - ink[3])
     if tint > room { for c in 0..3 { ink[c] *= room / tint } }
     ink
+}
+
+/// The sRGB colour a screen shows for inks: paper as white, the deepest black as black.
+pub fn InkProfile.on_screen(p: InkProfile, ink: [f64; 4]) -> [u8; 3] {
+    let lab: [f64; 3] = p.lab(ink)
+    let fy: f64 = (lab[0] + 16.0) / 116.0
+    let v: [f64; 3] = [fy + lab[1] / 500.0, fy, fy - lab[2] / 200.0]
+    for i in 0..3 { v[i] = (lab_y(116.0 * v[i] - 16.0) - p.black) / (1.0 - p.black) * WHITE[i] }
+    // XYZ under D50 to sRGB.
+    [
+        color.to_srgb_u8_f64(3.1338561 * v[0] - 1.6168667 * v[1] - 0.4906146 * v[2]),
+        color.to_srgb_u8_f64(-0.9787684 * v[0] + 1.9161415 * v[1] + 0.0334540 * v[2]),
+        color.to_srgb_u8_f64(0.0719453 * v[0] - 0.2289914 * v[1] + 1.4052427 * v[2]),
+    ]
+}
+
+/// CIE94 for graphic arts.
+priv fn lab_distance(a: [f64; 3], b: [f64; 3]) -> f64 {
+    let (ca, cb): (f64, f64) = (std.f64.sqrt(a[1] * a[1] + a[2] * a[2]), std.f64.sqrt(b[1] * b[1] + b[2] * b[2]))
+    let (dl, dc, da, db): (f64, f64, f64, f64) = (a[0] - b[0], (ca - cb) / (1.0 + 0.045 * ca), a[1] - b[1], a[2] - b[2])
+    let hue: f64 = std.f64.max(da * da + db * db - (ca - cb) * (ca - cb), 0.0)
+    std.f64.sqrt(dl * dl + dc * dc + hue / ((1.0 + 0.015 * ca) * (1.0 + 0.015 * ca)))
 }

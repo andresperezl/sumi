@@ -320,6 +320,10 @@ sumi --session guide-g snapshot.list
 - Inkscape: `time: 0.4` shows the CSS animation at that moment, `frames: 8` or `times: [...]` as a strip with its times.
 - Inkscape: `icons: true` or `icons: [16, 32]` shows the drawing as icons and names blurred edges, `pixel_grid: 16` lays the icon's
   pixels over it, `grid: true` shows lines in document units.
+- `cmyk: {}` shows the picture in print colours on coated paper, `cmyk: {profile: "/work/printer.icc", max_ink: 280}` for the profile the
+  printer names. `print_color_shift` in `warnings` names colours that ink cannot reach.
+  Black text and areas look dark grey because they are printed with black ink alone. Blend modes are not shown as they print:
+  they are mixed as on screen (`cmyk_blending`), so check a proof of the PDF.
 - `reference: PATH` compares against an image and adds `rmse`, `psnr`, `changed_pct`, a diff PNG and a side-by-side
   PNG. Over MCP `attach: "small"` sends at most 768 px, `"full"` the size you asked for (up to 2000 px) and the comparison,
   `"none"` nothing; to read small text ask for a `region`. `image.stats` and `image.compare` work on any PNG/JPEG.

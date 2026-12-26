@@ -1,0 +1,23 @@
+namespace sumi
+
+priv const PRINT_DOC: str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><style>.neon { fill: #00ff00 }</style><defs><linearGradient id="left"><stop stop-color="#ff00ff"/></linearGradient><linearGradient id="used"><stop stop-color="#00ffff"/></linearGradient></defs><rect id="a" class="neon" width="9" height="9"/><rect id="b" style="mix-blend-mode:multiply" fill="url(#used)" stroke="#1d3557" width="9" height="9"/><text id="t" fill="#000">x</text><image id="i" width="9" height="9"/><g id="soft" style="filter:url(#f)"><image/></g></svg>"##
+
+test "greys print as black ink in drawings and as four inks in pictures" {
+    let r: Result<InkProfile, SumiError> = default_profile()
+    let .Ok(k) = r else { assert false; return }
+    let px: Vec<u8> = [0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255, 0]
+    let (img, plain): (image.Image, image.Image) = (image.Image { w: 3, h: 1, pixels: px.clone() }, image.Image { w: 3, h: 1, pixels: px })
+    plain.pixels[4] = 255
+    assert provide { Tick.Quiet } { k.print_colors(mut img, .Some(plain)) } is .Ok(_)
+    assert "${img.pixels}" == "[31, 31, 29, 255, 7, 4, 6, 255, 255, 255, 255, 0]"
+}
+
+test "colours ink cannot reach are named with their elements, used ones only" {
+    let r: Result<InkProfile, SumiError> = default_profile()
+    let .Ok(k) = r else { assert false; return }
+    let w: Result<Vec<std.json.Value>, SumiError> = provide { Tick.Quiet } { k.color_notes(PRINT_DOC) }
+    assert (match w { .Ok(l) => l[1].encode(), _ => "none" }).starts_with("{\"code\":\"print_color_shift\",\"ids\":[\"a\",\"used\"],\"message\":\"Not printable in CMYK as they are: #00ff00 comes out as about #67b338, #00ffff comes out as about #a6d8db. ")
+    assert (match w { .Ok(l) => l[0].encode(), _ => "none" }).starts_with("{\"code\":\"cmyk_blending\",\"ids\":[\"b\"]")
+    let bare: Result<Option<str>, SumiError> = provide { Tick.Quiet } { without_pictures(PRINT_DOC) }
+    assert (match bare { .Ok(.Some(t)) => t.ends_with("x</text></svg>"), _ => false })
+}

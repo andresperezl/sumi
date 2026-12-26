@@ -632,6 +632,7 @@ pub fn Inkscape.preview(mut b: Inkscape, mut _g: GuardState, path: str, max_size
     let size: u64 = std.num.min(std.num.max(max_size, 16), 4096)
     let wide: bool = area[2] - area[0] >= area[3] - area[1]
     let bg: Option<(str, f64)> = bg_of(background)?
+    let inks: Option<InkProfile> = cmyk_wanted(print)?
     // A watcher's picture shows no warnings: it does not look for them.
     let cut: Option<PrintArea> = match print_area(print, m, b.text)? { .Some(a) => .Some(a.only(page)), .None => .None }
     let warnings: Vec<std.json.Value> = if apart { [] } else {
@@ -642,6 +643,7 @@ pub fn Inkscape.preview(mut b: Inkscape, mut _g: GuardState, path: str, max_size
     if cut is .Some(a) { for w in b.print_warnings(a, m, page, .None)? { warnings.push(w.clone()) } }
     b.ensure_synced()?
     if !apart { for w in b.image_warnings_for([])? { warnings.push(w.clone()) }; for w in color_warnings(b.text)? { warnings.push(w.clone()) } }
+    if inks is .Some(k) { for w in k.color_notes(drawn_values(b.text)?.0 ?? b.text)? { warnings.push(w.clone()) } }
     let out: str = b.scratch_file("png")?
     let e = Exp { ty: "png", out: out.clone(), area: .Some(area), width: if wide { .Some(size) } else { .None }, height: if wide { .None } else { .Some(size) }, bg, compression: 1 }
     if ask is .Some(a) {
@@ -677,10 +679,11 @@ pub fn Inkscape.preview(mut b: Inkscape, mut _g: GuardState, path: str, max_size
     if whole is .Some(_) { b.loaded_gen = .None }
     if drawn is .Err(x) { remove_quiet(out); return .Err(x) }
     let .Some((w, h)) = png_size(out) else { remove_quiet(out); return .Err(e_host("Inkscape wrote an invalid PNG")) }
-    if cut is .Some(a) {
-        let img: image.Image = load_rgba(out)?
+    if cut is .Some(_) || inks is .Some(_) {
+        let shown: Result<image.Image, SumiError> = match inks { .Some(k) => b.in_print(k, whole ?? b.text, e), .None => load_rgba(out) }
         remove_quiet(out)
-        a.draw_cut(mut img, area)
+        let img: image.Image = shown?
+        if cut is .Some(a) { a.draw_cut(mut img, area) }
         save_png_in_round(move img, path)?
     } else { place_file(out, path)? }
     .Ok(PreviewOut { width: w, height: h, warnings, animation })

@@ -605,8 +605,10 @@ priv fn abs_items(m: std.json.Value, key: str, cwd: str) -> std.json.Value {
     jset(m, key, jlist(items))
 }
 
+priv fn abs_profile(m: std.json.Value, cwd: str) -> std.json.Value { if jis_obj(jat(m, "cmyk")) { jset(m, "cmyk", abs_key(jat(m, "cmyk"), "profile", cwd)) } else { m.clone() } }
+
 priv fn mcp_absolutize(spec: std.json.Value, params: std.json.Value, cwd: str) -> std.json.Value {
-    let out: std.json.Value = params.clone()
+    let out: std.json.Value = abs_profile(params, cwd)
     let props: std.json.Value = jat(jat(spec, "params"), "properties")
     for k in jkeys(props) {
         if jget_str(jat(props, k), "x-sumi-path") is .Some(_) { out = abs_key(out, k, cwd) }
@@ -623,7 +625,7 @@ priv fn mcp_absolutize(spec: std.json.Value, params: std.json.Value, cwd: str) -
         if jis_obj(post) {
             for step in ["preview", "export"] {
                 let p: std.json.Value = jat(post, step)
-                if jis_obj(p) { post = jset(post, step, abs_key(abs_key(p, "path", cwd), "reference", cwd)) }
+                if jis_obj(p) { post = jset(post, step, abs_profile(abs_key(abs_key(p, "path", cwd), "reference", cwd), cwd)) }
             }
             out = jset(out, "post", post)
         }

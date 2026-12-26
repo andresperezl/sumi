@@ -911,6 +911,8 @@ pub fn Session.render_preview(mut s: Session, p: std.json.Value, mut cx: Cx) -> 
     if print && (s.kind == .Some("gimp") || ask is .Some(_) || look is .Some(_)) {
         return .Err(e_validation("bleed and trim are for the plain picture of an Inkscape document").hint("Leave them out, or time, times, frames, icons, pixel_grid and grid."))
     }
+    let inks: Option<InkProfile> = cmyk_wanted(p)?
+    if inks is .Some(_) && (ask is .Some(_) || look is .Some(_)) { return .Err(e_validation("cmyk is for the plain picture").hint("Leave it out, or time, times, frames, icons, pixel_grid and grid.")) }
     let path: str = match jget_str(p, "path") {
         .Some(x) => {
             if exists(x) && !jflag(p, "overwrite", false) {
@@ -932,6 +934,11 @@ pub fn Session.render_preview(mut s: Session, p: std.json.Value, mut cx: Cx) -> 
             return .Err(name_target(e, part, path))
         },
     }
+    // A GIMP image prints as one picture; Inkscape's has its colours already.
+    if inks is .Some(k) && s.kind == .Some("gimp") {
+        let done: Result<(), SumiError> = print_file(k, part)
+        if done is .Err(e) { file.abandon(); return .Err(e) }
+    }
     s.place(file)?
     let stats: std.json.Value = image_stats(path, .None)?
     let out = std.json.object()
@@ -945,6 +952,7 @@ pub fn Session.render_preview(mut s: Session, p: std.json.Value, mut cx: Cx) -> 
         out.push("times", jlist(at))
     }
     for f in shown.facts { out.push(f.0, f.1) }
+    if inks is .Some(k) { out.push("cmyk", k.facts(!jhas(jat(p, "cmyk"), "profile"))) }
     if shown.animation is .Some(a) { out.push("animation", a) }
     if shown.warnings.len() > 0 { out.push("warnings", jlist(shown.warnings)) }
     let v: std.json.Value = out.finish()
@@ -953,7 +961,7 @@ pub fn Session.render_preview(mut s: Session, p: std.json.Value, mut cx: Cx) -> 
         v = jset(v, "reference", s.compare_to(path, reference, sibling_png(path, "diff"), sibling_png(path, "cmp"), 8)?)
     }
     cx.previews.push(path.clone())
-    let whole: bool = area is .None && page.is_null() && ask is .None && look is .None && !print && !jhas(p, "background")
+    let whole: bool = area is .None && page.is_null() && ask is .None && look is .None && !print && inks is .None && !jhas(p, "background")
     let side: u64 = std.num.max(shown.width, shown.height)
     let size: f64 = if s.weight.width > s.weight.height { s.weight.width } else { s.weight.height }
     if whole && !cx.in_script && (side >= 512 || (s.kind == .Some("gimp") && side.to_f64() >= size)) {

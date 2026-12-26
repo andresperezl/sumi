@@ -1,0 +1,116 @@
+namespace sumi
+
+// render.preview {cmyk}: the picture in the colours it has in print. Text and areas print greys with black ink alone, pictures
+// with all four inks, and a finished picture does not say which is which: a second one without pictures and filters does.
+
+/// Further than this from the colour asked for (CIE94), a colour is told of: neon colours are, ordinary ones not.
+priv const FAR_OFF: f64 = 10.0
+
+/// `img` as it looks in print. Where `plain`, the same without pictures, has another pixel, a picture is seen; .None: all is one.
+pub fn InkProfile.print_colors(k: InkProfile, mut img: image.Image, plain: Option<image.Image>) -> Result<(), SumiError> needs { Tick } {
+    // The last colour seen in each place, and what became of it.
+    let (seen, became): (Vec<u32>, Vec<[u8; 3]>) = (Vec.with_capacity(65536), Vec.with_capacity(65536))
+    for _ in 0..65536 { seen.push(0xffff_ffffu32); became.push([0, 0, 0]) }
+    for i in 0..img.pixels.len() / 4 {
+        if i % 65536 == 0 { heard_stop()? }
+        let at: u64 = i * 4
+        let drawn: bool = match plain { .Some(o) => o.pixels[at..at + 4] == img.pixels[at..at + 4], .None => false }
+        let (r, g, b): (u8, u8, u8) = (img.pixels[at], img.pixels[at + 1], img.pixels[at + 2])
+        let key: u32 = r.to_u32() << 16 | g.to_u32() << 8 | b.to_u32() | (if drawn { 1u32 << 24 } else { 0u32 })
+        let slot: u64 = (key.wrapping_mul(2654435761u32) >> 16).to_u64()
+        if seen[slot] != key {
+            let (x, y, z): (f64, f64, f64) = (r.to_f64() / 255.0, g.to_f64() / 255.0, b.to_f64() / 255.0)
+            seen[slot] = key
+            became[slot] = k.on_screen(if drawn { k.inks(x, y, z) } else { k.picture_inks(x, y, z) })
+        }
+        for c in 0..3 { img.pixels[at + c] = became[slot][c] }
+    }
+    .Ok(())
+}
+
+/// A finished PNG that is all picture.
+pub fn print_file(k: InkProfile, path: str) -> Result<(), SumiError> needs { std.sys.Fs, Tick } {
+    let img: image.Image = load_rgba(path)?
+    k.print_colors(mut img, .None)?
+    save_png_in_round(move img, path)
+}
+
+/// `text` without what a PDF holds as a picture: images, and whatever a filter is on. None when there is nothing of it.
+pub fn without_pictures(text: str) -> Result<Option<str>, SumiError> needs { Tick } {
+    let d: svgdom.Dom = parse_checked(text)?
+    let st: Styles = plain_styles(d)
+    let (edits, past): (Vec<svgdom.Edit>, u64) = ([], 0)
+    for e in svgdom.elements(d) {
+        let n: svgdom.Node = d.nodes[e].clone()
+        if n.at == svgdom.NONE || n.at < past || d.nodes[n.parent].kind != svgdom.ELEMENT { continue }
+        if svgdom.local_name(d, e) != "image" && (st.value(d, e, "filter") ?? "none") == "none" { continue }
+        edits.push(svgdom.Edit { start: n.at, end: n.elem_end, with: "" })
+        past = n.elem_end
+    }
+    .Ok(if edits.len() == 0 { .None } else { .Some(svgdom.apply_edits(text, edits)) })
+}
+
+/// The picture `e` that was just drawn of `text`, in print colours.
+pub fn Inkscape.in_print(mut b: Inkscape, k: InkProfile, text: str, e: Exp) -> Result<image.Image, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    let img: image.Image = load_rgba(e.out)?
+    let plain: image.Image = match without_pictures(text)? {
+        .Some(t) => {
+            b.load_scratch(t)?
+            b.loaded_gen = .None
+            b.run_export(e, .None)?
+            load_rgba(e.out)?
+        },
+        .None => img.clone(),
+    }
+    k.print_colors(mut img, .Some(plain))?
+    .Ok(img)
+}
+
+/// `print_color_shift`: colours of text, areas and gradients that come out clearly different, worst first; greys never do.
+/// `cmyk_blending`: what is mixed with the colours below it, which inks do otherwise.
+pub fn InkProfile.color_notes(k: InkProfile, text: str) -> Result<Vec<std.json.Value>, SumiError> needs { Tick } {
+    let d: svgdom.Dom = parse_checked(text)?
+    let st: Styles = plain_styles(d)
+    let users: Map<str, Vec<str>> = Map.new()
+    let (out, mixed, blends): (Vec<std.json.Value>, Vec<str>, bool) = ([], [], false)
+    for e in svgdom.elements(d) {
+        if (st.value(d, e, "mix-blend-mode") ?? "normal") != "normal" {
+            blends = true
+            if svgdom.attr(d, e, "id") is .Some(id) && mixed.len() < 8 { mixed.push(id) }
+        }
+        for prop in ["fill", "stroke", "stop-color"] {
+            let .Some(said) = st.value(d, e, prop) else { continue }
+            let .Some((hex, alpha)) = read_colour(said) else { continue }
+            if alpha == 0.0 { continue }
+            let owner: u64 = if prop == "stop-color" { d.nodes[e].parent } else { e }
+            let id: str = svgdom.attr(d, owner, "id") ?? ""
+            // Drawing programs leave gradients behind that nothing uses.
+            if prop == "stop-color" && !referenced(text, id) { continue }
+            let l: Vec<str> = users.get_cloned(hex) ?? []
+            if id != "" && !l.contains(id) { l.push(id) }
+            users.insert(hex, l)
+        }
+    }
+    let far: Vec<(f64, str, str)> = []
+    for hex in users.keys_view() {
+        heard_stop()?
+        let .Some(v) = color.parse_hex(hex) else { continue }
+        let (r, g, b): (f64, f64, f64) = ((v >> 24).to_f64() / 255.0, (v >> 16 & 255).to_f64() / 255.0, (v >> 8 & 255).to_f64() / 255.0)
+        let ink: [f64; 4] = k.inks(r, g, b)
+        let off: f64 = lab_distance(k.wanted(r, g, b), k.lab(ink))
+        if r == g && g == b || off < FAR_OFF { continue }
+        let s: [u8; 3] = k.on_screen(ink)
+        far.push((off, hex.clone(), "#${std.enc.hex_str(s)}"))
+    }
+    if blends { out.push(mwarning("cmyk_blending", mixed, "Blended colours (mix-blend-mode) are mixed as on screen in this picture and may print differently: check a proof of the PDF.")) }
+    if far.len() == 0 { return .Ok(out) }
+    far.sort_by({ a, b => if a.0 > b.0 { std.Ordering.Less } else if a.0 < b.0 { std.Ordering.Greater } else { std.Ordering.Equal } })
+    let (ids, parts): (Vec<str>, Vec<str>) = ([], [])
+    for f in far[0..std.num.min(far.len(), 4)] {
+        parts.push("${f.1} comes out as about ${f.2}")
+        for id in users.get_cloned(f.1) ?? [] { if ids.len() < 8 && !ids.contains(id) { ids.push(id.clone()) } }
+    }
+    let more: str = if far.len() > 4 { ", and ${far.len() - 4} more colours change as clearly" } else { "" }
+    out.push(mwarning("print_color_shift", ids, "Not printable in CMYK as they are: ${std.text.join(parts, ", ")}${more}. The picture shows it; choose duller colours if that is not wanted."))
+    .Ok(out)
+}

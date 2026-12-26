@@ -1019,3 +1019,25 @@ test "opacity_in_percent_is_drawn_and_kept" { provide { std.sys.Host } {
     }
     check(wrong == "", wrong)
 } }
+
+@tag("e2e")
+test "a_preview_in_print_colours_keeps_greys_and_warns_of_drawn_colours_only" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    env.ok("foto", "session.new", "{\"backend\":\"gimp\",\"width\":100,\"height\":100}")?
+    env.script_ok("foto", "gimp.layer.new({name:'neon', fill:'#00ff00'})", "")?
+    env.ok("foto", "doc.export", "{\"path\":${q(env.path("foto.png"))}}")?
+    let g = env.ok("foto", "render.preview", "{\"cmyk\":{}}")?
+    check(load_rgba(str_at(g, "path"))?.pixels[0] > 60u8 && !has(g, "warnings"), g.encode())
+    write_file(env.path("druck.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\"><image href=\"foto.png\" width=\"100\" height=\"100\"/><rect id=\"grau\" x=\"100\" width=\"100\" height=\"100\" fill=\"#808080\"/></svg>")?
+    env.ok("druck", "session.open", "{\"path\":${q(env.path("druck.svg"))}}")?
+    let r = env.ok("druck", "render.preview", "{\"max_size\":200,\"cmyk\":{\"max_ink\":280}}")?
+    let img: image.Image = load_rgba(str_at(r, "path"))?
+    let (photo, grey): (u64, u64) = ((50 * 200 + 50) * 4, (50 * 200 + 150) * 4)
+    check(img.pixels[photo] > 60u8 && abs_diff(img.pixels[grey], img.pixels[grey + 2]) < 6 && !has(r, "warnings") && at_path(r, "cmyk/max_ink").as_u64() == .Some(280), r.encode())
+    let m: Mcp = Mcp.spawn(env, env.work)?
+    let _i = m.initialize()
+    let bad = m.call("render_preview", jparse("{\"session\":\"druck\",\"cmyk\":{\"profile\":\"foto.png\"}}"))
+    let _c: i64 = m.close()
+    check(bad.encode().contains("${env.path("foto.png")} cannot be used as a printer profile"), bad.encode())
+} }
