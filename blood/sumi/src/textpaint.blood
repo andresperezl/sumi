@@ -1,0 +1,117 @@
+namespace sumi
+
+// Inkscape draws text into PDF, EPS and PS without telling its box. A gradient, mesh or pattern in parts of that box comes out as one
+// colour or not at all, so the copy gets it in user units, from the box Inkscape's pictures use.
+
+/// The attribute `name` of `e` or of what it refers to.
+priv fn chained(d: svgdom.Dom, e: u64, name: str, start: str) -> str {
+    let at: u64 = e
+    for _ in 0..9 {
+        if svgdom.attr(d, at, name) is .Some(v) { return v }
+        let .Some(h) = attr_local(d, at, "href") else { break }
+        let .Some(n) = find_id(d, std.text.replace(h, "#", "")) else { break }
+        at = n
+    }
+    start.clone()
+}
+
+/// A share of the box, as a number or in percent.
+priv fn part_of(d: svgdom.Dom, e: u64, name: str, start: str) -> f64 {
+    let v: str = chained(d, e, name, start)
+    (vf_number(std.text.replace(v, "%", "")) ?? 0.0) / (if v.contains("%") { 100.0 } else { 1.0 })
+}
+
+/// The gradient or pattern `said` names, if it is in parts of a box.
+priv fn boxed_paint(d: svgdom.Dom, said: str) -> Option<u64> {
+    if !said.starts_with("url(") { return .None }
+    let named: str = std.text.replace(std.text.replace(std.text.replace(std.text.split(said, ")")[0], "url(", ""), "\"", ""), "'", "").trim().clone()
+    if !named.starts_with("#") { return .None }
+    let e: u64 = find_id(d, named[1..].clone())?
+    let boxed: bool = match svgdom.local_name(d, e) {
+        "pattern" => chained(d, e, "patternUnits", "") != "userSpaceOnUse" || chained(d, e, "patternContentUnits", "") == "objectBoundingBox",
+        "linearGradient" | "radialGradient" | "meshgradient" => chained(d, e, "gradientUnits", "") != "userSpaceOnUse",
+        _ => false,
+    }
+    if boxed { .Some(e) } else { .None }
+}
+
+/// The paint `p` in user units for the box `b`, as `id`.
+priv fn unboxed_paint(d: svgdom.Dom, p: u64, id: str, b: [f64; 4]) -> str {
+    let (tag, mine): (str, str) = (svgdom.local_name(d, p), svgdom.attr(d, p, "id") ?? "")
+    let out: str = "<${tag} id=\"${id}\" href=\"#${svgdom.xml_escape(mine)}\""
+    if tag != "pattern" {
+        let list: Vec<(str, str)> = match tag {
+            "linearGradient" => [("x1", "0"), ("y1", "0"), ("x2", "1"), ("y2", "0")],
+            "radialGradient" => [("cx", ".5"), ("cy", ".5"), ("r", ".5"), ("fx", chained(d, p, "cx", ".5")), ("fy", chained(d, p, "cy", ".5")), ("fr", "0")],
+            _ => [("x", "0"), ("y", "0")],
+        }
+        for a in list { out.push(" ${a.0}=\"${part_of(d, p, a.0, a.1)}\"") }
+        return "${out} gradientUnits=\"userSpaceOnUse\" gradientTransform=\"matrix(${b[2]} 0 0 ${b[3]} ${b[0]} ${b[1]}) ${svgdom.xml_escape(chained(d, p, "gradientTransform", ""))}\"/>"
+    }
+    let (w, h, tiled): (f64, f64, bool) = (part_of(d, p, "width", "0"), part_of(d, p, "height", "0"), chained(d, p, "patternUnits", "") == "userSpaceOnUse")
+    if !tiled { out.push(" patternUnits=\"userSpaceOnUse\" x=\"${b[0] + part_of(d, p, "x", "0") * b[2]}\" y=\"${b[1] + part_of(d, p, "y", "0") * b[3]}\" width=\"${w * b[2]}\" height=\"${h * b[3]}\"") }
+    if chained(d, p, "patternContentUnits", "") == "objectBoundingBox" && chained(d, p, "viewBox", "") == "" {
+        out.push(" patternContentUnits=\"userSpaceOnUse\" preserveAspectRatio=\"none\" viewBox=\"0 0 ${if tiled { w / b[2] } else { w }} ${if tiled { h / b[3] } else { h }}\"")
+    }
+    "${out}/>"
+}
+
+/// `text` with such paints of its texts in user units (None if there are none). Inkscape has another document open then.
+pub fn Inkscape.unboxed_texts(mut b: Inkscape, text: str) -> Result<Option<str>, SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
+    if !text.contains("url(") || !text.contains("text") || !text.contains("radient") && !text.contains("pattern") { return .Ok(.None) }
+    let mo: Motion = read_motion(text)?
+    let (now, uses, texts): (Now, Vec<(u64, u64, Vec<(str, u64)>)>, Vec<u64>) = (mo.at_rest(), [], [])
+    for t in svgdom.elements(mo.d) {
+        if svgdom.local_name(mo.d, t) != "text" { continue }
+        let before: u64 = uses.len()
+        for e in svgdom.subtree_elements(mo.d, t) {
+            let l: Vec<(str, u64)> = []
+            for prop in ["fill", "stroke"] { let said: str = mo.value(now, e, prop); if boxed_paint(mo.d, said) is .Some(p) { l.push((prop.clone(), p)) } }
+            if l.len() > 0 { uses.push((t, e, l)) }
+        }
+        if uses.len() > before { texts.push(t) }
+    }
+    if texts.len() == 0 { return .Ok(.None) }
+    if texts.any({ t => svgdom.attr(mo.d, t, "id") is .None }) {
+        let named: str = svgdom.assign_ids(text, texts) catch { _ => return .Ok(.None) }
+        return b.unboxed_texts(named)
+    }
+    // The boxes in each text's own units: nothing around it turns or hides it, and one unit is one pixel.
+    let (probe, seen): (Vec<svgdom.Edit>, Set<u64>) = ([], Set.new())
+    for t in texts {
+        for e in svgdom.subtree_elements(mo.d, t) { probe.push(style_edit(text, mo.d, e, "fill:#000!important;stroke:none!important;filter:none!important;clip-path:none!important;mask:none!important")) }
+        for a in svgdom.ancestors(mo.d, t) {
+            if seen.contains(a) { continue }
+            seen.insert(a)
+            if span_of(text, mo.d, a, "transform") is .Some(s) { probe.push(svgdom.Edit { start: s.start, end: s.end, with: "" }) }
+            if a == t || a == mo.root || svgdom.local_name(mo.d, a) == "g" { continue }
+            let (tag, start, end): (str, u64, u64) = (tag_as_written(text, mo.d, a), mo.d.nodes[a].at + 1, mo.d.nodes[a].elem_end - 1)
+            let v: [u8] = text
+            while v[end] != '/' { end -= 1 }
+            let (n, g): (u64, str) = (tag.len(), std.text.replace(tag, svgdom.local_part(tag), "g"))
+            probe.push(svgdom.Edit { start, end: start + n, with: g.clone() })
+            probe.push(svgdom.Edit { start: end + 1, end: end + 1 + n, with: g })
+        }
+    }
+    if span_of(text, mo.d, mo.root, "viewBox") is .Some(v) {
+        for key in ["width", "height"] { if span_of(text, mo.d, mo.root, key) is .Some(s) { probe.push(svgdom.Edit { start: s.start, end: s.end, with: "" }) } }
+        probe.push(svgdom.Edit { start: v.start, end: v.end, with: "width=\"${mo.meta.view_box[2]}\" height=\"${mo.meta.view_box[3]}\"" })
+    }
+    b.loaded_gen = .None
+    b.load_scratch(std.text.replace(svgdom.apply_edits(text, probe), "inkscape:page", "inkscape:was"))?
+    let boxes: Map<str, [f64; 4]> = box_map(parse_query_all(b.run_line("query-all", .None)?.out))
+    let (edits, made, defs): (Vec<svgdom.Edit>, Set<str>, str) = ([], Set.new(), "")
+    for (t, e, l) in uses {
+        let .Some(box) = boxes.get_cloned(svgdom.attr(mo.d, t, "id") ?? "") else { continue }
+        let css: Vec<str> = []
+        for (prop, p) in l {
+            let id: str = "sumi-paint-${t}-${p}"
+            if !made.contains(id) { made.insert(id.clone()); defs.push(unboxed_paint(mo.d, p, id, box)) }
+            css.push("${prop}:url(#${id})!important")
+        }
+        edits.push(style_edit(text, mo.d, e, std.text.join(css, ";")))
+    }
+    let top: u64 = mo.d.nodes[mo.root].tag_end
+    edits.push(svgdom.Edit { start: top, end: top, with: "<defs xmlns=\"http://www.w3.org/2000/svg\">${defs}</defs>" })
+    .Ok(.Some(svgdom.apply_edits(text, edits)))
+}

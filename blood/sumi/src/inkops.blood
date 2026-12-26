@@ -821,10 +821,12 @@ priv fn Inkscape.export_doc(mut b: Inkscape, path: str, fmt: str, o: std.json.Va
     if vector {
         // Its boxes are of the drawn copy.
         source = drawn_values(source)?.0 ?? source
+        let own: bool = text_to_path
+        if b.unboxed_texts(source)? is .Some(t) { source = t; own = true }
         let named: Option<str> = name_rasterised(source)?
         let frame: Option<VectorFrame> = .None
         if named is .Some(t) {
-            if text_to_path || t != source {
+            if own || t != source {
                 b.loaded_gen = .None
                 b.load_scratch(t)?
             }
@@ -850,7 +852,7 @@ priv fn Inkscape.export_doc(mut b: Inkscape, path: str, fmt: str, o: std.json.Va
                 warnings.push(w.finish())
             }
         }
-        let scratch: Option<str> = match fixed.text { .Some(t) => .Some(t.clone()), .None => if text_to_path { .Some(source.clone()) } else { .None } }
+        let scratch: Option<str> = match fixed.text { .Some(t) => .Some(t.clone()), .None => if own { .Some(source.clone()) } else { .None } }
         if scratch is .Some(t) {
             b.loaded_gen = .None
             b.load_scratch(t)?

@@ -1,0 +1,9 @@
+namespace sumi
+
+test "only a paint of the document itself is looked up for a text" {
+    let d: svgdom.Dom = svgdom.dom_parse("<svg xmlns=\"http://www.w3.org/2000/svg\"><linearGradient id=\"g\"/><linearGradient id=\"é\"/></svg>") catch { _ => { std.r#test.fail_msg("not parsed"); return } }
+    for (said, found) in [
+        ("url(#g)", true), ("url('#g')", true), ("url( \"#g\" ) red", true), ("url(#é)", true), ("url(#)", false), ("url()", false), ("url( )", false),
+        ("url('')", false), ("url(", false), ("url(é)", false), ("url(é#g)", false), ("url(other.svg#g)", false), ("red", false),
+    ] { if (boxed_paint(d, said) is .Some(_)) != found { std.r#test.fail_msg(said) } }
+}

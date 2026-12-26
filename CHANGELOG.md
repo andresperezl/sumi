@@ -17,6 +17,8 @@
 
 ### Fixed
 
+- **Gradients on text are right in PDF, EPS and PS.** A gradient in the usual units came out as its last colour alone, so a heading that faded to
+  clear was missing; patterns were wrong and meshes gone. The text stays text.
 - **`<feDropShadow>` and `drop-shadow()` are drawn.** An element with it vanished from pictures and PDF without a warning. The document keeps the element. Filter
   functions such as `blur()`, also beside `drop-shadow()`, are still not drawn, but `filter_not_drawn` now names them and gives a filter to use.
 - **Geometry commands leave the region of filters alone.** Inkscape wrote its own `x`, `y`, `width` and `height` into every `<filter>` of the
