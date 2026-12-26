@@ -257,7 +257,7 @@ priv fn Session.import_copy(mut s: Session, name: str, page: PdfPage, dir: str, 
     let was: str = s.bk.ink.read_svg("${dir}/${EDITABLE}.svg")?
     if !signs.any(|c| was.contains(c.0)) { return .Ok(said) }
     write_atomic("${dir}/${EDITABLE}.svg", std.bytes.of_str(with_letters(was, signs)))?
-    if was.contains("<text") { s.run_import(name, page, dir, "${EDITABLE}.svg", EDITABLE, "png") } else { .Ok(said) }
+    if was.contains("<text") && has_bytes("${dir}/${EDITABLE}.png") { s.run_import(name, page, dir, "${EDITABLE}.svg", EDITABLE, "png") } else { .Ok(said) }
 }
 
 /// Whether two drawings of one page look the same. Tidying moves a letter by hundredths of a pixel at most, which changes the colours by 14.
@@ -283,15 +283,18 @@ priv fn Session.tidy_texts(mut s: Session, name: str, page: PdfPage, dir: str, t
     }
     if made.0 == text { return .Ok(made) }
     write_atomic("${dir}/tidy.svg", std.bytes.of_str(made.0))?
-    let why: str = match s.run_import(name, page, dir, "tidy.svg", "tidy", "png") {
+    let why: str = if !has_bytes("${dir}/${EDITABLE}.png") { "the page could not be drawn" } else { match s.run_import(name, page, dir, "tidy.svg", "tidy", "png") {
         .Ok(_) => if same_picture("${dir}/${EDITABLE}.png", "${dir}/tidy.png")? { return .Ok(made) } else { "with its texts in order the page looked different" },
         .Err(e) => if import_over() { return .Err(e) } else { "the page with its texts in order could not be drawn: ${e.message}" },
-    }
+    } }
     .Ok((text.clone(), .Some(mwarning("texts_not_tidied", [], "The texts are as Inkscape imports them, often without spaces and with several paragraphs in one: ${why}"))))
 }
 
 /// A stop, or the script's time is up: no other way is tried then.
 priv fn import_over() -> bool needs { std.sys.Clock, Tick } { Tick.stopped() != STOP_NONE || (Tick.deadline_ns() > 0 && std.sys.Clock.now() >= Tick.deadline_ns()) }
+
+/// Inkscape leaves an empty file of a picture with more than a million rows, and none of one without any.
+priv fn has_bytes(path: str) -> bool needs { std.sys.Fs } { (file_bytes(path) ?? 0) > 0 }
 
 /// Writes `mode`.svg of `file`, or `mode`.png of the page as cut, or both: `types`. With "query" it writes nothing and returns where everything in `file` is.
 priv fn Session.run_import(mut s: Session, name: str, page: PdfPage, dir: str, file: str, mode: str, types: str) -> Result<str, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
@@ -331,7 +334,8 @@ priv fn Session.run_import(mut s: Session, name: str, page: PdfPage, dir: str, f
     if said.contains("Incorrect password") { return .Err(pdf_locked(name)) }
     if said.contains("No pages selected") { return .Err(pdf_no_page(name, page.number, page.pages)) }
     // Inkscape's exit code is 0 whatever happened.
-    if (types != "query" && !is_file("${dir}/${mode}.svg")) || (picture && !is_file("${dir}/${mode}.png")) {
+    // The editable page is of use without its picture, which only the check needs.
+    if (types != "query" && !is_file("${dir}/${mode}.svg")) || (picture && !(mode == EDITABLE && types != "png") && !has_bytes("${dir}/${mode}.png")) {
         let known: str = match page.damage { .Some(d) => "The file is damaged (${d}). ", .None => "" }
         return .Err(e_host("Inkscape could not open ${name}").detail("host_message", jstr(last_chars(said.trim(), 400))).hint("${known}Ask for it again, or for the original."))
     }
@@ -341,13 +345,13 @@ priv fn Session.run_import(mut s: Session, name: str, page: PdfPage, dir: str, f
 /// Imports the page through Poppler too and says where the editable import looks different, or that this could not be checked.
 priv fn Session.check_import(mut s: Session, path: str, page: PdfPage, dir: str, has_text: bool, placed: Option<std.json.Value>) -> Result<Option<std.json.Value>, SumiError> needs { std.os.Libc, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Net, CSys, Tick } {
     let (own, right): (str, str) = ("${dir}/${EDITABLE}.png", "${dir}/${EXACT}.png")
-    let failed: Option<str> = match s.run_import(file_name(path), page, dir, "in.pdf", EXACT, "svg,png") {
+    let failed: Option<str> = if !has_bytes(own) { .Some("Inkscape could not draw it, as can happen with a very long and narrow one") } else { match s.run_import(file_name(path), page, dir, "in.pdf", EXACT, "svg,png") {
         .Ok(_) => .None,
         .Err(e) => if import_over() { return .Err(e) } else { .Some(e.message) },
-    }
+    } }
     let share: Option<f64> = if failed is .None { differing(BlockMeans.of(own)?, BlockMeans.of(right)?) } else { .None }
     let .Some(d) = share else {
-        return .Ok(.Some(mwarning("import_not_checked", [], "nothing compared this page with the PDF (${failed ?? "their sizes differ"}): look at both yourself, Inkscape's import may have lost something")))
+        return .Ok(.Some(mwarning("import_not_checked", [], "nothing compared this page with the PDF (${failed ?? "their sizes differ"}). Look at both, the PDF in a viewer: is every text there with all its letters, every picture, gradient, shadow and see-through part, and is nothing cut off or moved?")))
     }
     if d == 0.0 { return .Ok(.None) }
     let n: u64 = s.next_preview

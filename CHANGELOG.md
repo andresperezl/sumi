@@ -17,6 +17,8 @@
 - **Pictures with `time` or `frames` know the `initial-value` of an `@property`.** A shape moved by such a variable stayed where it was.
 - **An icon made with `ids` and `id_only` has the `opacity`, filter, clip, mask and blend mode of a rule on `svg` once.** With a percentage or
   `center` in the drawing it had them twice and came out too pale. In a PDF or EPS, filter and mask stay as they were.
+- **A PDF page too narrow for the picture that checks it opens, with the warning `import_not_checked`.** It was refused. The warning now says what
+  to look at.
 
 ## 0.12.0
 

@@ -193,6 +193,16 @@ test "a_pdf_with_empty_page_boxes_opens_whole" { provide { std.sys.Host } {
 } }
 
 @tag("e2e")
+test "a_page_too_narrow_to_draw_opens_with_a_warning" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    for box in ["[0 0 0.02 200] /Rotate 90", "[0 0 300 0.02]"] {
+        let r = env.ok("p", "session.open", "{\"path\": ${q(hand_pdf(env, "thin.pdf", "0 1 0 rg 0 0 300 200 re f", "", "/CropBox ${box}")?)}}")?
+        check(str_at(r, "warnings/0/code") == "import_not_checked" && str_at(r, "warnings/0/message").contains("is every text there") && !has(r, "warnings/1"), "${box}: ${r.encode()}")
+    }
+} }
+
+@tag("e2e")
 test "a_pdf_with_a_user_unit_has_its_real_size" { provide { std.sys.Host } {
     let env: Env = Env.new()?
     defer env.cleanup()
