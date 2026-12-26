@@ -6,7 +6,7 @@ Close your 0.8.1 sessions before updating: 0.9.0 does not carry them on, and the
 is parked. Then replace the copy of the skill your agent uses.
 
 Some scripts and drawings give a different result than before: see the first three entries under Changed and
-the last one under Fixed.
+the last two under Fixed.
 
 ### Added
 
