@@ -398,6 +398,11 @@ test "a_cancel_that_stops_the_host_says_what_that_cost" { provide { std.sys.Host
     }
 } }
 
+/// The whole text of the document, and its history.
+fn all_held(env: Env, s: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    "${str_at(env.script_ok(s, "return svg.root.outerHTML", "")?, "result")} ${env.ok(s, "snapshot.list", "{}")?.encode()}"
+}
+
 /// The document and its history are in sumi: an Inkscape that dies, or that a cancel has to stop, takes nothing along.
 @tag("e2e")
 test "an_inkscape_that_is_stopped_costs_no_history" { provide { std.sys.Host, std.os.Libc } {
@@ -411,7 +416,7 @@ test "an_inkscape_that_is_stopped_costs_no_history" { provide { std.sys.Host, st
     for (cmd, params) in [("script.run", half), ("doc.export", "{\"path\": ${q(env.path("é.png"))}}")] {
         for cancel in [true, false] {
             let _q = env.ok(s, "inkscape.query", "{\"selector\": \"g\"}")?
-            let before: str = "${env.ok(s, "doc.inspect", "{}")?.encode()} ${env.ok(s, "snapshot.list", "{}")?.encode()}"
+            let before: str = all_held(env, s)?
             let host: u64 = u64_at(env.ok(s, "session.info", "{}")?, "host/pid")
             let h: Hub = Hub.new()
             let a: u64 = h.open(env, s)?
@@ -422,12 +427,28 @@ test "an_inkscape_that_is_stopped_costs_no_history" { provide { std.sys.Host, st
             if cancel { let _c = h.call(b, "session.cancel", cancel_params(sent.0), 5000)? } else { kill9(host)? }
             let e: std.json.Value = at(h.answer(a, sent.0, 60000).v, "error")
             h.close_all()
+            let after: str = all_held(env, s)?
+            check(after == before, "${cmd}, cancel ${cancel}: the document is as before: ${after}")
             check(if cancel { str_at(e, "code") == "CANCELLED" && str_at(e, "message").contains("as it was before it") } else { str_at(e, "code") == "HOST_CRASHED" && str_at(e, "fix_hint").starts_with("Nothing was lost") }, "${cmd}, cancel ${cancel}: ${e.encode()}")
-            check("${env.ok(s, "doc.inspect", "{}")?.encode()} ${env.ok(s, "snapshot.list", "{}")?.encode()}" == before, "${cmd}, cancel ${cancel}: document and history are as before")
         }
     }
     let _u = env.ok(s, "snapshot.undo", "{}")?
-    check(!env.ok(s, "doc.inspect", "{}")?.encode().contains("second"), "undo still takes the last round back")
+    check(!all_held(env, s)?.contains("second"), "undo still takes the last round back")
+} }
+
+/// A PDF is imported by an Inkscape of its own, before the open document is touched.
+@tag("e2e")
+test "an_import_that_dies_leaves_the_open_document_whole" { provide { std.sys.Host } {
+    let plain: Env = Env.new()?
+    defer plain.cleanup()
+    let (env, s): (Env, str) = (inkscape_without(plain, "--pages", "kill -9 $$$$")?, "stays")
+    new_session(env, s, "inkscape")?
+    let _n = env.ok(s, "snapshot.save", "{\"name\": \"one\"}")?
+    let _k = env.script_ok(s, "${layer("inkscape", "second")} return 1", "")?
+    let before: str = all_held(env, s)?
+    let o: Out = env.cmd(s, "session.open", "{\"path\": ${q(sumis_gradient(plain)?)}}")?
+    check(!o.ok() && str_at(o.err()?, "message").contains("could not open own.pdf") && all_held(env, s)? == before, "the old document, whole: ${o.stdout}")
+    check(env.cmd(s, "snapshot.undo", "{}")?.ok() && !all_held(env, s)?.contains("second"), "undo still takes the last round back")
 } }
 
 /// A close meets a command after its commit, with GIMP not answering any more: what is done is not denied.

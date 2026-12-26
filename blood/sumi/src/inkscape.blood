@@ -427,7 +427,9 @@ pub fn Inkscape.shutdown(mut b: Inkscape, mut _g: GuardState) needs { std.sys.Fs
 pub fn Inkscape.recover(mut b: Inkscape, p: MemoryPolicy, mut _g: GuardState, ckpt: Option<str>) -> Result<Option<std.json.Value>, SumiError> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
     b.policy = p.clone()
     b.drop_shell()
-    if !b.has_doc && ckpt is .Some(cp) && is_file(cp) {
+    // What is open may hold half of a stopped round: it never stands in for the checkpoint.
+    if ckpt is .Some(_) { b.has_doc = false }
+    if ckpt is .Some(cp) && is_file(cp) {
         let text: str = b.read_svg(cp)?
         if svgdom.not_well_formed(text) is .Some(m) { return .Err(e_host("${cp}: ${m}")) }
         let _d: svgdom.Dom = parse_checked(text)?

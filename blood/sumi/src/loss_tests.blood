@@ -48,3 +48,20 @@ test "a_checkpoint_is_known_by_its_length_and_its_checksum" { provide { std.sys.
     remove_quiet(p)
     assert was.look() is Look.Unreadable
 } }
+
+test "recovery reads the checkpoint while a half-changed document is open, and never passes that off as restored" { provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, CSys, Tick.Quiet } {
+    let dir: str = "${std.sys.Env.var_non_empty("TMPDIR") ?? "/tmp"}/sumi-recover-${std.sys.Clock.now()}"
+    mkdirs(dir)?
+    let (good, whole): (str, str) = ("${dir}/checkpoint.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"/>")
+    std.sys.Fs.write(good, std.bytes.of_str(whole)) catch { _ => std.r#test.fail_msg("write") }
+    std.sys.Fs.write("${dir}/cut.svg", std.bytes.of_str("<svg><g>")) catch { _ => std.r#test.fail_msg("write") }
+    // This Inkscape never starts, so what recover leaves is what it read.
+    let env: BackendEnv = BackendEnv { layout: Layout { root: dir.clone() }, session: "s", session_dir: "${dir}/s", gimp_binary: "", inkscape_binary: "/bin/false", host_tmp: dir.clone() }
+    for (file, there) in [(good, true), ("${dir}/cut.svg", false), ("${dir}/none.svg", false)] {
+        let b: Inkscape = Inkscape { env: env.clone(), has_doc: true, text: "half" }
+        let g: GuardState = GuardState {}
+        assert b.recover(MemoryPolicy {}, mut g, .Some(file.clone())) is .Err(_)
+        assert b.has_doc == there && (!there || b.text == whole)
+    }
+    std.sys.Fs.remove_tree(dir) catch { _ => {} }
+} }
