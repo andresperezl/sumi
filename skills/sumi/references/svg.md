@@ -835,7 +835,7 @@ sumi --session ref-print session.close
 
 | Parameter | Shows |
 |---|---|
-| `icons: true` or `[16, 32]` | each size (true: 16, 24, 32, 48) enlarged pixel by pixel and at its own size, on light and on dark |
+| `icons: true` or `[16, 32]` | each size (true: 16, 24, 32, 48) enlarged pixel by pixel and at its own size, on light and on dark (there `currentColor` is white) |
 | `pixel_grid: 16` | the sharp drawing under the pixels of a 16 px icon |
 | `grid: true` or a step | lines in document units, their numbers above and to the left |
 

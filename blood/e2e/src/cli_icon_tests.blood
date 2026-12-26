@@ -63,3 +63,24 @@ test "a_script_that_exports_to_one_path_twice_says_so" { provide { std.sys.Host 
     for _i in 0..2 { check(!has(env.ok("i", "script.run", exports_to(env, "id + '-{size}.png'", true))?, "warnings"), "nothing was written twice") }
     check(env.cmd("i", "script.run", exports_to(env, "'other-{size}.png'", false))?.cause_code()? == "ALREADY_EXISTS" && !exists(env.path("other-16.png")), "without overwrite it is refused")
 } }
+
+@tag("e2e")
+test "current_color_is_light_on_the_dark_half" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    // Left half in the colour of the text, right half in its own; the last two say what the text colour is.
+    for (root, light, dark) in [("", 0u8, 255u8), ("stroke-dasharray='1 2'", 0, 255), ("color='#808080'", 128, 128), ("style='color:#808080'", 128, 128)] {
+        motion_open(env, "i", "<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' ${root}><path d='M0 0h8v16H0z' fill='CurrentColor'/><path d='M8 0h8v16H8z' fill='#f00'/></svg>")?
+        let before: str = motion_state(env, "i")?
+        let r = env.ok("i", "render.preview", "{\"icons\": [16]}")?
+        let img: image.Image = load_rgba(str_at(r, "path"))?
+        let (z, half): (u64, u64) = (u64_at(r, "icons/0/zoom"), u64_at(r, "height") / 2)
+        let (a, b): ([u8; 3], [u8; 3]) = (rgb_at(img, 8 + 3 * z, 30 + 5 * z), rgb_at(img, 8 + 3 * z, half + 30 + 5 * z))
+        check(a == [light, light, light] && b == [dark, dark, dark], "${root}: ${a[0]} ${b[0]}")
+        check(rgb_at(img, 8 + 12 * z, 30 + 5 * z) == [255u8, 0, 0] && rgb_at(img, 8 + 12 * z, half + 30 + 5 * z) == [255u8, 0, 0], "${root}: its own colour")
+        check(motion_state(env, "i")? == before, "looking leaves no trace")
+        // The next picture is the document again.
+        let plain: image.Image = load_rgba(str_at(env.ok("i", "render.preview", "{\"max_size\": 16}")?, "path"))?
+        check(rgb_at(plain, 3, 5) == [light, light, light], "${root}: the picture after it")
+    }
+} }

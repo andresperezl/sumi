@@ -99,7 +99,8 @@ priv fn stamp(mut img: image.Image, icon: image.Image, x: u64, y: u64, zoom: u64
     } }
 }
 
-pub fn IconSheet.draw(s: IconSheet, icons: Vec<image.Image>) -> image.Image {
+/// `icons` on light, `night` on dark.
+pub fn IconSheet.draw(s: IconSheet, icons: Vec<image.Image>, night: Vec<image.Image>) -> image.Image {
     let img: image.Image = image.Image { w: s.width.to_u32(), h: (s.half * 2).to_u32(), pixels: Vec.filled(s.width * s.half * 8, 255u8) }
     for half in 0..2 {
         let y: u64 = half * s.half
@@ -108,11 +109,20 @@ pub fn IconSheet.draw(s: IconSheet, icons: Vec<image.Image>) -> image.Image {
         for i in 0..s.cells.len() {
             let c: IconCell = s.cells[i].clone()
             put_words(mut img, icon_label(c.size, c.zoom), c.x, y + 2 * s.letters, s.letters, s.width)
-            stamp(mut img, icons[i], c.x, y + s.band + s.gap, c.zoom)
-            if c.zoom > 1 { stamp(mut img, icons[i], c.x, y + s.small_y, 1) }
+            stamp(mut img, if half == 0 { icons[i] } else { night[i] }, c.x, y + s.band + s.gap, c.zoom)
+            if c.zoom > 1 { stamp(mut img, if half == 0 { icons[i] } else { night[i] }, c.x, y + s.small_y, 1) }
         }
     }
     img
+}
+
+/// `text` with the light colour a dark page gives `currentColor`; none when it has none, or says its own `color`.
+priv fn on_dark(text: str) -> Result<Option<str>, SumiError> needs { Tick } {
+    if !ascii_lower(text).contains("currentcolor") { return .Ok(.None) }
+    let m: Motion = read_motion(text)?
+    if svgdom.attr(m.d, m.root, "color") is .Some(_) || m.own(m.root, "color") is .Some(_) { return .Ok(.None) }
+    let at: u64 = m.d.nodes[m.root].at + 1 + m.d.nodes[m.root].name.len()
+    .Ok(.Some(svgdom.apply_edits(text, [svgdom.Edit { start: at, end: at, with: " color=\"#fff\"" }])))
 }
 
 /// The document as Inkscape draws `e`, in memory.
@@ -146,7 +156,21 @@ pub fn Inkscape.draw_look(mut b: Inkscape, look: IconView, e: Exp, page: [f64; 4
                 told.push(o.finish())
             }
             facts.push(("icons", jlist(told)))
-            sheet.draw(icons)
+            let night: Vec<image.Image> = icons.clone()
+            if on_dark(b.text)? is .Some(t) {
+                night = []
+                b.loaded_gen = .None
+                b.load_scratch(whole_dashes(t)? ?? t)?
+                for c in sheet.cells {
+                    heard_stop()?
+                    let f: Fit = fit_drawing(w, h, c.size, c.size, 0.0)
+                    let icon: image.Image = b.drawn(Exp { area: .Some(f.area(area)), width: .Some(c.size), height: .Some(c.size), ..e.clone() })?
+                    f.clear_room(mut icon, [0u8, 0, 0, 0])
+                    night.push(icon)
+                }
+                b.loaded_gen = .None
+            }
+            sheet.draw(icons, night)
         },
         .Pixels { n } => b.pixel_grid(n, e, page, area, side, m, mut facts)?,
         .Lines { step } => b.unit_grid(step, e, area, side, m, mut facts)?,
@@ -291,7 +315,7 @@ test "an icon is enlarged without smoothing over light and dark" {
     let dot: image.Image = image.Image { w: 8, h: 8, pixels: Vec.filled(256, 0u8) }
     dot.pixels[0] = 200u8; dot.pixels[3] = 255u8
     let s: IconSheet = plan_icons([8], 200) ?? parse_sizes([])
-    let img: image.Image = s.draw([dot])
+    let img: image.Image = s.draw([dot.clone()], [dot])
     let px: Vec<u64> = []
     let z: u64 = s.cells[0].zoom
     for p in [(8u64, 0u64), (8 + z - 1, z - 1), (8 + z, 0)] { px.push(img.pixels[((s.band + s.gap + p.1) * s.width + p.0) * 4].to_u64()) }
