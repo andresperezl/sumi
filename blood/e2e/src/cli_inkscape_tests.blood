@@ -865,6 +865,10 @@ test "a_command_leaves_the_regions_of_filters" { provide { std.sys.Host } {
         let saved: str = env.script_ok("s", "inkscape.path.stroke_to_path({ids: ['a']}); return doc.querySelectorAll('[data-q=\"1<2\"][onclick]').length + ' ' + doc.querySelectorAll('g[data-q]').length", "")?.encode()
         check(saved.contains(if shape.contains("none") { "1 0" } else { "1 1" }), "${shape}: ${saved}")
     }
+    write_file(env.path("n.svg"), "<svg xmlns='http://www.w3.org/2000/svg' width='90' height='90'><style>.k{fill:gold}</style><g id='a'><path class='k' d='M9 9h9v9z' fill='red'/><path class='k' d='M9 9h9v9z' fill='red' stroke='blue'/></g></svg>")?
+    env.ok("s", "session.open", "{\"path\": ${q(env.path("n.svg"))}}")?
+    let kept: str = env.script_ok("s", "inkscape.path.stroke_to_path({ids: ['a']}); return doc.documentElement.outerHTML", "")?.encode()
+    check(std.text.split(kept, "\"red").len() == 2 && !kept.contains("sumi-was"), "a shape without a stroke keeps its fill: ${kept}")
     // A region in the drawing's own coordinates goes along when all that has the filter moved alike; otherwise it stays, with a warning.
     for (act, place, told) in [("'select-by-id:r','transform-translate:100,50'", "x=\"100\" y=\"50\"", false), ("'select-by-id:t','transform-translate:100,50'", "x=\"0\" y=\"0\"", true), ("'select-by-id:r','duplicate','transform-translate:100,50'", "x=\"0\" y=\"0\"", true), ("'select-by-id:g','transform-translate:100,50'", "x=\"0\" y=\"0\"", false)] {
         let on: str = if act.contains(":r") { "<rect id='r' x='9' y='9' width='30' height='20' filter='url(#f)'/>" } else { "<g id='g' filter='url(#f)'><path d='M9 9h9v9z'/><text id='t' x='9' y='29' font-family='DejaVu Sans'>Ab</text></g>" }

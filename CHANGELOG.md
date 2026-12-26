@@ -7,6 +7,7 @@
 - **`<feFlood>` is drawn with its `flood-color` and `flood-opacity` from `style` or a rule, and with an opacity in percent.** It came out
   black or opaque.
 - **`stroke_to_path` keeps `data-…`, `aria-…`, `role`, `onclick` and the like,** on the group the shape becomes.
+- **A shape without a stroke in a converted group keeps the attributes that a rule beats.**
 
 ## 0.11.0
 

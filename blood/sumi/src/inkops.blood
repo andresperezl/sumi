@@ -317,7 +317,7 @@ priv fn Inkscape.geometry(mut b: Inkscape, params: std.json.Value, actions: str,
         for m in moved { painted.push(m.id.clone()) }
         let tidy: Result<str, SumiError> = try { .Ok(svgdom.tidy_outlines(b.text, ids, painted)?) } catch { svgdom.DomError.Bad { message } => .Err(e_validation(message)), svgdom.DomError.Stopped { reason } => .Err(e_stopped(reason)) }
         match tidy {
-            .Ok(t) => { if b.commit_text(t, false) is .Err(e) { result = .Err(e) } },
+            .Ok(t) => { if b.commit_text(std.text.replace(t, " sumi-was-", " "), false) is .Err(e) { result = .Err(e) } },
             .Err(e) => result = .Err(e),
         }
     }
@@ -332,11 +332,11 @@ priv fn Inkscape.geometry(mut b: Inkscape, params: std.json.Value, actions: str,
     }
 }
 
-/// `text` without the attributes of `ids` that a rule beats: in `style` they would win.
+/// `text` with the attributes of `ids` that a rule beats under another name: in `style` they would win. What Inkscape does not convert keeps them.
 priv fn without_beaten(text: str, ids: Set<str>) -> Result<str, SumiError> needs { Tick } {
     let (m, edits): (Motion, Vec<svgdom.Edit>) = (read_motion(text)?, [])
     for e in svgdom.elements(m.d).filter({ e => under_ids(m.d, e, ids) }) {
-        for s in svgdom.attr_spans(text, m.d, e) { if m.styles.hits(m.d, e, true).any({ h => h.level == 1 && h.decl.prop == s.name }) { edits.push(svgdom.Edit { start: s.start, end: s.end, with: "" }) } }
+        for s in svgdom.attr_spans(text, m.d, e) { if m.styles.hits(m.d, e, true).any({ h => h.level == 1 && h.decl.prop == s.name }) { edits.push(svgdom.Edit { start: s.start, end: s.start, with: "sumi-was-" }) } }
     }
     .Ok(svgdom.apply_edits(text, edits))
 }
