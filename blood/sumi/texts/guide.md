@@ -209,6 +209,8 @@ EOF
   compare the page with the PDF yourself. The document has no path, so `session.save` needs one; colours are RGB
   from then on: `print_colors_lost` names the CMYK and spot colours a printer would miss. `letters_lost`: words may lack letters
   (`fexible` for `flexible`), so compare the texts with the PDF; sumi cannot know this of a font without a letter table (ToUnicode).
+  On a page that uses CMYK, black ink alone comes back as a true grey, 100 % as `#000`, and `cmyk` prints it so again. An RGB `#231f20`
+  there becomes black too. CMYK with a colour profile inside the PDF is not covered: its black would print in four inks.
   Texts come as words, one for each block of lines, and `svg.runs` reads them. Their letters keep the PDF's places until `svg.text` with
   `replace` sets them again. `text_gap_unclear`: where nobody can tell whether a space belongs, the text is in two parts, named in the
   warning. `texts_not_tidied`: they stayed as Inkscape imports them, often without spaces. Turned and right-to-left texts always do.

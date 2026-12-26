@@ -181,6 +181,8 @@ pub fn Session.import_pdf(mut s: Session, path: str, p: std.json.Value, placing:
         if s.check_import(path, page, dir, texts + shapes > 0, if placing { .Some(p.clone()) } else { .None })? is .Some(w) { warnings.push(w) }
         if !placing && is_file("${dir}/${EXACT}.svg") { s.pdf_checked = .Some(made_of) }
     }
+    // After the check, which compares with the PDF as Inkscape shows it.
+    if page.inks.cmyk { text = default_profile()?.true_greys(text) }
     // What is placed is named after its file, and its page is the trimmed one.
     let framed: str = "${dir}/${if placing { strip_suffix(name, ".${extension(name)}") ?? name } else { "page" }}.svg"
     let bleed: Vec<f64> = []

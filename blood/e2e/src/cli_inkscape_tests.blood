@@ -1070,7 +1070,7 @@ test "a_pdf_in_inks_has_what_the_preview_showed" { provide { std.sys.Host } {
     let r = env.ok("a", "doc.export", "{\"path\":${q(env.path("a.pdf"))},\"bleed\":2,\"cmyk\":{}}")?
     check(at_path(r, "cmyk/max_ink").as_u64() == .Some(300) && str_at(r, "cmyk/standard") == "PDF/X-4" && !r.encode().contains("links") && text(std.sys.Fs.read(env.path("a.pdf")) catch { _ => [] }).contains(">Untitled<"), r.encode())
     env.ok("b", "session.open", "{\"path\":${q(env.path("a.pdf"))}}")?
-    let back = env.ok("b", "render.preview", "{\"max_size\":${cells.len() * 50}}")?
+    let back = env.ok("b", "render.preview", "{\"max_size\":${cells.len() * 50},\"cmyk\":{}}")?
     let (a, b): (image.Image, image.Image) = (load_rgba(str_at(shown, "path"))?, load_rgba(str_at(back, "path"))?)
     for i in 0..cells.len() {
         let at: u64 = (25 * a.w.to_u64() + i * 50 + 8) * 4

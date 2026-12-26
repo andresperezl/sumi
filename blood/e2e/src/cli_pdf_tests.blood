@@ -88,8 +88,9 @@ test "what_the_import_of_a_pdf_loses_is_said_with_the_call_that_keeps_it" { prov
     env.ok("p", "session.open", next)?
     check(corner(env, "p")? == [0, 0, 0], "the old import came back")
     for how in ["editable", "exact"] {
-        let print = env.ok("p", "session.open", "{\"path\": ${q(hand_pdf(env, "print.pdf", "0 0 0 1 k 0 0 99 99 re f", "")?)}, \"import\": ${q(how)}}")?
+        let print = env.ok("p", "session.open", "{\"path\": ${q(hand_pdf(env, "print.pdf", "0 0 0 1 k 0 0 300 200 re f", "")?)}, \"import\": ${q(how)}}")?
         check(str_at(print, "warnings/0/code") == "print_colors_lost" && !has(print, "warnings/1"), print.encode())
+        check(corner(env, "p")? == [0, 0, 0], "pure black did not stay black: ${how}")
     }
 } }
 

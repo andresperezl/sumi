@@ -1,0 +1,57 @@
+namespace sumi
+
+// Black ink alone in an imported PDF. Without a profile Inkscape shows it on a line from white to #231f20, which would print in four inks.
+
+/// How much black ink makes this colour of an import, if black alone does. A true grey is left as it is.
+priv fn black_only(value: str) -> Option<f64> {
+    let c: Vec<f64> = []
+    if value.starts_with("#") && (value.len() == 7 || value.contains(" icc-color(")) {
+        let v: u32 = color.parse_hex(value[0..7])?
+        c = [(v >> 24).to_f64(), (v >> 16 & 255).to_f64(), (v >> 8 & 255).to_f64()]
+    } else if value.starts_with("rgb(") && value.ends_with("%)") {
+        for part in std.text.split(value[4..value.len() - 1].clone(), ",") { c.push((try std.num.parse_f64(std.text.replace(part.trim(), "%", ""))).ok()? * 2.55) }
+    }
+    if c.len() != 3 || c[0] == c[1] && c[1] == c[2] { return .None }
+    let k: f64 = (765.0 - c[0] - c[1] - c[2]) / 667.0
+    for (at, most) in [(c[0], 220.0f64), (c[1], 224.0), (c[2], 223.0)] { if (255.0 - most * k - at).abs() > 1.0 { return .None } }
+    .Some(k)
+}
+
+/// The SVG of an import with black ink alone as the grey that `cmyk` prints with as much of it.
+pub fn InkProfile.true_greys(p: InkProfile, svg: str) -> str {
+    let inks: Vec<f64> = []
+    for v in 0..256 { inks.push(p.black_ink(v.to_f64() / 255.0)) }
+    let (b, out, done, start, tag): ([u8], str, u64, u64, bool) = (std.bytes.of_str(svg).view_of(), "", 0, 0, false)
+    for i in 0..b.len() {
+        if b[i] == '<' { tag = true } else if b[i] == '>' { tag = false }
+        if b[i] != '"' && b[i] != ':' && b[i] != ';' { continue }
+        let from: u64 = start
+        start = i + 1
+        if !tag || from >= i || b[from] != '#' && b[from] != 'r' { continue }
+        let .Some(k) = black_only(svg[from..i]) else { continue }
+        let best: u64 = 0
+        for v in 1..256u64 { if (inks[v] - k).abs() < (inks[best] - k).abs() { best = v } }
+        let grey: u8 = best.to_u8()
+        out.push("${svg[done..from]}#${std.enc.hex_str([grey, grey, grey])}")
+        done = i
+    }
+    out.push(svg[done..svg.len()])
+    out
+}
+
+test "black ink alone comes back as a true grey" {
+    let .Ok(p) = default_profile() else { assert false; return }
+    for (was, now) in [
+        ("fill=\"#231f20\"", "fill=\"#000000\""), ("style=\"fill:#918f90;stroke:#231f20 icc-color(Coated, 0, 0, 0, 1);stop-color:#c8c7c7\"", "style=\"fill:#8c8c8c;stroke:#000000;stop-color:#c7c7c7\""),
+        ("fill=\"rgb(13.729858%, 12.159729%, 12.548828%)\"", "fill=\"#000000\""), ("fill=\"#808080\"", ""), ("fill=\"rgb(50%, 50%, 50%)\"", ""), ("fill=\"#0c0013\"", ""), ("fill=\"#e82229\"", ""), ("href=\"#rect12\"", ""),
+    ] {
+        let got: str = p.true_greys("<g><path ${was}/>:#231f20;</g>")
+        if got != "<g><path ${if now == "" { was } else { now }}/>:#231f20;</g>" { std.r#test.fail_msg(got) }
+    }
+    for k in 0..101 {
+        let hex: str = std.enc.hex_str([(255.0 - 2.2 * k.to_f64()).round().to_u8(), (255.0 - 2.24 * k.to_f64()).round().to_u8(), (255.0 - 2.23 * k.to_f64()).round().to_u8()])
+        let got: str = p.true_greys("<g fill=\"#${hex}\"/>")
+        let v: f64 = ((color.parse_hex(got[9..16]) ?? 0u32) >> 24).to_f64() / 255.0
+        if (p.black_ink(v) * 100.0 - k.to_f64()).abs() > 0.6 { std.r#test.fail_msg("${k} %: ${got}") }
+    }
+}
