@@ -275,8 +275,24 @@ pub fn page_document(svg: str, m: svgdom.Meta, n: u64, boxes: Map<str, [f64; 4]>
     .Ok(svgdom.apply_edits(svg, edits))
 }
 
+/// What a rule for both of two nested `<svg>` would do twice, and what does nothing.
+priv const ONCE: [(str, str); 5] = [("opacity", "1"), ("filter", "none"), ("clip-path", "none"), ("mask", "none"), ("mix-blend-mode", "normal")]
+
+/// `svg`, whose drawing lies in an `<svg>` of its own, with the rules for both holding for the inner one only.
+/// Not a filter or mask in a PDF or EPS: Inkscape draws those of an inner one worse than twice.
+priv fn ruled_once(svg: str, paper: bool) -> Result<str, SumiError> needs { Tick } {
+    let (vs, own, off): (Variables, Set<u64>, str) = (read_variables(svg)?, Set.new(), "")
+    let all: Vec<u64> = svgdom.elements(vs.d)
+    for h in vs.of(all[1]) { if h.level == 1 { own.insert(h.rule) } }
+    for p in ONCE { if !(paper && (p.0 == "filter" || p.0 == "mask")) && best_hit(vs.of(all[0]), p.0, true) is .Some(h) { if h.level == 1 && own.contains(h.rule) { off.push("${p.0}:${p.1}!important;") } } }
+    if off == "" { return .Ok(svg.clone()) }
+    let at: u64 = vs.d.nodes[all[0]].at + 4
+    .Ok(svgdom.apply_edits(svg, [svgdom.Edit { start: at, end: at, with: " style=\"${off}\"" }]))
+}
+
 /// `svg` with only the elements `only`, what they lie in and what is not drawn itself, as large as `area` in CSS px.
-pub fn crop_document(svg: str, m: svgdom.Meta, area: [f64; 4], only: Vec<str>) -> Result<str, SumiError> needs { Tick } {
+/// `paper`: Inkscape makes a PDF or EPS of it.
+pub fn crop_document(svg: str, m: svgdom.Meta, area: [f64; 4], only: Vec<str>, paper: bool) -> Result<str, SumiError> needs { Tick } {
     let d: svgdom.Dom = parse_checked(svg)?
     let (way, chosen, used): (Set<u64>, Set<u64>, Set<u64>) = (Set.new(), Set.new(), Set.new())
     let refs: Vec<str> = []
@@ -324,5 +340,6 @@ pub fn crop_document(svg: str, m: svgdom.Meta, area: [f64; 4], only: Vec<str>) -
             edits.push(svgdom.Edit { start: z, end: z, with: "</${ns}defs>" })
         }
     }
-    .Ok(svgdom.apply_edits(svg, edits))
+    let made: str = svgdom.apply_edits(svg, edits)
+    if relative { ruled_once(made, paper) } else { .Ok(made) }
 }

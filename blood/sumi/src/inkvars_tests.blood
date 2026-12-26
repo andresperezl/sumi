@@ -65,3 +65,12 @@ test "variables: only a sheet with such rules is worked out" {
         std.testing.assert_eq_str(c.0, "${may_miss("<svg>${c.0}</svg>")}", "${c.1}")
     }
 }
+
+test "a rule for the svg itself holds once in an icon" { provide { Tick.Quiet } {
+    for (rules, off) in [("svg{opacity:.5;fill:red}", " style=\"opacity:1!important;\""), (":root{opacity:.5}", ""), ("a{opacity:.5}", ""), ("", "")] {
+        let s: str = "<svg width=\"200\" height=\"100\"><style>${rules}</style><rect id=\"a\" width=\"50%\" height=\"9\"/></svg>"
+        let .Ok(d) = parse_checked(s) else { std.r#test.fail_msg(rules); return }
+        let .Ok(icon) = crop_document(s, svgdom.dom_meta(d), [0.0, 0.0, 100.0, 9.0], ["a"], false) else { std.r#test.fail_msg(rules); return }
+        assert icon.starts_with("<svg${off} xmlns=") && std.text.split(icon, " style=").len() == (if off == "" { 1 } else { 2 })
+    }
+} }
