@@ -10,6 +10,8 @@ priv fn not_drawn(p: str) -> bool { for x in NOT_DRAWN { if x == p { return true
 
 pub struct Variables {
     d: svgdom.Dom
+    /// The user units a percentage is of.
+    size: (f64, f64)
     styles: Styles = Styles {}
     /// `initial-value` of each `@property`.
     first: Map<str, str> = Map.new()
@@ -49,7 +51,7 @@ priv fn viewer_items(items: Vec<CssItem>, w: f64, h: f64, mut first: Map<str, st
 priv fn read_variables(text: str) -> Result<Variables, SumiError> needs { Tick } {
     let d: svgdom.Dom = parse_checked(text)?
     let meta: svgdom.Meta = svgdom.dom_meta(d)
-    let vs: Variables = Variables { d }
+    let vs: Variables = Variables { d, size: meta.user_size() }
     for e in svgdom.elements(vs.d) {
         if svgdom.local_name(vs.d, e) != "style" { continue }
         let items: Vec<CssItem> = viewer_items(css_items(without_comments(sheet_chars(vs.d, e))), meta.width_px, meta.height_px, mut vs.first)
@@ -109,6 +111,19 @@ priv fn Variables.fill(mut vs: Variables, e: u64, s: str) -> Option<str> {
 /// The attribute for a `d` in CSS, `path("M0 0")`; other values stay.
 priv fn css_path(v: str) -> str { if v.starts_with("path(") { trim_quotes(std.text.trim(v[5..css_until(v, 5, [')'])])) } else { v.clone() } }
 
+/// The attribute for the size `p: v` from CSS, empty to have none; None if sumi does not work it out, or a browser ignores it.
+priv fn Variables.size_attr(vs: Variables, tag: str, p: str, v: str) -> Option<str> {
+    if p == "d" { return if css_path(v) != v || v == "none" { .Some(css_path(v)) } else { .None } }
+    let l: str = ascii_lower(v)
+    let place: bool = p == "x" || p == "y" || p.starts_with("c")
+    if l == "initial" || l == "unset" || l == "revert" || l == "auto" && !place && p != "r" { return if tag == "ellipse" { .None } else { .Some("") } }
+    let (n, unit): (f64, str) = css_quantity(l)?
+    if n < 0.0 && !place || l.contains(" ") && !l.contains("(") { return .None }
+    // Inkscape takes these of another length in an ellipse.
+    if unit == "%" { return .Some(if tag == "ellipse" && !place { pnum9(n / 100.0 * if p == "rx" { vs.size.0 } else { vs.size.1 }) } else { "${pnum9(n)}%" }) }
+    .Some(pnum9(css_length(l, 0.0)?))
+}
+
 /// The properties of `e` that count and use a variable, or are a size Inkscape reads only from an attribute.
 pub fn Variables.uses(mut vs: Variables, e: u64) -> Vec<VarUse> {
     let said: Vec<(str, str)> = []
@@ -132,7 +147,7 @@ pub fn Variables.uses(mut vs: Variables, e: u64) -> Vec<VarUse> {
         // The shorthand `font` cannot be taken apart before its variables are known.
         let p: str = if whole == .Some(s.1.clone()) { if s.0 != "font-size" { continue }; "font" } else { s.0.clone() }
         if p != "font" && !not_drawn(p) && css_start(p) is .None || p.starts_with("animation") || p.starts_with("transition") { continue }
-        let v: Option<str> = match vs.fill(e, s.1) { .Some(x) if std.text.trim(x).len() > 0 => .Some(css_path(std.text.trim(x))), _ => .None }
+        let v: Option<str> = match vs.fill(e, s.1) { .Some(x) if std.text.trim(x).len() > 0 => .Some(std.text.trim(x).clone()), _ => .None }
         out.push(VarUse { prop: p, said: s.1.clone(), value: v, important: strong.contains(s.0) })
     }
     out
@@ -152,13 +167,14 @@ pub fn filled_variables(text: str, colours: bool) -> Result<(Option<str>, Vec<st
             if !colours && coloured(u.prop) { continue }
             let start: (bool, str) = css_start(u.prop) ?? (true, "")
             let what: str = "'${u.prop}: ${u.said}'"
-            let sized: bool = is_size(u.prop) && takes(svgdom.local_name(vs.d, e), u.prop)
+            let tag: str = svgdom.local_name(vs.d, e)
+            let sized: bool = is_size(u.prop) && takes(tag, u.prop)
             if sized {
                 start = (false, "")
-                let v: str = u.value ?? "auto"
+                let .Some(v) = vs.size_attr(tag, u.prop, u.value ?? "unset") else { told.push("${what} is not drawn, the shape keeps its attribute: sumi reads lengths and percentages there, and calc() with units of one kind. Write the result."); continue }
                 let at: u64 = vs.d.nodes[e].at + 1 + vs.d.nodes[e].name.len()
                 let (a, z, gap): (u64, u64, str) = match span_of(text, vs.d, e, u.prop) { .Some(s) => (s.start, s.end, ""), .None => (at, at, " ") }
-                edits.push(svgdom.Edit { start: a, end: z, with: if v == "auto" { "" } else { "${gap}${u.prop}=\"${svgdom.xml_escape(v)}\"" } })
+                edits.push(svgdom.Edit { start: a, end: z, with: if v == "" { "" } else { "${gap}${u.prop}=\"${svgdom.xml_escape(v)}\"" } })
             } else if not_drawn(u.prop) && !css_transform_prop(u.prop) { told.push("${what} is not drawn: Inkscape reads no variable and no CSS there. Write the number itself into the attribute ${u.prop}."); continue }
             if u.value is .Some(v) {
                 if !sized { add.push("${u.prop}:${v}!important") }
@@ -178,7 +194,7 @@ pub fn filled_variables(text: str, colours: bool) -> Result<(Option<str>, Vec<st
         }
     }
     let warnings: Vec<std.json.Value> = []
-    for k in 0..said.len() { warnings.push(mwarning("css_variable", ids[k], said[k])) }
+    for k in 0..said.len() { warnings.push(mwarning(if var_at(said[k]) is .Some(_) { "css_variable" } else { "css_size" }, ids[k], said[k])) }
     .Ok((if edits.len() > 0 { .Some(svgdom.apply_edits(text, edits)) } else { .None }, warnings))
 }
 
@@ -354,8 +370,9 @@ priv fn sizes_way(text: str, on: Vec<u64>, props: Vec<str>) -> Result<Vec<str>, 
         let (e, code): (u64, str) = (all[n], "")
         for u in vs.uses(e) {
             if !props.contains(u.prop) || !takes(svgdom.local_name(vs.d, e), u.prop) || !on.contains(e) && !vs.of(e).any({ h => h.level == 1 && h.decl.prop == u.prop }) { continue }
-            let v: str = u.value ?? "auto"
-            code = "${code} el.style.removeProperty(\"${u.prop}\"); ${if v == "auto" { "el.removeAttribute(\"${u.prop}\");" } else { "el.setAttribute(\"${u.prop}\", ${jstr(v).encode()});" }}"
+            let tag: str = svgdom.local_name(vs.d, e)
+            let .Some(v) = vs.size_attr(tag, u.prop, u.value ?? "unset") else { out.push("// a <${tag}>: no exact replacement, sumi does not work out ${u.prop}: ${u.said}"); continue }
+            code = "${code} el.style.removeProperty(\"${u.prop}\"); ${if v == "" { "el.removeAttribute(\"${u.prop}\");" } else { "el.setAttribute(\"${u.prop}\", ${jstr(v).encode()});" }}"
         }
         if code != "" { out.push("{ const el = ${match svgdom.attr(vs.d, e, "id") { .Some(i) => "svg.byId(${jstr(i).encode()})", .None => "doc.querySelectorAll(\"*\")[${n}]" }};${code} }") }
     }
