@@ -662,3 +662,61 @@ test "values_of_variables_are_drawn_and_never_come_back" { provide { std.sys.Hos
         check(c.changed_pct < 4.0, "${f}: ${c.changed_pct} % differ")
     }
 } }
+
+/// The picture, the boxes and a text's size in session `s`.
+fn looks_of(env: Env, s: str) -> (Vec<u8>, str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    let png: str = env.path("${s}.png")
+    env.ok(s, "render.preview", "{\"path\": ${q(png)}, \"overwrite\": true}")?
+    let boxes = env.ok(s, "inkscape.query", "{}")?
+    let text = env.script_ok(s, "return svg.measure('#t')", "")?
+    (read_bytes(png), "${at(boxes, "items").encode()} ${at(text, "result").encode()}")
+}
+
+@tag("e2e")
+test "after_a_command_the_document_is_drawn_as_in_a_new_session" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let doc = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" ROOT><style>:root{--w:7;--o:.4;--s:31px}</style><g id=\"g\" stroke=\"#111\" GROUP><path id=\"a\" d=\"M10 10h30v30h-30zM15 15h9v9h-9z\" fill=\"#c00\" SELF/><text id=\"t\" x=\"100\" y=\"80\" SELF>Abc</text></g><rect id=\"b\" x=\"50\" y=\"20\" width=\"30\" height=\"30\" stroke=\"#00c\"/><rect id=\"c\" x=\"95\" y=\"8\" width=\"20\" height=\"20\"/></svg>"
+    // What Inkscape does not draw by itself, each on the root, on a group and on the elements.
+    let styles: Vec<str> = ["stroke-width:var(--w)", "opacity:var(--o)", "font-size:var(--s)"]
+    let commands: Vec<str> = ["inkscape.object.to_path({ids:['b']})", "inkscape.path.boolean({op:'union',ids:['b','c']})", "inkscape.path.break_apart({ids:['c']})", "inkscape.path.simplify({ids:['c']})", "inkscape.path.stroke_to_path({ids:['b']})", "inkscape.object.align({ids:['b','c'],h:'left'})", "inkscape.object.distribute({ids:['a','b','c'],mode:'hgap'})", "inkscape.action.run({actions:['select-by-id:b','selection-raise']})", "inkscape.action.run({actions:['select-by-id:c','transform-translate:5,5']})", "inkscape.effect.add({id:'a',op:'offset',props:{offset:2}})", "sumi.doc.export({path:${q(env.path("part.svg"))},ids:['b'],overwrite:true})", "sumi.doc.export({path:${q(env.path("plain.svg"))},format:'plain-svg',overwrite:true})"]
+    for n in 0..commands.len() {
+        let c: str = commands[n].clone()
+        let steps: Vec<str> = if c.contains("export") { [""] } else if n == 0 { ["", "undo", "restore", "host", "daemon", "park"] } else { ["", "undo", "restore"] }
+        for place in ["ROOT", "GROUP", "SELF"] {
+            let ran: u64 = 0
+            for v in styles {
+                let t: str = std.text.replace(doc, place, "style=\"${v}\"")
+                for p in ["ROOT", "GROUP", "SELF"] { t = std.text.replace(t, p, "") }
+                write_file(env.path("d.svg"), t)?
+                for step in steps {
+                    env.ok("v", "session.open", "{\"path\": ${q(env.path("d.svg"))}}")?
+                    env.ok("v", "snapshot.save", "{\"name\": \"before\"}")?
+                    // Refused where the result would depend on it.
+                    if !env.cmd("v", "script.run", "{\"code\": ${q(c)}, \"root\": ${q(env.path(""))}}")?.ok() { break }
+                    ran += 1
+                    match step {
+                        "undo" => { env.ok("v", "snapshot.undo", "{}")? },
+                        "restore" => { env.ok("v", "snapshot.restore", "{\"name\": \"before\"}")? },
+                        "host" => kill9_wait(u64_at(env.ok("v", "session.info", "{}")?, "host/pid"))?,
+                        "daemon" => kill9_wait(u64_at(env.ok("v", "session.info", "{}")?, "daemon_pid"))?,
+                        "park" => {
+                            let daemon: u64 = u64_at(env.ok("v", "session.info", "{}")?, "daemon_pid")
+                            run("/usr/bin/kill", ["-TERM", "${daemon}"], "/", .None, 10)?
+                            check(wait_dead(daemon, 15_000), "daemon ignored SIGTERM")
+                        },
+                        _ => {},
+                    }
+                    let now: (Vec<u8>, str) = looks_of(env, "v")?
+                    env.ok("v", "session.save", "{\"path\": ${q(env.path("out.svg"))}, \"overwrite\": true}")?
+                    env.ok("new", "session.open", "{\"path\": ${q(env.path("out.svg"))}}")?
+                    let fresh: (Vec<u8>, str) = looks_of(env, "new")?
+                    let what: str = "${c}, ${v} on ${place}, ${step}"
+                    check(now.1 == fresh.1, "${what}: ${now.1}, new session: ${fresh.1}")
+                    check(now.0 == fresh.0, "${what}: another picture")
+                }
+            }
+            check(ran > 0, "${c}, ${place}: always refused")
+        }
+    }
+} }

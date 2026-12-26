@@ -41,7 +41,7 @@ pub fn Inkscape.commit_text(mut b: Inkscape, text: str, inkscape_has_it: bool) -
     if text == b.text { return .Ok(b.gen) }
     b.text = text.clone()
     b.gen += 1
-    if inkscape_has_it { b.loaded_gen = .Some(b.gen) }
+    if inkscape_has_it && var_at(text) is .None { b.loaded_gen = .Some(b.gen) }
     .Ok(b.gen)
 }
 
