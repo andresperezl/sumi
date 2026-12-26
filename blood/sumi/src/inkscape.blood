@@ -344,7 +344,7 @@ pub fn Inkscape.ensure_synced(mut b: Inkscape) -> Result<(), SumiError> needs { 
 /// Inkscape may put into the document.
 pub fn Inkscape.ensure_editable(mut b: Inkscape, more: str) -> Result<(), SumiError> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc, CSys, Tick } {
     if !b.has_doc { return b.ensure_synced() }
-    let odd: bool = odd_colors(b.text)?
+    let odd: bool = more.contains("path-break-apart") || odd_colors(b.text)?
     if !odd && b.loaded_gen == .Some(b.gen) && !b.loaded_values { b.marks = Marks {}; return b.ensure_synced() }
     b.loaded_gen = .None
     let text: str = b.text.clone()

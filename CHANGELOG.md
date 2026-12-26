@@ -19,7 +19,7 @@
 
 - **Gradients on text are right in PDF, EPS and PS.** A gradient in the usual units came out as its last colour alone, so a heading that faded to
   clear was missing; patterns were wrong and meshes gone. The text stays text.
-- **`<feDropShadow>` and `drop-shadow()` are drawn.** An element with it vanished from pictures and PDF without a warning. The document keeps the element. Filter
+- **`<feDropShadow>` and `drop-shadow()` are drawn.** An element with `<feDropShadow>` vanished from pictures and PDF without a warning, of `drop-shadow()` only the shadow was missing. The document keeps the element. Filter
   functions such as `blur()`, also beside `drop-shadow()`, are still not drawn, but `filter_not_drawn` now names them and gives a filter to use.
 - **A space at the edge of a `<tspan>` is kept.** `<tspan>Two </tspan><tspan>parts</tspan>` came out as "Twoparts" in pictures, PDF, texts turned
   into paths, `svg.bbox` and an SVG opened in GIMP. Texts now have the spaces a browser shows; the document stays as written.
@@ -28,6 +28,8 @@
   document, also far from what the command changed, so that a browser cut off `<feDropShadow>` and outlines in the saved file.
   A region in the drawing's own coordinates (`filterUnits="userSpaceOnUse"`) goes along with a moved shape; where only some of what has the
   filter moved, or it was copied or resized, a `filter_region` warning names the filter.
+- **Commands no longer delete a `filter` such as `drop-shadow()` or `blur()`.** `align`, moves and conversions dropped it from `style`, also
+  `mask-image`, `backdrop-filter`, `mix-blend-mode: plus-lighter` and `opacity: 50%`; `break_apart` dropped `class`, `clip-path` and `mask`.
 - **Path operations keep `filter`, markers and more.** `union`, `difference` and the others, and `break_apart`, dropped the attributes `filter`,
   `marker-start`, `marker-mid`, `marker-end`, `vector-effect`, `shape-rendering`, `visibility`, `display` and `clip-rule` of the shape.
 - **Sizes set in CSS are drawn.** `rx`, `ry`, `x`, `y`, `width`, `height`, `cx`, `cy`, `r` and `d` in `style` or a rule (`rect {rx: 10px}`)

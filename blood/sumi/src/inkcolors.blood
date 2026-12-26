@@ -122,7 +122,7 @@ priv fn odd_values(text: str, d: svgdom.Dom, all: bool) -> Result<Vec<Odd>, Sumi
 pub fn odd_colors(text: str) -> Result<bool, SumiError> needs { Tick } {
     if !maybe_odd(text) && !text.contains("style") { return .Ok(false) }
     let d: svgdom.Dom = parse_checked(text)?
-    .Ok(css_only(d)?.len() > 0 || maybe_odd(text) && (odd_values(text, d, false)?.len() > 0 || variables_kept(text, d)?.len() > 0))
+    .Ok(css_only(d)?.len() > 0 || svgdom.elements(d).any({ e => look_decls(svgdom.attr(d, e, "style") ?? "").len() > 0 }) || maybe_odd(text) && (odd_values(text, d, false)?.len() > 0 || variables_kept(text, d)?.len() > 0))
 }
 
 // ---- the copy that is drawn
@@ -239,6 +239,7 @@ pub struct Mark {
     pub decls: bool
     /// The element's own declarations that must come back with the mark.
     pub e: u64 = 0
+    pub id: str = ""
     pub css: Vec<str> = []
     /// Its variables that are in the way.
     pub vars: Vec<VarUse> = []
@@ -274,6 +275,25 @@ priv fn variable_decls(style: str) -> Vec<(str, str)> {
 
 priv fn has_name(l: Vec<(str, str)>, name: str) -> bool { for x in l { if x.0 == name { return true } }; false }
 priv fn same_variable(l: Vec<(str, str)>, v: (str, str)) -> bool { for x in l { if x.0 == v.0 && x.1 == v.1 { return true } }; false }
+
+/// Those that say how it looks wherever it is, with values Inkscape deletes: they go back. `class` is one for `break_apart`.
+priv fn look_decls(style: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for part in css_split(style, [';']) {
+        let decl: str = std.text.trim(part).clone()
+        let name: str = ascii_lower(std.text.trim(std.text.split(decl, ":")[0]))
+        let (p, v): (str, str) = (plain_prop(name), ascii_lower(std.text.trim(decl[std.num.min(name.len() + 1, decl.len())..decl.len()])))
+        let odd: bool = match p { "filter" => v.contains("(") && !(v.starts_with("url(") && v.ends_with(")") && std.text.split(v, "(").len() == 2), "mix-blend-mode" => v.starts_with("plus-"), "opacity" => v.contains("%") || v.contains("("), "display" => v == "contents" || v == "flex" || v == "grid", _ => p == "class" || p == "backdrop-filter" || p.starts_with("mask-") }
+        if odd && !v.contains("var(") { out.push((name, decl)) }
+    }
+    out
+}
+
+priv fn with_looks(style: str, looks: Vec<(str, str)>) -> str {
+    let out: Vec<str> = css_split(style, [';']).filter({ x => !has_name(looks, ascii_lower(std.text.trim(std.text.split(x, ":")[0]))) && std.text.trim(x) != "" })
+    for v in looks { if v.0 != "class" { out.push(v.1.clone()) } }
+    std.text.join(out, ";")
+}
 
 /// As `variable_decls`, with those of rules and attributes: the class of a group goes with the group.
 priv fn variables_of(d: svgdom.Dom, e: u64, st: Styles, style: str) -> Vec<(str, str)> {
@@ -354,7 +374,15 @@ pub fn marked_colors(text: str, more: str) -> Result<(str, Marks), SumiError> ne
     for o in odd_values(text, d, false)? { wanted.push((o.value.clone(), false, .Some(o.clone()), o.e)) }
     let css: Map<u64, Vec<str>> = css_only(d)?
     let named: Set<u64> = Set.new()
-    for k in variables_kept(text, d)? { wanted.push((k.1.clone(), true, .None, k.0)); named.insert(k.0) }
+    let looks: Map<u64, str> = Map.new()
+    for e in svgdom.elements(d) {
+        let l: Vec<str> = []
+        for x in look_decls(svgdom.attr(d, e, "style") ?? "") { if x.0 != "class" && !more.contains(x.0) && d.nodes[e].parent != 0 { l.push(x.1.clone()) } }
+        if more.contains("path-break-apart") { if svgdom.attr(d, e, "class") is .Some(c) { l.push("class:${svgdom.xml_escape(c)}") } }
+        if l.len() > 0 { looks.insert(e, std.text.join(l, ";")) }
+    }
+    for k in variables_kept(text, d)? { wanted.push((if looks.get_cloned(k.0) is .Some(l) { "${k.1};${l}" } else { k.1.clone() }, true, .None, k.0)); named.insert(k.0) }
+    for e in svgdom.elements(d) { if !named.contains(e) { if looks.get_cloned(e) is .Some(l) { wanted.push((l, true, .None, e)); named.insert(e) } } }
     for e in svgdom.elements(d) { if css.contains(e) && !named.contains(e) { wanted.push(("", true, .None, e)) } }
     if wanted.len() == 0 { return .Ok((text.clone(), Marks {})) }
     taken = colours_in("${text} ${more}")
@@ -362,7 +390,7 @@ pub fn marked_colors(text: str, more: str) -> Result<(str, Marks), SumiError> ne
     for w in css_split(more, [' ', ':', ',']) { if read_colour(w) is .Some(c) { taken.insert(c.0) } }
     for w in wanted {
         let own: Vec<str> = if w.1 { css.get_cloned(w.3) ?? [] } else { [] }
-        let key: str = "${w.1} ${w.0}${if own.len() > 0 { " ${w.3}" } else { "" }}"
+        let key: str = "${w.1} ${w.0}${if own.len() > 0 || w.1 && looks.contains(w.3) { " ${w.3}" } else { "" }}"
         let hex: Option<str> = of.get_cloned(key)
         if hex is .None {
             loop {
@@ -370,7 +398,7 @@ pub fn marked_colors(text: str, more: str) -> Result<(str, Marks), SumiError> ne
                 tries += 1
                 if tries > 0xffffff { return .Err(e_validation("the document uses every colour there is")) }
                 let h: str = "#${hex16(next)[10..16]}"
-                if !taken.contains(h) && !(h[1..2] == h[2..3] && h[3..4] == h[4..5] && h[5..6] == h[6..7]) { of.insert(key.clone(), h.clone()); hex = .Some(h.clone()); marks.push(Mark { hex: h, value: std.text.replace(w.0, "\"", "&quot;"), decls: w.1, e: w.3, css: own }); break }
+                if !taken.contains(h) && !(h[1..2] == h[2..3] && h[3..4] == h[4..5] && h[5..6] == h[6..7]) { of.insert(key.clone(), h.clone()); hex = .Some(h.clone()); marks.push(Mark { hex: h, value: std.text.replace(w.0, "\"", "&quot;"), decls: w.1, e: w.3, id: svgdom.attr(d, w.3, "id") ?? "", css: own }); break }
             }
         }
         edits.push(match w.2 {
@@ -412,7 +440,8 @@ pub fn unmarked(text0: str, m: Marks) -> Result<str, SumiError> needs { Tick } {
     }
     colours = svgdom.apply_edits(colours, written)
     let kept: Map<str, str> = Map.new()
-    for m in marks { if m.decls { kept.insert("solid-color:${m.hex}", m.value.clone()) } }
+    let (ids, done): (Map<str, str>, Set<u64>) = (Map.new(), Set.new())
+    for m in marks { if m.decls { kept.insert("solid-color:${m.hex}", m.value.clone()); ids.insert("solid-color:${m.hex}", m.id.clone()) } }
     if kept.len() == 0 { return .Ok(colours) }
     let d: svgdom.Dom = parse_checked(colours)?
     let edits: Vec<svgdom.Edit> = []
@@ -436,6 +465,18 @@ pub fn unmarked(text0: str, m: Marks) -> Result<str, SumiError> needs { Tick } {
                     if names.contains(v.0) || svgdom.attr(d, e, v.0) is .Some(_) || same_variable(outer, v) || best_hit(hits, v.0, true) is .Some(_) { continue }
                     left = if left.len() == 0 { v.1.clone() } else { "${v.1};${left}" }
                     own.push(v.clone())
+                }
+                // What became a group has them once, not each of its parts.
+                let (whole, up, mark): (u64, u64, str) = (e, d.nodes[e].parent, lower_at(style, at, 19))
+                let name: str = ids.get_cloned(mark) ?? ""
+                while up != 0 { if (svgdom.attr(d, up, "style") ?? "").contains(mark) || name != "" && svgdom.attr(d, up, "id") == .Some(name.clone()) { whole = up }; up = d.nodes[up].parent }
+                let looks: Vec<(str, str)> = look_decls(value)
+                if whole == e {
+                    left = with_looks(left, looks)
+                    for v in looks { if v.0 == "class" && svgdom.attr(d, e, "class") is .None { edits.push(svgdom.Edit { start: span.1 + 1, end: span.1 + 1, with: " class=\"${v.1[6..v.1.len()]}\"" }) } }
+                } else if looks.len() > 0 && !done.contains(whole) && !(svgdom.attr(d, whole, "style") ?? "").contains("solid-color:") {
+                    done.insert(whole)
+                    edits.push(match style_of(colours, d, whole) { .Some(s) => svgdom.Edit { start: s.0, end: s.1, with: with_looks(colours[s.0..s.1].clone(), looks) }, .None => style_edit(colours, d, whole, with_looks("", looks)) })
                 }
                 if left.len() > 0 { edits.push(svgdom.Edit { start: span.0, end: span.1, with: left }) } else {
                     let bytes: [u8] = colours

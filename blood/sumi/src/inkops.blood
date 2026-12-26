@@ -303,6 +303,8 @@ priv fn Inkscape.geometry(mut b: Inkscape, params: std.json.Value, actions: str,
         // The command failed: leave the document exactly as it was.
         b.commit_text(original, false)?
     }
+    // A class would lose against what the other pieces have in `style`.
+    if result is .Ok(v) { if actions == "path-break-apart" && ids.len() == 1 && moved.len() == 1 { for i in str_list(v, "ids") { if i != moved[0].id { moved.push(svgdom.Moved { id: i.clone(), props: moved[0].props.clone() }) } } } }
     if result is .Ok(_) && moved.len() > 0 {
         let back: Result<str, SumiError> = try { .Ok(svgdom.style_to_presentation(b.text, moved)?) } catch { svgdom.DomError.Bad { message } => .Err(e_validation(message)), svgdom.DomError.Stopped { reason } => .Err(e_stopped(reason)) }
         match back {

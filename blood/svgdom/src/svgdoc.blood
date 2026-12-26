@@ -186,7 +186,7 @@ pub fn assign_ids(text: str, targets: Vec<u64>) -> str fails { DomError } {
 pub const PRESENTATION: [str; 14] = ["fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity", "stroke-linecap",
     "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset", "opacity", "paint-order", "color"]
 /// More of them, which a move keeps as attributes, but not in `style` when Inkscape cannot read the value: `filter="drop-shadow(…)"`.
-priv const PATHS_ONLY: [str; 9] = ["filter", "marker-start", "marker-mid", "marker-end", "vector-effect", "shape-rendering", "visibility", "display", "clip-rule"]
+priv const PATHS_ONLY: [str; 11] = ["filter", "clip-path", "mask", "marker-start", "marker-mid", "marker-end", "vector-effect", "shape-rendering", "visibility", "display", "clip-rule"]
 
 priv fn presentation(name: str) -> bool {
     for p in PRESENTATION { if p == name { return true } }
@@ -366,7 +366,7 @@ pub fn tidy_outlines(text: str, ids: Vec<str>, as_attributes: Vec<str>) -> str f
         if listed_in(d, e, as_attrs) {
             let kept: Vec<Decl> = []
             for x in style {
-                if presentation(x.k) && attr(d, e, x.k) is .None { attrs.push("${x.k}=\"${xml_escape(x.v)}\"") } else { kept.push(x.clone()) }
+                if presentation(x.k) && !x.v.contains("!") && attr(d, e, x.k) is .None { attrs.push("${x.k}=\"${xml_escape(x.v)}\"") } else { kept.push(x.clone()) }
             }
             style = kept
         }

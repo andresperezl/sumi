@@ -825,6 +825,12 @@ test "a_command_leaves_the_regions_of_filters" { provide { std.sys.Host } {
         let saved: str = read_file(env.path("out.svg"))
         check(saved.contains(" filter=\"${shadow}\"") && saved.contains(" marker-end=\"url(#k)\""), "${act}: ${saved}")
     }
+    for (act, n) in [("object.align({ids: ['t', 'a'], h: 'right', relative_to: 'page'})", 2u64), ("path.stroke_to_path({ids: ['a']})", 2), ("path.break_apart({ids: ['a']})", 3)] {
+        write_file(env.path("k.svg"), "<svg xmlns='http://www.w3.org/2000/svg' width='90' height='90'><style>.k{fill:red}</style><text id='t' y='60' font-family='DejaVu Sans' font-size='9' style='filter:drop-shadow(4px 4px red)'><tspan>Two </tspan><tspan>parts</tspan></text><path id='a' class='k' d='M9 9h9v9zM29 9h9v9z' stroke='blue' style='filter:drop-shadow(4px 4px red)'/></svg>")?
+        env.ok("s", "session.open", "{\"path\": ${q(env.path("k.svg"))}}")?
+        let saved: str = env.script_ok("s", "inkscape.${act}; return doc.documentElement.outerHTML", "")?.encode()
+        check(saved.contains(">Two </tspan>") && std.text.split(saved, "drop-shadow(").len() == n + 1 && std.text.split(saved, "class=").len() >= n, "${act}: ${saved}")
+    }
     // A region in the drawing's own coordinates goes along when all that has the filter moved alike; otherwise it stays, with a warning.
     for (act, place, told) in [("'select-by-id:r','transform-translate:100,50'", "x=\"100\" y=\"50\"", false), ("'select-by-id:t','transform-translate:100,50'", "x=\"0\" y=\"0\"", true), ("'select-by-id:r','duplicate','transform-translate:100,50'", "x=\"0\" y=\"0\"", true), ("'select-by-id:g','transform-translate:100,50'", "x=\"0\" y=\"0\"", false)] {
         let on: str = if act.contains(":r") { "<rect id='r' x='9' y='9' width='30' height='20' filter='url(#f)'/>" } else { "<g id='g' filter='url(#f)'><path d='M9 9h9v9z'/><text id='t' x='9' y='29' font-family='DejaVu Sans'>Ab</text></g>" }
