@@ -14,6 +14,7 @@
   still is, now with the warning `marker_shapes`, where rules of the document reach both `<g>` and `<a>`, such as `:not(.k) path`.
 - **Markers and nested `<svg>` are cut off at their size, as in browsers, unless `overflow` is `visible` or `auto`.** Pictures showed all of them; a PDF cut a
   nested `<svg>` with `visible` and not one with `hidden`. `stroke_to_path` does not cut: what a marker hid of its arrowhead shows afterwards.
+- **Pictures with `time` or `frames` know the `initial-value` of an `@property`.** A shape moved by such a variable stayed where it was.
 
 ## 0.12.0
 

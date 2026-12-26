@@ -46,6 +46,8 @@ pub struct Motion {
     /// The rules that hold in an ordinary viewer.
     styles: Styles = Styles {}
     frames: Map<str, Vec<Key>> = Map.new()
+    /// `initial-value` of each `@property`.
+    first: Map<str, str> = Map.new()
     anims: Vec<Anim> = []
     /// The declarations on an element that count, weakest first, once asked for.
     decls: Map<u64, Vec<CssDecl>> = Map.new()
@@ -173,6 +175,8 @@ priv fn Motion.read_items(mut m: Motion, items: Vec<CssItem>, mut css: std.text.
             let n: str = at_name(it.head)
             if n == "@keyframes" || n == "@-webkit-keyframes" {
                 m.frames.insert(trim_quotes(std.text.trim(it.head[n.len()..it.head.len()])), read_keys(it.body))
+            } else if n == "@property" {
+                for x in css_decls(it.body) { if x.prop == "initial-value" { m.first.insert(std.text.trim(it.head[n.len()..it.head.len()]).clone(), x.value.clone()) } }
             } else if n == "@starting-style" {
                 m.tell(svgdom.NONE, n, "@starting-style starts a transition, which is not shown. Use @keyframes.")
             }
@@ -258,6 +262,7 @@ pub fn Motion.filled(mut m: Motion, e: u64, s: str) -> str {
             if value is .Some(_) { break }
             for x in m.declared(a) { if x.prop == name { value = .Some(x.value.clone()) } }
         }
+        if value is .None { value = m.first.get_cloned(name) }
         let with: str = value ?? (if comma < inside.len() { std.text.trim(inside[comma + 1..inside.len()]) } else { "" })
         t = "${t[0..at]}${with}${t[std.num.min(end + 1, t.len())..t.len()]}"
     }
