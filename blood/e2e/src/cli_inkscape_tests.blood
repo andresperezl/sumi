@@ -1057,6 +1057,23 @@ test "a_flood_has_its_colour_and_opacity_wherever_they_stand" { provide { std.sy
 } }
 
 @tag("e2e")
+test "a_light_has_its_colour_wherever_it_stands" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let (light, wrong): (str, str) = ("<feDistantLight azimuth='0' elevation='60'/>", "")
+    for step in ["feDiffuseLighting", "feSpecularLighting"] {
+        let first: str = ""
+        for (own, rule) in [("lighting-color='#0a0'", ""), ("style='lighting-color:#0a0'", ""), ("class='k'", ".k{lighting-color:rgb(0 170 0)}"), ("lighting-color='red'", "${step}{lighting-color:#0a0}"), ("color='#0a0' lighting-color='currentColor'", "")] {
+            write_file(env.path("l.svg"), "<svg xmlns='http://www.w3.org/2000/svg' width='80' height='80'><style>${rule}</style><filter id='f'><${step} ${own}>${light}</${step}></filter><path d='M20 20h40v40h-40z' filter='url(#f)'/></svg>")?
+            env.ok("l", "session.open", "{\"path\": ${q(env.path("l.svg"))}}")?
+            let seen: str = preview(env, "l")?
+            if first == "" { first = seen } else if compare(first, seen)?.rmse != 0.0 { wrong.push("${step} ${own} ${rule}\n") }
+        }
+    }
+    check(wrong == "", wrong)
+} }
+
+@tag("e2e")
 test "a_preview_in_print_colours_keeps_greys_and_warns_of_drawn_colours_only" { provide { std.sys.Host } {
     let env: Env = Env.new()?
     defer env.cleanup()

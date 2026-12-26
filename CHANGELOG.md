@@ -17,6 +17,7 @@
 - **`stroke_to_path` keeps `data-…`, `aria-…`, `role`, `onclick` and the like,** on the group the shape becomes.
 - **A shape without a stroke in a converted group keeps the attributes that a rule beats.**
 - **PNG files over 32 MB from Inkscape can be read.** `image.stats`, `image.compare` and a JPG export called them "malformed".
+- **`<feDiffuseLighting>` and `<feSpecularLighting>` are drawn with their `lighting-color` from `style` or a rule.** The light was white.
 
 ## 0.11.0
 

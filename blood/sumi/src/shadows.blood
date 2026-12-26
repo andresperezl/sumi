@@ -6,7 +6,7 @@ priv const FILTER_FNS: [str; 10] = ["drop-shadow(", "blur(", "brightness(", "con
 
 priv fn may_filter(text: str) -> bool {
     if text.contains("feDropShadow") { return true }
-    if text.contains("feFlood") { for p in std.text.split(text, "flood-")[1..] { let l: Vec<str> = std.text.split(p, "\""); if l.len() < 2 || !l[0].ends_with("=") || l[1].contains("%") { return true } } }
+    for w in ["flood-", "lighting-"] { for p in std.text.split(text, w)[1..] { let l: Vec<str> = std.text.split(p, "\""); if l.len() < 2 || !l[0].ends_with("=") || l[1].contains("%") || ascii_lower(l[1]) == "currentcolor" { return text.contains("feFlood") || text.contains("Lighting") } } }
     if !text.contains("ilter") && !text.contains("ILTER") { return false }
     let low: str = ascii_lower(text)
     for f in FILTER_FNS { if low.contains(f) { return true } }
@@ -64,15 +64,19 @@ priv fn wrap_text(text: str, d: svgdom.Dom, e: u64, filter: str, mut edits: Vec<
     edits.push(svgdom.Edit { start: end, end, with: "</${ns}g>" })
 }
 
-/// Inkscape reads the colour and opacity of `<feFlood>` only as attributes, and the opacity only as a number. In `style` too, so that `drawn_colors` counts none twice.
-priv fn Motion.flood_edits(mut m: Motion, text: str, e: u64, mut edits: Vec<svgdom.Edit>) {
-    let (said, opacity): (str, str) = (m.value(Now {}, e, "flood-color"), m.value(Now {}, e, "flood-opacity"))
-    if said == (svgdom.attr(m.d, e, "flood-color") ?? "#000") && opacity == (svgdom.attr(m.d, e, "flood-opacity") ?? "1") && !opacity.contains("%") { return }
+/// Inkscape reads the colour of `<feFlood>` and of light only as an attribute, and the opacity only as a number. In `style` too, so that `drawn_colors` counts none twice.
+priv fn Motion.colour_edits(mut m: Motion, text: str, e: u64, mut edits: Vec<svgdom.Edit>) {
+    let flood: bool = svgdom.local_name(m.d, e) == "feFlood"
+    let (name, start, count): (str, str, u64) = if flood { ("flood-color", "#000", 2) } else { ("lighting-color", "#fff", 1) }
+    let (said, opacity): (str, str) = (m.value(Now {}, e, name), if flood { m.value(Now {}, e, "flood-opacity") } else { "1" })
+    if said == (svgdom.attr(m.d, e, name) ?? start) && opacity == (svgdom.attr(m.d, e, "flood-opacity") ?? "1") && !opacity.contains("%") && ascii_lower(said) != "currentcolor" { return }
     let (paint, at): ((str, f64), u64) = (m.shadow_paint(e, said, css_number(opacity) ?? 1.0), m.d.nodes[e].at + attr_insert_at(text, m.d.nodes[e].at))
-    for (p, v) in [("flood-color", svgdom.xml_escape(paint.0)), ("flood-opacity", pnum9(paint.1))] {
+    let (style, drawn): (str, Vec<(str, str)>) = ("", [(name.clone(), svgdom.xml_escape(paint.0)), ("flood-opacity", pnum9(paint.1))])
+    for (p, v) in drawn[0..count] {
         edits.push(match span_of(text, m.d, e, p) { .Some(s) => svgdom.Edit { start: s.start, end: s.end, with: "${p}=\"${v}\"" }, .None => svgdom.Edit { start: at, end: at, with: " ${p}=\"${v}\"" } })
+        style = "${style}${p}:${v}!important;"
     }
-    edits.push(style_edit(text, m.d, e, "flood-color:${svgdom.xml_escape(paint.0)}!important;flood-opacity:${pnum9(paint.1)}!important"))
+    edits.push(style_edit(text, m.d, e, style))
 }
 
 /// `text` with those steps (.None if it has none), and warnings for what is not drawn, as the filter functions of CSS.
@@ -115,7 +119,7 @@ pub fn drawn_filters(text: str) -> Result<(Option<str>, Vec<std.json.Value>), Su
         warnings.push(mwarning("filter_not_drawn", ids[k], "'filter: ${functions[k]}' is not drawn: Inkscape knows none of the filter functions of CSS, and sumi draws only drop-shadow() with lengths such as 4px, and not beside others. Use filter=\"url(#f)\" and a <filter>, for a shadow <filter id=\"f\" x=\"-50%\" y=\"-50%\" width=\"200%\" height=\"200%\"><feDropShadow dx=\"4\" dy=\"4\" stdDeviation=\"3\" flood-color=\"#000\"/></filter>."))
     }
     for e in svgdom.elements(m.d) {
-        if svgdom.local_name(m.d, e) == "feFlood" { m.flood_edits(text, e, mut edits) }
+        if ["feFlood", "feDiffuseLighting", "feSpecularLighting"].any({ n => n == svgdom.local_name(m.d, e) }) { m.colour_edits(text, e, mut edits) }
         if svgdom.local_name(m.d, e) != "feDropShadow" { continue }
         let (each, last, f): (str, str, u64) = ("", "", m.d.nodes[e].parent)
         for a in svgdom.attr_spans(text, m.d, e) { if ["result", "x", "y", "width", "height"].any({ n => n == a.name }) { last = "${last} ${text[a.start..a.end]}" } }
