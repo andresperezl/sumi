@@ -1,0 +1,94 @@
+namespace sumi
+
+// `<feDropShadow>`, which Inkscape does not know: the drawn copy has the steps it stands for.
+
+priv const FILTER_FNS: [str; 10] = ["drop-shadow(", "blur(", "brightness(", "contrast(", "grayscale(", "hue-rotate(", "invert(", "opacity(", "saturate(", "sepia("]
+
+priv fn may_filter(text: str) -> bool {
+    if text.contains("feDropShadow") { return true }
+    if !text.contains("filter") { return false }
+    let low: str = ascii_lower(text)
+    for f in FILTER_FNS { if low.contains(f) { return true } }
+    false
+}
+
+/// `each`: attributes of every step; `last`: of the one with the result; `k` names what the steps share.
+priv fn shadow_steps(from: str, each: str, last: str, by: (str, str, str), paint: (str, f64), k: str) -> str {
+    let behind: str = "<feOffset${from} dx=\"0\" dy=\"0\"${each} result=\"${k}\"/><feGaussianBlur stdDeviation=\"${by.2}\"${each}/><feOffset dx=\"${by.0}\" dy=\"${by.1}\"${each} result=\"${k}-b\"/>"
+    "${behind}<feFlood flood-color=\"${svgdom.xml_escape(paint.0)}\" flood-opacity=\"${pnum9(paint.1)}\"${each}/><feComposite in2=\"${k}-b\" operator=\"in\"${each}/><feMerge${each}${last}><feMergeNode/><feMergeNode in=\"${k}\"/></feMerge>"
+}
+
+priv fn Motion.shadow_paint(mut m: Motion, e: u64, said: str, opacity: f64) -> (str, f64) {
+    let c: str = if ascii_lower(said) == "currentcolor" { m.value(Now {}, e, "color") } else { said.clone() }
+    match read_colour(c) { .Some(x) => (x.0.clone(), x.1 * opacity), .None => (if c == "" { "#000000" } else { c }, opacity) }
+}
+
+/// Whether a group around the text `e` changes nothing else: its filter comes before these properties, and rules may count or name groups.
+priv fn Motion.may_wrap(mut m: Motion, text: str, e: u64) -> bool {
+    for p in [("opacity", "1"), ("clip-path", "none"), ("mask", "none"), ("mix-blend-mode", "normal"), ("transform", "none"), ("translate", "none"), ("rotate", "none"), ("scale", "none")] { let v: str = m.value(Now {}, e, p.0); if v != "" && v != p.1 { return false } }
+    if svgdom.attr(m.d, e, "id") is .Some(i) { if text.contains("#${i}") { return false } }
+    m.styles.unread.len() == 0 && !m.styles.rules.any({ r => [">", "+", "~", ":", "*", " g "].any({ w => " ${std.text.replace(r.label, ":root", "")} ".contains(w) }) })
+}
+
+/// Inkscape filters letters that are directly in a <text> twice, but not those of a group: it gets the filter, and the id for its box.
+priv fn wrap_text(text: str, d: svgdom.Dom, e: u64, filter: str, mut edits: Vec<svgdom.Edit>) {
+    let (start, end): (u64, u64) = svgdom.elem_range(d, e)
+    let ns: str = d.nodes[e].name[0..d.nodes[e].name.len() - 4].clone()
+    let id: str = match span_of(text, d, e, "id") { .Some(s) => { edits.push(svgdom.Edit { start: s.start, end: s.end, with: "" }); " ${text[s.start..s.end]}" }, .None => "" }
+    edits.push(svgdom.Edit { start, end: start, with: "<${ns}g${id} filter=\"${svgdom.xml_escape(filter)}\">" })
+    edits.push(style_edit(text, d, e, "filter:none!important"))
+    edits.push(svgdom.Edit { start: end, end, with: "</${ns}g>" })
+}
+
+/// `text` with those steps (.None if it has none), and warnings for what is not drawn, as the filter functions of CSS.
+pub fn drawn_filters(text: str) -> Result<(Option<str>, Vec<std.json.Value>), SumiError> needs { Tick } {
+    if !may_filter(text) { return .Ok((.None, [])) }
+    let m: Motion = read_motion(text)?
+    let (edits, warnings, on_text): (Vec<svgdom.Edit>, Vec<std.json.Value>, Vec<str>) = ([], [], [])
+    // With a large sheet, all rules for each element would take seconds.
+    let rules: Vec<StyleRule> = m.styles.rules.filter({ r => r.decls.any({ x => ascii_lower(x.prop).ends_with("filter") }) })
+    let (functions, ids): (Vec<str>, Vec<Vec<str>>) = ([], [])
+    for e in svgdom.elements(m.d) {
+        heard_stop()?
+        let own: bool = svgdom.attr(m.d, e, "filter") is .Some(_) || ascii_lower(svgdom.attr(m.d, e, "style") ?? "").contains("filter")
+        if !own && !rules.any({ r => svgdom.selector_matches(r.sel, m.d, e) }) { continue }
+        let said: str = std.text.trim(m.value(Now {}, e, "filter")).clone()
+        if may_filter("filter ${said}") {
+            let k: u64 = 0
+            while k < functions.len() && functions[k] != said { k += 1 }
+            if k == functions.len() { functions.push(said.clone()); ids.push([]) }
+            if svgdom.attr(m.d, e, "id") is .Some(i) { ids[k].push(i) }
+        }
+        if svgdom.local_name(m.d, e) != "text" { continue }
+        let url: str = std.text.replace(std.text.replace(said, "\"", ""), "'", "")
+        note(mut on_text, url)
+        if url.starts_with("url(#") && url.ends_with(")") && find_id(m.d, url[5..url.len() - 1]) is .Some(f) && m.d.nodes[f].kids.any({ k => svgdom.local_name(m.d, k) == "feDropShadow" }) && m.may_wrap(text, e) { wrap_text(text, m.d, e, url, mut edits) }
+    }
+    for k in 0..functions.len() {
+        warnings.push(mwarning("filter_not_drawn", ids[k], "'filter: ${functions[k]}' is not drawn: Inkscape does not know the filter functions of CSS. Use filter=\"url(#f)\" and a <filter>, for a shadow <filter id=\"f\" x=\"-50%\" y=\"-50%\" width=\"200%\" height=\"200%\"><feDropShadow dx=\"4\" dy=\"4\" stdDeviation=\"3\" flood-color=\"#000\"/></filter>."))
+    }
+    for e in svgdom.elements(m.d) {
+        if svgdom.local_name(m.d, e) != "feDropShadow" { continue }
+        let (each, last, f): (str, str, u64) = ("", "", m.d.nodes[e].parent)
+        for a in svgdom.attr_spans(text, m.d, e) { if ["result", "x", "y", "width", "height"].any({ n => n == a.name }) { last = "${last} ${text[a.start..a.end]}" } }
+        let space: str = m.value(Now {}, e, "color-interpolation-filters")
+        if space != "" { each = " color-interpolation-filters=\"${svgdom.xml_escape(space)}\"" }
+        let from: str = match svgdom.attr(m.d, e, "in") { .Some(i) => " in=\"${svgdom.xml_escape(i)}\"", .None => "" }
+        let by: (str, str, str) = (svgdom.xml_escape(svgdom.attr(m.d, e, "dx") ?? "2"), svgdom.xml_escape(svgdom.attr(m.d, e, "dy") ?? "2"), svgdom.xml_escape(svgdom.attr(m.d, e, "stdDeviation") ?? "2"))
+        let paint: (str, f64) = m.shadow_paint(e, m.value(Now {}, e, "flood-color"), css_number(m.value(Now {}, e, "flood-opacity")) ?? 1.0)
+        let ns: str = m.d.nodes[e].name[0..m.d.nodes[e].name.len() - 12].clone()
+        let (start, end): (u64, u64) = svgdom.elem_range(m.d, e)
+        edits.push(svgdom.Edit { start, end, with: std.text.replace(std.text.replace(shadow_steps(from, each, last, by, paint, "sumi-${e}"), "<fe", "<${ns}fe"), "</fe", "</${ns}fe") })
+        let id: str = svgdom.attr(m.d, f, "id") ?? ""
+        if m.d.nodes[e].anames.any({ n => n == "x" || n == "y" || n == "width" || n == "height" }) || svgdom.attr(m.d, f, "primitiveUnits") == .Some("objectBoundingBox") {
+            warnings.push(mwarning("filter_not_drawn", [id.clone()], "The shadow is not drawn as in a browser: Inkscape ignores x, y, width and height of <feDropShadow> and takes primitiveUnits=\"objectBoundingBox\" for user units. Do without them."))
+        }
+        // Inkscape widens the filter's area, a browser cuts at the usual one. Not for a text, whose area is smaller in Inkscape, nor
+        // where one is given: boxes and icons would be as large as it.
+        let (at, tag): (u64, str) = (m.d.nodes[f].at, text[m.d.nodes[f].at..m.d.nodes[f].tag_end].clone())
+        at += attr_insert_at(text, at)
+        if on_text.contains("url(#${id})") || tag.contains("width") || tag.contains("height") || tag.contains("auto-region") || edits.any({ x => x.start == at }) { continue }
+        edits.push(svgdom.Edit { start: at, end: at, with: " xmlns:sumi-i=\"http://www.inkscape.org/namespaces/inkscape\" sumi-i:auto-region=\"false\"" })
+    }
+    .Ok((if edits.len() > 0 { .Some(svgdom.apply_edits(text, edits)) } else { .None }, warnings))
+}

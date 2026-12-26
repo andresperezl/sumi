@@ -17,6 +17,8 @@
 
 ### Fixed
 
+- **`<feDropShadow>` is drawn.** An element with it vanished from pictures and PDF without a warning. The document keeps the element. Filter
+  functions of CSS (`drop-shadow()`, `blur()`) are still not drawn, but `filter_not_drawn` now names them and gives a filter to use.
 - **Sizes set in CSS are drawn.** `rx`, `ry`, `x`, `y`, `width`, `height`, `cx`, `cy`, `r` and `d` in `style` or a rule (`rect {rx: 10px}`)
   were ignored without a warning in pictures, PDF, `svg.bbox` and an SVG opened in GIMP, so corners came out square.
   Lengths, percentages and simple `calc()` are worked out; for `max()`, `vw` or `rem` the attribute stays and `css_size` says so.

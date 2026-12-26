@@ -305,6 +305,8 @@ commands that turn text into paths (`to_path`, `stroke_to_path`, booleans):
 - `invisible_glyphs`: colour-bitmap emoji (e.g. Noto Color Emoji, including `❤️` and `7️⃣` sequences) are missing from
   previews, PNG and converted paths, though a live-text PDF draws them, opaque even with `fill-opacity: 0` (`opacity: 0` does
   hide them). Use an outline emoji font or place an `<image>`.
+- `filter_not_drawn`: filter functions of CSS (`drop-shadow()`, `blur()`); use a `<filter>`, `<feDropShadow>` works. Not reported: letters directly in
+  a `<text>` with a filter get it twice, so a shadow can be too dark. Put the filter on a `<g>` around the text.
 - `text_overflow`: flowed text (`shape-inside`, `flowRoot`) that does not fit is not drawn, and converting it to paths
   draws the rest outside the shape. `inkscape.query` lists such ids under `overflow`, with the same warning. (`inline-size` only wraps, so nothing
   is lost; text running off the end of a `textPath` is not checked, and `textLength` on a `textPath` has no effect.)

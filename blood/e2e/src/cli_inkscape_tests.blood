@@ -776,6 +776,30 @@ test "elements_exported_alone_keep_percentages_and_go_together" { provide { std.
     check(eps.contains("1 0 0 rg") && eps.contains("0 0 1 rg") && !eps.contains("0 1 0 rg"), "both, and nothing else, as EPS")
 } }
 
+@tag("e2e")
+test "a_drop_shadow_is_drawn_and_kept" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let steps: str = "<feOffset dx='0' result='i'/><feGaussianBlur stdDeviation='2'/><feOffset dx='9' dy='6' result='b'/><feFlood flood-color='#0000ff' flood-opacity='0.5'/><feComposite in2='b' operator='in'/><feMerge><feMergeNode/><feMergeNode in='i'/></feMerge>"
+    let text: str = "font-size='20'>Two <tspan font-weight='bold'>bold</tspan> end</text>"
+    let (own, around): (str, str) = ("<text x='70' y='30' filter='url(#f)' ${text}", "<g filter='url(#f)'><text x='70' y='30' ${text}</g>")
+    // A group around the text for its filter, but not where rules count.
+    for t in [("a{fill:blue}", around), ("a{fill:blue}text :first-child{fill:red}", own.clone())] {
+        for c in [("short", "<feDropShadow dx='9' dy='6' stdDeviation='2' flood-color='rgb(0 0 255 / .5)'/>", own.clone()), ("long", steps.clone(), t.1.clone())] {
+            write_file(env.path("${c.0}.svg"), "<svg xmlns='http://www.w3.org/2000/svg' xmlns:i='http://www.inkscape.org/namespaces/inkscape' width='200' height='90'><style>${t.0}</style><filter id='g'><feGaussianBlur stdDeviation='.4'/></filter><filter id='f' x='-1' y='-1' width='3' height='3' i:auto-region='false'>${c.1}</filter><g filter='url(#f)'><rect id='r' x='20' y='20' width='40' height='30' fill='red'/></g>${c.2}<text x='70' y='70' filter='url(#g)' ${text}</svg>")?
+            env.ok("s", "session.open", "{\"path\": ${q(env.path("${c.0}.svg"))}}")?
+            env.ok("s", "doc.export", "{\"path\": ${q(env.path("${c.0}.png"))}, \"overwrite\": true}")?
+            env.script_ok("s", "inkscape.object.to_path({ids: ['r']})", "")?
+            env.ok("s", "session.save", "{\"path\": ${q(env.path("saved-${c.0}.svg"))}, \"overwrite\": true}")?
+        }
+        check(read_bytes(env.path("short.png")) == read_bytes(env.path("long.png")), "${t.0}: the same picture as with the steps written out")
+    }
+    check(read_file(env.path("saved-short.svg")).contains("<feDropShadow"), "the document keeps what was written")
+    env.script_ok("s", "doc.getElementById('r').style.setProperty('filter', 'drop-shadow(3px 3px red)')", "")?
+    let said: str = env.ok("s", "doc.export", "{\"path\": ${q(env.path("css.png"))}}")?.encode()
+    check(said.contains("filter_not_drawn") && said.contains("feDropShadow"), said)
+} }
+
 /// The picture, the boxes and a text's size in session `s`.
 fn looks_of(env: Env, s: str) -> (Vec<u8>, str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Stop } {
     let png: str = env.path("${s}.png")

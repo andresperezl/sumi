@@ -364,7 +364,7 @@ priv fn Variables.drawn_with(mut vs: Variables, e: u64) -> Vec<u64> {
 
 /// Fails when the actions, on `ids` or anywhere, would come out wrong because Inkscape does not know a value.
 pub fn refuse_variables(text: str, ids: Option<Vec<str>>, acts: Vec<str>) -> Result<(), SumiError> needs { Tick } {
-    if drawn_as_is(text) || all_pass(acts, "") { return .Ok(()) }
+    if values_as_is(text) || all_pass(acts, "") { return .Ok(()) }
     let vs: Variables = read_variables(for_medium(text, false)? ?? text)?
     let all: Vec<u64> = svgdom.elements(vs.d)
     let (on, words): (Set<u64>, bool) = (Set.new(), false)
