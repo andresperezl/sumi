@@ -758,6 +758,18 @@ fn script_failure(info: std.json.Value, filename: str, module_error: Option<Sumi
     e
 }
 
+/// Time that runs out inside a command is the script's timeout too; any other error stays the script's.
+fn at_deadline(e: SumiError, late: bool) -> SumiError {
+    if late && jget_str(jat(e.details, "cause"), "code") == .Some("TIMEOUT") { own_cause(e) } else { e.clone() }
+}
+
+priv fn caused_by(code: str) -> SumiError { e_script("x").detail("line", ju(3)).detail("cause", sumi_error_json(err(code, "y"))) }
+test "only a timeout at the deadline is the script's timeout" {
+    let t: SumiError = at_deadline(caused_by("TIMEOUT"), true)
+    assert(t.code == "TIMEOUT" && t.message == "y" && jget_u64(t.details, "line") == .Some(3) && at_deadline(caused_by("TIMEOUT"), false).code == "SCRIPT_ERROR")
+    assert(at_deadline(caused_by("NOT_FOUND"), true).code == "SCRIPT_ERROR" && at_deadline(e_script("x"), true).code == "SCRIPT_ERROR")
+}
+
 fn never_settles() -> SumiError {
     e_script("the script is waiting on a promise that can never settle (there are no timers or I/O to wait for)")
         .hint("Command functions are synchronous; do not await timers or events.")
@@ -877,7 +889,7 @@ priv fn Session.run_script(mut s: Session, code: str, filename: str, params: std
             .Some(o) => match o.result {
                 ps.RunResult.Failed { error } => .Some(vm_failure(error, filename, timeout_ms, heap)),
                 ps.RunResult.Done { .. } => match back.failure {
-                    .Some(info) => .Some(script_failure(info, filename, back.module_error.clone(), heap)),
+                    .Some(info) => .Some(at_deadline(script_failure(info, filename, back.module_error.clone(), heap), std.sys.Clock.now() >= (cx.deadline_ns ?? U64_MAX))),
                     .None => if !back.finished { .Some(never_settles()) } else if elapsed_ns > timeout_ms * 1000000 {
                         // Noticed its deadline only after the last check (a slow call right before returning).
                         .Some(e_timeout("script exceeded its ${timeout_ms} ms timeout"))

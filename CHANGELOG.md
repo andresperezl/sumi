@@ -26,6 +26,7 @@
 - **`text_off_page` says "or its shadow or filter" in a drawing with filters.** It said the text ran past the page when only its shadow did.
 - **`inkscape.action.run` refuses five actions that did nothing and reported success,** such as `text-put-on-path`, and says what to use instead.
 - **A wrong file path gets a hint about the path,** in every command that reads a file. It said to run `doc.inspect`.
+- **A script stopped by `timeout_ms` always answers `TIMEOUT`.** It said `SCRIPT_ERROR` if the time ran out inside a command.
 
 ## 0.12.0
 

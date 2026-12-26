@@ -378,8 +378,7 @@ test "a_pdf_that_takes_longer_than_its_script_may_leaves_the_session" { provide 
     e.ok("p", "session.new", "{\"backend\": \"inkscape\", \"width\": 500, \"height\": 300}")?
     let (pid, was): (u64, str) = (u64_at(e.ok("p", "session.info", "{}")?, "daemon_pid"), str_at(e.script_ok("p", WHOLE, "")?, "result"))
     let o = e.cmd("p", "script.run", "{\"root\": ${q(e.work)}, \"timeout_ms\": 1500, \"code\": ${q("svg.place(${q(file)}, {})")}}")?
-    // The import and the script have the same end: either may say it.
-    check(o.err_code()? == "TIMEOUT" || o.err_code()? == "SCRIPT_ERROR" && o.cause_code()? == "TIMEOUT", o.stdout)
+    check(o.err_code()? == "TIMEOUT", o.stdout)
     check(u64_at(e.ok("p", "session.info", "{}")?, "daemon_pid") == pid && str_at(e.script_ok("p", WHOLE, "")?, "result") == was, "the session was ended")
 } }
 
