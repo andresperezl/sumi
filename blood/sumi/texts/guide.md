@@ -234,8 +234,8 @@ EOF
 - `inkscape.place {path: "ad.pdf", page: 2, ...}` places a page of a PDF or `.ai`, cut at its trimmed size, the finished page without bleed
   (`box`); `bleed: true` also shows what lies outside (`bleed_box`). Warnings and `import` are as in `session.open`; missing fonts go in with
   `font.add` first. An import takes seconds, 20 for a heavy page, and counts against the script's time limit: raise `timeout_ms` (60000 by default) for several pages.
-- `svg.barcode({kind: "ean13", value: "400638133393", x, y, scale})` in a script draws an EAN-13, UPC-A or EAN-8 at its real size in mm:
-  "Barcodes" in the skill's `references/svg.md`.
+- `svg.barcode({kind: "ean13", value: "400638133393", x, y, scale})` in a script draws an EAN-13, UPC-A or EAN-8 at its real size in mm,
+  `svg.qr("https://example.com", {x, y, width})` a QR code: "Barcodes" and "QR codes" in the skill's `references/svg.md`.
 - `inkscape.trace {path, threshold | levels | colors, turdsize, alphamax, color, id, parent, x, y, width, height}` turns a PNG or JPEG
   (ink painted in GIMP and exported) into filled `<path>` elements, one per tone level, with ids it returns. Inkscape's own
   trace crashes headless, so sumi thresholds the image and runs `potrace` on it; `sumi doctor` says whether `potrace` is

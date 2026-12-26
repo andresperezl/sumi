@@ -247,3 +247,25 @@ test "barcodes_have_the_right_bars_and_the_same_size_in_mm_everywhere" { provide
     check(!env.script("b", "return svg.barcode({kind: 'ean8', value: '9638507', fill: '#00c', digits: false})", "")?.stdout.contains("hard_to_read"), "blue bars are fine")
     check(env.script("b", "svg.root.setAttribute('width', '100%'); svg.root.removeAttribute('height'); return svg.barcode({kind: 'ean8', value: '9638507'})", "")?.stdout.contains("counts as 1/96 inch"), "a page in percent")
 } }
+
+@tag("e2e")
+test "qr_codes_have_the_right_modules_in_one_outline" { provide { std.sys.Host } {
+    let env: Env = Env.new()?
+    defer env.cleanup()
+    let _n = env.ok("q", "session.new", "{\"backend\": \"inkscape\", \"width\": 200, \"height\": 200, \"units\": \"mm\"}")?
+    // Capitals, UTF-8 with its mark, and several blocks with the version written out; the modules as zxing-cpp draws them, row by row in hex.
+    let codes: [(str, str, str, str); 3] = [("HTTPS://A.EU/2", "M", "1,0.5,14.5", "fedbfc12106eb6bb7445dba6aec14107faafe00e00a3792f470952f9347854aaaa25804b6ffaf0f04eabba5fedd22a2ea99704121fea618"),
+        ("Grüße b", "H", "2,0.5,16.5", "feda3fc155506e914bb752f5dbabdaec145507faaafe006700122f1db46f2859b67dfb18e784e08b98aafb82db6fac92c58af66ffe8069473f8aab7042313ba20fb5d50252e9308304eedbfe79058"),
+        ("https://example.com/a/long/link/for/version/seven?with=blocks&of=two&sizes=14", "Q", "7,0.5,26.5", "fe6400a2cbfc15284a26906e9f7cd514bb757064f5b5dbab21fa3baec12a1c6a0107faaaaaaaafe0112519cf005ea9af8806d3cafa87b7f60c827d657d17e2eca80992cc307cbdad1c54b7fe9f35a8eb9483b1f9108ab232e22d43eaa8e1e45483f882ddc974909141114b634f840ad5dcf883fe00fcec709c62b4412bf3aabdebe7143b129b154ff4efee9f92e8c5cb721b9da8c36a221918654469a95ef3b33317bd0269949553e77a4db7507cb104ccefcabc86a5906e4d0b8da30a3dbe02a30f4c4ee6f05a16c74e79b6cbfaebf80070cc570c5bf8d1ea82eb10560d1c8b1dbabc2f80afcdd471b4f58b2e8d14ff73a305b97566247fe2bf51f32c0")]
+    for (text, level, size, hex) in codes {
+        // Each vertical edge flips all modules to its right.
+        let code: str = "const g = svg.el('g', {transform: 'rotate(7) scale(2)'}), r = svg.qr('${text}', {level: '${level}', parent: g}), n = 17 + 4 * r.version, m = new Uint8Array(n * n); let x = 0, y = 0; svg.byId(r.ids.modules).getAttribute('d').replace(/M(\\d+) (\\d+)|([hv])(-?\\d+)/g, (_, a, b, way, by) => { if (a) { x = a - 4; y = b - 4 } else if (way === 'h') x += Number(by); else { const to = y + Number(by); for (let j = Math.min(y, to); j < Math.max(y, to); j++) for (let i = x; i < n; i++) m[j * n + i] ^= 1; y = to } }); const hex = (Array.from(m).join('') + '000').match(/.{4}/g).map((b) => parseInt(b, 2).toString(16)).join(''); return [r.version, r.module_mm, r.size_mm.width, hex].join()"
+        let got: str = env.script_ok("q", code, "")?.encode()
+        check(got.contains("${size},${hex}\""), "${text}: ${got}")
+    }
+    for (args, want) in [("'x'.repeat(2332)", "2332 bytes, level M takes at most 2331. Level L takes 2953"), ("'1'.repeat(7090), {level: 'L'}", "at most 7089. Shorten it"), ("'x'.repeat(2331)", "\"version\":40"), ("5", "text must be a string"),
+        ("'x', {level: 'm'}", "one of L, M, Q, H"), ("'x', {width: 10}", "a module is 0.345 mm in print"), ("'x', {fill: '#fff', background: '#000'}", "lighter than the background"), ("'x', {fill: '#fc0'}", "by 36 % in brightness")] {
+        check(env.script("q", "return svg.qr(${args})", "")?.stdout.contains(want), "${args}: ${want}")
+    }
+    check(!env.script("q", "return svg.qr('x', {width: 25, fill: '#c00'})", "")?.stdout.contains("hard_to_read"), "dark red is fine for a camera")
+} }

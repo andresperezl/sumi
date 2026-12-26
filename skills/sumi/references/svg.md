@@ -25,6 +25,7 @@ sumi --session ref-v doc.inspect
 | `svg.measure`, `svg.wrap`, `svg.fit` | text sizes, line breaks, font size for a width (see *Text*) |
 | `svg.uid(prefix)` | a fresh unique id |
 | `svg.barcode({kind, value, x, y})` | an EAN-13, UPC-A or EAN-8 in its real size (see *Barcodes*) |
+| `svg.qr(text, {x, y, width})` | a QR code (see *QR codes*) |
 | `svg.layer(label)`, `svg.layers()` | find or create an Inkscape layer (`<g inkscape:groupmode="layer" inkscape:label=...>`) |
 | `svg.style(el, {prop: value})` | merge into `style=""`; `null` removes a property |
 | `svg.bbox(elOrId)` | `{x, y, width, height}` visual box via Inkscape (assigns an id when needed) |
@@ -413,7 +414,7 @@ digits as live text. It returns `{id, ids, kind, value, check_digit, size_mm, bo
   `height` is that of the bars in mm. A document without a size, or with one in percent, counts as 1/96 inch per unit, and `note` says so.
 - **The quiet zone counts** in `x`, `y`, `scale` and `box`: keep everything else out of `box`, which is in the units of `parent`.
 - **Looks:** `fill` and `background` as `#rrggbb`, `font`, `digits: false`, `id`, `parent`.
-- `code_hard_to_read` warns of a small scale, no background, or little contrast in red light. The contrast is estimated from the colours, once,
+- `code_hard_to_read` warns of a small scale, no background, or little contrast in red light, which many scanners use (for QR codes it is brightness, because cameras read them). The contrast is estimated from the colours, once,
   when the code is drawn. Test a printed sample.
 
 ```sh
@@ -422,6 +423,26 @@ sumi --session ref-code script - <<'EOF'
 return svg.barcode({kind: "ean13", value: "400638133393", x: 10, y: 20});
 EOF
 sumi --session ref-code session.close
+```
+
+## QR codes
+
+`svg.qr(text, {x, y, width, level, ...})` draws the smallest QR code that takes the text, as one group: background, and the modules as one outline.
+It returns `{id, ids, version, level, module_mm, size_mm, box}`, and a `note` for a document without a size.
+
+- **Text:** a link, a vCard, `WIFI:T:WPA;S:name;P:password;;` or any other text. Digits alone, or capitals with digits and `$%*+-./:` and spaces,
+  make a smaller code. Other characters than ASCII are UTF-8 and marked as such; a few old readers do not know the mark.
+- **Size:** `width` is in the units of `parent` and includes the quiet zone of 4 modules on each side. Without it a module is 0.5 mm.
+- **`level`:** `L`, `M` (default), `Q` or `H`: how much damage the code survives. A higher level means more, smaller modules.
+- `code_hard_to_read` also warns of a module (`module_mm`) under 0.4 mm. A shorter text or a larger `width` helps. Test a printed sample.
+- `fill`, `background`, `id`, `parent` and `box` are as for barcodes.
+
+```sh
+sumi --session ref-qr session.new --backend inkscape --width 91 --height 61 --units mm --background "#ffffff"
+sumi --session ref-qr script - <<'EOF'
+return svg.qr("https://example.com", {x: 60, y: 30, width: 25});
+EOF
+sumi --session ref-qr session.close
 ```
 
 ## Raster ink to vector paths

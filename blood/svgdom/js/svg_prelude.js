@@ -890,6 +890,7 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
     return { width: width, height: height, viewBox: [0, 0, width, height] };
   }
 
+  function codesApi() { return Object.assign({ resolve: resolve, length: length, warn: warn, root: root() }, api); }
   var api = {
     byId: byId,
     $: function (css) {
@@ -911,9 +912,8 @@ Object.defineProperty(globalThis, '__svgdomPrelude', { value: function (INK, nat
     fit: fit,
     uid: uid,
     place: place,
-    barcode: function (opts) {
-      return natives.barcode(Object.assign({ resolve: resolve, length: length, warn: warn, root: root() }, api), opts);
-    },
+    barcode: function (opts) { return natives.codes().barcode(codesApi(), opts); },
+    qr: function (text, opts) { return natives.codes().qr(codesApi(), text, opts); },
     layer: layer,
     layers: layers,
     style: style,

@@ -48,7 +48,7 @@
     };
     const values = (inkscape) => ({
       doc: MAIN,
-      svg: prelude(inkscape, { warn: (w) => warn(JSON.stringify(w)), lineBreaks: (s) => breaks(s), barcode: (...a) => (codes ??= api.codes())(...a) }),
+      svg: prelude(inkscape, { warn: (w) => warn(JSON.stringify(w)), lineBreaks: (s) => breaks(s), codes: () => codes ??= api.codes() }),
       inkscape,
       DOMParser: Parser,
     });

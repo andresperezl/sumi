@@ -11,6 +11,8 @@
   at its real size in mm, with the digits as live text, and adds or checks the check digit. Test a printed sample.
 - **Crop marks in a PDF (Inkscape sessions):** `doc.export {path: "card.pdf", bleed: 3, marks: true}`. Every page grows around the drawing and
   gets marks at its corners, 5 mm long and 3 mm from the trim, or outside the bleed if that is wider. With `cmyk` they print in every ink.
+- **QR codes (Inkscape sessions).** `svg.qr("https://example.com", {x: 10, y: 10, width: 25})` draws one as a single outline, with the size of a
+  module in mm in the answer and a warning where it may be hard to read.
 
 ### Fixed
 
