@@ -75,7 +75,10 @@ priv fn shrunk(d: str, k: f64) -> Option<str> {
         for i in 0..g.args.len() {
             // The turn and the flags of an arc have no size.
             let v: f64 = if lower(g.cmd) == 'a' && i % 7 > 1 && i % 7 < 5 { g.args[i] } else { (g.args[i] / k * digits).round() / digits }
-            out.push(svgdom.fmt_num(if v == 0.0 { 0.0 } else { v }))
+            // `x,y`, as Inkscape writes it.
+            let pair: bool = if lower(g.cmd) == 'a' { i % 7 == 1 || i % 7 == 6 } else { i % 2 == 1 }
+            let n: str = svgdom.fmt_num(if v == 0.0 { 0.0 } else { v })
+            if pair { out[out.len() - 1] = "${out[out.len() - 1]},${n}" } else { out.push(n) }
         }
     }
     if out.len() == 0 { .None } else { .Some(std.text.join(out, " ")) }
