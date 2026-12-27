@@ -9,8 +9,9 @@
 - **Wrapped text leaves no font of size 0 in a PDF.** Programs that check or draw the PDF no longer complain about it
   ("font matrix not invertible" in poppler). The picture and the copied words stay the same. An EPS with wrapped text, which
   Ghostscript could not draw at all, is fixed the same way.
-- **`inkscape.path.stroke_to_path` is exact in small drawings too.** On an icon of 24 units the outline of a curved line was about 0.1 units off, which showed when
-  enlarged. Texts and `<use>` still are: turn them into paths first (`inkscape.object.to_path`, `inkscape.action.run` with `object-unlink-clones`).
+- **`inkscape.path.stroke_to_path` is much more accurate in small drawings.** On an icon of 24 units the outline of a curved line was about
+  0.1 units off, which showed when enlarged. Stroked arrowheads, texts and `<use>` are as before: turn texts and `<use>` into paths first
+  (`inkscape.object.to_path`, `inkscape.action.run` with `object-unlink-clones`).
 - **`short_of_bleed` no longer names a line with `cut: true`.** It advised extending it past the cut, which would ruin it.
 - **`render.preview --icons` draws `currentColor` white on the dark half,** as a dark page would. It was black there. Icons with colours of their own stay as they are.
 - **`sumi search` finds spot colours and cutting lines,** which are in `doc.export`. "translate" and "languages" lead to the place in the guide.
